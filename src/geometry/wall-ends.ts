@@ -240,6 +240,14 @@ export function wallEndCuts(walls: readonly JunctionWall[]): Array<WallEndCuts |
       rays.push({ d, h, base: seg.a, len: L - t, wall, angle: Math.atan2(d.y, d.x) });
       rays.push({ d: back, h, base: seg.a, len: t, wall, angle: Math.atan2(back.y, back.x) });
     }
+    // A FREE end (nothing else here): stop flush at the end point, not a square cap h past it.
+    // The cap only ever stood in for a join, and every join is now cut here; a free end left
+    // capped pokes h past its own end point (and, drawn to stop at another wall's face, h into it).
+    if (rays.length === 1 && rays[0]!.cut) {
+      const r = rays[0]!;
+      out[r.cut!.wall] = { ...out[r.cut!.wall], [r.cut!.which]: [squareAt(r, V, 1), squareAt(r, V, -1)] };
+      continue;
+    }
     if (rays.length < 2 || !rays.some((r) => r.cut)) continue;
     rays.sort((a, b) => a.angle - b.angle || a.wall - b.wall);
     // Two walls leaving in the same direction overlap: no sector to cut.

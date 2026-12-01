@@ -669,7 +669,7 @@ function cutAt(
   which: "start" | "end",
   plusFace: Face | undefined,
 ): Point[] | null {
-  if (!path || path.length < 3 || seg.arc || !plusFace || plusFace.t !== "line") return null;
+  if (!path || path.length < 2 || seg.arc || !plusFace || plusFace.t !== "line") return null;
   const d = unit2(sub2(seg.b, seg.a));
   const V = which === "start" ? seg.a : seg.b;
   const n = perp(d);

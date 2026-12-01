@@ -124,12 +124,25 @@ describe("wall ends at a junction", () => {
       wall(100, { x: 0, y: 0 }, { x: 3000, y: 0 }),
       wall(100, { x: 1500, y: JUNCTION_TOL_MM / 2 }, { x: 1500, y: 1000 }),
     ]);
-    expect(cuts[0]).toBeUndefined();
-    expect(cuts[1]?.start).toBeDefined();
-    expect(cuts[1]?.end).toBeUndefined();
+    expect(cuts[0]?.start).toHaveLength(2); // its free ends are only cut flush (see below)
+    expect(cuts[1]?.start).toHaveLength(3); // the T: + face, V, − face
+    expect(cuts[1]?.end).toHaveLength(2);
   });
 
-  it("leaves free ends, rings and overlapping walls square-capped", () => {
+  it("stops a free end flush at its end point, not a square cap past it", () => {
+    const pts = outline([wall(100, { x: 0, y: 0 }, { x: 1000, y: 0 })]);
+    for (const p of [{ x: 0, y: 50 }, { x: 0, y: -50 }, { x: 1000, y: 50 }, { x: 1000, y: -50 }]) expect(has(pts, p)).toBe(true);
+    expect(Math.min(...pts.map((p) => p.x))).toBeCloseTo(0, 9);
+    expect(Math.max(...pts.map((p) => p.x))).toBeCloseTo(1000, 9);
+    // A wall drawn to stop at another wall's face stops there, not h inside it.
+    const t = outline([
+      wall(100, { x: 0, y: 0 }, { x: 2000, y: 0 }),
+      wall(100, { x: 1000, y: 50 }, { x: 1000, y: 1000 }),
+    ]);
+    expect(Math.max(...t.map((p) => p.y))).toBeCloseTo(1000, 9);
+  });
+
+  it("leaves rings and overlapping walls square-capped", () => {
     const cuts = wallEndCuts([
       wall(100, { x: 0, y: 0 }, { x: 1000, y: 0 }),
       wall(100, { x: 0, y: 0 }, { x: 500, y: 0 }),
@@ -143,7 +156,10 @@ describe("wall ends at a junction", () => {
         closed: true,
       },
     ]);
-    expect(cuts).toEqual([undefined, undefined, undefined]);
+    // The two overlapping walls are not cut where they overlap (their far ends are free: flush).
+    expect(cuts[0]?.start).toBeUndefined();
+    expect(cuts[1]?.start).toBeUndefined();
+    expect(cuts[2]).toBeUndefined();
   });
 
   it("does not depend on the order the walls are given in", () => {
