@@ -36,6 +36,7 @@ import type { HatchSpec } from "./hatches.js";
 import { hatchesUsed, hatchKey, hatchOf, patternId } from "./hatches.js";
 import { PointInterner, SNAP_MM, loopBBox, loopWinding, openingCut, wallBand } from "./geometry/band.js";
 import type { EdgeLoop } from "./geometry/band.js";
+import { wallEndCuts } from "./geometry/wall-ends.js";
 import type { GridBox } from "./geometry/grid-index.js";
 import type { JoineryCut, JoineryResult, JoineryWall } from "./geometry/joinery.js";
 import { bandBBox, emitLoops, joinWalls, loopsToPolygons, toPathLoop } from "./geometry/joinery.js";
@@ -267,9 +268,12 @@ function joinCounted<W extends JoinableWall>(
   const jwalls: JoineryWall[] = [];
   const cuts: JoineryCut[] = [];
   const joined: JoinedCut[] = [];
+  // Where separate walls' ends meet (corners, T-joins), each end is cut along its neighbours'
+  // faces rather than square-capped: `./geometry/wall-ends.ts`.
+  const endCuts = wallEndCuts(walls);
   for (let i = 0; i < walls.length; i++) {
     const w = walls[i]!;
-    const loops = wallBand(w, intern);
+    const loops = wallBand(w, intern, undefined, endCuts[i]);
     if (loops.length > 0) {
       jwalls.push({
         index: i,

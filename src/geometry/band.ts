@@ -63,6 +63,7 @@ import type { Point } from "../ast.js";
 import type { Arc } from "./arc.js";
 import { arcExtremes, arcOffset, arcOpeningSpan, arcPointAt, arcTangentAt, arcTessellate, spanArc } from "./arc.js";
 import type { WallLike, WallSegment } from "../geometry.js";
+import type { WallEndCuts } from "./wall-ends.js";
 import { distPointToWallSegment, segmentsOfWall } from "../geometry.js";
 import type { GridBox } from "./grid-index.js";
 import { MITER_LIMIT } from "../scene.js";
@@ -530,7 +531,7 @@ const along = (p: Point, t: Vec2, d: number): Point => ({ x: p.x + t.x * d, y: p
  * pinch — which is what a drawing wants: the poché is solid there, rather than carrying
  * a hole the wall does not have.
  */
-export function wallBand(w: BandWall, intern: PointInterner, faces?: BandFaces): EdgeLoop[] {
+export function wallBand(w: BandWall, intern: PointInterner, faces?: BandFaces, ends?: WallEndCuts): EdgeLoop[] {
   const h = w.thickness / 2;
   if (!(h > 0)) return [];
   const all = segmentsOfWall(asWallLike(w));
@@ -594,17 +595,36 @@ export function wallBand(w: BandWall, intern: PointInterner, faces?: BandFaces):
   // BOTH caps are applied before the run is read: `capEnd` MUTATES a line face in place
   // (that is what keeps a lone straight segment to exactly four points), so reading the
   // run between the two calls would emit the un-extended face and lose the far cap.
-  const sideRun = (side: { faces: Face[]; bevels: Map<number, boolean> }): Edge[] => {
-    const head = capEnd(side.faces, "start", h);
-    const tail = capEnd(side.faces, "end", h);
+  //
+  // An end a junction cut (`ends`, from `./wall-ends.ts`) is not capped: each face stops at the
+  // cut path's point on its own side, and the cap runs along the path instead.
+  const startCut = cutAt(ends?.start, first, "start", plus.faces[0]);
+  const endCut = cutAt(ends?.end, last, "end", plus.faces[plus.faces.length - 1]);
+  const sideRun = (side: { faces: Face[]; bevels: Map<number, boolean> }, sigma: 1 | -1): Edge[] => {
+    const head = startCut
+      ? trimFace(side.faces, "start", sigma === 1 ? startCut[0]! : startCut[startCut.length - 1]!)
+      : capEnd(side.faces, "start", h);
+    const tail = endCut
+      ? trimFace(side.faces, "end", sigma === 1 ? endCut[0]! : endCut[endCut.length - 1]!)
+      : capEnd(side.faces, "end", h);
     return [...head, ...sideRunEdges(side.faces, side.bevels), ...tail];
   };
-  const plusEdges = sideRun(plus);
-  const minusEdges = sideRun(minus);
+  const plusEdges = sideRun(plus, 1);
+  const minusEdges = sideRun(minus, -1);
   const back = reverseLoop(minusEdges);
-  const endCap: Edge = { t: "line", a: edgeEnd(plusEdges[plusEdges.length - 1]!), b: edgeStart(back[0]!) };
-  const startCap: Edge = { t: "line", a: edgeEnd(back[back.length - 1]!), b: edgeStart(plusEdges[0]!) };
-  const loop = finish([...plusEdges, endCap, ...back, startCap]);
+  const plusEnd = edgeEnd(plusEdges[plusEdges.length - 1]!);
+  const minusEnd = edgeStart(back[0]!);
+  const minusStart = edgeEnd(back[back.length - 1]!);
+  const plusStart = edgeStart(plusEdges[0]!);
+  // The end cap runs + face → − face; the start cap − face → + face. A cut path is ordered
+  // + side first, so the start cap walks it backwards.
+  const endCap = endCut
+    ? pathEdges([plusEnd, ...endCut.slice(1, -1), minusEnd])
+    : [{ t: "line", a: plusEnd, b: minusEnd } as Edge];
+  const startCap = startCut
+    ? pathEdges([minusStart, ...startCut.slice(1, -1).reverse(), plusStart])
+    : [{ t: "line", a: minusStart, b: plusStart } as Edge];
+  const loop = finish([...plusEdges, ...endCap, ...back, ...startCap]);
   if (loop.length === 0) return [];
   // Normalised POSITIVE, like the closed ring's outer loop - see the header's
   // orientation law. `segmentRectangle`'s own vertex order is counter-clockwise on
@@ -637,6 +657,39 @@ function capEnd(faces: Face[], which: "start" | "end", h: number): Edge[] {
   const t = arcTangentAt(f.arc, f.arc.b);
   return [{ t: "line", a: f.arc.b, b: along(f.arc.b, t, h) }];
 }
+
+/**
+ * A junction cut path for one end, ordered so its FIRST point is on the `σ = +1` face (the side
+ * `plusFace` lies on) and its last on the `σ = −1` face. `null` for no cut, or a cut that
+ * cannot apply (a curved end segment, or a path whose ends are not either side of the wall).
+ */
+function cutAt(
+  path: readonly Point[] | undefined,
+  seg: { a: Point; b: Point; arc?: Arc },
+  which: "start" | "end",
+  plusFace: Face | undefined,
+): Point[] | null {
+  if (!path || path.length < 3 || seg.arc || !plusFace || plusFace.t !== "line") return null;
+  const d = unit2(sub2(seg.b, seg.a));
+  const V = which === "start" ? seg.a : seg.b;
+  const n = perp(d);
+  const side = (p: Point) => (p.x - V.x) * n.x + (p.y - V.y) * n.y;
+  const s0 = side(path[0]!),
+    s1 = side(path[path.length - 1]!);
+  if (!(s0 * s1 < 0)) return null;
+  return s0 > 0 ? [...path] : [...path].reverse();
+}
+
+/** Move a straight end face's endpoint to `p` (a point on its own line), in place. */
+function trimFace(faces: Face[], which: "start" | "end", p: Point): Edge[] {
+  const idx = which === "start" ? 0 : faces.length - 1;
+  const f = faces[idx]!;
+  if (f.t === "line") faces[idx] = which === "start" ? { ...f, a: p } : { ...f, b: p };
+  return [];
+}
+
+/** Straight edges along a list of points. */
+const pathEdges = (pts: readonly Point[]): Edge[] => pts.slice(1).map((b, i) => ({ t: "line", a: pts[i]!, b }) as Edge);
 
 /** The faces of one side of an OPEN run, with a bevel edge wherever the mitre was refused. */
 function sideRunEdges(faces: Face[], bevels: Map<number, boolean>): Edge[] {
