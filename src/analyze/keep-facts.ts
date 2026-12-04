@@ -531,7 +531,8 @@ export function keepFacts(
 
     // the equalities
     const vertical = r.vertical;
-    const axisWord = vertical === undefined ? "x" : vertical ? "x" : "y";
+    // An oblique wall's lines are measured on their normal: one way of their own.
+    const axisWord = r.direction ?? (vertical === undefined ? "x" : vertical ? "x" : "y");
     const ix = st ? indexOn(st) : undefined;
     const lineNode = (ref: KeepRef): string => {
       if (ref.t === "axis") return `axis|${ref.label}`;

@@ -343,6 +343,29 @@ suite("keep · describe --facts depends: depends.keeps[]", () => {
     expect("keeps" in (describe(read("examples/studio.arch"), { facts: ["depends"] }).depends ?? {})).toBe(false);
   });
 
+  it("oblique walls: offsets on one normal are equations on that normal, and conflict there", () => {
+    const src = plan(
+      [
+        "  wall id=a partition thickness 100 { (0,0) (3000,4000) }",
+        "  wall id=b partition thickness 100 { (5000,0) (8000,4000) }",
+        "  wall id=c partition thickness 100 { (1000,0) (4000,4000) }",
+        "  keep offset b from a 4000",
+        "  keep offset c from a 800",
+        "  keep offset b from c 3300",
+      ].join("\n"),
+    );
+    const rows = keepsOf(src);
+    expect(rows.map((r) => r.equations)).toEqual([1, 1, 1]);
+    expect(rows[2]!.conflicts).toEqual([
+      {
+        equation: ["b", "c"],
+        with: ["keep offset c from a 800", "keep offset b from a 4000"],
+        axis: "n(4,-3)",
+        gap_mm: 100,
+      },
+    ]);
+  });
+
   it("§5's conflict: `keep offset b.left from a.right 100` against `right-of a … gap 0`", () => {
     const src = read(`${KEEP_CORPUS_DIR}/widen-before.arch`).replace(
       "    keep min clear b 3800 soft\n",
