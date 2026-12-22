@@ -257,6 +257,15 @@ export function joinWallSet<W extends JoinableWall>(
   return joinCounted(walls, groupKeys, split, undefined, materialGroupOf);
 }
 
+/**
+ * {@link joinWallSet}'s outline with every free end square-capped, so ends that stop short of each
+ * other by less than their caps are joined across the gap. For measuring a shell only
+ * (`src/analyze/gross-area.ts`): the drawing stops free ends flush.
+ */
+export function joinWallSetAcrossGaps<W extends JoinableWall>(walls: readonly W[]): JoinedWallSet | null {
+  return joinCounted(walls, [], undefined, undefined, materialGroupOf, true);
+}
+
 /** The joinery group a wall's fill joins by its hatch alone: {@link joinWallSet}'s, the public one. */
 const materialGroupOf = (w: JoinableWall): string => hatchKey(hatchOf(w));
 
@@ -424,6 +433,7 @@ function joinCounted<W extends JoinableWall>(
   split: { faceOf: (w: W) => string; faces: readonly string[] } | undefined,
   work: CompileWork | undefined,
   groupOf: (w: W) => string,
+  capFreeEnds = false,
 ): JoinedWallSet | null {
   if (walls.length === 0) return null;
   const intern = new PointInterner();
@@ -432,7 +442,7 @@ function joinCounted<W extends JoinableWall>(
   const joined: JoinedCut[] = [];
   // Where separate walls' ends meet (corners, T-joins), each end is cut along its neighbours'
   // faces rather than square-capped: `./geometry/wall-ends.ts`.
-  const endCuts = wallEndCuts(walls);
+  const endCuts = wallEndCuts(walls, capFreeEnds);
   for (let i = 0; i < walls.length; i++) {
     const w = walls[i]!;
     const loops = wallBand(w, intern, undefined, endCuts[i]);

@@ -26,6 +26,14 @@
  *   - anything enclosed inside a courtyard ring (a pavilion in the court) is refused
  *     (`nested-exterior-rings`).
  *
+ * **A small gap in the shell.** The drawing stops a free wall end flush at its end point, so two ends
+ * that nearly meet leave the ring open. When joining the walls with their free ends square-capped
+ * (half a thickness past the end point, `joinWallSetAcrossGaps`) closes a building that the flush
+ * join leaves open, the storey is read from that join: the gap is measured as if it were closed.
+ * Otherwise the flush join is the reading, so a free-standing run keeps its drawn length and a wing
+ * wall that stops just short of the far side does not divide the floor. A gap wider than the caps
+ * is an open shell.
+ *
  * A storey with no building at all is `no-closed-exterior-ring` (walls-first plans whose shell
  * is an unjoined run, room-only sketches, open sites). The figure is never guessed (ADR 0005).
  *
@@ -63,7 +71,7 @@ import { arcPointAt } from "../geometry/arc.js";
 import { type EdgeLoop, edgeMid, loopArea, loopBBox, loopWinding } from "../geometry/band.js";
 import type { GridBox } from "../geometry/grid-index.js";
 import type { RWall } from "../ir.js";
-import { joinWallSet } from "../wall-lowering.js";
+import { type JoinedWallSet, joinWallSet, joinWallSetAcrossGaps } from "../wall-lowering.js";
 import { MAX_FACE_WALL_SEGMENTS, MAX_WALL_CONTACTS, wallContacts } from "./wall-faces.js";
 
 /** Why a storey has no gross internal area (see the module header). */
@@ -130,10 +138,21 @@ function buildExteriorTree(walls: readonly RWall[]): ExteriorTree | "too-much-wo
   if (segmentCount(shell) > MAX_FACE_WALL_SEGMENTS) return "too-much-work";
   if (wallContacts(shell, MAX_WALL_CONTACTS) > MAX_WALL_CONTACTS) return "too-much-work";
   // The band before any opening is cut: a door in the shell leaves the enclosure closed.
-  const joined = joinWallSet(
-    shell.map((w) => ({ ...w, openings: [] })),
-    [],
-  );
+  const solid = shell.map((w) => ({ ...w, openings: [] }));
+  const flush = treeOf(shell, joinWallSet(solid, []));
+  // Closed walls alone have no free end to carry across a gap.
+  if (flush === null || flush === "too-much-work" || shell.every((w) => w.closed)) return flush;
+  const across = treeOf(shell, joinWallSetAcrossGaps(solid));
+  if (across === null || across === "too-much-work") return flush;
+  return closedBuildings(across) > closedBuildings(flush) ? across : flush;
+}
+
+/** How many outermost loops enclose anything. */
+const closedBuildings = ({ parent, children }: ExteriorTree): number =>
+  parent.filter((p, i) => p === -1 && children[i]!.length > 0).length;
+
+/** One join's outline, nested into a tree. */
+function treeOf(shell: RWall[], joined: JoinedWallSet | null): ExteriorTree | "too-much-work" | null {
   if (!joined) return null;
   const outline = joined.result.outline.filter((l) => l.length > 0);
   const edges = outline.reduce((n, l) => n + l.length, 0);
