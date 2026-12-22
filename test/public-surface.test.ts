@@ -1,4 +1,4 @@
-/** the public type surface is closed; resolvePlan from the package root keeps linked content. */
+/** the public type surface is closed; resolvePlan from the package root keeps linked content; DIM_TICK is the drawn tick. */
 
 import { walkFiles as walk } from "./helpers/corpus.js";
 import { readFileSync } from "node:fs";
@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import * as core from "../src/index.js";
+import { namespaceNames } from "../scripts/gen-surface.js";
 
 /**
  * The public surface must be CLOSED — every type you can reach from a value we
@@ -360,4 +361,70 @@ describe("resolvePlan from the package root keeps linked content", () => {
       expect(summary.rooms.length + summary.furniture.length).toBeGreaterThan(0);
     });
   }
+});
+
+describe("DIM_TICK from the package root (ADR 0031, amendment 2026-12-04)", () => {
+  it("is the tick the drawing draws: two strokes of 2 × refDim × DIM_TICK, centred on the dimension line's ends", () => {
+    const source = `plan "tick" {
+  wall id=a partition thickness 100 { (0,0) (4000,0) }
+  dim (0,0)->(4000,0) offset 800
+}`;
+    const { scene, errors } = core.compile(source, { noCache: true });
+    expect(errors).toEqual([]);
+    if (!scene) throw new Error("the plan must draw");
+    const tick = scene.sizes.refDim * core.DIM_TICK;
+    expect(tick).toBeGreaterThan(0);
+    const lines = scene.nodes.flatMap((n) => (n.layer === "dims" && n.prim.t === "line" ? [n.prim] : []));
+    const ticks = lines.filter((l) => Math.abs(Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y) - 2 * tick) < 1e-6);
+    expect(ticks).toHaveLength(2);
+    // The dimension line is the one line joining the two ticks' middles.
+    const [m1, m2] = ticks.map((l) => ({ x: (l.a.x + l.b.x) / 2, y: (l.a.y + l.b.y) / 2 }));
+    if (!m1 || !m2) throw new Error("two ticks");
+    const joins = lines.filter(
+      (l) => Math.hypot(l.a.x - m1.x, l.a.y - m1.y) < 1e-6 && Math.hypot(l.b.x - m2.x, l.b.y - m2.y) < 1e-6,
+    );
+    expect(joins).toHaveLength(1);
+  });
+});
+
+describe("the surface map's consumer scan reads a namespace through a cast (RM9.126 (8))", () => {
+  it("sees `(ns as T).name`, `Pick<typeof ns, …>` and `typeof ns extends { name: … }`", () => {
+    // The reads of a module that binds `import * as coreNamespace` to the package (the import line is
+    // left out, so the surface map's own scan does not read this file as a consumer).
+    const text = [
+      'const newerCore = coreNamespace as Partial<Pick<typeof coreNamespace, "PNG_PREVIEW_WIDTH" | "diagnosticRule">>;',
+      "type ExplainUnfixed = typeof coreNamespace extends { explainUnfixed: infer F } ? F : never;",
+      "const strictLabel = (coreNamespace as unknown as { strictDiagnostics?: X }).strictDiagnostics;",
+      "const direct = coreNamespace.compile;",
+    ].join("\n");
+    expect(namespaceNames(text, "coreNamespace").sort()).toEqual([
+      "PNG_PREVIEW_WIDTH",
+      "compile",
+      "diagnosticRule",
+      "explainUnfixed",
+      "strictDiagnostics",
+    ]);
+  });
+
+  it("reads a cast whose type holds brackets, and every key of `typeof ns extends { … }` (RM9.126 review round 1)", () => {
+    const text = [
+      "const fn = (ns as unknown as { f?: (src: string, opts?: { a: number }) => [number] }).f;",
+      "const g = (ns as Partial<Record<string, (x: number) => void>>).g;",
+      "type Both = typeof ns extends {",
+      "  first: (s: string) => { nested: number };",
+      "  readonly second?: infer S;",
+      "  third: [number, string] } ? S : never;",
+    ].join("\n");
+    expect(namespaceNames(text, "ns").sort()).toEqual(["f", "first", "g", "second", "third"]);
+  });
+
+  it("finds `packages/mcp`'s reads of `explainUnfixed` and `strictDiagnostics`, which the map lists", () => {
+    const tools = readFileSync(resolve(REPO, "packages/mcp/src/tools.ts"), "utf8");
+    const names = new Set(namespaceNames(tools, "coreNamespace"));
+    for (const n of ["explainUnfixed", "strictDiagnostics", "diagnosticOverprint", "isOptionalDepError"])
+      expect(names.has(n), n).toBe(true);
+    const map = readFileSync(resolve(REPO, "docs/agents/public-surface.md"), "utf8");
+    for (const n of ["explainUnfixed", "strictDiagnostics"])
+      expect(map.split("\n").find((l) => l.startsWith(`| \`${n}\` |`))).toContain("`packages/mcp`");
+  });
 });

@@ -386,6 +386,30 @@ const MOVED = [
   "examples/corner-cafe.arch",
   // RM8.5's showcase plan (a subdirectory, so the walk reaches it and the example samplers do not).
   "examples/showcase/garden-courtyard.arch",
+  // The showcase set (card SR2): every plan of it the pass shrinks a label in, each label one the
+  // rule reports with the pass off (the loop below holds that); first-room, kit-of-parts (and its
+  // twin) and the lib/ modules move nothing.
+  "examples/showcase/cafe-bakery.arch",
+  "examples/showcase/city-apartment.arch",
+  "examples/showcase/courtyard-home.arch",
+  "examples/showcase/drafting-sheets.arch",
+  "examples/showcase/drafting-sheets.blueprint.arch",
+  "examples/showcase/drafting-sheets.dark.arch",
+  "examples/showcase/drafting-sheets.materials.arch",
+  "examples/showcase/drafting-sheets.mono.arch",
+  "examples/showcase/drafting-sheets.presentation.arch",
+  "examples/showcase/drafting-sheets.rendered.arch",
+  "examples/showcase/drafting-sheets.theme-from.arch",
+  "examples/showcase/drafting-sheets.theme-override.arch",
+  // Card SR2c: the pass shrinks "Left luggage" in its 3 m room.
+  "examples/showcase/ferry-terminal.arch",
+  "examples/showcase/garden-cottage.arch",
+  "examples/showcase/health-centre.arch",
+  "examples/showcase/library-pavilion.arch",
+  "examples/showcase/renovation.arch",
+  "examples/showcase/riverside-house.arch",
+  "examples/showcase/row-houses.arch",
+  "examples/showcase/studio-office.arch",
   "test/fixtures/chain30.arch",
   // The label-crowding witness: the pass shrinks the label of every room on its north strip (seven).
   "test/fixtures/dense-office.arch",
@@ -623,13 +647,13 @@ describe("a neighbour's label that does not fit", () => {
     const { texts, sizes } = drawn(plan(` label "NEWSROOM"`), "r2");
     expect(texts.map((t) => [t.value, t.size, t.at])).toEqual([
       ["GYM", 300, { x: 4075, y: 1015 }],
-      ["3.1 m²", 250, { x: 4075, y: 1345 }],
+      ["2.6 m²", 250, { x: 4075, y: 1345 }],
     ]);
     // With no name next door it is drawn at the full size, at the room's anchor.
     const alone = drawn(plan(""), "r2").texts;
     expect(alone.map((t) => [t.value, t.size, t.at])).toEqual([
       ["GYM", sizes.roomFont, { x: 4075, y: 1005 }],
-      ["3.1 m²", 250, { x: 4075, y: 1390 }],
+      ["2.6 m²", 250, { x: 4075, y: 1390 }],
     ]);
   });
 });
@@ -649,7 +673,7 @@ describe("an area figure drawn alone", () => {
       expect(
         texts.map((t) => t.value),
         id,
-      ).toEqual(["20.0 m²"]);
+      ).toEqual(["18.5 m²"]);
       const { w, h } = inkExtent(texts[0]!);
       return { x: texts[0]!.at.x - w / 2, y: texts[0]!.at.y - h / 2, w, h };
     };

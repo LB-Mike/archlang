@@ -1,5 +1,6 @@
 <script setup>
-import { EXAMPLES } from "./.vitepress/theme/examples-data.js";
+import PagePictures from "./.vitepress/theme/components/PagePictures.vue";
+import { EXAMPLES } from "./.vitepress/theme/examples-sources.js";
 </script>
 
 # Examples
@@ -9,6 +10,8 @@ Every complete plan in the repository's
 **live and editable** — edit the source on the left and the SVG on the right recompiles
 instantly (client-side, deterministic, no server). Hit **Open in Playground** to keep
 going with the full editor.
+
+<PagePictures id="examples/three" />
 
 They are ordered as a tour rather than an inventory: a plan you can read in one screen
 first, then houses, then the large public buildings, then the drawings that exist to
@@ -24,6 +27,140 @@ what `compile().svg` returns; the whole set is in `compile().pages`, and
 `archlang describe --level 2 --json` reads a specific floor. And the playground's **theme
 selector restyles any plan** — blueprint, dark, mono, presentation, rendered — without touching a
 line of its source, because a theme changes inks, fills and hatches, never geometry.
+
+## The showcase set
+
+Fifteen plans drawn for these pages, in
+[`examples/showcase/`](https://github.com/chanmeng666/archlang/tree/main/examples/showcase).
+Between them they use nearly every word the language has (its elements, furniture and fixture
+families, door, window and ground kinds, fence styles, materials and themes), and each one passes
+`archlang validate --strict` with nothing to report.
+
+### First Room
+
+_Your first plan: one furnished bedroom whose walls are derived from the room._
+
+<ArchLive :src="EXAMPLES['first-room']" page="first-room" :rows="18" />
+
+### Riverside House
+
+_A two-storey family house on a riverside lot, every living room and bedroom on the river side._
+
+The widget shows page 1, the ground floor: a double-height living room under the landing, a
+turning stair with winders, and the terraces and pool that step down to the river.
+
+<ArchLive :src="EXAMPLES['riverside-house']" page="riverside-house" :rows="20" />
+
+### City Apartment
+
+_A one-bedroom flat on the fourth floor of a city block, opening onto a long south balcony._
+
+<ArchLive :src="EXAMPLES['city-apartment']" page="city-apartment" :rows="20" />
+
+### Courtyard Home
+
+_A single-storey family house wrapped round a paved courtyard with a rill pool and a bamboo bed._
+
+<ArchLive :src="EXAMPLES['courtyard-home']" page="courtyard-home" :rows="20" />
+
+### Garden Cottage
+
+_A country cottage on a deep lot where the garden is the subject._
+
+A greenhouse, raised beds and a vegetable plot, a gazebo at the end of a gravel walk, an orchard
+and a workshop, drawn as ground and furniture round a short bar of rooms.
+
+<ArchLive :src="EXAMPLES['garden-cottage']" page="garden-cottage" :rows="20" />
+
+### Garden Courtyard House
+
+_A family house wrapped round a garden courtyard that is open ground, not a room._
+
+<ArchLive :src="EXAMPLES['garden-courtyard']" page="garden-courtyard" :rows="20" />
+
+### Flat Renovation
+
+_A 1960s two-bedroom flat drawn for its works on one sheet, the way a building-control drawing is._
+
+Walls drawn dashed (`status demolish`) come out, walls hatched in brick (`status new`) go in,
+and the rooms, doors and furniture are the flat as it will be lived in.
+
+<ArchLive :src="EXAMPLES['renovation']" page="renovation" :rows="20" />
+
+### Studio Office
+
+_A small architecture practice on one floor of a city building, on a column grid._
+
+<ArchLive :src="EXAMPLES['studio-office']" page="studio-office" :rows="20" />
+
+### Corner Café & Bakery
+
+_A street-corner café with an artisan bakery on show behind the service bar._
+
+<ArchLive :src="EXAMPLES['cafe-bakery']" page="cafe-bakery" :rows="20" />
+
+### Health Centre
+
+_A community health centre whose eight consulting rooms are one component placed eight times._
+
+<ArchLive :src="EXAMPLES['health-centre']" page="health-centre" :rows="20" />
+
+### Library Pavilion
+
+_A two-storey public library round a double-height reading drum ringed by columns._
+
+<ArchLive :src="EXAMPLES['library-pavilion']" page="library-pavilion" :rows="20" />
+
+### Ferry Terminal
+
+_A two-storey ferry terminal whose concourse rises to the departures hall on a pair of escalators._
+
+The ground storey is 5 m floor to floor, so each escalator is 13.6 m long. Along the quay a
+paved loggia runs under a timber viewing deck, and the edge of the deck is a glass
+balustrade, a wall drawn plain, with no hatch. An open stair at the deck's west end leads
+down to the quay. The widget shows page 1, the ground floor.
+
+<ArchLive :src="EXAMPLES['ferry-terminal']" page="ferry-terminal" :rows="20" />
+
+### Row Houses
+
+_A terrace of two-storey houses written once and placed along the street, alternate ones mirrored._
+
+Three numbers at the top of the file drive the row: change one and the rooms, walls, stairs,
+openings, furniture, gardens and dimensions follow.
+
+<ArchLive :src="EXAMPLES['row-houses']" page="row-houses" :rows="20" />
+
+### Kit of Parts
+
+_A three-bedroom flat assembled from a library of parts._
+
+In the repository the plan imports its bathrooms, kitchen and furniture sets by name from
+[`examples/showcase/lib/`](https://github.com/chanmeng666/archlang/tree/main/examples/showcase/lib).
+This page compiles without a file system, so its widget opens `kit-of-parts.inline.arch`, the
+same plan with those components pasted in, which draws the same sheet. The playground opens
+`kit-of-parts.arch` itself: it carries its own copy of `lib/`, and any plan opened there,
+a shared link included, that imports `lib/bathrooms.arch`, `lib/kitchens.arch` or
+`lib/furniture-sets.arch` reads that copy.
+
+<ArchLive :src="EXAMPLES['kit-of-parts']" page="kit-of-parts" :rows="20" />
+
+### Drafting Sheets
+
+_A three-bedroom bungalow issued as a full A3 sheet, then restyled._
+
+Eight variant files beside it differ from it only in their `theme` line, or in their wall
+materials:
+[blueprint](https://github.com/chanmeng666/archlang/blob/main/examples/showcase/drafting-sheets.blueprint.arch),
+[mono](https://github.com/chanmeng666/archlang/blob/main/examples/showcase/drafting-sheets.mono.arch),
+[dark](https://github.com/chanmeng666/archlang/blob/main/examples/showcase/drafting-sheets.dark.arch),
+[presentation](https://github.com/chanmeng666/archlang/blob/main/examples/showcase/drafting-sheets.presentation.arch),
+[rendered](https://github.com/chanmeng666/archlang/blob/main/examples/showcase/drafting-sheets.rendered.arch),
+[`theme from` a colour](https://github.com/chanmeng666/archlang/blob/main/examples/showcase/drafting-sheets.theme-from.arch),
+[a `theme` with its own overrides](https://github.com/chanmeng666/archlang/blob/main/examples/showcase/drafting-sheets.theme-override.arch) and
+[wall materials](https://github.com/chanmeng666/archlang/blob/main/examples/showcase/drafting-sheets.materials.arch).
+
+<ArchLive :src="EXAMPLES['drafting-sheets']" page="drafting-sheets" :rows="20" />
 
 ## The whole language on one sheet
 
@@ -77,7 +214,7 @@ as it would be at 1:50. Two
 [`fence`](/reference#fence-—-a-boundary-line-on-the-ground-v1-31) runs post the lot: a
 `panel` enclosure round the pool — which is the drawing saying what the model does not,
 since ground obstructs nothing, water included — and a `picket` street frontage that
-stops either side of the path and the drive.
+stops short of the path and the drive.
 
 The garage is the other track meeting the first. `room … uses garage` classifies it and
 `W_GARAGE_TOO_NARROW` measures it (5.5 m across, against the 2.7 m one parked `car`
@@ -142,8 +279,8 @@ constraint that shaped it: three rooms, so the derived table fits in a band besi
 drawing, but a real fit-out behind each one — a kitchen run with a wall behind it, a bath
 with three fixtures, a door into every room.
 
-There is no `paper` block here, so `scale 1:50` is *annotation*: the title block says 1:50
-and the SVG scales to whatever box it is dropped into. That is what a web page wants; a
+There is no `paper` block here. The title block says `NOT TO SCALE`, and the SVG scales
+to whatever box it is dropped into. That is what a web page wants; a
 building issued to a builder wants the [sheet](/reference#paper-and-scale-the-sheet)
 instead, which several examples below declare.
 
@@ -178,10 +315,9 @@ _A compact one-bedroom flat, and a tour of the everyday statements._
 The long-standing flagship: **4 rooms, 42 m², 3 doors, 3 windows**, `scale 1:50`. A tour
 of rooms tagged with **`uses`**, a cased [`opening`](/reference#opening-v1-3) linking the
 living space to the hall, real [fixture symbols](/furniture) (sink, counter, stove,
-fridge, shower, basin, WC), and doors whose swings stay clear of the furniture. It is
-**lint-clean** under the default profile and import-free — a single file with no `import`
-and no World seam — which is why the test suite uses it as the plan that must always
-compile from nothing. Run `archlang describe` / `archlang lint` on it to see the
+fridge, shower, basin, WC), and doors whose swings stay clear of the furniture.
+`archlang lint` raises one warning, `W_SCALE_WITHOUT_PAPER`, because the plan declares a
+scale without a sheet size. This single file compiles without imports. Run `archlang describe` / `archlang lint` on it to see the
 [analysis](/analysis) layer in action.
 
 <ArchLive :src="EXAMPLES['studio']" page="studio" :rows="24" />
@@ -260,8 +396,9 @@ A flat drawn for its works — **6 rooms, 83.6 m², 5 doors, 6 windows**, 11.3 �
 outer faces. Two partitions are `status demolish`: each is drawn as a dashed outline with no
 poché, beneath the walls that stay, and no fact reads it, so the old kitchen, dining room and
 living room are measured as the one space they become. The study's wall is `status new`,
-drawn as any wall. The room schedule's net areas are the flat after the works, the legend
-explains the dashed swatch, and in the DXF the two kinds of wall land on `A-WALL-DEMO` and
+drawn solid in the wall pen against the existing walls' lighter hatched poché. The room
+schedule's net areas are the flat after the works, the legend explains the dashed and the
+solid swatch, and in the DXF the two kinds of wall land on `A-WALL-DEMO` and
 `A-WALL-NEWW`. See [wall status](/reference#wall).
 
 <ArchLive :src="EXAMPLES['remodel']" page="remodel" :rows="30" />
@@ -467,8 +604,8 @@ any zoom.
 
 The sheet is the other half. `schedule rooms` and `legend` fill the margin and are **fully
 derived**, nothing to configure: the legend lists one row per wall hatch material actually
-used and one per placed fixture category that has a plan symbol, and the schedule's rows and
-total are the same numbers `archlang describe --json` reports. At the foot of the file,
+used (the fixtures' symbols read unaided; `legend all` lists them too), and the schedule's rows
+and total are the same numbers `archlang describe --json` reports. At the foot of the file,
 `dim radius <wallId> segment <n>` and `dim diameter <roomId>` take both geometry and text
 from the element they name, so R8000 and the centre are never retyped.
 
@@ -559,8 +696,8 @@ room by a 1200 mm leaf, staff reach the kitchen only through the servery, a case
 customer WC opens off its own lobby rather than the dining room, and a goods door on
 the east wall opens onto the kitchen alone. The nine two-tops are a pair of nested `for`
 loops over the catalogue `table` and `chair`, and the kitchen line (sink, stove, fridge) is
-`against wall` so each piece derives its own footprint. `legend` lists the fixture categories
-actually placed. Clean under both lint profiles.
+`against wall` so each piece derives its own footprint. `legend` lists the wall hatch it draws
+(`legend all` would add the fixture categories placed). Clean under both lint profiles.
 
 <ArchLive :src="EXAMPLES['corner-cafe']" page="corner-cafe" :rows="30" />
 
@@ -737,8 +874,8 @@ partition draws 2 mm wide and a 300 mm facade 6 mm; halve that to 1:100 and they
 and 3 mm — the walls still look right and the hatch inside them is gone. A material sampler
 has to be issued at a scale where the poché survives, so the scale is written down rather
 than left to the auto-fit. The `legend` beside it is derived: one swatch per material
-actually used and one per fixture category actually placed, growing a row on its own if you
-add a seventh.
+actually used, growing a row on its own if you add a seventh (`legend all` would also list the
+fixture categories placed).
 
 <ArchLive :src="EXAMPLES['materials']" page="materials" :rows="30" />
 

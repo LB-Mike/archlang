@@ -46,6 +46,11 @@
 #   minted before that wait, which took 6m27s and allows up to 10 min, and outlived the registry
 #   JWT (< ~6.5 min); all six attempts got 401).
 #
+# RELEASE AUTHORIZATION
+#   Repository policy makes tags and production publication owner-only. Every job below that can
+#   mint an OIDC token or write a GitHub Release enforces that policy before a runner starts. Keep
+#   those permissions job-local so a new, ungated job cannot inherit production authority.
+#
 # House style mirrors ci.yml / deploy.yml (actions/checkout@v7.0.1, actions/setup-node@v7.0.0).
 
 name: Release (npm + MCP registry via OIDC)
@@ -55,30 +60,30 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
-permissions:
-  id-token: write # OIDC token exchange for npm trusted publishing + mcp-publisher
-  contents: write # create the GitHub Release for the pushed v* tag (read is not enough)
-
 jobs:
   publish:
     name: Publish (npm + MCP registry)
+    if: ${{ github.actor == github.repository_owner }}
     runs-on: ubuntu-latest
     permissions:
       id-token: write # OIDC token exchange for npm trusted publishing + mcp-publisher
       contents: write # create the GitHub Release for the pushed v* tag
       checks: read # the guard reads the tagged commit's CI check-runs
+      actions: read # ... and its CI push run's jobs (scripts/release-ci-run.mjs)
+      pull-requests: read # ... and, for a proven push run, the train PR (scripts/ci-proven.mjs)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Nothing below runs unless this is a vX.Y.Z tag equal to the core version, documented in
-      # CHANGELOG.md, on main, with every required CI check green on that exact commit.
+      # CHANGELOG.md, on main, with every required CI check green on that exact commit, in a push
+      # run that ran every leg or was proven by a train PR's full run (never a records-only run).
       - name: Guard the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/release-guard.sh
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           check-latest: true
@@ -332,6 +337,7 @@ jobs:
   publish-arch-plan:
     name: Publish arch-plan (npm)
     needs: publish
+    if: ${{ github.actor == github.repository_owner }}
     runs-on: ubuntu-latest
     permissions:
       id-token: write # OIDC token exchange for npm trusted publishing
@@ -340,7 +346,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           check-latest: true
@@ -389,6 +395,7 @@ jobs:
   publish-archlang-3d:
     name: Publish archlang-3d (npm)
     needs: publish
+    if: ${{ github.actor == github.repository_owner }}
     runs-on: ubuntu-latest
     permissions:
       id-token: write # OIDC token exchange for npm trusted publishing
@@ -397,7 +404,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           check-latest: true
@@ -475,9 +482,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          check-latest: true
 
       - name: Every published package is on npm at its package.json version
         run: |
@@ -499,3 +507,57 @@ jobs:
             fi
           done
           exit $missing
+
+  # ---------------------------------------------------------------------------
+  # deploy.yml holds the docs deploy while package.json's core version is not on npm (the bump
+  # reaches `main` before this tag publishes it; the site pins that version on jsDelivr). Once the
+  # core is on npm, deploy `main` again so the site moves to the new version without waiting for
+  # the next push. It waits on the core alone, at the same registry URL deploy.yml asks, so a
+  # failure in a later package (the MCP registry, the 3D package) does not keep the docs on the old
+  # version; and it runs on a manual dispatch too, the documented recovery for a failed release.
+  # It deploys `main`'s tip only when that commit's push run of CI is green, the gate a push deploy
+  # has, and requests a default-branch deploy; otherwise the tip's own deploy follows when its CI
+  # goes green. The repository dispatch carries no ref or SHA; deploy.yml resolves and revalidates
+  # GitHub's default-branch event SHA before checkout. A dispatch by GITHUB_TOKEN still starts a run
+  # (repository_dispatch is exempt from the no-recursion rule). It also re-deploys the playground
+  # and the MCP Worker (idempotent).
+  # ---------------------------------------------------------------------------
+  redeploy:
+    name: Deploy the sites at the published version
+    needs: publish
+    # `always()` keeps the redeploy after a failed later package; the owner check keeps it from
+    # running when `publish` was skipped because someone else started the release.
+    if: ${{ always() && needs.publish.result != 'cancelled' && github.actor == github.repository_owner }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read # confirm main's current tip has successful push CI before requesting a deploy
+      contents: write # send deploy-main repository_dispatch; deploy.yml independently authorizes main + CI
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # the token goes to `gh` via GH_TOKEN only, never into .git/config
+
+      - name: Wait for the core on npm, then dispatch deploy.yml on main when main's CI is green
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          code=""
+          for attempt in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20               "https://registry.npmjs.org/@chanmeng666/archlang/$version" || true)
+            [ "$code" = "200" ] && break
+            [ "$attempt" -lt 30 ] && sleep 20
+          done
+          if [ "$code" != "200" ]; then
+            echo "::warning::@chanmeng666/archlang@$version is not on npm (last answer '${code:-nothing}'): nothing to redeploy."
+            exit 0
+          fi
+          tip=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          ci=$(gh run list -R "$REPO" --workflow ci.yml --branch main --event push --commit "$tip" --limit 1 --json conclusion --jq '.[0].conclusion // ""')
+          if [ "$ci" = "success" ]; then
+            gh api --method POST "repos/$REPO/dispatches" -f event_type=deploy-main
+            echo "::notice::requested an authorized deploy of main (currently $tip)."
+          else
+            echo "::notice::main's tip $tip has no green push run of CI yet (${ci:-none}); its own deploy follows if it goes green, else the next green push deploys."
+          fi

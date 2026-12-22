@@ -3,12 +3,12 @@
  * a pure function of time, and the single-file HTML is offline and labelled. The heavy half (a
  * browser, key-frame pixels, the MP4) is `e2e/replay.e2e.ts` under `npm run check:3d`.
  */
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile } from "@chanmeng666/archlang";
 import { describe, expect, it } from "vitest";
+import { sha256 } from "../../../test/helpers/digest.js";
 import { PerspectiveCamera, Vector3 } from "three";
 import {
   adaptPlan,
@@ -145,7 +145,7 @@ describe("replay timeline (D3)", () => {
 
   it("pins laneway-house's event table (a replay order change is a decision, not drift)", () => {
     const ev = timeline(meshOf("laneway-house.arch").mesh);
-    const digest = createHash("sha256").update(JSON.stringify(ev)).digest("hex");
+    const digest = sha256(JSON.stringify(ev));
     expect(digest).toBe(LANEWAY_EVENTS_SHA256);
     expect(keyFrames(ev).map((k) => k.label)).toEqual([
       "stage:brief",
@@ -491,6 +491,14 @@ describe("replay HTML", () => {
     // where every plan is refused fails instead of passing on nothing.
     let checked = 0;
     const refused: string[] = [];
+    // A known defect, each with its card, closed both ways (it must still warn). Each entry is the
+    // exact list of codes the plan raises today, so a new W3D code, a lost one or a plan the adapter
+    // now refuses fails here, and `seen` keeps every entry a plan that was checked. Empty since card
+    // SR8.1: the library pavilion's four `W3D_FLOOR_OVERLAP`s (finding SR7.27, 4250 mm² each, its
+    // round rooms against the arc-edged rooms round them) are gone, its floors' curves now cut at
+    // the same absolute angles (`floorCircleRing`, `floorRingOfEdges`).
+    const KNOWN: Record<string, { codes: string[]; card: string }> = {};
+    const seen = new Set<string>();
     for (const [name, src] of Object.entries(EXAMPLE_FILES)) {
       const r = adaptPlan(src, { world: WORLD });
       if (!r.ok) {
@@ -498,11 +506,22 @@ describe("replay HTML", () => {
         continue;
       }
       checked++;
+      const known = KNOWN[name];
+      if (known) {
+        seen.add(name);
+        expect(
+          r.warnings.map((w) => w.code),
+          `${name}: changed? fixed by ${known.card}: remove it from KNOWN; otherwise explain the new list`,
+        ).toEqual(known.codes);
+        continue;
+      }
       expect(
         r.warnings.map((w) => w.code),
         name,
       ).toEqual([]);
     }
+    // Closed the other way: every KNOWN plan was adapted and checked (none refused, none gone).
+    expect([...seen].sort(), "KNOWN plans that were not checked (refused or gone)").toEqual(Object.keys(KNOWN).sort());
     expect(
       refused.filter((n) => !n.includes("/")),
       "top-level examples refused",

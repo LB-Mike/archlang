@@ -3,14 +3,7 @@
  * for `mesh`, whether the single-file HTML inlines it (`html.ts`, Node) or the playground's 3D
  * preview tab builds it in the browser (card A5) and mounts it with `mountReplay`.
  */
-import {
-  CONTACT_SHADOW,
-  contactBandMm,
-  type FloorFinish,
-  FLOOR_FINISHES,
-  type MaterialSlot,
-  slotGroups,
-} from "../materials.js";
+import { type FloorFinish, FLOOR_FINISHES, type MaterialSlot, slotGroups } from "../materials.js";
 import type { Mesh3D, MeshNode } from "../mesh/types.js";
 import { endElevation } from "./camera.js";
 import type { ReplayFacts } from "./strip.js";
@@ -42,16 +35,11 @@ export interface ReplayNode {
    */
   colour?: string;
   /**
-   * The width (mm) of the contact shadow the node casts (card RM8.8, `CONTACT_SHADOW`,
-   * `shadows.ts`): on a standing wall and a column, a standing piece of furniture, a fence and a
-   * stair's stringers. Absent on every node that casts none (a hung piece, a flat one, a door …).
+   * The height (µm, on the positions' Y) at which the part of a wall under the slab above stops (card
+   * RM9.206, `extras.top_under_slab_mm`): its level faces looking up there are a cut top, as the faces
+   * at the wall's full height are. Absent on every other node.
    */
-  band?: number;
-  /**
-   * A standing piece of furniture lower than its band would be (a rug): it casts no contact shadow
-   * and its top receives the others' (card RM8.8). Absent on every other node.
-   */
-  flat?: true;
+  cutTop?: number;
 }
 
 export interface ReplayPayload {
@@ -68,6 +56,15 @@ export interface ReplayPayload {
   /** The metrics strip's numbers (card G4); with none, no strip is painted. */
   facts?: ReplayFacts;
   nodes: ReplayNode[];
+  /**
+   * The roofs (card RM9.77, ruling RM-D197): the Mesh3D's hidden nodes, drawn only while the viewer
+   * shows them (`ViewControl.showRoof`, the toolbar's "Roof"). They are kept out of `nodes`, so the
+   * frames, the cameras' framing and the event table are the same with them as without. Absent when
+   * the view has none.
+   */
+  roofs?: ReplayNode[];
+  /** Start with the roofs shown (`archlang3d view --roof`); absent: hidden until the viewer shows them. */
+  roofShown?: true;
   events: ReplayEvent[];
   /**
    * The ground plane's height (card RM8.3, `GROUND_PLANE`): the top of the lowest storey's slab, its
@@ -81,11 +78,6 @@ export interface ReplayPayload {
    * it in a live page draws every frame k × k times, outside the viewer's frame-time budget.
    */
   supersample?: number;
-  /**
-   * `false` draws no contact shadows (card RM8.8): only the frame-time measurement sets it
-   * (`e2e/frame-budget.e2e.ts`), to time frames with and without them. Absent: drawn.
-   */
-  shadows?: false;
 }
 
 /**
@@ -109,7 +101,7 @@ export const PREVIEW_LABEL =
  * (`3d.md` §3): change it when the package changes.
  */
 export const PREVIEW_LIMITS =
-  "3D preview: walls, openings, floors, stairs, furniture, outdoor surfaces and fences in plain colours; the ground and the soft contact shadows are the viewer's, not part of the building and not in the file; no pitched roofs or balcony railings yet, and no sections, elevations or BIM.";
+  "3D preview: walls, openings, floors, stairs, furniture, outdoor surfaces and fences in plain colours; the ground is the viewer's, not part of the building and not in the file; the viewer hides the roof until you show it, and it is pitched where the plan declares its slopes; no sections, elevations or BIM.";
 /** The page that says what the 3D preview shows and does not (the docs site's `/3d`). */
 export const PREVIEW_ABOUT_URL = "https://archlang.uk/3d";
 
@@ -133,6 +125,8 @@ export interface ReplayOptions {
   seconds?: number;
   /** Exports only: the sites stay light (D11, ADR 0014). */
   theme?: "light" | "dark";
+  /** Start with the roof shown (card RM9.77); by default it is hidden until the viewer shows it. */
+  roof?: boolean;
   /** The metrics strip's numbers (`replayFacts`); omit for a replay without the strip (card G4). */
   facts?: ReplayFacts;
 }
@@ -153,7 +147,44 @@ export function viewBoxOf(svg: string): [number, number, number, number] {
  */
 export function replayPayload(mesh: Mesh3D, opts: ReplayOptions): ReplayPayload {
   const lifts = explodeLifts(mesh);
-  const facts = castFacts(mesh);
+  /** The lowest height of a node: a wall's is its storey's floor. */
+  const footOf = (positions: readonly number[]): number =>
+    positions.reduce((low, y, k) => (k % 3 === 1 ? Math.min(low, y) : low), Number.POSITIVE_INFINITY);
+  const nodeOf = (n: MeshNode): ReplayNode => {
+    const positions: number[] = [];
+    const indices: number[] = [];
+    const slotted = n.shells.some((s) => s.slot !== undefined);
+    // A slotted node's shells go slot by slot (the GLB's primitive order), one index run each.
+    const groups = slotted ? slotGroups(n.shells) : [{ slot: "body" as const, shells: n.shells }];
+    const runs: Array<{ slot: MaterialSlot; count: number }> = [];
+    for (const g of groups) {
+      const start = indices.length;
+      for (const s of g.shells) {
+        const base = positions.length / 3;
+        positions.push(...s.positions);
+        for (const i of s.indices) indices.push(base + i);
+      }
+      runs.push({ slot: g.slot, count: indices.length - start });
+    }
+    const lift = lifts.get(n.level) ?? 0;
+    const finish = FLOOR_FINISHES.find((f) => f === n.extras.finish);
+    const colour = typeof n.extras.colour === "string" ? n.extras.colour : undefined;
+    return {
+      key: n.key,
+      kind: n.kind,
+      ...(n.part ? { part: n.part } : {}),
+      ...(lift !== 0 ? { lift } : {}),
+      positions,
+      indices,
+      ...(slotted ? { groups: runs } : {}),
+      ...(n.kind === "floor" && finish ? { finish } : {}),
+      ...(typeof n.extras.top_under_slab_mm === "number"
+        ? { cutTop: footOf(positions) + Math.round(n.extras.top_under_slab_mm * 1000) }
+        : {}),
+      ...((n.kind === "outdoor" || n.kind === "fence") && colour ? { colour } : {}),
+    };
+  };
+  const roofs = mesh.nodes.filter((n) => n.hidden && n.kind === "roof");
   return {
     title: opts.title,
     theme: opts.theme ?? "light",
@@ -164,118 +195,11 @@ export function replayPayload(mesh: Mesh3D, opts: ReplayOptions): ReplayPayload 
     viewBox: viewBoxOf(opts.svg),
     elevation: endElevation(storeysOf(mesh).length),
     ...(opts.facts ? { facts: opts.facts } : {}),
-    nodes: mesh.nodes
-      .filter((n) => !n.hidden)
-      .map((n) => {
-        const positions: number[] = [];
-        const indices: number[] = [];
-        const slotted = n.shells.some((s) => s.slot !== undefined);
-        // A slotted node's shells go slot by slot (the GLB's primitive order), one index run each.
-        const groups = slotted ? slotGroups(n.shells) : [{ slot: "body" as const, shells: n.shells }];
-        const runs: Array<{ slot: MaterialSlot; count: number }> = [];
-        for (const g of groups) {
-          const start = indices.length;
-          for (const s of g.shells) {
-            const base = positions.length / 3;
-            positions.push(...s.positions);
-            for (const i of s.indices) indices.push(base + i);
-          }
-          runs.push({ slot: g.slot, count: indices.length - start });
-        }
-        const lift = lifts.get(n.level) ?? 0;
-        const finish = FLOOR_FINISHES.find((f) => f === n.extras.finish);
-        const colour = typeof n.extras.colour === "string" ? n.extras.colour : undefined;
-        return {
-          key: n.key,
-          kind: n.kind,
-          ...(n.part ? { part: n.part } : {}),
-          ...(lift !== 0 ? { lift } : {}),
-          positions,
-          indices,
-          ...(slotted ? { groups: runs } : {}),
-          ...(n.kind === "floor" && finish ? { finish } : {}),
-          ...((n.kind === "outdoor" || n.kind === "fence") && colour ? { colour } : {}),
-          ...bandOf(n, positions, facts),
-        };
-      }),
+    nodes: mesh.nodes.filter((n) => !n.hidden).map(nodeOf),
+    ...(roofs.length > 0 ? { roofs: roofs.map(nodeOf), ...(opts.roof ? { roofShown: true as const } : {}) } : {}),
     events: timeline(mesh),
     ...groundOf(mesh),
   };
-}
-
-/**
- * The contact band a node casts (`ReplayNode.band`, card RM8.8), by `CONTACT_SHADOW`'s rules: a
- * standing wall from its thickness, a column from its smaller side, a standing piece of furniture
- * from the smaller side of its footprint (a T0 piece and a grey box are fitted exactly to it,
- * `test/t0.test.ts`, so its plan extent is the footprint), a fence from its style's post, a stair's
- * stringers as a wall `CONTACT_SHADOW.stairThicknessMm` thick. A hung piece casts none; a standing
- * one lower than its band (a rug) casts none either and is `flat`, so its top receives the others'.
- *
- * Whether a piece is hung comes from its own node (`extras.hung`, written by the mesh builder), and a
- * fence's post from the Mesh3D's ledger (`castFacts`: one row a style, the same on every storey),
- * never from the mesh stage's tables: so the `./browser` entry carries neither the T0 generators nor
- * the site code that reads the core (`test/browser-safety.test.ts`).
- */
-function bandOf(n: MeshNode, positions: readonly number[], facts: CastFacts): { band?: number; flat?: true } {
-  if (positions.length === 0) return {};
-  const side = (): number => {
-    let x0 = Infinity;
-    let x1 = -Infinity;
-    let z0 = Infinity;
-    let z1 = -Infinity;
-    for (let i = 0; i < positions.length; i += 3) {
-      const x = positions[i] as number;
-      const z = positions[i + 2] as number;
-      if (x < x0) x0 = x;
-      if (x > x1) x1 = x;
-      if (z < z0) z0 = z;
-      if (z > z1) z1 = z;
-    }
-    return Math.min(x1 - x0, z1 - z0) / 1000;
-  };
-  if (n.kind === "wall" && n.part === undefined) {
-    const t = typeof n.extras.thickness_mm === "number" ? n.extras.thickness_mm : side();
-    return { band: contactBandMm(CONTACT_SHADOW.wall, t) };
-  }
-  if (n.kind === "column") return { band: contactBandMm(CONTACT_SHADOW.wall, side()) };
-  if (n.kind === "furniture") {
-    if (n.extras.hung === true) return {};
-    const band = contactBandMm(CONTACT_SHADOW.furniture, side());
-    let lo = Infinity;
-    let hi = -Infinity;
-    for (let i = 1; i < positions.length; i += 3) {
-      const y = positions[i] as number;
-      if (y < lo) lo = y;
-      if (y > hi) hi = y;
-    }
-    return hi - lo < band * 1000 ? { flat: true } : { band };
-  }
-  if (n.kind === "fence") {
-    const post = facts.fencePosts.get(String(n.extras.style)) ?? side();
-    return { band: contactBandMm(CONTACT_SHADOW.fence, post) };
-  }
-  if (n.kind === "stair" && n.part === "stringer")
-    return { band: contactBandMm(CONTACT_SHADOW.wall, CONTACT_SHADOW.stairThicknessMm) };
-  return {};
-}
-
-/** What `bandOf` reads from a Mesh3D's ledger. */
-interface CastFacts {
-  /** Each fence style's post, mm (`fence-profile-default`). */
-  fencePosts: Map<string, number>;
-}
-
-function castFacts(mesh: Mesh3D): CastFacts {
-  const facts: CastFacts = { fencePosts: new Map() };
-  const inParens = (field: string): string | undefined => /^[a-z_]+\((.+)\)$/.exec(field)?.[1];
-  for (const a of mesh.assumptions) {
-    if (a.rule === "fence-profile-default") {
-      const style = inParens(a.field);
-      const post = (a.value as { post_mm?: unknown } | undefined)?.post_mm;
-      if (style !== undefined && typeof post === "number") facts.fencePosts.set(style, post);
-    }
-  }
-  return facts;
 }
 
 /**

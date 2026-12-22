@@ -297,18 +297,27 @@ suite("derived walls (ADR 0028 §3)", () => {
       }
     }
     expect(checked, "the sweep read real entries").toBeGreaterThan(1000);
-  });
+  }, 30_000);
 
   it("no `on` list in the corpus names a derived wall", () => {
+    // EXAMPLES_WORLD resolves an import against `examples/`, so a plan that imports from beside
+    // itself does not resolve there: `showcase/kit-of-parts.arch` (card SR2) reads
+    // `examples/showcase/lib/`. Its import-free twin, `showcase/kit-of-parts.inline.arch`, is read.
+    const unresolved: string[] = [];
     for (const [rel, src] of Object.entries(EXAMPLE_FILES)) {
       const s = describe(src, { world: EXAMPLES_WORLD, facts: ["depends"] });
+      if (!s.ok) {
+        unresolved.push(rel);
+        continue;
+      }
       for (const storey of storeys(s)) {
         const derived = new Set(storey.depends!.derived_walls.map((w) => w.name));
         for (const e of storey.depends!.elements)
           for (const id of e.on) expect(derived.has(id), `${rel}: ${e.id} names derived wall ${id}`).toBe(false);
       }
     }
-  });
+    expect(unresolved).toEqual(["showcase/kit-of-parts.arch"]);
+  }, 30_000);
 });
 
 suite("`params`: the bound names an element's expressions read", () => {

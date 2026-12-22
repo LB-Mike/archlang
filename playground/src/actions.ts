@@ -5,8 +5,9 @@
  * sheet's, which the shell hands over once the sheet is drawn), and the draggable pane divider.
  * Each is wired from an explicit context so main.ts stays composition-only.
  */
-import { describe, diagnosticToJson, type FinishResult, type Scene } from "archlang";
-import { compile } from "./compiler.js";
+import { diagnosticToJson, type FinishResult, type Scene } from "archlang";
+import { compile, describe } from "./compiler.js";
+import { worldFor } from "./lib-world.js";
 import { escapeHtml } from "./escape.js";
 import { embedSnippets, exampleImageUrl } from "./embed-snippets.js";
 import { exampleNameFor } from "./examples.js";
@@ -18,7 +19,7 @@ import { mountSnapshots } from "./snapshots.js";
 import { KEYS, readStr, writeStr } from "./storage.js";
 import { lazyOnce } from "./lazy-once.js";
 import { sparesData } from "./save-data.js";
-import { levelFileName } from "./levels.js";
+import { levelFileName, withLinkLevel } from "./levels.js";
 import { paperSizeMm, saveBlob, svgToCanvas } from "./raster-export.js";
 // The page's events (ruling RM-D86): a download, a copy and a link made are counted by kind only.
 import { countEvent } from "./telemetry.js";
@@ -67,6 +68,8 @@ interface ActionsCtx {
    * must be NAMED for it too, with the CLI's own `<stem>.L<n>.<ext>` scheme.
    */
   getLevel: () => number | null;
+  /** The full link follows the visible view. All in 3D has no storey, even with a Plan page. */
+  getLinkLevel: () => number | null | undefined;
   /** Surface an export failure in the status/errors UI. */
   onExportError: (format: string, err: unknown) => void;
   /** Say on the stage that something is under way (`null`: it is over, the status goes back). */
@@ -98,6 +101,8 @@ interface ActionsCtx {
     /** Share → Export: Copy SVG and Copy PNG (the drawing on screen, export-clean). */
     copySvgBtn: HTMLElement | null;
     copyPngBtn: HTMLElement | null;
+    /** Share → Export → Image to share: a PNG with an optional credit line, previewed first (card EMB.4). */
+    imageBtn: HTMLElement | null;
     /** Share → Export → Download: one button per format, named in `data-download`. */
     downloadBtns: HTMLElement[];
   };
@@ -187,7 +192,8 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
 
   /** {@link runFinish}'s apply, synchronous: `src` is the source as it is now. */
   function finishNow(core: ActionsCore, src: string, reissue: boolean) {
-    const result = core.finish(src, reissue ? { reissue: true } : {});
+    // A plan that imports reads the bundled library modules (libs.ts, card SR8.2), as its render did.
+    const result = core.finish(src, reissue ? { reissue: true, ...worldFor(src) } : worldFor(src));
     const n = result.changes.length;
     const m = declined(result).length;
     if (result.changed) loadSource(result.source, false);
@@ -213,6 +219,8 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
   // Embed — build an <iframe> snippet pointing at the chrome-less embed page.
   els.embedBtn?.addEventListener("click", () => void showEmbed());
 
+  const fullLink = () => shareableHref(withLinkLevel(location.href, ctx.getLinkLevel()));
+
   // Copy permalink (B5) — the hash carries the source; copy the full URL. A shared link carries
   // the plan and never the edit-mode flag, so whoever opens it sees the drawing first; copied from
   // the 3D preview it keeps `&3d` (card X5), so it opens on the 3D preview.
@@ -220,7 +228,7 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
     closeMenu(els.shareMenu);
     await updateHash(getSource(), isEditing, is3d); // ensure the URL reflects the latest edit
     try {
-      await navigator.clipboard.writeText(shareableHref());
+      await navigator.clipboard.writeText(fullLink());
       flash("Link copied");
       countEvent({ e: "share", fmt: "full" });
     } catch {
@@ -236,12 +244,12 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
   els.copyShortLinkBtn?.addEventListener("click", async () => {
     closeMenu(els.shareMenu);
     await updateHash(getSource(), isEditing, is3d);
-    const full = shareableHref();
+    const full = fullLink();
     // The server call can take a few seconds (share.ts's timeout): say so while it runs.
     working("Making a short link…");
     let short: string | null;
     try {
-      short = await createShortLink(set3dFlag(new URL(full).hash, false));
+      short = await createShortLink(set3dFlag(new URL(shareableHref()).hash, false));
     } finally {
       working(null);
     }
@@ -311,11 +319,27 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
     }
   });
 
+  // Image to share (Share → Export): the drawing as a PNG with a credit line the user sees and can
+  // turn off before saving. Its own chunk, loaded on the press (social-png.ts).
+  els.imageBtn?.addEventListener("click", async () => {
+    closeMenu(els.shareMenu);
+    const svg = getCleanSvg();
+    if (!svg) return;
+    try {
+      const { openImageDialog } = await import("./social-png.js");
+      await openImageDialog({ svg, level: getLevel(), returnTo: els.shareMenu?.querySelector("summary") ?? null });
+    } catch (err) {
+      onExportError("png", err);
+    }
+  });
+
   /** The full paste-ready prompt (source + facts + diagnostics) for the current plan. */
   function llmPrompt(): string {
     const source = getSource();
-    const facts = describe(source);
-    const { diagnostics } = compile(source);
+    // A plan that imports reads the bundled library modules (libs.ts, card SR8.2), as its render did.
+    const world = worldFor(source);
+    const facts = describe(source, world);
+    const { diagnostics } = compile(source, world);
     return buildLlmPrompt({
       source,
       facts,
@@ -476,7 +500,8 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
       .join("");
     // The notes may say "rerun with --reissue", a CLI flag. Offer it here when — and only
     // when — reissuing would actually change the sheet (`paper`/`scale`, nothing else).
-    const canReissue = asked.length > 0 && core.finish(getSource(), { reissue: true }).changed;
+    const now = getSource();
+    const canReissue = asked.length > 0 && core.finish(now, { reissue: true, ...worldFor(now) }).changed;
     const n = result.changes.length;
     panel.innerHTML =
       `<div class="repair-head"><strong>Finish — ${n} change${n === 1 ? "" : "s"}` +
@@ -633,7 +658,8 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
       throw err;
     }
     const [plan3d, writer] = mods;
-    const adapted = plan3d.adapt3d(getSource());
+    const source = getSource();
+    const adapted = plan3d.adapt3d(source, worldFor(source).world);
     if (!adapted.ok) throw new Error(`no 3D preview: ${adapted.refusal.message}`);
     await writer.downloadGlb(plan3d.mesh3d(adapted.scene));
   }
@@ -689,7 +715,7 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
         const scene = getScene();
         if (!scene) return;
         const { toDxf } = await coreForExport("DXF");
-        saveBlob(new Blob([toDxf(scene)], { type: "application/dxf" }), "dxf", level);
+        saveBlob(new Blob([toDxf(scene, { roomAreas: true })], { type: "application/dxf" }), "dxf", level);
       } else if (format === "txt") {
         // The zero-dep ASCII plan — the same bytes `arch compile -f txt` emits.
         const scene = getScene();

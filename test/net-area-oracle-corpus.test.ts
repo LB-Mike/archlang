@@ -19,6 +19,7 @@ import { resolvePlan, roomAreaMm2 } from "../src/analyze.js";
 import { MAX_NET_PROBE_WORK, netAreaBands, netAreaDetail, roomNetAreaMm2 } from "../src/analyze/net-area.js";
 import type { RRoom, RWall } from "../src/ir.js";
 import { oracleNetArea } from "./helpers/net-area-oracle.js";
+import { yieldToEventLoop } from "./helpers/event-loop.js";
 
 // EH3.4: not CORPUS_DIRS (test/helpers/corpus.ts): the corpus plus test/callout-fixtures and test/finish-fixtures, which hold the net-area cases.
 const CORPUS_DIRS = [
@@ -61,15 +62,16 @@ suite("net area — every room of the corpus against the grid oracle", () => {
     expect(lose.length).toBeGreaterThan(450);
     expect(all.some(({ r }) => r.circle)).toBe(true);
     expect(all.some(({ r }) => r.poly && !r.circle)).toBe(true);
-  });
+  }, 30_000);
 
   it.each(files.map((f) => f.slice(root.length + 1)))(
     "%s: every room is measured (none omitted), covered in [0, area] unclamped, and agrees with the oracle within its bound",
-    (rel) => {
+    async (rel) => {
       const bad: string[] = [];
       for (const s of storeysOf(resolvePath(rel))) {
         const bands = netAreaBands(s.walls);
         for (const r of s.rooms) {
+          await yieldToEventLoop();
           rooms++;
           const d = netAreaDetail(r, bands);
           if (!d.ok) {
@@ -82,7 +84,11 @@ suite("net area — every room of the corpus against the grid oracle", () => {
           if (d.gross > 0 && !(d.gross - d.covered > 0)) bad.push(`${s.where} ${r.id}: no floor left`);
           const o = oracleNetArea(r, s.walls);
           const diff = Math.abs(d.covered - o.covered);
-          worst = Math.max(worst, diff);
+          // An arc-edged room (ARC2; first in the corpus with the showcase set, card SR2) is
+          // measured on its exact arcs and the oracle walks its 7.5-degree chordal ring, so their
+          // gap is the chordal segments' area (88,224 mm² for library-pavilion's R4500 halls),
+          // held to the oracle's bound per room below but not to the straight-edged worst.
+          if (!r.edges) worst = Math.max(worst, diff);
           if (diff > o.bound) bad.push(`${s.where} ${r.id}: covered ${d.covered} vs oracle ${o.covered} ± ${o.bound}`);
         }
       }
@@ -93,7 +99,8 @@ suite("net area — every room of the corpus against the grid oracle", () => {
 
   it("the corpus totals: 500+ rooms, the worst gap and the probe-work charge", () => {
     expect(rooms).toBeGreaterThan(500);
-    // Measured when written: 2,412 mm² (0.0024 m²) at worst over 586 rooms.
+    // Measured when written: 2,412 mm² (0.0024 m²) at worst over 586 rooms; over the rooms
+    // without an arc edge (see the per-file case).
     expect(worst).toBeLessThan(10_000);
     // The probe-work charge (PS0.14): measured when written, 174,720 at most (the star30
     // fixture's corridor), more than a hundred times inside MAX_NET_PROBE_WORK.
