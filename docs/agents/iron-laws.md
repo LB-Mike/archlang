@@ -54,8 +54,11 @@ listed in the stage report (`docs/plans/plan-soundness/README.md` D18).
 - **A `packages/mcp` change — even prose — publishes only with a version bump** in
   `packages/mcp/package.json` AND both `server.json` `version` fields; `release.yml` skips a version
   already on npm.
-- **`prepublishOnly` runs the whole monorepo suite**, including the VS Code bundle test, so
-  `release.yml` builds that bundle before publishing. Never "fix" that by narrowing the gate.
+- **No core reaches npm without the whole suite green on that commit.** A publish by hand runs it in
+  `prepublishOnly`; never narrow that. `release.yml` publishes with `--ignore-scripts` (owner,
+  RM-D386) because `scripts/release-guard.sh` has already refused a commit whose CI did not run every
+  leg green, and it runs `test:dist` on the build it ships. A test that reads the build joins
+  `test:dist` (`test/release-workflow.test.ts`). Never drop the guard and keep the flag.
 - **The GitHub Release body is sliced from `CHANGELOG.md`** by `scripts/changelog-section.mjs`
   (`## [<version>]` to the next `## `). `[Unreleased]` stays on top.
 
@@ -70,7 +73,8 @@ listed in the stage report (`docs/plans/plan-soundness/README.md` D18).
   Browser Integrity Check stay OFF, or the smoke test and the nightly byte-equality probe break.
   *Ratified by the owner in words:* the docs Worker has no `main` script. The playground's has one
   that runs only for the paths its `assets.run_worker_first` array lists (`/s/*`, `/api/*`: short
-  links, ADR 0034); every static path behaves byte for byte as it did with no script.
+  links, ADR 0034); every static path behaves byte for byte as it did with no script, except that a
+  missing `/assets/` file's 404 is `no-store` (RM-D403).
 - **`archlang-mcp` (`packages/mcp-worker`, ADR 0026) is the third Worker and the only ArchLang one
   that is all script** (an unrelated scripted Worker on the account shares the Workers Paid caps): its
   own deploy job, served at `mcp.archlang.uk`; DNS and the Workers plan are owner-only. A site never

@@ -26,6 +26,18 @@ are available only with the `nz` rules.
 
 With Node.js 20 or later, run `npx archlang-mep plan.arch`. [Source and MIT licence](https://github.com/bytesCaleb/archlang-mep)
 
+## Houses drawn with ArchLang
+
+gerontec drew [two houses in Bavaria](https://gerontec.github.io/archlang-houses/) with ArchLang, from the
+basement to the roof. Each has a 3D page and floor plans. The author calls the roof frames
+“a preliminary design, not a structural proof”.
+
+- [House 1](https://gerontec.github.io/archlang-houses/house-1/?lang=en): two homes under one roof.
+- [House 2](https://gerontec.github.io/archlang-houses/house-2/?lang=en): an apartment house with three dormers.
+
+This is the author's own work on the author's own site. ArchLang's maintainers have not reviewed the
+designs, and a link here is not an endorsement.
+
 ## ArchLang packages
 
 The ArchLang maintainers build these packages and examples. External examples have their own repositories.
@@ -65,14 +77,13 @@ import { compile, describe, formatDiagnostic } from "@chanmeng666/archlang";
 
 %workshop%
 
-const source = workshop();
-for (const d of compile(source).diagnostics) {
+for (const d of compile(workshop).diagnostics) {
   if (d.severity === "error") {
-    console.error(formatDiagnostic(source, d));
+    console.error(formatDiagnostic(workshop, d));
     process.exit(1);
   }
 }
-const light = describe(source).windows.find((w) => w.id === "light" && w.room === "shop");
+const light = describe(workshop).windows.find((w) => w.id === "light" && w.room === "shop");
 if (!light) {
   console.error("unknown");
   process.exit(1);
@@ -116,7 +127,7 @@ draw("wider.svg", wider, plugins);
 const missing = compile(wider).diagnostics.find((d) => d.severity === "error");
 if (missing?.code !== "E_PARSE") throw new Error("Expected E_PARSE without deskpad");
 console.log(missing.code);
-draw("plain.svg", workshop());
+draw("plain.svg", workshop);
 ```
 
 The package omits the longer examples, sample files and installed-host check in

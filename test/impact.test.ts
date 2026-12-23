@@ -12,9 +12,18 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe as suite, expect, it } from "vitest";
-import { applyLetOverride, describe, ERROR_CATALOG, impact, MAX_WHY_DEPTH, type ImpactReport } from "../src/index.js";
+import {
+  applyLetOverride,
+  describe,
+  diffPlans,
+  ERROR_CATALOG,
+  impact,
+  MAX_WHY_DEPTH,
+  type ImpactReport,
+} from "../src/index.js";
 import { runArch } from "./helpers/cli.js";
-import { withoutImpactAreas } from "./helpers/keep-weak-law.js";
+import { WHOLE_PLAN, withoutCoverage } from "./helpers/impact-coverage.js";
+import { withoutImpactAreas, withoutImpactRoofs } from "./helpers/keep-weak-law.js";
 
 const REPRO = "test/plans/plan-soundness/repro";
 const read = (p: string): string => readFileSync(p, "utf8");
@@ -36,6 +45,49 @@ const W_BOUNDARY =
 const W_DISCONNECTED = 'Room "Bed" has no door or opening — it can\'t be entered.';
 const W_OUTSIDE =
   'Room "Bed" has 2 m² of its floor outside the building\'s walls, up to 400 mm past their outer face. A room drawn past the outside wall has floor no wall encloses, usually a room resized or moved while its walls stayed put.';
+
+suite("stair changes on the lowest storey", () => {
+  const stair = "stair id=s at (1000,1000) size 900x3000 dir up";
+  const a = plan(`  ${stair} rail left`);
+
+  it("reports the resolved rail sides even though the plan diff has no stair section", () => {
+    const b = a.replace("rail left", "rail right");
+    expect(diffPlans(a, b)).toMatchObject({ ok: true, summary: [] });
+    const r = impact(a, b, { lock: ["s"] });
+    expect(r.changed).toMatchObject([{ id: "s", change: "changed", detail: "rail left → right" }]);
+    expect(r.lock?.violations).toMatchObject([{ id: "s", detail: "rail left → right" }]);
+    expect(impact(a, plan(`  ${stair}`)).changed[0]?.detail).toBe("rail left → unspecified");
+    expect(impact(a, a.replace("left", "none")).changed[0]?.detail).toBe("rail left → none");
+    expect(impact(a, a.replace("left", "left left")).changed).toEqual([]);
+  });
+
+  it("keeps a direction change visible when the stair rail changes too", () => {
+    const b = a.replace("dir up rail left", "dir down rail right");
+    const r = impact(a, b, { lock: ["s"] });
+    const change = { id: "s", change: "changed", detail: "changed; rail left → right" };
+    expect(r.changed).toMatchObject([change]);
+    expect(r.lock?.violations).toMatchObject([change]);
+    expect(impact(a, a.replace("dir up", "dir down")).changed[0]?.detail).toBe("changed");
+  });
+
+  it("keeps move and resize classifications and reads placed rails in plan coordinates", () => {
+    expect(impact(a, a.replace("(1000,", "(1500,")).changed[0]?.change).toBe("moved");
+    expect(impact(a, a.replace("900x", "950x")).changed[0]?.change).toBe("resized");
+    const both = a.replace("(1000,", "(1500,").replace("left", "right");
+    expect(impact(a, both).changed).toMatchObject([
+      { change: "moved", detail: "moved 500 mm right; rail left → right" },
+    ]);
+    const turn = (how: string) =>
+      plan(`  component c() { ${stair} rail left }\n  place c() as p at (5000,5000) ${how}`);
+    for (const [how, detail] of [
+      ["rotate 90", "rail top → bottom"],
+      ["mirror x", "rail right → left"],
+    ] as const) {
+      const src = turn(how);
+      expect(impact(src, src.replace("left", "right")).changed).toMatchObject([{ id: "p.s", detail }]);
+    }
+  });
+});
 
 suite("PS4.2 — the widening drill (§7 row 4 acceptance)", () => {
   const before = read(`${REPRO}/widen-before.arch`);
@@ -99,6 +151,7 @@ suite("PS4.2 — the widening drill (§7 row 4 acceptance)", () => {
     const { summary: _s, ...json } = impact(before, after);
     expect(json).toEqual({
       ok: true,
+      coverage: WHOLE_PLAN,
       lets: [{ name: "AW", before: "4000", after: "4500" }],
       changed: [
         {
@@ -277,6 +330,7 @@ suite("PS4.2 — the studio widening drill (`--against`)", () => {
     const { summary: _s, diagnostics, ...json } = impact(before, after);
     expect(json).toEqual({
       ok: true,
+      coverage: WHOLE_PLAN,
       lets: [],
       changed: [
         {
@@ -515,6 +569,93 @@ suite("PS4.2 — held", () => {
     expect(r2.changed.map((c) => `${c.name} ${c.change} ${c.root}`)).toEqual(["a relabeled edited"]);
     expect(r2.held).toEqual([]);
   });
+
+  it.each([
+    ["floor", " floor boards 150 x 1200"],
+    ["uses", " uses kitchen"],
+    ["label position", " at (1000,1000)"],
+  ])("a relabel together with a new %s says so and holds what the other change alone holds (RM9.458)", (_, more) => {
+    const src = (label: string, rest: string) =>
+      plan(`  room id=a at (0,0) size 3000x3000 label "${label}"${rest}
+  room id=b right-of a align top gap 0 size 3000x3000 label "B"
+  furniture id=t table in a anchor top-left size 800x800`);
+    const alone = impact(src("A", ""), src("A", more));
+    const both = impact(src("A", ""), src("Alpha", more));
+    const [row] = both.changed;
+    expect(both.changed).toHaveLength(1);
+    expect([row!.name, row!.change, row!.detail, row!.root]).toEqual([
+      "a",
+      "relabeled",
+      'relabeled "Alpha"; its other fields changed',
+      "edited",
+    ]);
+    expect(both.held.map((h) => h.name)).toEqual(["b", "t"]);
+    expect(both.held).toEqual(alone.held);
+  });
+
+  it("a room relabeled together with another change is held against, never named as why a move happened", () => {
+    const src = (label: string, x: number) =>
+      plan(`  let X = ${x}
+  room id=a at (0,0) size 3000x3000 label "${label}"${label === "A" ? "" : " floor tile"}
+  dim (a.left, X) -> (a.right, X) offset 300`);
+    const dim = impact(src("A", 4000), src("Alpha", 4500)).changed.find((c) => c.kind === "dim")!;
+    expect([dim.why, dim.root]).toEqual([[{ via: "param", name: "X", change: "4000 → 4500" }], "let"]);
+  });
+});
+
+suite("RM9.458 — rooms in a strip say why they changed", () => {
+  const src = (b: string, gap = "100", more = "", x = 3000) =>
+    plan(`  let X = ${x}
+  strip right at (0,0) gap ${gap} height 3000 {
+    room id=a size ${b}
+    ${more}
+    room id=b size 2000
+    room id=c size 2000x2500
+  }`);
+  const rows = (before: string, after: string) => {
+    const r = impact(before, after);
+    expect(r.ok).toBe(true);
+    return r.changed.map((c) => [c.name, c.change, c.why.map((w) => `${w.via} ${w.name}`), c.root]);
+  };
+
+  it("a parameter: the chain runs along the strip to the `let`", () => {
+    expect(rows(src("X"), src("X", "100", "", 3500))).toEqual([
+      ["a", "resized", ["param X"], "let"],
+      ["b", "moved", ["on a", "param X"], "let"],
+      ["c", "moved", ["on b", "on a", "param X"], "let"],
+    ]);
+  });
+
+  it("a number: the room edited, and the rooms after it follow", () => {
+    expect(rows(src("3000"), src("3500"))).toEqual([
+      ["a", "resized", [], "edited"],
+      ["b", "moved", ["on a"], "edited"],
+      ["c", "moved", ["on b", "on a"], "edited"],
+    ]);
+  });
+
+  it("the strip's own gap: every room after the first was edited", () => {
+    expect(rows(src("3000"), src("3000", "200"))).toEqual([
+      ["b", "moved", [], "edited"],
+      ["c", "moved", [], "edited"],
+    ]);
+  });
+
+  it("a room put between two others is what the next one moved for", () => {
+    expect(rows(src("3000"), src("3000", "100", "room id=n size 1000"))).toEqual([
+      ["b", "moved", [], "edited"],
+      ["c", "moved", ["on b"], "edited"],
+      ["n", "added", [], "edited"],
+    ]);
+  });
+
+  it("a room that stays beside one that grew is held, as a relational room is", () => {
+    const r = impact(src("3000"), src("3000x3500"));
+    expect(r.changed.map((c) => c.name)).toEqual(["a"]);
+    expect(r.held).toEqual([
+      { name: "b", id: "b", kind: "room", because: [{ via: "on", name: "a", change: "resized" }] },
+    ]);
+  });
 });
 
 // ---------------------------------------------------------------------------------------
@@ -601,6 +742,39 @@ suite("PS4.2 — `arch impact`", () => {
     expect(lines[0]).toBe("AW: 4000 → 4500");
     expect(lines.slice(1)).toEqual(impact(read(before), read(`${REPRO}/widen-after.arch`)).summary);
   });
+
+  it("prints the automatic id refusal and preserves a checked lock when rereading long place parameters", async () => {
+    // The CLI has no plugin input. Reach the same refusal through 500 place
+    // calls per draft whose two 2500-character names differ at the last letter.
+    const dir = mkdtempSync(join(tmpdir(), "arch-impact-"));
+    const file = join(dir, "main.arch");
+    const bay = (last: string) => `component bay(${"p".repeat(2499)}${last}) { column at (0,0) size 200x200 }`;
+    const calls = Array.from({ length: 500 }, (_, i) => `place bay(0) as p${i} at (0,0)`).join("\n");
+    writeFileSync(
+      join(dir, "kit.arch"),
+      plan(`${bay("a")}\ncomponent row() {\n${calls}\n}\ncolumn at (500,0) size 200x200`),
+    );
+    writeFileSync(
+      file,
+      plan(`import "kit.arch": row
+import "kit.arch" as kit
+${bay("b")}
+column id=post at (0,0) size 200x200
+kit()`),
+    );
+    const args = ["impact", file, "--against", file, "--lock", "post"];
+    const human = await run(args);
+    expect(human.status).toBe(0);
+    expect(human.stdout).toContain("Automatic ids undecided (comparison budget exhausted)");
+    const json = await run([...args, "--json"]);
+    expect(json.status).toBe(0);
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      ok: true,
+      id_deltas: { status: "undecided", reason: "budget" },
+      coverage: { id_deltas: { status: "not_compared", reason: "budget" } },
+      lock: { ok: true, checked: true },
+    });
+  }, 30_000);
 
   it("--json carries the set and the whole report; --against gives the same sections", async () => {
     const j = JSON.parse((await run(["impact", before, "--set", "AW=4500", "--json"])).stdout);
@@ -843,7 +1017,7 @@ suite("RM9.46 — the areas behind `impact --json`", () => {
       "area_m2",
       "net_area_m2",
     ]);
-    expect(Object.keys(r)).toEqual(["ok", "lets", "changed", "held", "diagnostics", "totals", "summary"]);
+    expect(Object.keys(r)).toEqual(["ok", "lets", "changed", "held", "diagnostics", "totals", "coverage", "summary"]);
     expect(r.summary).toEqual([
       "Changed (3):",
       "  room r_bed resized (36 m² → 48 m²; left edge -1000 mm, right edge +2000 mm)",
@@ -909,8 +1083,26 @@ suite("RM9.46 — the areas behind `impact --json`", () => {
     });
   });
 
+  it("the keep law removes the roof lists and exactly the upper rows, preserving lower changes", () => {
+    const roof = "roof polygon (0,0) (9000,0) (9000,8000) (0,8000) ridge x pitch 30 eaves 2500";
+    const win = "roof_window at (2000,2000) width 780 length 1180";
+    const src = plan(`  level 1 { ${roof} }\n  level 2 {\n    ${roof}\n    ${win}\n  }`);
+    const r = impact(src, src.replaceAll("pitch 30", "pitch 35").replace("780", "940"));
+    expect(r.changed).toMatchObject([{ kind: "roof", change: "changed" }]);
+    const { roofs, roof_windows, summary, ...rest } = r;
+    expect(roofs).toHaveLength(2);
+    expect(roof_windows).toHaveLength(1);
+    const i = summary.indexOf("Roofs on other storeys (2):");
+    expect(i).toBeGreaterThan(0);
+    const encode = (report: object) => `exit 0\n${JSON.stringify(report, null, 2)}\n`;
+    const stripped = withoutImpactRoofs(encode(r));
+    expect(stripped).toBe(encode({ ...rest, summary: [...summary.slice(0, i), ...summary.slice(i + 3)] }));
+    for (const text of [stripped, "exit 0\n{}\n", "exit 3\ninvalid"]) expect(withoutImpactRoofs(text)).toBe(text);
+  });
+
   it("the keep law's strip removes exactly the areas, and nothing when there are none", () => {
-    const out = `exit 0\n${JSON.stringify(impact(before, after), null, 2)}\n`;
+    // Less the coverage (RM9.381), whose parts are named after the report's keys, `totals` among them.
+    const out = `exit 0\n${JSON.stringify(withoutCoverage(impact(before, after)), null, 2)}\n`;
     const stripped = withoutImpactAreas(out);
     expect(stripped).not.toBe(out);
     expect(stripped).not.toMatch(/area_m2|"totals"/);

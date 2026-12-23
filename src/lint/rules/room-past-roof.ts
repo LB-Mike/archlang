@@ -17,12 +17,13 @@
  * residential-advisory profile asks for.
  *
  * Work is charged to a step meter of the storey's own before it runs. Past it the rooms not yet read are not
- * judged (a coverage skip); the warnings already found stand.
+ * judged (a coverage skip); the warnings already found stand. What the fixes leave empty is measured last, in the
+ * steps that are left: a check that does not fit withholds its fixes and nothing else.
  */
 
 import { noteAnalysisSteps } from "../../analysis-steps.js";
 import { isWetRoom, rectOf } from "../../analyze.js";
-import type { CarriedRoof, FloorLine, PlanBox } from "../../analyze/carried-roof.js";
+import type { CarriedRoof, DormerBay, FloorLine, PlanBox } from "../../analyze/carried-roof.js";
 import {
   carriedOver,
   ringWithin as within,
@@ -32,9 +33,9 @@ import {
   stripUpTo as beyond,
 } from "../../analyze/carried-roof.js";
 import { charge } from "../../analyze/charged-slabs.js";
-import type { ExprPoint, Point, RoomNode, Statement } from "../../ast.js";
+import type { ExprPoint, InstanceNode, Point, RoomNode, Statement } from "../../ast.js";
 import type { Diagnostic, FixEdit, FixSuggestion, Span } from "../../diagnostics.js";
-import { chargeSteps, type Expr, MAX_EVAL_STEPS, withStepMeter } from "../../expr.js";
+import { chargeSteps, type Expr, MAX_EVAL_STEPS } from "../../expr.js";
 import {
   effectiveVertices,
   pointInPolygon,
@@ -52,7 +53,9 @@ import { fmt2, fmt3 } from "../../num-format.js";
 import { pluginDefOf } from "../../registry.js";
 import { piecesOf } from "../../vertical.js";
 import type { LintContext, LintRule, RoofsAbove } from "../context.js";
+import { meterStorey } from "../plan-steps.js";
 import { landingDepth } from "../stair-facts.js";
+import { cutsLeavingUnassigned } from "./enclosure.js";
 import { roomAreaFloor } from "./per-room.js";
 
 /** Float noise on a coordinate, mm. */
@@ -84,7 +87,7 @@ const meet = (a: PlanBox, b: PlanBox): PlanBox => [
 const touch = (a: PlanBox, b: PlanBox): boolean => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
 
 /** Where an edge on `line` goes: the first multiple of `step` with headroom. */
-function roundedIn({ at, up }: FloorLine, step: number): number {
+function roundedIn({ at, up }: Pick<FloorLine, "at" | "up">, step: number): number {
   return (up > 0 ? Math.ceil((at - NOISE) / step) : Math.floor((at + NOISE) / step)) * step;
 }
 
@@ -119,24 +122,24 @@ function statementOf(body: readonly Statement[], span: Span): RoomNode | undefin
  * Whether anything the storey writes but `own` reads where the room `id` is: a name that is the room's, alone
  * or as a part of a dotted one (`<room>.<edge>`), in a placement, a datum or a `keep`, or `walls from rooms`,
  * which follows every room. A quoted text names nothing, nor does a room's `uses`. A bare call draws in the
- * storey's own ids, so a storey with one has every component read, those of its modules too, whichever it calls.
+ * storey's own ids, so the component it calls is read too, and those that one calls bare, each name looked up
+ * as the call itself looks it up (a whole file's own components first). One nothing calls bare is not read.
  */
 function isRead({ building: { statements, components }, runtime }: LintContext, own: RoomNode, id: string): boolean {
-  const todo: unknown[] = [];
-  const add = (x: unknown): void => {
+  type Scope = typeof components;
+  const todo: [unknown, Scope][] = [];
+  const add = (x: unknown, scope: Scope): void => {
     chargeSteps(1);
-    todo.push(x);
+    todo.push([x, scope]);
   };
-  const scopes = new Set<unknown>();
-  statements!.forEach(add);
+  // A component is read once for each map its calls may be looked up in.
+  const read = new Map<unknown, Set<Scope>>();
+  for (const s of statements!) add(s, components);
   while (todo.length > 0) {
-    const v = todo.pop();
+    const [v, scope] = todo.pop()!;
     if (typeof v === "string") {
       chargeSteps(Math.ceil(v.length / RING_READS_PER_STEP));
       if (v.split(".").includes(id)) return true;
-    } else if (v instanceof Map) {
-      if (!scopes.has(v)) v.forEach(add);
-      scopes.add(v);
     } else if (typeof v === "object" && v !== null) {
       const { kind } = v as Partial<Statement>;
       // An opaque resolver may read ctx.rooms without naming any room in its statement.
@@ -147,13 +150,21 @@ function isRead({ building: { statements, components }, runtime }: LintContext, 
       }
       if (v === own) continue;
       if (kind === "walls") return true;
-      if (kind === "instance") add(components);
+      if (kind === "instance") {
+        const called = scope?.get((v as InstanceNode).name);
+        const from = called?.scope ?? scope;
+        const seen = read.get(called) ?? new Set<Scope>();
+        if (called && !seen.has(from)) {
+          read.set(called, seen.add(from));
+          for (const s of called.body) add(s, from);
+        }
+      }
       const text = (v as Partial<Expr>).t === "str";
       for (const key in v) {
         const x = (v as Record<string, unknown>)[key];
         if (text && key === "parts") {
-          for (const p of x as unknown[]) if (typeof p !== "string") add(p);
-        } else if (key !== "uses") add(x);
+          for (const p of x as unknown[]) if (typeof p !== "string") add(p, scope);
+        } else if (key !== "uses") add(x, scope);
       }
     }
   }
@@ -221,9 +232,10 @@ function isShallow(ring: readonly Point[], past: readonly Past[], min: number): 
  * one whose removed floor is not all in this roof's strip past the line (it runs on past the roof, or into a
  * valley, or another roof stands over some of it, {@link roofedOver}); a result that is no single ring, is under the clear path
  * (`minPathClearWidthMm`) deep or under its use's least area, loses its pinned label, or, on a coarse `grid`,
- * leaves floor `W_FLOOR_UNASSIGNED` would report; a bath or WC, which needs a wall on its new edge; anything
+ * leaves floor someone could stand on; a bath or WC, which needs a wall on its new edge; anything
  * standing on the removed floor ({@link isHeld}); and a room something else takes its position from
- * ({@link isRead}).
+ * ({@link isRead}). What the storey's fixes leave empty together is asked once they are all known
+ * ({@link offerFixes}).
  */
 function fixOf(
   ctx: LintContext,
@@ -232,7 +244,7 @@ function fixOf(
   past: readonly Past[],
   over: readonly CarriedRoof[],
   roofs: RoofsAbove,
-): FixSuggestion | undefined {
+): Pick<Offer, "next" | "fix"> | undefined {
   const { statements } = ctx.building;
   const { rules } = ctx;
   if (!statements || !room.span || room._file !== undefined || room._instance !== undefined) return undefined;
@@ -276,7 +288,8 @@ function fixOf(
   for (const box of gone) {
     for (const b of roof.strips) {
       const cuts = roofs.past.get(b);
-      if (!cuts) {
+      // Covered in full, or nothing known of it: the floor taken there would be in no room.
+      if (!cuts || cuts === "covered") {
         if (areaOf(within(ring, meet(box, b))) > SLIVER) return undefined;
       } else {
         charge(cuts.length);
@@ -290,10 +303,13 @@ function fixOf(
   const edits = editsOf(ctx, room, node, past);
   if (!edits) return undefined;
   return {
-    title: `end the room at ${targets(past)}, under the roof`,
-    applicability: "machine-applicable",
-    fixId: "room-past-roof",
-    edits,
+    next,
+    fix: {
+      title: `end the room at ${targets(past)}, under the roof`,
+      applicability: "machine-applicable",
+      fixId: "room-past-roof",
+      edits,
+    },
   };
 }
 
@@ -361,6 +377,59 @@ function lineWords({ axis, at, runs }: FloorLine): string {
   return `${axis} ${fmt2(at)} (${axis === "y" ? "x" : "y"} ${along})`;
 }
 
+/** A finding and the fix it may be given: its place among the findings, and the ring the fix leaves its room. */
+interface Offer {
+  at: number;
+  room: RRoom;
+  next: readonly Point[];
+  fix: FixSuggestion;
+}
+
+/**
+ * The advice to a room whose floor with headroom is mostly under wall dormers of these roofs, past the main roof's line:
+ * ending it at that line would take that floor away. Undefined where the floor `left` past the lines is the larger.
+ */
+function underDormers(ring: readonly Point[], past: readonly Past[], left: number, step: number): string | undefined {
+  const all = boxOf(ring);
+  let floor = 0;
+  let sure = true;
+  const stretches: { bay: DormerBay; words: string }[] = [];
+  for (const roof of new Set(past.map((p) => p.roof))) {
+    charge(4 * (roof.bays?.length ?? 0));
+    for (const bay of roof.bays ?? []) {
+      const over = areaOf(within(ring, bay.box));
+      if (over <= SLIVER) continue;
+      floor += over;
+      charge(4 * (roof.gaps?.length ?? 0));
+      sure &&= !roof.gaps?.some((g) => {
+        const m = meet(g, bay.box);
+        return m[0] < m[2] && m[1] < m[3];
+      });
+      const j = bay.axis === "y" ? 0 : 1;
+      stretches.push({ bay, words: `${j ? "y" : "x"} ${fmt2(bay.box[j])} to ${fmt2(bay.box[j + 2]!)}` });
+    }
+  }
+  const [first] = stretches;
+  if (!first || floor <= left) return undefined;
+  const have = sure ? "has headroom" : "can have headroom";
+  const which = left > SLIVER ? `Most of the room's floor that ${have}` : `The only floor of the room that ${have}`;
+  const under = `${which} is under ${stretches.length > 1 ? "dormers" : "a dormer"} of that roof, ${listOf(stretches.map((s) => s.words))}`;
+  if (stretches.length > 1)
+    return `${under}: draw each of those parts as a room of its own, ended at the dormer's sides.`;
+  const { axis, up, box } = first.bay;
+  const [j, o] = axis === "y" ? ([0, "x"] as const) : ([1, "y"] as const);
+  const [a, b] = [box[j]!, box[j + 2]!];
+  const ends: string[] = [];
+  if (all[j]! < a - NOISE) ends.push(`${o} ${fmt3(roundedIn({ at: a, up: 1 }, step))}`);
+  if (all[j + 2]! > b + NOISE) ends.push(`${o} ${fmt3(roundedIn({ at: b, up: -1 }, step))}`);
+  // A line that crosses the dormer's own stretch, as its own or the far eave's, is still one to end at.
+  const lines = past.filter(
+    ({ line }) => line.axis !== axis || line.up !== up || line.runs.some(([u, v]) => u < b && a < v),
+  );
+  const at = listOf([...ends, ...lines.map(({ line, to }) => `${line.axis} ${fmt3(to)}`)]);
+  return `${under}: end the room at ${at}.`;
+}
+
 /** Expand the first finding with all lines and advice, then try its fix. Each can exhaust the meter. */
 function report(
   ctx: LintContext,
@@ -370,12 +439,14 @@ function report(
   over: readonly CarriedRoof[],
   roofs: RoofsAbove,
   out: Diagnostic[],
+  offers: Offer[],
 ): void {
   const levels = [...new Set(past.map((p) => roofs.levelOf(p.roof)))].sort((a, b) => a - b);
   const unlined = past.some((p) => p.roof.unlined);
   const several = past.length > 1;
   charge(4 * ring.length);
-  const some = polygonArea(cutBack(ring, past)) > SLIVER;
+  const kept = polygonArea(cutBack(ring, past));
+  const some = kept > SLIVER;
   const all = boxOf(ring);
   // Floor past a line that another roof covers may have headroom: then no line of the message says it has none.
   const roofed = past.some(({ roof, line }) =>
@@ -386,6 +457,14 @@ function report(
   const whole = past.every(({ roof: { box }, line: { axis, runs } }) =>
     axis === "y" ? runs[0]![0] === box[0] && runs[0]![1] === box[2] : runs[0]![0] === box[1] && runs[0]![1] === box[3],
   );
+  const dormers = roofed ? undefined : underDormers(ring, past, some ? kept : 0, grid > 0 ? grid : 1);
+  // A stretch left out of a line is where another roof stands, or where a dormer of this one rises through the floor.
+  const broken = past.some(
+    ({ roof, line }) => line.dormer || roof.bays?.some((b) => b.axis === line.axis && b.up === line.up),
+  );
+  const beside = !broken
+    ? ", along the stretch given; beside it another roof stands against this one"
+    : `, ${several ? "each along the stretch given for it, as" : "along the stretch given;"} a dormer of this roof breaks the line${past.some((p) => p.roof.junctions.length > 0) ? " or another roof stands against it" : ""}`;
   const d: Diagnostic = {
     severity: "warning",
     code: "W_ROOM_PAST_ROOF",
@@ -397,11 +476,12 @@ function report(
         ? `and of the room's floor past ${them} only what the other roof drawn over it covers can have headroom.`
         : `and the room's floor past ${them} has no headroom at all.`),
     hints: [
-      some
-        ? `End the room at ${targets(past)}, the first ${grid > 0 ? `multiple of \`grid ${fmt3(grid)}\`` : "whole millimetre"} under the roof${whole ? "" : ", along the stretch given; beside it another roof stands against this one"}${roofed ? ", except where the other roof covers the floor" : ""}.`
-        : roofed
-          ? "Keep the part under the other roof and trim the room to that roof's outline."
-          : "None of the room is under the roof: take it out, or move it to where the roof is above this floor.",
+      dormers ??
+        (some
+          ? `End the room at ${targets(past)}, the first ${grid > 0 ? `multiple of \`grid ${fmt3(grid)}\`` : "whole millimetre"} under the roof${whole ? "" : beside}${roofed ? ", except where the other roof covers the floor" : ""}.`
+          : roofed
+            ? "Keep the part under the other roof and trim the room to that roof's outline."
+            : "None of the room is under the roof: take it out, or move it to where the roof is above this floor."),
       roofed && some
         ? "Draw the floor under that other roof as a room of its own, or give this `level` its own `roof` over the whole room: a storey's own roof is read first."
         : "If this storey stands up through the roof below, give this `level` its own `roof`: a storey's own roof is read first.",
@@ -414,12 +494,24 @@ function report(
   };
   out[out.length - 1] = d;
   const fix = fixOf(ctx, room, ring, past, over, roofs);
+  if (fix) offers.push({ at: out.length - 1, room, ...fix });
+}
+
+/**
+ * Give the findings their fixes, but for those that would together leave floor `W_FLOOR_UNASSIGNED` reports, or
+ * whose check does not fit in the `left` steps ({@link cutsLeavingUnassigned}). Asked after every room is judged,
+ * so a costly check takes nothing but its own fixes. The steps spent.
+ */
+function offerFixes(ctx: LintContext, offers: readonly Offer[], left: number, out: Diagnostic[]): number {
+  const { refused, used } = cutsLeavingUnassigned(ctx, new Map(offers.map((o) => [o.room, o.next])), left);
   // Written with its code, which is how the fix inventory reads whose fix this is.
-  if (fix) out[out.length - 1] = { ...d, code: "W_ROOM_PAST_ROOF", fixes: [fix] };
+  for (const { at, room, fix } of offers)
+    if (!refused.has(room)) out[at] = { ...out[at]!, code: "W_ROOM_PAST_ROOF", fixes: [fix] };
+  return used;
 }
 
 /** The rooms of the storey against the roofs carried over them, warnings onto `out` as they are found. */
-function readRooms(ctx: LintContext, roofs: RoofsAbove, out: Diagnostic[]): void {
+function readRooms(ctx: LintContext, roofs: RoofsAbove, out: Diagnostic[], offers: Offer[]): void {
   const step = ctx.ir.grid > 0 ? ctx.ir.grid : 1;
   for (const room of ctx.rooms) {
     charge(3 * (room.poly?.length ?? 4));
@@ -457,7 +549,7 @@ function readRooms(ctx: LintContext, roofs: RoofsAbove, out: Diagnostic[]): void
       }
       past.push(p);
     }
-    if (past.length > 0) report(ctx, room, ring, past, over, roofs, out);
+    if (past.length > 0) report(ctx, room, ring, past, over, roofs, out, offers);
   }
 }
 
@@ -476,13 +568,19 @@ export const roomPastRoof: LintRule = {
 export function roomPastRoofMetered(ctx: LintContext, used: number): Diagnostic[] {
   const roofs = ctx.building.roofs?.();
   if (!roofs) return [];
-  if (roofs === "budget") {
-    ctx.skip("roof-line-budget");
+  if (typeof roofs === "string") {
+    ctx.skip(roofs === "budget" ? "roof-line-budget" : roofs);
     return [];
   }
   const out: Diagnostic[] = [];
-  const run = withStepMeter(used, () => readRooms(ctx, roofs, out));
-  noteAnalysisSteps(Math.min(run.used, MAX_EVAL_STEPS) - used);
-  if ("signal" in run) ctx.skip("roof-line-budget");
+  const offers: Offer[] = [];
+  const plan = ctx.building.planSteps;
+  const run = meterStorey(plan, used, () => readRooms(ctx, roofs, out, offers));
+  // The fixes' check has what this storey has left, or the plan when that is less.
+  const left = run.stop ? 0 : Math.min(MAX_EVAL_STEPS - used - run.spent, plan?.left ?? Number.POSITIVE_INFINITY);
+  const checked = offerFixes(ctx, offers, left, out);
+  if (plan) plan.left -= checked;
+  noteAnalysisSteps(checked);
+  if (run.stop) ctx.skip(run.stop === "budget" ? "roof-line-budget" : run.stop);
   return out;
 }

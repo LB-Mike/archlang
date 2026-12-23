@@ -15,12 +15,12 @@
  * Pinned is the set of files at the package ROOT, exactly: one added or dropped is a
  * change to what every consumer installs, and should be a decision made here, not a
  * side effect of a `files` edit. `dist/` and `examples/` are left to their own
- * tests: `dist/` exists only after `npm run build` (CI runs this suite without one),
+ * tests: `dist/` exists only after `npm run build` (CI's shards run this suite without one, its builds job with one),
  * and the examples are covered by the golden suites.
  */
 
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -84,8 +84,8 @@ describe("npm tarball (npm pack --dry-run)", () => {
     expect(paths.filter((p) => p.startsWith("dist/error-catalog"))).toEqual([]);
   });
 
-  it("keeps dist/compile-path.js, dist/first-use-path.js, dist/actions-path.js, dist/lint-path.js and their maps out of the tarball, and nothing the package loads", () => {
-    // Build entries for the repository's playground alone (cards RM0.7f, EB.2, 3.18 and 3.19b, tsup.config.ts):
+  it("keeps dist/compile-path.js, dist/describe-path.js, dist/first-use-path.js, dist/actions-path.js, dist/lint-path.js and their maps out of the tarball, and nothing the package loads", () => {
+    // Build entries for the repository's playground alone (cards RM0.7f, RM9.285, EB.2, 3.18 and 3.19b, tsup.config.ts):
     // each holds only imports and exports, no `exports` entry names it and nothing imports it.
     // Their chunks are imported by dist/index.js too, so they must ship. Checked from the sources,
     // which this suite can read without a build: the `files` negations are exactly the
@@ -104,6 +104,8 @@ describe("npm tarball (npm pack --dry-run)", () => {
       [
         "!dist/compile-path.js",
         "!dist/compile-path.js.map",
+        "!dist/describe-path.js",
+        "!dist/describe-path.js.map",
         "!dist/first-use-path.js",
         "!dist/first-use-path.js.map",
         "!dist/actions-path.js",
@@ -118,7 +120,7 @@ describe("npm tarball (npm pack --dry-run)", () => {
     const list = (re: RegExp) => [...(re.exec(tsup)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1] as string);
     const entries = list(/\n {2}entry: \[([^\]]*)\]/);
     const dtsEntries = list(/\n {2}dts: \{ entry: \[([^\]]*)\]/);
-    const BUILD_ONLY = ["compile-path", "first-use-path", "actions-path", "lint-path"];
+    const BUILD_ONLY = ["compile-path", "describe-path", "first-use-path", "actions-path", "lint-path"];
     for (const buildOnly of BUILD_ONLY.map((name) => `src/${name}.ts`)) {
       expect(entries).toContain(buildOnly);
       expect(dtsEntries, `no declaration file for the build-only entry ${buildOnly}`).not.toContain(buildOnly);
@@ -140,11 +142,12 @@ describe("npm tarball (npm pack --dry-run)", () => {
     }
     expect(targets.map((t) => t.replace(/^\.\//, ""))).toContain("dist/cli/link.js");
     expect(paths.filter((p) => BUILD_ONLY.some((name) => p.startsWith(`dist/${name}`)))).toEqual([]);
-    // After a build (locally; CI's suite runs without one), npm's own list: every chunk the
+    // After a build (`npm run test:dist`, in CI's builds job and the release), npm's own list: every chunk the
     // package's entries (the `.js` targets above, read from package.json) import ships.
     const builtEntries = [...new Set(targets.map((t) => t.replace(/^\.\//, "")))].filter(
       (p) => p.endsWith(".js") && paths.includes(p),
     );
+    if (existsSync(resolve("dist/index.js"))) expect(builtEntries).toContain("dist/cli/link.js");
     for (const entry of builtEntries) {
       const text = readFileSync(resolve(entry), "utf8");
       for (const m of text.matchAll(/^import\s(?:[^;]*?from\s*)?"((?:\.\.?\/)+chunk-[\w-]+\.js)";?$/gm)) {

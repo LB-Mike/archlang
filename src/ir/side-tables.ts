@@ -14,12 +14,12 @@ import type { DatumTable } from "../room-datums.js";
 import type { KeepRecord, KeepResult } from "../keep.js";
 import type { WallGround } from "../terrain.js";
 import type { PaperOpeningTags } from "../opening-schedule.js";
-import type { ResolvedElement, ResolvedPlan, ResolvedLevel, PlanResolution, RWall } from "./types.js";
+import type { ResolvedElement, ResolvedPlan, ResolvedLevel, PlanResolution, ROutdoor, RWall } from "./types.js";
 
 /**
  * A plugin's element the plugin froze or sealed, so it carries no `_plugin` mark (RM9.287): the
- * mark is listed here instead of written, and the object is never copied (a plugin may key its
- * own tables by it).
+ * mark is listed here instead of written, and the object stays the plugin's own (it may key its own
+ * tables by it) unless the core has a field of its own to write on it ({@link thawed}, RM9.311).
  * Read through {@link isPluginElement}.
  */
 export const frozenPluginElements = new WeakSet<ResolvedElement>();
@@ -27,6 +27,51 @@ export const frozenPluginElements = new WeakSet<ResolvedElement>();
 /** Is `el` an element a plugin's def resolved, yielded or carried (`_plugin`, or frozen and listed)? */
 export function isPluginElement(el: ResolvedElement): boolean {
   return el._plugin === true || frozenPluginElements.has(el);
+}
+
+/**
+ * A writable copy of an element the plugin froze or sealed (RM9.311): the same prototype and the same
+ * own fields. An extensible element is returned as it is. A closed `openings` list stays closed until
+ * an opening registers on the wall (`registerOpenings`).
+ */
+export function thawed<T extends ResolvedElement>(el: T): T {
+  if (Object.isExtensible(el)) return el;
+  const fields: PropertyDescriptorMap = {};
+  for (const k of Reflect.ownKeys(el) as (keyof T & string)[])
+    fields[k] = {
+      value: el[k],
+      writable: true,
+      configurable: true,
+      enumerable: Object.prototype.propertyIsEnumerable.call(el, k),
+    };
+  return Object.create(Object.getPrototypeOf(el) as object | null, fields) as T;
+}
+
+/** What derives walls: an element's def (`ElementDef.yieldsWalls`). */
+type Deriver = { yieldsWalls?(el: ResolvedElement): readonly RWall[] } | undefined;
+
+/** The stamped copies of a plugin's frozen derived walls, by the element that derived them. */
+const thawedWalls = new WeakMap<ResolvedElement, readonly RWall[]>();
+
+/** The walls `el` derives, as the resolver holds them: the hook's own, or the copies
+ *  {@link stampDerived} made, so a wall is the same object each time it is asked for. */
+export function yieldedWalls(def: Deriver, el: ResolvedElement): readonly RWall[] {
+  return thawedWalls.get(el) ?? def?.yieldsWalls?.(el) ?? [];
+}
+
+/** The zone and the file of a statement, on the walls its element `el` derived; a frozen one is
+ *  copied for it (RM9.311). */
+export function stampDerived(def: Deriver, el: ResolvedElement, e: { zone?: string; file?: string }): void {
+  if (e.zone === undefined && e.file === undefined) return;
+  let kids = yieldedWalls(def, el);
+  if (!kids.every(Object.isExtensible)) {
+    kids = kids.map(thawed);
+    thawedWalls.set(el, kids);
+  }
+  for (const w of kids) {
+    if (e.zone !== undefined) w._zone = e.zone;
+    if (e.file !== undefined) w._file = e.file;
+  }
 }
 
 /** Each resolved storey's frozen datum tables (ADR 0028 §1), by instance prefix. */
@@ -155,6 +200,22 @@ export const openingTagsOfIr = new WeakMap<ResolvedPlan, PaperOpeningTags>();
 export function openingTagsOf(ir: ResolvedPlan): PaperOpeningTags | undefined {
   return openingTagsOfIr.get(ir);
 }
+
+/**
+ * The ground along the foot of each `outdoor` surface's `steps`, found with {@link groundOfIr} and under the same
+ * conditions. Set only on a storey with such steps.
+ */
+export const stepsGroundOfIr = new WeakMap<ResolvedPlan, ReadonlyMap<ROutdoor, WallGround>>();
+
+/** The surfaces with `steps` on which another flight ends (`lowerLandings`, `../steps-height.ts`): the level their own
+ *  steps start from is not known. Set only on a storey that has one. */
+export const lowerLandingsOfIr = new WeakMap<ResolvedPlan, ReadonlySet<ROutdoor>>();
+
+export const lowerLandingsOf = (ir: ResolvedPlan): ReadonlySet<ROutdoor> | undefined => lowerLandingsOfIr.get(ir);
+
+/** One storey's steps' ground; `undefined` when the plan has no (valid) terrain, or the storey no steps. */
+export const stepsGroundOf = (ir: ResolvedPlan): ReadonlyMap<ROutdoor, WallGround> | undefined =>
+  stepsGroundOfIr.get(ir);
 
 /** One storey's walls' ground facts; `undefined` when the plan has no (valid) terrain. */
 export function groundOf(ir: ResolvedPlan): ReadonlyMap<RWall, WallGround> | undefined {

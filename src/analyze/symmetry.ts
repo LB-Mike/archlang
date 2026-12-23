@@ -90,9 +90,11 @@ import { pointInRoomBox, roomBox, roomUses } from "../analyze.js";
 import { fixtureSpec } from "../fixtures-catalog.js";
 import { fixtureGlyph } from "../elements/fixtures-glyphs.js";
 import { marksEqual, mirrorNode } from "../elements/glyph-chirality.js";
+import { stepsBox } from "../elements/outdoor-steps.js";
 import type { RenderSizes } from "../scene.js";
 import { DEFAULT_THEME } from "../theme.js";
 import { flightsOf, isBlockStair, type RVertical, tailEdge, travelVector, verticalsOf } from "../vertical.js";
+import { hasColumnBox } from "../plugin-shape.js";
 
 // ---------------------------------------------------------------------------
 // Output shapes
@@ -620,7 +622,13 @@ function windowRec(w: RWindow): Rec<Point> {
 function verticalRecs(v: RVertical): Rec<Point>[] {
   if (!isBlockStair(v)) return [verticalRec(v)];
   const landings = v.landings.map(
-    (l): Rec<Point> => ({ form: "set", label: `stair landing w=${fmt4(v.width)}`, pts: boxRing(l.at, l.size) }),
+    (l): Rec<Point> => ({
+      form: "set",
+      label: `stair landing w=${fmt4(v.width)}`,
+      pts: boxRing(l.at, l.size),
+      // Where the stair ends on winders no flight after them carries the turn, so the way off does.
+      ...(l.exit ? { vec: { x: SIDE_NORMAL[l.exit].x, y: SIDE_NORMAL[l.exit].y } } : {}),
+    }),
   );
   return [...flightsOf(v).map(verticalRec), ...landings];
 }
@@ -667,7 +675,7 @@ function drawnRecs(ir: ResolvedPlan): Rec<Point>[] {
   for (const e of ir.elements) {
     switch (e.kind) {
       case "column":
-        out.push({ form: "ring", label: "column", pts: boxRing(e.at, e.size) });
+        if (hasColumnBox(e)) out.push({ form: "ring", label: "column", pts: boxRing(e.at, e.size) });
         break;
       case "void":
         out.push({ form: "ring", label: "void", pts: e.poly ?? boxRing(e.at, e.size) });
@@ -686,6 +694,14 @@ function drawnRecs(ir: ResolvedPlan): Rec<Point>[] {
           const [tl, tr, br, bl] = boxRing(e.at, e.size) as [Point, Point, Point, Point];
           const edge = { top: [tl, tr], right: [tr, br], bottom: [br, bl], left: [bl, tl] } as const;
           for (const side of e.rail) out.push({ form: "set", label: "rail", pts: [...edge[side]] });
+        }
+        // The steps' footprint, and the edge the arrow points at, which says which way they leave the surface.
+        const box = stepsBox(e);
+        if (box && e.steps) {
+          const [tl, tr, br, bl] = boxRing({ x: box.x, y: box.y }, box) as [Point, Point, Point, Point];
+          const edge = { top: [tl, tr], right: [tr, br], bottom: [br, bl], left: [bl, tl] } as const;
+          out.push({ form: "ring", label: `steps ${e.steps.dir} ${e.steps.risers}`, pts: [tl, tr, br, bl] });
+          out.push({ form: "set", label: "steps foot", pts: [...edge[e.steps.side]] });
         }
         break;
       }

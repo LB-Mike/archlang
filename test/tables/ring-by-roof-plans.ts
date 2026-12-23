@@ -347,6 +347,63 @@ export const STILL_OPEN: readonly RingRow[] = [
   },
 ];
 
+/** {@link WING_ATTIC} with its east gable written as `lines`. */
+export const eastGable = (...lines: string[]): string =>
+  edited(WING_ATTIC, [
+    "    wall id=ge exterior thickness 420 { (11500,6200) (11500,10140) }\n",
+    lines.map((l) => `    ${l}\n`).join(""),
+  ]);
+
+/** Issue #1733's second plan as its author varied it: what the walls alone give, and what the roof then drops. */
+export interface GableRow extends RingRow {
+  /** The free ends the reading of the walls finds, the candidates a gap is paired from. */
+  ends: number;
+}
+
+/** A whole gable missing beside a part of one missing. */
+export const GABLES: readonly GableRow[] = [
+  { name: "both gables", src: WING_ATTIC, ends: 4, bare: 2, open: 0 },
+  { name: "the east gable missing", src: eastGable(), ends: 0, bare: 0, open: 0 },
+  {
+    name: "a 900 mm hole in the east gable",
+    src: eastGable(gable(11500, 6200, 7700, 420), gable(11500, 8600, 10140, 420)),
+    ends: 6,
+    bare: 2,
+    open: 2,
+  },
+  {
+    name: "the east gable 1000 mm shorter at one end",
+    src: eastGable(gable(11500, 7200, 10140, 420)),
+    ends: 4,
+    bare: 2,
+    open: 2,
+  },
+];
+
+/** `src` with every `roof` statement taken out. */
+export const roofless = (src: string): string =>
+  src
+    .split("\n")
+    .filter((l) => !/^ *roof /.test(l))
+    .join("\n");
+
+/** The wing's attic with its east end left open on purpose, onto a balcony. */
+export const OPEN_END = eastGable("outdoor balcony at (11500,6200) size 2000x3940");
+
+/** The wing's attic with no east gable, the west one written with 600 mm returns. */
+export const RETURNS_ALONE = edited(eastGable(), [
+  "{ (0,6200) (0,10140) }",
+  "{ (600,6200) (0,6200) (0,10140) (600,10140) }",
+]);
+
+/** One storey, open on three sides on purpose: a lean-to's one exterior wall, its room as wide as the attic's. */
+export const LEAN_TO = `plan "Lean-to" {
+  units mm
+  wall id=back exterior thickness 420 { (0,6200) (0,10140) }
+  room id=shed at (0,6200) size 11500x3940 label "Shed" uses storage
+}
+`;
+
 export function divided(both: boolean, ...more: string[]): string {
   return atticOf(
     gable(0, 1552, 5448),
@@ -358,6 +415,10 @@ export function divided(both: boolean, ...more: string[]): string {
     ...more,
   );
 }
+
+/** An attic of the west gable, one more wall for the east side, and a room `width` wide between the two lines. */
+export const eastWall = (points: string, width: number, ...more: string[]): string =>
+  atticOf(gable(0, 1552, 5448), run(points), room("a", "0,1552", `${width}x3896`), ...more);
 
 /** Two houses side by side, a roof on each: the gables of the attic over the second stop 500.3 mm inside its
  *  line, y 8551.70, and stand far past the first one's, y 5448.30, which room `a` has read. */

@@ -1,0 +1,240 @@
+/** The release does not repeat CI's suite, so every test CI's shards skip without `dist/` must be in `test:dist`; and release:prepare's changelog and version edits. */
+
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { bump, cutSection, isLater, setLockVersion } from "../scripts/release-prepare.js";
+
+const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const root = new URL("..", import.meta.url);
+const testDist = JSON.parse(read("package.json")).scripts["test:dist"] as string;
+const release = read(".github/workflows/release.yml");
+
+/** A test that looks for a built `dist/`, or packs a package, checks less or nothing without a build. */
+const READS_BUILD = /existsSync\([^\n]*\bdist\b|\bHAS_DIST\b|"pack"/i;
+/** Files that match and need no build of this repository. */
+const NO_BUILD_NEEDED: Record<string, string> = {
+  "test/receiver-install.test.ts": "packs a fixture it writes itself",
+  "test/release-workflow.test.ts": "this file",
+};
+
+describe("tests that need the build", () => {
+  it("every test file that reads the build is in `test:dist`", () => {
+    const listed = spawnSync("git", ["ls-files", "*.test.ts"], { cwd: root, encoding: "utf8" });
+    expect(listed.status, listed.stderr).toBe(0);
+    const hits = listed.stdout
+      .split("\n")
+      .filter(Boolean)
+      .filter((f) => READS_BUILD.test(read(f)));
+    // The scan finds a skipping form and a silently empty one, so a broken scan cannot pass.
+    expect(hits).toContain("test/tools-extend-without-fork.test.ts");
+    expect(hits).toContain("test/npm-tarball.test.ts");
+    for (const f of Object.keys(NO_BUILD_NEEDED)) expect(hits, `${f}: stale exemption`).toContain(f);
+    for (const f of hits.filter((h) => !(h in NO_BUILD_NEEDED)))
+      expect(
+        testDist.split(" ").some((arg) => f === arg || f.startsWith(`${arg}/`)),
+        `${f} is not in test:dist`,
+      ).toBe(true);
+  });
+
+  it("ci.yml and release.yml both run it, the release before it publishes the core", () => {
+    expect(read(".github/workflows/ci.yml")).toContain("npm run test:dist");
+    const publish = release.indexOf("run: npm publish --ignore-scripts --provenance --access public");
+    expect(publish).toBeGreaterThan(-1);
+    expect(release.indexOf("run: npm run test:dist")).toBeGreaterThan(-1);
+    expect(release.indexOf("run: npm run test:dist")).toBeLessThan(publish);
+  });
+
+  it("only a guarded job may skip the suite: the guard is the first step after checkout", () => {
+    for (const file of ["release.yml", "publish-openvsx.yml"]) {
+      const steps = read(`.github/workflows/${file}`).split("\n    steps:\n")[1]!;
+      const names = [...steps.matchAll(/^ {6}- (?:name: (.+)|uses: (\S+))/gm)].map((m) => m[1] ?? m[2]!);
+      expect(names[0], file).toMatch(/^actions\/checkout@/);
+      expect(names[1], file).toBe("Guard the release");
+      expect(steps.slice(0, steps.indexOf("Set up Node.js"))).toContain("run: bash scripts/release-guard.sh");
+    }
+    // A publish by hand has no guard, so it keeps the whole suite.
+    expect(JSON.parse(read("package.json")).scripts.prepublishOnly).toBe("npm run build && npm run test");
+  });
+});
+
+describe("the npm release probes", () => {
+  // @ts-expect-error — a zero-dep .mjs script with no type declarations.
+  const load = () => import("../scripts/check-npm-version.mjs");
+  const pkg = { name: "@example/pkg", version: "1.2.3" };
+  const reply =
+    (status: number, body: unknown = pkg) =>
+    async () =>
+      new Response(JSON.stringify(body), { status });
+
+  it("uses the exact public version, a bounded request and no redirects", async () => {
+    const { published } = await load();
+    const request = async (url: string, options: RequestInit) => {
+      expect(url).toBe("https://registry.npmjs.org/@example/pkg/1.2.3");
+      expect(options.signal).toBeInstanceOf(AbortSignal);
+      expect(options.redirect).toBe("error");
+      return reply(200)();
+    };
+    await expect(published(pkg, request)).resolves.toBe(true);
+    await expect(published(pkg, reply(404))).resolves.toBe(false);
+  });
+
+  it("only 404 means absent, even when the registry times out or returns invalid metadata", async () => {
+    const { published } = await load();
+    for (const status of [201, 301, 401, 403, 408, 429, 500, 503]) {
+      await expect(published(pkg, reply(status))).rejects.toThrow(String(status));
+    }
+    for (const body of [null, {}, { ...pkg, name: "another" }, { ...pkg, version: "1.2.4" }])
+      await expect(published(pkg, reply(200, body))).rejects.toThrow();
+    await expect(published(pkg, async () => new Response("bad json"))).rejects.toThrow();
+    for (const message of ["TimeoutError", "connection reset"]) {
+      await expect(published(pkg, () => Promise.reject(new Error(message)))).rejects.toThrow(message);
+    }
+  });
+
+  it.each([429, 503, "TimeoutError", "connection reset"])("recovers from one %s during a wait", async (error) => {
+    const { waitForVersions } = await load();
+    let calls = 0;
+    const request = async () => {
+      if (++calls > 1) return reply(200)();
+      if (typeof error === "number") return reply(error)();
+      throw new Error(error);
+    };
+    await expect(waitForVersions([pkg], request, () => {})).resolves.toBeUndefined();
+    expect(calls).toBe(2);
+  });
+
+  it("retains the last lookup error across later misses and reports it at exhaustion", async () => {
+    const { waitForVersions } = await load();
+    let calls = 0;
+    const request = () => reply([429, 503][calls++] ?? 404)();
+    await expect(waitForVersions([pkg], request, () => {})).rejects.toThrow(/30 checks.*503/);
+    expect(calls).toBe(30);
+  });
+
+  it("starts all lookups together, retries errors and 404s and reports every failed package", async () => {
+    const { waitForVersions } = await load();
+    const packages = ["ready", "late", "missing", "broken"].map((name) => ({ ...pkg, name }));
+    const seen: string[] = [];
+    const request = async (url: string) => {
+      const name = url.split("/").at(-2)!;
+      seen.push(name);
+      if (name === "broken") return reply(503)();
+      if (name === "missing" || (name === "late" && seen.filter((n) => n === name).length === 1)) return reply(404)();
+      return reply(200, { ...pkg, name })();
+    };
+    const delays: number[] = [];
+    const waiting = waitForVersions(packages, request, (ms: number) => delays.push(ms));
+    expect(seen).toEqual(packages.map((p) => p.name));
+    await expect(waiting).rejects.toThrow(/missing@1\.2\.3.*broken@1\.2\.3.*503/s);
+    expect(packages.map((p) => seen.filter((n) => n === p.name).length)).toEqual([1, 2, 30, 30]);
+    expect(delays).toHaveLength(59);
+    expect(delays.every((ms) => ms > 0 && ms <= 20_000)).toBe(true);
+    await expect(waitForVersions([pkg], reply(200))).resolves.toBeUndefined();
+  });
+
+  const exact = "https://registry.npmjs.org/@example/pkg/1.2.3";
+  const document = "https://registry.npmjs.org/@example%2fpkg";
+  const visible = { name: pkg.name, versions: { [pkg.version]: pkg } };
+
+  it("waits until the core appears in the install metadata as well as at the exact URL", async () => {
+    const { waitForVersions } = await load();
+    const urls: string[] = [];
+    const signals: AbortSignal[] = [];
+    const request = async (url: string, options: RequestInit) => {
+      urls.push(url);
+      signals.push(options.signal!);
+      if (url === exact) return reply(200)();
+      if (urls.length === 2) return reply(503)();
+      if (urls.length === 4) return reply(200, { name: pkg.name, versions: {} })();
+      return reply(200, visible)();
+    };
+    await expect(waitForVersions([pkg], request, () => {}, true)).resolves.toBeUndefined();
+    expect(urls).toEqual([exact, document, exact, document, exact, document]);
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+    expect(signals[0]).toBe(signals[1]);
+    expect(signals[0]).not.toBe(signals[2]);
+  });
+
+  it("fails if only the exact version ever becomes visible", async () => {
+    const { waitForVersions } = await load();
+    const request = (url: string) => (url === exact ? reply(200)() : reply(200, { name: pkg.name, versions: {} })());
+    await expect(waitForVersions([pkg], request, () => {}, true)).rejects.toThrow("60 checks");
+  });
+
+  it("allows the last core poll and never waits after the last miss", async () => {
+    const { waitForVersions } = await load();
+    let calls = 0;
+    const delays: number[] = [];
+    const last = (url: string) => (url === document ? reply(200, visible)() : reply(++calls === 60 ? 200 : 404)());
+    const pause = (ms: number) => delays.push(ms);
+    await expect(waitForVersions([pkg], last, pause, true)).resolves.toBeUndefined();
+    expect(calls).toBe(60);
+    expect(delays).toHaveLength(59);
+    expect(delays.every((ms) => ms > 0 && ms <= 10_000)).toBe(true);
+    await expect(waitForVersions([pkg], reply(404), pause, true)).rejects.toThrow("60 checks");
+    expect(delays).toHaveLength(118);
+  });
+
+  it("keeps the release checklist in sync with the verify job timeout", () => {
+    const minutes = /\n {2}verify:\n[^\n]+\n {4}timeout-minutes: (\d+)/.exec(release)?.[1];
+    expect(minutes).toBeDefined();
+    const checklist = read(".claude/commands/release-check.md");
+    expect(checklist).toContain(`\`verify\` has a ${minutes}-minute timeout`);
+    expect(checklist).not.toContain("well past its ~10");
+  });
+
+  it("uses the probe before each publish decision and bounds the shared verify window", () => {
+    const probe = "node scripts/check-npm-version.mjs";
+    for (const dir of [".", "packages/font-cjk", "packages/mcp", "packages/web-component", "packages/markdown"]) {
+      expect(release).toContain(`_registry=$(${probe} ${dir})`);
+    }
+    expect(release.match(/elif \[ "\$\w*on_registry" = "absent" \]; then/g)).toHaveLength(5);
+    expect(release).toContain(`run: ${probe} --wait packages/mcp`);
+    expect(release).toContain(`run: ${probe} --wait-core .`);
+    expect(release).not.toMatch(/^[^#\n]*npm view .*\|\| true/m);
+    const verify = release.split("\n  verify:\n")[1]!.split("\n  redeploy:\n")[0]!;
+    expect(verify).toMatch(/if: \$\{\{ always\(\) \}\}/);
+    expect(verify).toContain("timeout-minutes: 12");
+    expect(verify).toContain(`run: ${probe} --wait . packages/`);
+    expect(read("scripts/release-ship.mjs")).toContain('waitRun(commit, "release.yml", 60)');
+  });
+});
+
+describe("release:prepare", () => {
+  const log =
+    "# Changelog\n\n## [Unreleased]\n\n### Changed\n\n- a\n\n### Added\n\n- b\n\n### Changed\n\n- c\n\n## [1.0.0] - 2026-01-01\n\n- old\n";
+
+  it("cuts a dated section with one heading of each kind and keeps every line", () => {
+    expect(cutSection(log, "1.1.0", "2026-02-01")).toBe(
+      "# Changelog\n\n## [Unreleased]\n\n## [1.1.0] - 2026-02-01\n\n### Added\n\n- b\n\n### Changed\n\n- a\n- c\n\n## [1.0.0] - 2026-01-01\n\n- old\n",
+    );
+    expect(
+      cutSection(log.replace("### Changed\n\n- a", "Intro.\n\n### Changed\n\n- a"), "1.1.0", "2026-02-01"),
+    ).toContain("2026-02-01\n\nIntro.\n\n### Added");
+  });
+
+  it("refuses an empty section without a fallback, a repeated version, and keeps other headings", () => {
+    const empty = "## [Unreleased]\n\n## [1.0.0] - 2026-01-01\n\n- old\n";
+    expect(() => cutSection(empty, "1.1.0", "2026-02-01")).toThrow(/empty/);
+    expect(cutSection(empty, "1.1.0", "2026-02-01", "- rebundled")).toContain(
+      "- 2026-02-01\n\n- rebundled\n\n## [1.0.0]",
+    );
+    expect(() => cutSection(log, "1.0.0", "2026-02-01")).toThrow(/already/);
+    // Headings outside the usual list are kept, after it; a breaking change leads.
+    const odd = cutSection(
+      log.replace("### Added", "### Shipped alongside").replace("### Changed\n\n- c", "### Breaking\n\n- c"),
+      "1.1.0",
+      "2026-02-01",
+    );
+    expect([...odd.matchAll(/^### (.+)/gm)].map((m) => m[1])).toEqual(["Breaking", "Changed", "Shipped alongside"]);
+  });
+
+  it("bumps and orders versions, and sets one lock entry", () => {
+    expect([bump("0.12.3", "minor"), bump("0.12.3", "patch")]).toEqual(["0.13.0", "0.12.4"]);
+    expect([isLater("1.10.0", "1.9.9"), isLater("1.9.9", "1.9.9")]).toEqual([true, false]);
+    const lock = '{\n    "a": {\n      "version": "1.0.0"\n    },\n    "b": {\n      "version": "1.0.0"\n    }\n}\n';
+    expect(setLockVersion(lock, "b", "2.0.0")).toBe(lock.replace(/("b": \{\n {6}"version": ")1\.0\.0/, "$12.0.0"));
+    expect(() => setLockVersion(lock, "c", "2.0.0")).toThrow(/no entry/);
+  });
+});

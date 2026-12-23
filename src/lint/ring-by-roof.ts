@@ -17,6 +17,10 @@
  *     reading the rule already uses (`roomsOutside`, `src/analyze/open-shell.ts`). It is asked of the whole
  *     storey: with any room still outside, nothing is closed.
  *
+ * This only ever takes warnings away. Where the walls leave no gap to pair (one straight gable standing alone, the other not
+ * written: `openShells` reads walls on one straight line as no shell), there is none to take, and no warning is no
+ * evidence that the storey is closed.
+ *
  * **Whose line counts.** A roof closes a room only where it is that room's ceiling, so a line is read only when
  * its roof is the one `carriedOver` gives every room left outside with floor over its ring (a storey's own roof
  * over a room settles it, and the line is not read), and when no other roof stands over the floor past the line
@@ -27,22 +31,22 @@
  * Nothing here is drawn, and `describe()` still says `no-closed-exterior-ring`: its areas are the author's walls'.
  *
  * The roofs and ends are read under a step meter of the storey's own, charged before each piece of work; the
- * second reading of the walls runs under the caps of the first. Past either nothing is closed, and the rule
- * says so in the coverage report.
+ * second reading of the walls runs under the caps of the first. Past either nothing is closed; past the plan's
+ * total nothing is known, and the rule reports no gap. It says so in the coverage report.
  */
 
 import { isOpenAir, outdoorsOf } from "../analyze.js";
-import { noteAnalysisSteps } from "../analysis-steps.js";
 import { carriedOver, type CarriedRoof, type FloorLine, type PlanBox, roofedOver } from "../analyze/carried-roof.js";
 import { charge } from "../analyze/charged-slabs.js";
 import { type OpenShells, type OpenShellsRefused, roomsOutside, type ShellEnd } from "../analyze/open-shell.js";
 import type { Point } from "../ast.js";
 import { outdoorRing } from "../elements/outdoor.js";
-import { chargeSteps, MAX_EVAL_STEPS, withStepMeter } from "../expr.js";
+import { chargeSteps } from "../expr.js";
 import { roomRing } from "../geometry/room-ring.js";
 import { clipToBox, edgesOf, ringArea2, sideCover } from "../geometry/slab-area.js";
 import type { RRoom, RWall } from "../ir.js";
 import type { LintContext, RoofsAbove } from "./context.js";
+import { meterStorey, type StepStop } from "./plan-steps.js";
 
 /**
  * How far inside the line a wall's drawn end may stop and still meet the roof (mm). The line is worked out from
@@ -60,6 +64,40 @@ const LINE_MM = 2;
 
 /** Float noise on a coordinate, mm. */
 const NOISE = 1e-6;
+
+/**
+ * What closes the storey along `line` between `u` and `v`: the line, and round the floor of each of the roof's dormers
+ * there, whose sides and front stand past it. Not the outer edge of one with open-air ground over some of it (`open`).
+ */
+function* closing(
+  { bays = [] }: CarriedRoof,
+  { axis, at, up }: FloorLine,
+  [u, v]: readonly [number, number],
+  open: readonly (readonly [number, number])[],
+): Generator<[Point, Point]> {
+  const [k, j] = axis === "y" ? [1, 0] : [0, 1];
+  const point = (along: number, w: number): Point => (axis === "y" ? { x: along, y: w } : { x: w, y: along });
+  chargeSteps(bays.length * (1 + open.length));
+  let from = u;
+  const here = bays
+    .filter((b) => b.axis === axis && b.up === up && b.box[j]! < v && u < b.box[j + 2]!)
+    .sort((a, b) => a.box[j]! - b.box[j]!);
+  for (const { box } of here) {
+    const out = up > 0 ? box[k]! : box[k + 2]!;
+    const [lo, hi] = [box[j]!, box[j + 2]!];
+    const aired = open.some(([s, t]) => s < hi && lo < t);
+    // A wall that ends within the dormer's sides opens onto all of its floor: that is gone round whole, and the line
+    // joins the wall's end to the side. Beside open-air ground only the stretch asked for is drawn.
+    const [a, b] = aired ? [Math.max(lo, u), Math.min(hi, v)] : [lo, hi];
+    if (Math.abs(a - from) > LINE_MM) yield [point(from, at), point(a, at)];
+    if (a === lo) yield [point(a, at), point(a, out)];
+    if (b === hi) yield [point(b, at), point(b, out)];
+    if (!open.some(([s, t]) => s < b && a < t)) yield [point(a, out), point(b, out)];
+    if (b - v > LINE_MM) yield [point(v, at), point(b, at)];
+    from = b;
+  }
+  if (v - from > LINE_MM) yield [point(from, at), point(v, at)];
+}
 
 /** An end of an open shell against the line of a roof carried onto the storey. */
 export interface EndAtRoof {
@@ -214,6 +252,8 @@ function piecesOfRoof(
   };
   for (const { roof, half } of ceilings(roofs, open.rooms)) {
     for (const line of roof.lines) {
+      // A dormer's own line bounds its bay, which the main roof's line goes round ({@link closing}).
+      if (line.dormer) continue;
       if (roofedOver(roofs.layers, roof, edgeFloor(roof, line))) continue;
       const { axis, at, up } = line;
       const o = axis === "y" ? "x" : "y";
@@ -244,8 +284,10 @@ function piecesOfRoof(
       }
       let from = along.reduce((m, u) => Math.min(m, u));
       const to = along.reduce((m, u) => Math.max(m, u));
-      for (const [a, b] of [...openAirOver(air, roof, line), [to, to] as const]) {
-        if (Math.min(a, to) - from > LINE_MM) piece(met[0]!.wall, LINE_MM, onLine(from), onLine(Math.min(a, to)));
+      const ground = openAirOver(air, roof, line);
+      for (const [a, b] of [...ground, [to, to] as const]) {
+        if (Math.min(a, to) - from > LINE_MM)
+          for (const [p, q] of closing(roof, line, [from, Math.min(a, to)], ground)) piece(met[0]!.wall, LINE_MM, p, q);
         from = Math.max(from, b);
       }
     }
@@ -255,18 +297,19 @@ function piecesOfRoof(
 
 /**
  * The storey's open shells against the roofs carried onto it; `undefined` with none carried. `"budget"`: the
- * step meter ran out; `refused`: the second reading of the walls did. The meter starts at `used`.
+ * step meter ran out (`"plan-budget"`: the whole plan's total did); `refused`: the second reading of
+ * the walls did. The meter starts at `used`.
  */
 export function ringByRoof(
   ctx: LintContext,
   open: OpenShells,
   used = 0,
-): RingByRoof | OpenShellsRefused | "budget" | undefined {
+): RingByRoof | OpenShellsRefused | StepStop | undefined {
   const roofs = ctx.building.roofs?.();
-  if (!roofs || roofs === "budget") return roofs;
+  if (!roofs || typeof roofs === "string") return roofs;
   const ends = new Map<string, EndAtRoof>();
   const interior = new Set<string>();
-  const run = withStepMeter(used, () => {
+  const run = meterStorey(ctx.building.planSteps, used, () => {
     charge(ctx.ir.elements.length + ctx.rooms.length);
     const [ground, sky] = [outdoorsOf(ctx.ir), ctx.rooms.filter(isOpenAir)];
     const air = [...ground.map(outdoorRing), ...sky.map((r) => roomRing(r))];
@@ -278,8 +321,7 @@ export function ringByRoof(
     }
     return pieces;
   });
-  noteAnalysisSteps(Math.min(run.used, MAX_EVAL_STEPS) - used);
-  if ("signal" in run) return "budget";
+  if (run.stop) return run.stop;
   if (run.value.length === 0) return { ends, interior, closed: false, left: open.rooms };
   const left = roomsOutside([...ctx.ir.walls, ...run.value], ctx.rooms);
   return "refused" in left ? left : { ends, interior, closed: left.length === 0, left };

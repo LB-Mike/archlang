@@ -73,6 +73,7 @@ import type {
 import { num, q } from "./source-tokens.js";
 import { buildInputGraph } from "./input-graph.js";
 import { siteBlock } from "../site-block.js";
+import { hasColumnBox } from "../plugin-shape.js";
 
 /** The pair clauses of a `walls from rooms` statement, as Plan JSON (absent when none). */
 function pairsJson(stmt: RWallsFromRooms): Pick<WallsFromRoomsJson, "open" | "between"> {
@@ -141,7 +142,7 @@ export function resolvedToJson(ir: ResolvedPlan, tol: number = DEFAULT_TOL, carr
   const openingEls = ir.elements.filter((e): e is ROpening => e.kind === "opening");
   const furnEls = ir.elements.filter((e): e is RFurniture => e.kind === "furniture");
   const dimEls = ir.elements.filter((e): e is RDim => e.kind === "dim");
-  const columnEls = ir.elements.filter((e): e is RColumn => e.kind === "column");
+  const columnEls = ir.elements.filter((e): e is RColumn => e.kind === "column" && hasColumnBox(e));
 
   const rooms = roomEls.map((r): RoomJson & { id: string } => {
     const uses = [...roomUses(r)];
@@ -362,6 +363,7 @@ export function resolvedToJson(ir: ResolvedPlan, tol: number = DEFAULT_TOL, carr
       ...(o.poly ? { polygon: o.poly.map((pt) => ({ x: pt.x, y: pt.y })) } : {}),
       ...(o.label !== undefined ? { label: o.label } : {}),
       ...(o.rail !== undefined && !o.railDerived ? { rail: [...o.rail] } : {}),
+      ...(o.steps ? { steps: { ...o.steps } } : {}),
       ...mark(o),
     }));
 
@@ -506,12 +508,6 @@ export interface PlanJsonDropped {
   level?: number;
 }
 
-/**
- * The kinds whose resolved element says whether its id was written (`_idAuthored`), which the
- * document cannot: every row's id is written back as `id=…` (the `auto id` row).
- */
-const ID_AUTHORED_KINDS: ReadonlySet<string> = /* @__PURE__ */ new Set(["wall", "room", "door", "window", "furniture"]);
-
 /** What one storey holds and its document cannot carry. `level` is absent on a single-storey plan. */
 function droppedFromStorey(
   storey: ResolvedPlan,
@@ -565,12 +561,12 @@ function droppedFromStorey(
   // Every row's `id` is written as `id=…`, so an element whose id the resolver made up comes back
   // with an authored one (`_idAuthored`, which a lint hint reads to name an element by its id).
   const autoIds = elements
-    .filter(
-      (e) =>
-        ID_AUTHORED_KINDS.has(e.kind) &&
-        (e as { _derived?: unknown })._derived === undefined &&
-        (e as { _idAuthored?: boolean })._idAuthored !== true,
-    )
+    .filter((e) => {
+      const facets = facetsOf(e.kind);
+      if (!facets?.tracksId || facets.unprojected) return false;
+      if ("_derived" in e && e._derived !== undefined) return false;
+      return !("_idAuthored" in e && e._idAuthored === true);
+    })
     .map((e) => e.id);
   add("auto id", autoIds.length, autoIds);
   for (const kind of UNPROJECTED_KINDS) {
@@ -592,6 +588,9 @@ function droppedFromStorey(
     const ids = elements.filter((e) => e.kind === def.kind).map((e) => def.nameOf?.(e) ?? e.id);
     add("extension", ids.length, ids, def.keyword);
   }
+  // A column a plugin resolved to a shape of its own (a round one) has no rectangle to write (RM9.311).
+  const boxless = elements.filter((e) => e.kind === "column" && !hasColumnBox(e)).map((e) => e.id);
+  add("extension", boxless.length, boxless, registry.byKind.get("column")?.keyword);
   // A `place` the document does not carry as `components`/`instances` (PS3.9) is exported
   // flattened, its rows under dotted ids that no source can declare, so the composition does not
   // come back (RM3.1: dropped until `place` round-trips).

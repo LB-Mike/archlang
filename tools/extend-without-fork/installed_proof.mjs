@@ -5,13 +5,12 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual as same } from "node:util";
 
 // gen:doors workshop
-const workshop = (statement = "") => `plan "Workshop" {
+const workshop = `plan "Workshop" {
   units mm
   grid 50
   room id=shop at (0,0) size 4000x3000 label "Workshop"
   walls from rooms exterior 200 partition 100
   window id=light on shop.top width 1200
-  ${statement}
 }`;
 // end workshop
 
@@ -65,9 +64,9 @@ const deskpad = {
 };
 
 const statement = "deskpad id=mine at (600,800) wide 1400 deep 700";
-const before = workshop(statement);
+const before = workshop.replace("\n}", `\n  ${statement}\n}`);
 // end deskpad
-export { deskpad };
+export { before as workshopPlan, deskpad };
 const edits = {
   none: before,
   wider: before.replace("wide 1400", "wide 1600"),
@@ -242,8 +241,20 @@ export const exitCode = (checks) => (Object.values(checks).every((c) => c.status
 // The native call also settles the letter case of a Windows path.
 const real = realpathSync.native;
 
+// Where the package was found is in the answer even when reading on fails (`null`: not found at all).
 export function installation() {
-  const resolved = real(fileURLToPath(import.meta.resolve("@chanmeng666/archlang")));
+  const found = { resolved: null };
+  try {
+    return locate(found);
+  } catch (error) {
+    return { ...found, status: "failed", error: String(error) };
+  }
+}
+
+function locate(found) {
+  found.resolved = fileURLToPath(import.meta.resolve("@chanmeng666/archlang"));
+  const resolved = real(found.resolved);
+  found.resolved = resolved;
   const modules = join(real(process.cwd()), "node_modules");
   const expected = join(modules, "@chanmeng666", "archlang");
   // Anchor the check before following links. Only the package may link into a local pnpm store.

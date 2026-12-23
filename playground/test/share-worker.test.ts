@@ -33,6 +33,7 @@ import {
 } from "../worker/share-core.js";
 import type { Env, ShareMeta } from "../worker/types.js";
 import { supportsDeflateRaw } from "./helpers.js";
+import { importSource } from "../../test/helpers/tmp.js";
 
 // Node 18 has neither a global `crypto` nor a "deflate-raw" DecompressionStream; the Worker runtime
 // has both. The suite needs the second, so it skips (visibly) where it is missing.
@@ -44,6 +45,18 @@ const STUDIO = read("examples/studio.arch");
 const ORIGIN = "https://playground.archlang.uk";
 
 const worker = makeShareWorker({ compile, diagnosticToJson, ERROR_CATALOG, inputTooLarge, rateLimited });
+
+/** Where a short link's page sends a browser that opened it with `hash`: its one script, run. */
+async function landing(page: string, hash = ""): Promise<string> {
+  const script = page.split("<script>")[1]!.split("</script>")[0]!;
+  let to = "";
+  const replace = (url: string) => {
+    to = url;
+  };
+  type Page = { default: (location: { hash: string; replace: typeof replace }) => void };
+  (await importSource<Page>(`export default (location) => {${script}}`)).default({ hash, replace });
+  return to;
+}
 
 /** Workers KV over a Map, counting writes. */
 function fakeKv(seed: Record<string, { value: string; metadata: ShareMeta | null }> = {}) {
@@ -165,9 +178,11 @@ describe.skipIf(!supportsDeflateRaw)("short links: what POST /api/share refuses"
     const { env, kv } = fakeEnv();
     const res = await worker.fetch(post("A".repeat(SHORT_LINK_PAYLOAD_CAP_CHARS + 1)), env);
     expect(res.status).toBe(413);
-    const body = (await res.json()) as { error: { code: string; diagnostic: { code: string } } };
+    const body = (await res.json()) as { error: { code: string; diagnostic: { code: string; fix: string } } };
     expect(body.error.code).toBe("payload_too_large");
     expect(body.error.diagnostic.code).toBe("E_INPUT_TOO_LARGE");
+    expect(body.error.diagnostic.fix).toContain("Shorten the plan");
+    expect(JSON.stringify(body)).not.toContain("npx");
     expect(kv.puts()).toBe(0);
   });
 
@@ -188,7 +203,10 @@ describe.skipIf(!supportsDeflateRaw)("short links: what POST /api/share refuses"
     const { env } = fakeEnv();
     const res = await worker.fetch(post(bomb), env);
     expect(res.status).toBe(413);
-    expect(await code(res)).toBe("source_too_large");
+    expect(await code(res.clone())).toBe("source_too_large");
+    const text = await res.text();
+    expect(text).toContain("Shorten the plan");
+    expect(text).not.toContain("npx");
     expect(await decodePayload(bomb, 1024)).toBe("source_too_large");
     // A plan of exactly the cap is read; the cap is the core share subpath's, the one the hosted MCP
     // Worker reads too (packages/mcp-worker/src/limits.ts re-exports it).
@@ -222,9 +240,11 @@ ${" ".repeat(SOURCE_CAP_BYTES - 13)}
     const res = await worker.fetch(post(encodePlanHash(STUDIO)), env);
     expect(res.status).toBe(429);
     expect(res.headers.get("retry-after")).toBe(String(RATE_PERIOD_SECONDS));
-    const body = (await res.json()) as { error: { code: string; diagnostic: { code: string } } };
+    const body = (await res.json()) as { error: { code: string; diagnostic: { code: string; fix: string } } };
     expect(body.error.code).toBe("rate_limited");
     expect(body.error.diagnostic.code).toBe("E_RATE_LIMITED");
+    expect(body.error.diagnostic.fix).toContain(`Wait ${RATE_PERIOD_SECONDS} seconds`);
+    expect(JSON.stringify(body)).not.toContain("npx");
     expect(kv.puts()).toBe(0);
   });
 
@@ -347,9 +367,18 @@ describe.skipIf(!supportsDeflateRaw)("short links: resolving", () => {
     expect(page).toContain(`<meta property="og:image:width" content="1200">`);
     expect(page).toContain(`<meta property="og:image:height" content="630">`);
     expect(page).toContain(`<meta name="twitter:image" content="${ORIGIN}/s/${body.id}.png">`);
-    expect(page).toContain(`location.replace("/#z=${payload}")`);
+    expect(page).toContain(`location.replace("/#z=${payload}"`);
+    expect(await landing(page)).toBe(`/#z=${payload}`);
     expect(page).toContain(`<noscript><meta http-equiv="refresh" content="0; url=/#z=${payload}"></noscript>`);
     expect(await decodePayload(payload)).toBe(STUDIO);
+  });
+
+  it("hands on the storey a short link carries in its fragment, and nothing else (RM9.352)", async () => {
+    const page = sharePageHtml({ origin: ORIGIN, id: "abcdefgh", payload: "AAAA", title: "T", image: { url: "u" } });
+    expect(await landing(page, "#level=2")).toBe("/#z=AAAA&level=2");
+    expect(await landing(page, "#level=-1")).toBe("/#z=AAAA&level=-1");
+    for (const hash of ["", "#", "#level=", "#level=2&edit", "#edit", "#z=BBBB", "#level=2x", '#level=1"</script>'])
+      expect(await landing(page, hash), hash).toBe("/#z=AAAA");
   });
 
   it("HEAD answers the same headers with no body, and is not counted as an open", async () => {
@@ -466,6 +495,49 @@ describe("the static paths stay the asset layer's", () => {
     const res = await worker.fetch(new Request(`${ORIGIN}/robots.txt`, { method: "POST", body: "x" }), env);
     expect(res.headers.get("x-from")).toBe("assets");
     expect(assetCalls).toHaveLength(7);
+  });
+
+  it("a missing file under /assets/ is the asset layer's 404 with no-store, and nothing else changes (RM9.443)", async () => {
+    const IMMUTABLE = "public, max-age=31536000, immutable";
+    // `_headers` binds to the path, so the asset layer's 404 for a missing /assets/ file says `immutable` too.
+    const layer = (status: number) => ({
+      ASSETS: {
+        fetch: async () =>
+          new Response(null, {
+            status,
+            statusText: "from the layer",
+            headers: { "cache-control": IMMUTABLE, "access-control-allow-origin": "*", "x-from": "assets" },
+          }),
+      },
+    });
+    const ask = async (path: string, status: number, method = "GET") => {
+      const res = await worker.fetch(get(path, method), fakeEnv(layer(status)).env);
+      return { status: res.status, text: res.statusText, headers: Object.fromEntries(res.headers) };
+    };
+    const own = {
+      "access-control-allow-origin": "*",
+      "cache-control": IMMUTABLE,
+      "x-from": "assets",
+    };
+    for (const path of ["/assets/index-gone0000.js", "/assets/a.css?v=1", "/assets/", "/assets/deep/er.woff2"])
+      for (const method of ["GET", "HEAD"])
+        expect(await ask(path, 404, method), `${method} ${path}`).toEqual({
+          status: 404,
+          text: "from the layer",
+          headers: { ...own, "cache-control": "no-store" },
+        });
+    // A file the layer turns out to have, any other answer, and every other path keep the layer's headers.
+    for (const [path, status] of [
+      ["/assets/index-here0000.js", 200],
+      ["/assets/index-here0000.js", 304],
+      ["/assets/index-gone0000.js", 405],
+      ["/assets", 404],
+      ["/assetsx/a.js", 404],
+      ["/examples/assets/a.js", 404],
+      ["/embed.html", 200],
+      ["/no-such-page", 404],
+    ] as const)
+      expect(await ask(path, status), `${status} ${path}`).toEqual({ status, text: "from the layer", headers: own });
   });
 
   it("binds the store, the limiter at the numbers the code states, and the counter; logs no request", () => {

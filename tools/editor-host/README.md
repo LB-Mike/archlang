@@ -141,6 +141,10 @@ never from a message's words). Each leaves the document untouched:
   exactly one. The same door's `head` changes its `describe()` row, so it gets `not-a-door-width`
   first; a position that reads the width gets `door-moved`, and a `keep` inside an `if` that reads
   it `keep-added-or-removed`.
+- A door in a component that takes the width as an argument (`front(front_w)`): `scope-unproven`,
+  since the parameter is read at the call, not in the door's width. A door whose width names the
+  top-level parameter itself can be written, inside a component too. A door with no `id` is refused
+  under the id `describe()` gives it (`door_1`): `scope-unproven`. Write an `id` on it first.
 - A parameter the target does not read: `target-unchanged`. A target that is not a door, or that
   changes other than by its width: `not-a-door-width` (`fields` names a `describe()` field that
   moved, such as a `between` door's `centreline_at`). A door that moves as it widens:
@@ -154,8 +158,8 @@ never from a message's words). Each leaves the document untouched:
 - The document changed after the preview, even with the same widths, or after the confirm:
   `stale`, and the later text stays.
 
-**View-only plans.** A plan the host can draw but not write in is still shown: one that has
-`level` blocks (`impact()` compares the lowest storey only, so it cannot show that the upper door
+**View-only plans.** A plan the host can draw but not write in is still shown: one that has two or
+more `level` blocks (`impact()` compares the lowest storey only, so it cannot show that the upper door
 reads the same parameter), one whose door width is not a top-level numeric `let`, or one where the
 number cannot be replaced alone. This is an example of one narrow edit, not an editor for the
 whole language.
@@ -206,7 +210,7 @@ list is never a pass.
   (`annotation-budget`, `stair-budget`, `enclosure-budget`, …), or a rule passing over one
   element it does not measure (`curved-window-host`, `curved-wc-wall`, `curved-landing-wall`,
   `unsupported-host-geometry`, `wide-wc-pan`, `no-roof-plane`, `roof-junction`,
-  `curved-opening-host`, `curved-room-under-roof`, `overlapping-roofs`, `stair-roof-unclear`); `cause` names it, with its `family`. Those last
+  `curved-opening-host`, `curved-room-under-roof`, `overlapping-roofs`, `stair-roof-unclear`, `roof-outline`, `curved-front-wall`); `cause` names it, with its `family`. Those last
   are filed once per storey, so a window that moves onto a curved wall beside another leaves the
   coverage as it was, and the tall unit it no longer stands over would read as fixed. The
   package exports its skip reasons as a type only, so the host cannot read the list: a reason
@@ -298,19 +302,22 @@ At the start the study is 3700 wide on centrelines but has just 3550 clear.
 `impact()` checks the three locks and reports a newly disconnected room.
 `describe()` shows which rooms the inner door joins. Its `keep min clear` rows
 give the measured spans. Subtracting each signed margin recovers the limit in that
-drawing. The host checks for changed or missing limits and compares each reading
-with the request it kept.
+drawing. The host checks for changed or missing limits.
 
-For comparison, `validateIntent()` checks the new numbers on centrelines. Together
+`validateIntent()` measures the new minimums between wall faces
+(`roomDimensions[].clearSpanMm`), and the host compares those readings with the request
+it kept. For comparison it also checks the same numbers on centrelines (`widthMm`). Together
 with the drawing's own limits that leaves nine positions. Six meet the request.
 The study falls short at 4250, 4300 and 4350. Each rejected row shows why.
-If `intent.roomDimensions` gains a clear span check, it can take over the independent
-size check. Today a missing reading or a request for a particular clear direction
-gets “not checked”. So does a room with a wall that stops inside it, because the
-reading leaves that wall out. A shorter side gives no direction.
+A missing reading gets “not checked”. A room open on a side has none, and neither has one with
+a wall the reading leaves out: a wall that stops inside the room, a curved wall or a slanted one.
+A deleted or repeated limit gets no reading either. Nor does a request for a particular clear
+direction, because a shorter side gives no direction.
 
-The check does not limit what else a candidate changes, such as a wall's thickness.
-Of the new lint warnings it refuses just a disconnected room.
+The check does not limit what else a candidate changes. A change that moves a reading, such
+as a thicker partition, is judged by that reading. One that leaves every reading, limit and lock
+as it was, such as a new label, gets through. Of the new lint warnings the check
+refuses just a disconnected room.
 
 `by-hand.mjs` works from lengths alone. Each room loses half an outside wall and
 half the partition. Here the shorter sides are horizontal, so the living room has
@@ -318,8 +325,8 @@ x − 150 clear and the study has 7850 − x. The command compares both readings
 both decisions at every position. It picks no winner.
 
 `test/tools-editor-host-shared-wall.test.ts` also changes the width and wall thicknesses.
-It tries a lower, softer or deleted limit, a moved entrance, a missing or moved inner door
-and an extra wall, one at a time. These files stay in the repository, outside the npm package.
+It tries a lower, softer, repeated or deleted limit, a moved entrance, a missing or moved inner
+door, a missing outside wall and an extra wall, one at a time. These files stay in the repository, outside the npm package.
 
 ## Who may use a draft
 
@@ -334,9 +341,10 @@ One may use it as the next draft. One needs a yes for each draft.
 None may write the file or send anything. The example does neither.
 
 `openGrant()` keeps a copy of the original and the terms. This example writes
-the goal, limits, suggestions, preference and scope in the function, each with
-who supplied it. The caller sets the try count, the expiry and the separate
-rights to try, choose and write.
+the goal, suggestions, preference and scope in the function, each with who
+supplied it. The caller sets the try count, the expiry and the separate
+rights to try, choose and write. It can also pass other `limits`. Without
+them the grant keeps the shared-wall request.
 `decide(grant, original, draft, now)` takes time from the caller.
 Each trial counts, including a repeat or a failed check.
 The host can use `approve(original, draft)` to record a yes before a trial.
@@ -349,15 +357,69 @@ It is not a security boundary.
 
 This host accepts just a change to the number in `wall_x`.
 It checks the rooms, partition and inner door against the original.
-It checks thickness even when a wall moves. It replays the edit to catch
-extra text. Drawing comments and tool input cannot grant permission.
+It checks thickness even when a wall moves. A move of less than 10 mm is judged like
+any other. It replays the edit to catch extra text. Drawing comments and tool input cannot grant permission.
 
 Each side supplies its own `source` and optional in-memory `imports`.
 The host compares the files actually read. A changed import is out of scope.
 Even with unchanged imports the shared-wall check cannot read them.
 That gives `unknown`, as does a failed compile, a missing import or an
-object the host cannot pair. The host keeps the differences it can read.
+object the host cannot pair, a plan of two storeys, a limit that is not there exactly
+once and a span it cannot measure. A draft that throws when it is read is `unknown`
+too, and counts as a try. The host keeps the differences it can read.
 An unknown result cannot become the next draft.
+
+## Handing a draft to a second process
+
+After the build, run this from the repository root.
+
+```sh
+node tools/editor-host/handoff.mjs
+```
+
+The first process moves the wall to x = 3950 and hands the draft over. The second starts with
+none of the host's own variables and no history. (Windows adds a few of its own, such as
+`PATH` and `TEMP`.) It gets one package on a pipe, measures the draft again
+and makes the next edit: living at least 3950, study at least 3650, the wall moved as little
+as possible. It answers x = 4100, which is 150 mm right of the draft it got and 200 mm left of
+the first drawing. The command also hands over the wrong draft, and the second process refuses it.
+
+`pack()` holds both sources with their imports, the kept request, the next task, the tool
+version, the units, the storey, the measured spans and a list of what was not checked.
+`order()` is what the host recorded itself: the versions and a SHA-256 of each part.
+Send the two by different routes. A package that swaps the draft everywhere agrees with
+itself, and just the order shows it. If the host records the wrong draft too, nothing here finds it.
+
+`receive(text, order, { installed, permit })` answers for the package it read:
+
+| What is wrong | Answer |
+|---|---|
+| Another parent draft, original, import, request, next task, unit, storey or tool version | `refused`, with the part named (`wrong-parent`, `wrong-import`, …) |
+| A part missing on either side, or a picture where the source should be | `unknown` (`missing`). Nothing is rebuilt from a preview |
+| A limit or position that is null, not a number or not a length, even when both sides agree on it | `unknown` (`missing` or `malformed`), with the field named |
+| Text that is not a package, or one nested too deep | `unknown` (`unreadable`) |
+| Any field it does not know, such as a permission | `refused` (`unexpected-field`) |
+| The draft no longer meets the kept request, or reads differently from the package | `parent-does-not-hold` or `reading-differs` |
+| A next task that asks for less than the kept request | `refused` (`request-lowered`) |
+| A preference it does not know | `unknown` (`unknown-preference`) |
+| Rooms that do not share exactly one upright wall line | `unknown` (`wall-not-measured`) |
+
+Permission is never handed over. The second process has what its own host gives it in `permit`.
+With no permit the new draft is `try-only`, whatever the first process was allowed to do.
+A permit without an expiry or a time allows nothing, and neither does one with a field it does
+not know. Each position is a try, so `tries` has to cover them all. A refusal shows no draft.
+
+The two distances come from the measured wall, so `wall_x` may be written 3950, 395cm or 3.95m.
+
+When several positions are left, the answer is `unknown` with all of them: `no-preference` if the
+task names none, `tie` if two are equally near. If the task allows a person to take over (`takeover: true`) it is
+`person-decides`. Either way both sources come back in `recover`, and no draft is picked.
+`handTo()` starts the second process. If that gives no answer, the answer is `unknown` (`no-answer`).
+
+This is the shared-wall example and nothing wider: one storey, no imported files in the
+measuring (an unchanged import gives `unknown`), one number to change. The draft handed over
+must be one such change away from the original. The digests show a mix-up.
+They are not a signature.
 
 ## What the door editor does not do
 

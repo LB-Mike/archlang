@@ -58,6 +58,8 @@
     "!dist/error-catalog.js.map",
     "!dist/compile-path.js",
     "!dist/compile-path.js.map",
+    "!dist/describe-path.js",
+    "!dist/describe-path.js.map",
     "!dist/first-use-path.js",
     "!dist/first-use-path.js.map",
     "!dist/actions-path.js",
@@ -91,6 +93,7 @@
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "test": "vitest run",
+    "test:dist": "vitest run editors/vscode test/font-url-bundlers.test.ts test/strict-element.test.ts test/tools-editor-host.test.ts test/tools-extend-without-fork.test.ts test/npm-tarball.test.ts",
     "test:coverage": "vitest run --coverage --testTimeout=30000",
     "test:watch": "vitest",
     "cli": "tsx src/cli.ts",
@@ -117,6 +120,8 @@
     "gen:mcp-capabilities": "tsx --tsconfig packages/mcp/scripts/tsconfig.gen.json packages/mcp/scripts/gen-capabilities.ts",
     "gen:mcp-http-contract": "tsx --tsconfig packages/mcp/scripts/tsconfig.gen.json packages/mcp-worker/scripts/gen-http-contract.ts",
     "release:pin": "tsx scripts/bump-lockstep.ts",
+    "release:prepare": "tsx scripts/release-prepare.ts",
+    "release:ship": "node scripts/release-ship.mjs",
     "gen:surface": "tsx scripts/gen-surface.ts",
     "gen:test-index": "tsx scripts/gen-test-index.ts",
     "gen:module-map": "tsx scripts/gen-module-map.ts",
@@ -200,6 +205,16 @@
     },
     "tsup": {
       "esbuild": "^0.28.2"
+    },
+    "@vscode/vsce": {
+      "minimatch": "^11.0.8"
+    },
+    "test-exclude": {
+      "glob": "^14.0.6",
+      "minimatch": "^11.0.8"
+    },
+    "vitest": {
+      "tinypool": "^2.1.2"
     },
     "@azure/identity": {
       "@azure/msal-node": "^7.1.1"

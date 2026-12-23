@@ -2,7 +2,8 @@
  * `stair [id=] at (x,y) size WxH dir up|down [width <mm>]` — a straight flight of
  * stairs drawn as the conventional plan symbol. Or the block form (issue #362),
  * `stair [id=] dir up|down width <mm> { flight … landing … flight … }`: one stair of
- * authored rectangles, in climbing order on every storey.
+ * authored rectangles, in climbing order on every storey. Either takes `rail <sides>` after its
+ * `width`: a fact for the 3D preview, which this symbol does not draw.
  *
  * A stair is vertical circulation, so it is more than a drawing: the same `id` on two
  * `level` blocks declares one shaft, which is what lets `describe()` report a `vertical`
@@ -13,7 +14,9 @@
  * **What a block's flights mean.** Each is entered and left across the edges it shares with its
  * neighbours, so its direction is arithmetic on what the author wrote (ADR 0004), and neither
  * its long side nor an `entry` word decides it. Nothing here lays a stair out: a piece that does
- * not meet the next is refused (`E_STAIR_PIECES`), never moved.
+ * not meet the next is refused (`E_STAIR_PIECES`), never moved. A stair may end on a winder landing
+ * (card ST.4); no flight is left there to say which way it turns, so the author does (`turn left`,
+ * `turn right`), and the side it is left across is the last winder's back edge.
  *
  * Step meter (`MAX_EVAL_STEPS`, `src/expr.ts`): a block's pairwise overlap test is charged one
  * step per pair of pieces before it runs.
@@ -24,9 +27,9 @@
  * the id joins two stops, never geometry.
  */
 
-import type { Point, StairNode, StairPiece, VerticalDir } from "../ast.js";
-import { VERTICAL_DIRS } from "../ast.js";
-import { oppositeSide, type Side } from "../algebra/d4.js";
+import type { Point, RailEdge, RailSide, StairNode, StairPiece, StairTurnWord, VerticalDir } from "../ast.js";
+import { RAIL_EDGES, RAIL_SIDES, VERTICAL_DIRS } from "../ast.js";
+import { oppositeSide, type Side, SIDES_CW } from "../algebra/d4.js";
 import type { Diagnostic, Span } from "../diagnostics.js";
 import { chargeSteps } from "../expr.js";
 import { VERTEX_EPS } from "../geometry/polygon.js";
@@ -40,7 +43,11 @@ import { fmt3, fmtMessage } from "../num-format.js";
 import { flightAxis, flightsOf, isBlockStair, MAX_WINDERS, piecesOf, tailEdge } from "../vertical.js";
 import { breakLineEnds, runTooLong, runTreads, stairGlyph } from "./vertical-glyphs.js";
 import { failExpected, failNear } from "../clause-order.js";
+import { railSides } from "./outdoor.js";
 import { TOKEN_TEXT } from "../grammar/tokens.js";
+
+/** The words of the `turn` clause, for its one reader and the language spec's generator. */
+export const STAIR_TURN_WORDS: readonly StairTurnWord[] = ["left", "right"];
 
 /** The pieces a block `stair`'s `{ … }` holds, each read by its word. */
 const STAIR_PIECES = ["flight", "landing"] as const;
@@ -59,6 +66,34 @@ export function parseVerticalDir(ctx: ParseCtx, keyword: string): VerticalDir {
   return t.value as VerticalDir;
 }
 
+/**
+ * The optional `rail <sides>` after a stair's `width`, on either form. The word, and each side after
+ * it, is the clause only on the statement's own line, and `rail` never before `=` or `(`, so a
+ * binding or a component of that name on the next line stays what it was. A repeated side is read
+ * once, so the list never outgrows {@link RAIL_EDGES} and needs no charge on the step meter.
+ */
+function parseRail(ctx: ParseCtx, node: StairNode): void {
+  const sameLine = (): boolean => ctx.peek().line === ctx.peek(-1).line;
+  const after = ctx.peek(1).type;
+  if (!sameLine() || !ctx.isKeyword("rail") || after === "equals" || after === "lparen") return;
+  const kw = ctx.next();
+  const words: RailEdge[] = [];
+  while (sameLine() && ctx.isType("ident") && (RAIL_EDGES as readonly string[]).includes(ctx.peek().value)) {
+    const word = ctx.next().value as RailEdge;
+    if (!words.includes(word)) words.push(word);
+    if (sameLine() && ctx.isType("comma")) ctx.next();
+  }
+  if (words.length === 0) {
+    const msg = `A \`rail\` clause needs at least one side (${RAIL_EDGES.join("|")})`;
+    // With nothing left on the line, `rail` itself is at fault, and no token stands where a side could:
+    // `expected` would offer the sides at the next line's first word, where they are not read.
+    if (!sameLine()) ctx.failAt(msg, { start: kw.start, end: kw.end });
+    failExpected(ctx, msg, RAIL_EDGES);
+  }
+  node.rail = words;
+  node.railSpan = { start: kw.start, end: ctx.peek(-1).end };
+}
+
 /** The block form, read from its `dir` on: `flight` and `landing` mean something only in here. */
 function parseBlock(ctx: ParseCtx, id: string, line: number): StairNode {
   const dir = parseVerticalDir(ctx, "stair");
@@ -68,6 +103,7 @@ function parseBlock(ctx: ParseCtx, id: string, line: number): StairNode {
     ctx.next();
     node.width = ctx.parseExpr();
   }
+  parseRail(ctx, node);
   if (!ctx.isType("lcurly")) {
     failExpected(
       ctx,
@@ -98,6 +134,18 @@ function parseBlock(ctx: ParseCtx, id: string, line: number): StairNode {
       ctx.next();
       piece.winders = ctx.parseExpr();
       piece.span = ctx.spanFrom(t.start);
+    }
+    // Read on any landing, so that one it does not belong on is refused by name, but only on the
+    // landing's own line and only before `left` or `right`: `turn` stays a name everywhere else.
+    // (An error's list of words that fit gains it only there, and after `winders`.)
+    const sameLine = piece.kind === "landing" && ctx.peek().line === ctx.peek(-1).line;
+    if (sameLine && (piece.winders ? ctx.isKeyword("turn") : ctx.peek().value === "turn")) {
+      const word = ctx.peek(1);
+      if (word.line === ctx.peek().line && (STAIR_TURN_WORDS as readonly unknown[]).includes(word.value)) {
+        ctx.next();
+        piece.turn = ctx.next().value as StairTurnWord;
+        piece.span = ctx.spanFrom(t.start);
+      }
     }
     pieces.push(piece);
   }
@@ -182,8 +230,28 @@ function refusal(
     }
   }
   const last = pieces[pieces.length - 1]!;
-  if (last.kind !== "flight") return { why: `Stair "${id}" must end on a flight, not a landing`, span: last.span };
-  if (pieces.length < 3)
+  for (const [i, p] of pieces.entries()) {
+    if (p.turn === undefined) continue;
+    const n = (i + 1) / 2;
+    if (p.winders === undefined)
+      return {
+        why: `Stair "${id}": landing ${n} has no \`winders\`, so it takes no \`turn\`; write \`winders <n> turn ${p.turn}\` on the winder landing a stair ends on`,
+        span: p.span,
+      };
+    if (p !== last)
+      return {
+        why: `Stair "${id}": landing ${n} takes no \`turn\`: the flight after it says which way it turns. Write \`winders <n>\` alone`,
+        span: p.span,
+      };
+  }
+  if (last.kind !== "flight" && last.winders === undefined)
+    return { why: `Stair "${id}" must end on a flight, not a landing`, span: last.span };
+  if (last.kind !== "flight" && last.turn === undefined)
+    return {
+      why: `Stair "${id}" ends on a winder landing, so it must say which way it turns, as a person climbing: write \`winders <n> turn left\` or \`winders <n> turn right\``,
+      span: last.span,
+    };
+  if (last.kind === "flight" && pieces.length < 3)
     return { why: `Stair "${id}" needs at least two flights; a single flight is the straight form` };
   chargeSteps((pieces.length * (pieces.length - 1)) / 2);
   for (let i = 0; i < rects.length; i++) {
@@ -237,10 +305,17 @@ function bandHeld(c: Contact, centre: number, width: number): boolean {
   return c.lo - VERTEX_EPS <= centre - width / 2 && centre + width / 2 <= c.hi + VERTEX_EPS;
 }
 
+/** The side a person climbing across `from`, then turning `turn`, steps out of a square landing by.
+ *  Going up the page is entering by the bottom, and a right turn there leaves by the right: the
+ *  sides run clockwise, so a right turn is one side back from the one entered by, a left turn one on. */
+function sideAfterTurn(from: Side, turn: StairTurnWord): Side {
+  return SIDES_CW[(SIDES_CW.indexOf(from) + (turn === "right" ? 3 : 1)) % 4]!;
+}
+
 /**
  * Why landing `n` (1-based among the landings) cannot be divided into `count` winders, or null. A
  * winder landing is a quarter turn, `width` × `width`, entered across one side and left across an
- * adjacent one, so its treads fan from the corner those two sides share ({@link winderCorner}).
+ * adjacent one (`after` is absent on the last one, whose `turn` is a quarter by its words), so its treads fan from the corner those two sides share ({@link winderCorner}).
  */
 function winderRefusal(
   id: string,
@@ -248,7 +323,7 @@ function winderRefusal(
   count: number,
   landing: BBox,
   before: BBox,
-  after: BBox,
+  after: BBox | undefined,
   width: number,
 ): string | null {
   if (!Number.isInteger(count))
@@ -257,6 +332,7 @@ function winderRefusal(
     return `Stair "${id}": landing ${n} takes \`winders\` 2 to ${MAX_WINDERS}, a whole number of tapered steps (found ${fmt3(count)})`;
   if (Math.abs(landing.w - width) > VERTEX_EPS || Math.abs(landing.h - width) > VERTEX_EPS)
     return `Stair "${id}": landing ${n} with \`winders\` must be the flight \`width\` square (${fmt3(width)} × ${fmt3(width)} mm), not ${fmt3(landing.w)} × ${fmt3(landing.h)} mm`;
+  if (after === undefined) return null;
   const a = contact(landing, before)!.side;
   const b = contact(landing, after)!.side;
   if (a === b || a === oppositeSide(b))
@@ -337,14 +413,27 @@ function resolveBlock(n: StairNode, ctx: ResolveCtx): RStair {
     const w = pieces[j]!.winders;
     if (w !== undefined) {
       const count = evaluateIn(ctx, w);
-      const why = winderRefusal(id, (j + 1) / 2, count, r, rects[j - 1]!, rects[j + 1]!, width);
+      const why = winderRefusal(id, (j + 1) / 2, count, r, rects[j - 1]!, rects[j + 1], width);
       if (why) return stop({ severity: "error", message: why, code: "E_STAIR_PIECES", span: pieces[j]!.span });
       landing.winders = count;
+      const { turn } = pieces[j]!;
+      if (turn !== undefined) landing.exit = sideAfterTurn(contact(r, rects[j - 1]!)!.side, turn);
     }
     landings.push(landing);
   }
-  const boarded = n.dir === "up" ? flights[0]! : flights[flights.length - 1]!;
-  return { kind: "stair", id, ...box, dir: n.dir, width, flights, landings, _tail: boarded.tail, span: n.span };
+  const boarded = n.dir === "up" ? flights[0]!.tail : (landings.at(-1)?.exit ?? flights.at(-1)!.tail);
+  return {
+    kind: "stair",
+    id,
+    ...box,
+    dir: n.dir,
+    width,
+    ...(n.rail ? { rail: railSides(n.rail) } : {}),
+    flights,
+    landings,
+    _tail: boarded,
+    span: n.span,
+  };
 }
 
 export const stair: ElementDef = {
@@ -352,7 +441,7 @@ export const stair: ElementDef = {
   keyword: "stair",
   // `set` applies no bare word to this kind: its resolver reads nothing from `ctx.defaults`.
   setWords: {},
-  doc: "A straight flight of stairs: treads, a break line and an UP/DN direction arrow. Or one turning stair, written `stair dir up width 1000 { flight … landing … flight … }`: each `flight` and `landing` takes its own `at` and `size`, in climbing order on every storey, and each touches the next. A quarter-turn landing `width` × `width` may take `winders <n>` (2–8): tapered steps fanning from its inner corner instead of a level landing.",
+  doc: "A straight flight of stairs: treads, a break line and an UP/DN direction arrow. Or one turning stair, written `stair dir up width 1000 { flight … landing … flight … }`: each `flight` and `landing` takes its own `at` and `size`, in climbing order on every storey, and each touches the next. A quarter-turn landing `width` × `width` may take `winders <n>` (2–8): tapered steps fanning from its inner corner instead of a level landing. A stair may end on one, written `winders <n> turn left|right`, as a person climbing turns: the last winder's back edge is then where it meets the floor above.",
   params: [
     {
       name: "at",
@@ -374,6 +463,13 @@ export const stair: ElementDef = {
       default: "on a straight stair, the footprint's cross-axis extent",
       doc: "Flight width across the run, in mm; may not exceed the footprint. A turning stair must state it.",
     },
+    {
+      name: "rail",
+      type: RAIL_EDGES.join("|"),
+      optional: true,
+      default: "not stated: the 3D preview puts a balustrade on every open side",
+      doc: "The sides of the page that may carry a balustrade in the 3D preview; a straight stair's two long sides, any side of a turning stair. The plan's symbol does not change. Every side written must be one of those; then a `none` among the words wins, then an `all`.",
+    },
   ],
 
   parse(ctx: ParseCtx): StairNode {
@@ -390,6 +486,7 @@ export const stair: ElementDef = {
       ctx.next();
       node.width = ctx.parseExpr();
     }
+    parseRail(ctx, node);
     return node;
   },
 
@@ -424,6 +521,17 @@ export const stair: ElementDef = {
         width = cross;
       }
     }
+    // Only a long side can carry a balustrade: the flight is entered and left across the other two.
+    const sides: readonly RailSide[] = flightAxis(size) === "y" ? ["left", "right"] : ["top", "bottom"];
+    const end = n.rail?.find((w) => w !== "all" && w !== "none" && !sides.includes(w));
+    if (end !== undefined) {
+      ctx.diag({
+        severity: "error",
+        message: `Stair "${id}" is entered or left across its ${end} side, so \`rail\` can name only ${sides.map((w) => `\`${w}\``).join(" and ")}`,
+        code: "E_STAIR_RAIL",
+        span: n.railSpan ?? n.span,
+      });
+    }
     const long = runTooLong(`Stair "${id}"`, size, n.span);
     if (long) ctx.diag(long);
     // A written `width` is flagged so a hint can quote the clause to edit (RM1.3b); absent otherwise.
@@ -434,6 +542,7 @@ export const stair: ElementDef = {
       size,
       dir: n.dir,
       width,
+      ...(n.rail ? { rail: railSides(n.rail).filter((s) => sides.includes(s)) } : {}),
       ...(n.width !== undefined ? { _widthAuthored: true } : {}),
       span: n.span,
     };
@@ -478,10 +587,17 @@ export const stair: ElementDef = {
     const { id } = t;
     const r = t.rect(el.at, el.size);
     const out: RStair = { ...el, id, at: r.at, size: r.size, _tail: t.side(tailEdge(el)) };
+    // A side is a handed word: the frame turns it as it does a void's `rail`, back in canonical order.
+    if (el.rail) {
+      const on = new Set(el.rail.map((s) => t.side(s)));
+      out.rail = RAIL_SIDES.filter((s) => on.has(s));
+    }
     if (el.flights !== undefined) {
       out.flights = el.flights.map((f) => ({ ...t.rect(f.at, f.size), tail: t.side(f.tail) }));
       out.landings = el.landings!.map((l) =>
-        l.winders === undefined ? t.rect(l.at, l.size) : { ...t.rect(l.at, l.size), winders: l.winders },
+        l.winders === undefined
+          ? t.rect(l.at, l.size)
+          : { ...t.rect(l.at, l.size), winders: l.winders, ...(l.exit ? { exit: t.side(l.exit) } : {}) },
       );
     }
     if (t.reflected !== (el._mirror === true)) out._mirror = true;

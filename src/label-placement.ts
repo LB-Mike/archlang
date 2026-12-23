@@ -480,9 +480,11 @@ export class BoxSums {
     }
     if (!this.grid) {
       if (pay) {
+        // A read a box to count what it fills, then what the inserts fill (card RM9.184).
+        pay(boxes.length);
         let fill = 0;
         for (const b of boxes) fill += gridSafe(b) ? cellsFilled(gridBox(b), this.cellSize()) * CELL_FILL_READS : 1;
-        pay(boxes.length + fill);
+        pay(fill);
       }
       this.grid = new GridIndex<number>(this.cell);
       for (let i = 0; i < boxes.length; i++) this.index(i);
@@ -881,7 +883,8 @@ export function wrapLabels(
  * The same argument, for the same reason, for the ground. A `fence` node's bounding box is its
  * whole run, often the entire site, and a balcony's rail ticks sit outside the building; neither
  * is something a room name can collide with. The surfaces themselves ride the `floor` pass; the
- * last test catches the rails and the fences, which ride `furniture`.
+ * last test catches the rails and the fences, which ride `furniture`. The one TEXT the ground draws
+ * there, the `DN` of an `outdoor` surface's steps, is not skipped: it is read like a stair's.
  *
  * A shown `route` (RM9.79) is read the same way, its label included: it is an overlay on the
  * drawing, and showing it must not move a room's name (`show` moves no `lint()` fact but the
@@ -895,7 +898,9 @@ export function underLabels(n: SceneNode): boolean {
   if (n.layer === "floor" || n.layer === "wallFill" || n.layer === "wallFace") return true;
   if (n.layerName === ROOF_LAYER) return true;
   if (n.layerName !== undefined && ROUTE_LAYERS.includes(n.layerName)) return true;
-  return n.layer !== "labels" && n.layerName !== undefined && OUTDOOR_LAYERS.includes(n.layerName);
+  return (
+    n.layer !== "labels" && n.prim.t !== "text" && n.layerName !== undefined && OUTDOOR_LAYERS.includes(n.layerName)
+  );
 }
 
 /** A text primitive. */
@@ -1057,9 +1062,10 @@ function relocate(
   // Every read below is charged before it is made (card RM9.152): here the groups' nodes, read three
   // times over (their own set, their texts' boxes, the plot order's keys), and every node of the
   // drawing; each node boxed as an obstacle and each text measured is charged as it is read.
+  pay(groups.length);
   let groupNodes = 0;
   for (const g of groups) groupNodes += Math.max(0, g.to - g.from);
-  pay(3 * groupNodes + nodes.length + groups.length);
+  pay(3 * groupNodes + nodes.length);
 
   // Nodes a room contributed are not obstacles to their own room; the label text is
   // tracked as a sequentially-placed rect below, and the floor fill is what the label
@@ -1074,8 +1080,9 @@ function relocate(
   // the reason this pass runs where it does — the `dims auto` numbers. `floor` is what
   // a label sits on, and the wall passes were handled above.
   for (let i = 0; i < nodes.length; i++) {
-    if (own.has(i)) continue;
     const n = nodes[i]!;
+    // The word of a surface's own steps (`DN`) stands where it is drawn, so the surface's name keeps off it too.
+    if (own.has(i) && !(n.layer === "furniture" && n.prim.t === "text")) continue;
     if (underLabels(n)) continue;
     pay(primReads(n.prim));
     const b = primBBox(n.prim);

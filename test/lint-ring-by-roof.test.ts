@@ -27,9 +27,16 @@ import {
   ALSO_CLOSED,
   atticOf,
   divided,
+  eastGable,
+  eastWall,
+  GABLES,
   gable,
+  LEAN_TO,
+  OPEN_END,
   placed,
+  RETURNS_ALONE,
   RING_TABLE,
+  roofless,
   STILL_OPEN,
   TWO_ROOFS,
 } from "./tables/ring-by-roof-plans.js";
@@ -68,6 +75,26 @@ suite("the ring closed by the roof", () => {
     // Without the roof the same walls are read as they always were.
     expect(exteriorRingOpen.check(atticContext(src, [], { roofs: () => undefined }))).toHaveLength(bare);
     expect(open === 0 || open === bare).toBe(true);
+  });
+
+  it("under a room that stands on roofs of a storey between, alone or together, the roof further down closes nothing", () => {
+    const on = (roofs: string) =>
+      edited(
+        atticOf(gable(0, 1552, 5448), gable(9000, 1552, 5448), ROOM),
+        ["height 2570 slab 250", "height 2170 slab 250"],
+        [
+          "  level 3 ",
+          `  level 3 "Mid" height 400 slab 200 {\n    room id=mid at (0,3000) size 9000x1000\n${roofs}  }\n  level 4 `,
+        ],
+      );
+    // 172.2 at the most, under the 400 of its storey.
+    const deck = (x0: number, x1: number) =>
+      `    roof polygon (${x0},0) (${x1},0) (${x1},7000) (${x0},7000) rise down pitch 1 eaves 50\n`;
+    expect(of(on(""))).toEqual([]);
+    expect(of(on(deck(0, 4500)))).toEqual([]);
+    const whole = of(on(deck(0, 9000)));
+    expect(whole.length).toBeGreaterThan(0);
+    expect(of(on(deck(0, 4500) + deck(4500, 9000))).map((d) => d.message)).toEqual(whole.map((d) => d.message));
   });
 
   const FRAMES = [0, 90, 180, 270].flatMap((r) => [false, true].map((m) => [r as 0 | 90 | 180 | 270, m] as const));
@@ -145,6 +172,89 @@ suite("the ring closed by the roof", () => {
   }, 30_000);
 });
 
+suite("a whole gable missing: no warning, and no evidence that the storey is closed", () => {
+  const shells = (src: string, storey: number) => {
+    const { levels, ir } = resolvePlan(src);
+    const ctx = buildLintContext(levels[storey]?.ir ?? ir!, DEFAULT_RULESET, LINT_RULES);
+    const read = openShells({ walls: ctx.ir.walls, segs: ctx.wallSegs, rooms: ctx.rooms, rects: ctx.roomRects });
+    if ("refused" in read) throw new Error(read.refused);
+    return read;
+  };
+
+  it.each(GABLES.map((r) => [r.name, r] as const))("%s", (_name, { src, ends, bare, open }) => {
+    // The candidates come from the walls, the same with the roof and without it; the roof only takes away.
+    expect([shells(src, 1).ends.length, shells(roofless(src), 1).ends.length]).toEqual([ends, ends]);
+    expect(of(roofless(src))).toHaveLength(bare);
+    expect(of(src)).toHaveLength(open);
+    // Neither count says a ring closes: `describe()` counts written walls alone and says none does.
+    for (const s of [src, roofless(src)]) {
+      const attic = describe(s).levels!.find((l) => l.level === 3)!;
+      expect(JSON.stringify(attic.totals)).toContain('"gross_internal_area_omitted":"no-closed-exterior-ring"');
+    }
+  });
+
+  it("the same in every frame", () => {
+    for (const { name, src, bare, open } of GABLES)
+      for (const [rotate, mirror] of [0, 90, 180, 270].flatMap((r) =>
+        [false, true].map((m) => [r as 0 | 90 | 180 | 270, m] as const),
+      ))
+        for (const [s, n] of [
+          [src, open],
+          [roofless(src), bare],
+        ] as const) {
+          const { src: turned, modules } = placed(s, rotate, mirror);
+          expect(of(turned, modules), name).toHaveLength(n);
+        }
+  }, 60_000);
+
+  it("one straight exterior wall alone is no shell, the rest left out by mistake or on purpose", () => {
+    const missing = GABLES.find((r) => r.bare === 0)!.src;
+    for (const [src, storey] of [
+      [missing, 1],
+      [OPEN_END, 1],
+      [LEAN_TO, 0],
+    ] as const) {
+      const { levels, ir } = resolvePlan(src);
+      const walls = (levels[storey]?.ir ?? ir!).walls.filter((w) => w.category === "exterior");
+      expect(walls.map((w) => w.points.length)).toEqual([2]);
+      const { runs, ends } = shells(src, storey);
+      expect([runs, ends]).toEqual([[], []]);
+      expect(of(src)).toEqual([]);
+    }
+  });
+
+  it("a gable alone that writes short returns is not one straight line: it warns", () => {
+    for (const src of [RETURNS_ALONE, roofless(RETURNS_ALONE)]) expect(of(src).length).toBeGreaterThan(0);
+  });
+
+  it("beside an exterior cross wall it warns, but for one along no room's edge and one the roof closes with", () => {
+    const [west, cross] = [gable(0, 1552, 5448), gable(4500, 1552, 5448)];
+    const half = (id: string, x: number) => `room id=${id} at (${x},1552) size 4500x3896 label "${id}" uses storage`;
+    expect(of(atticOf(west, cross, half("a", 0), half("b", 4500)))).toHaveLength(2);
+    // One room runs through under the cross wall.
+    expect(of(atticOf(west, cross, ROOM))).toEqual([]);
+    // The only room ends at it, and the roof closes the two gaps.
+    const closed = atticOf(west, cross, half("a", 0));
+    expect(of(closed)).toEqual([]);
+    expect(of(roofless(closed))).toHaveLength(2);
+  });
+
+  it("the end 1000 mm shorter is too far inside the line for its distance to be given", () => {
+    // The line is y 5941.70 and the end at y 7200: 1258.3 mm inside, 1048.3 mm as drawn (half of 420 mm further).
+    const shorter = GABLES.find((r) => r.name === "the east gable 1000 mm shorter at one end")!.src;
+    const said = of(shorter).map((d) => d.message);
+    expect(said[0]).toBe(
+      "The exterior walls do not close: their ends stop 11543 mm apart from (0, 6200) to (11500, 7200), centreline to " +
+        "centreline on level 3. No wall joins them, so the shell encloses no floor and counts in no gross internal area.",
+    );
+    for (const m of said) expect(m).not.toContain("inside it");
+    // Drawn to within 1000 mm of the line it is given, a millimetre further in it is not.
+    const at = (y: number) => stops(eastGable(gable(11500, y, 10140, 420)));
+    expect(at(7151)).toEqual(["stops 1209.3 mm inside it"]);
+    expect(at(7152)).toEqual([]);
+  });
+});
+
 suite("what the warning says", () => {
   it("an end that stops short of the line: how far, and where the line is", () => {
     const [d, ...more] = of(rowOf("gables 1 m short of the line"));
@@ -203,6 +313,27 @@ suite("what the warning says", () => {
   });
 });
 
+suite("where a gable that runs past the line crosses it", () => {
+  it("a crossing past the roof's own length does not carry the line there", () => {
+    // The wall's end stands at x = 9000, over the wall below. It crosses the line at `x`, and the roof's line ends
+    // at 9200, half a wall past the ring. From 9200 on nothing closes the storey between the end and the line.
+    const round = (x: number) => eastWall(`(9000,500) (${x},500) (${x},5448) (9000,5448)`, x);
+    for (const [x, open] of [
+      [9150, 0],
+      [9300, 1],
+      [10000, 1],
+    ] as const)
+      expect(of(round(x)), String(x)).toHaveLength(open);
+  });
+
+  it("a crossing on an arc is not read: the line stops at the wall's end, and the warning stays", () => {
+    const wall = (way: string) => eastWall(`(8000,500) ${way} (9000,5448)`, 8200);
+    expect(of(wall("(9000,3500)"))).toEqual([]);
+    expect(of(wall("arc (9000,3500) radius 20000"))).toHaveLength(1);
+    expect(of(wall("arc (9000,3500) radius 20000 cw"))).toHaveLength(1);
+  });
+});
+
 suite("past a budget: a coverage skip, and every warning stays", () => {
   const src = rowOf("gables on the line");
   const openOf = (ctx: ReturnType<typeof atticContext>) => {
@@ -225,6 +356,41 @@ suite("past a budget: a coverage skip, and every warning stays", () => {
     expect(ringByRoof(ctx, open)).toMatchObject({ closed: true, left: [] });
     expect(ringByRoof(ctx, open, MAX_EVAL_STEPS - 1)).toBe("budget");
   });
+
+  /** The steps `src` takes: the fewest left on the meter that are enough. */
+  const cost = (src: string): number => {
+    const ctx = atticContext(src);
+    const open = openOf(ctx);
+    let [lo, hi] = [0, 100_000];
+    expect(typeof ringByRoof(ctx, open, MAX_EVAL_STEPS - hi)).toBe("object");
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (ringByRoof(ctx, open, MAX_EVAL_STEPS - mid) === "budget") lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+
+  it("each corner past the line, each piece of open-air ground and each of its corners costs steps", () => {
+    // A gable that runs on past the line for `n` corners: the walk back to the line takes one step a corner.
+    const past = (n: number) => {
+      const pts = Array.from({ length: n }, (_, i) => `(${9000 - (i % 2)},${1000 - (n - i) * 500})`);
+      return eastWall(`${pts.join(" ")} (9000,5448)`, 9000);
+    };
+    expect(cost(past(21)) - cost(past(1))).toBeGreaterThanOrEqual(20);
+    // Decks beside the house: each is read against both lines and against both ends of the gap between the rooms,
+    // four readings of three steps.
+    const decks = (n: number) =>
+      divided(true, ...Array.from({ length: n }, (_, i) => `outdoor deck at (${20000 + i * 1000},0) size 900x900`));
+    expect(cost(decks(100)) - cost(decks(0))).toBeGreaterThanOrEqual(1200);
+    // One deck whose edge crosses the strip along the line at every corner.
+    const teeth = (n: number) => {
+      const edge = Array.from({ length: n }, (_, i) => `(${3000 + i * 10},${i % 2 ? 1500 : 1600})`);
+      const deck = `outdoor deck polygon (3000,600) ${edge.join(" ")} (6900,600)`;
+      return eastWall("(9000,1552) (9000,5448)", 9000, deck);
+    };
+    expect(cost(teeth(102)) - cost(teeth(2))).toBeGreaterThanOrEqual(200);
+  }, 30_000);
 
   it("the second reading's: the walls and the roof's pieces run under the caps of the first", () => {
     const ctx = atticContext(src);
