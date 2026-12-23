@@ -183,20 +183,20 @@ const TAU = Math.PI * 2;
  *
  * `arcParamAt` in `./arc.js` deliberately clamps and snaps (it answers "where along this
  * edge does an opening sit"); a mitre has to be able to say "0.3 mm PAST the end", which
- * is what this answers. The offset is normalised into `(−π, π]` rather than `[0, 2π)`,
- * so an overshoot reads as `t > 1` instead of wrapping round to just under 1. That
- * necessarily breaks down when `|sweep|` approaches `2π` — there is no room left to
- * overshoot into — and a near-full-circle face has no meaningful mitre either, so the
- * caller falls back to a bevel there.
+ * is what this answers. The offset is measured from the arc's MIDDLE and normalised into
+ * `(−π, π]` there, so a point past the end reads as `t > 1` and one before the start as
+ * `t < 0` however far round the arc goes: past a half circle, measuring from the start
+ * would read its own far part as "before the start". What is left of the circle outside
+ * the arc is split evenly between the two ends.
  */
 export function arcParamSigned(arc: Arc, p: Point): number {
   const mag = Math.abs(arc.sweep);
   if (mag === 0) return 0;
   const th = Math.atan2(p.y - arc.center.y, p.x - arc.center.x);
-  let d = (arc.sweep >= 0 ? th - arc.start : arc.start - th) % TAU;
+  let d = ((arc.sweep >= 0 ? th - arc.start : arc.start - th) - mag / 2) % TAU;
   if (d > Math.PI) d -= TAU;
   if (d <= -Math.PI) d += TAU;
-  return d / mag;
+  return d / mag + 0.5;
 }
 
 /**

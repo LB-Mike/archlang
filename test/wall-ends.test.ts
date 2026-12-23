@@ -320,6 +320,25 @@ describe("wall ends that meet a curve", () => {
     expect(Math.max(...pts.map((p) => p.y))).toBeLessThan(1000.02);
   });
 
+  it("stops both free ends of a curve past a half circle flush, the long way round", () => {
+    const r = 2000;
+    for (const thickness of [100, 600])
+      for (const deg of [181, 200, 260, 300, 340]) {
+        const sweep = (deg * Math.PI) / 180;
+        const b = { x: r * Math.cos(sweep), y: r * Math.sin(sweep) };
+        const a = { x: r, y: 0 };
+        const c: JoinableWall = {
+          ...wall(thickness, a, b),
+          arcs: [{ center: { x: 0, y: 0 }, r, a, b, sweep, start: 0 }],
+        };
+        for (const w of [c, flipped(c)]) {
+          expect(loops([w]), `${thickness} ${deg}`).toHaveLength(1);
+          // The band between its two faces: radius × thickness × turn.
+          expect(area([w]) / (r * thickness * sweep), `${thickness} ${deg}`).toBeCloseTo(1, 2);
+        }
+      }
+  });
+
   it("stops a free straight end flush though a curve is near, but not on the curve's own wall", () => {
     const c = curve(100, { x: 0, y: 1000 }, { x: 1000, y: 0 }, 1000, "cw");
     const cut = (y: number) => wallEndCuts([c, wall(100, { x: 5, y: -900 }, { x: 5, y })])[1]?.end;

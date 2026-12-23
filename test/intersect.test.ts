@@ -195,11 +195,22 @@ describe("subArc / reverseArc / arcParamSigned", () => {
     expect(arcPointAt(r, 0)).toEqual(arc.b);
   });
 
+  it("arcParamSigned reads both ends of an arc past a half circle, and just beyond them", () => {
+    for (const deg of [181, 200, 260, 300, 340]) {
+      const sweep = (deg * Math.PI) / 180;
+      const at = (a: number) => P(10 * Math.cos(a), 10 * Math.sin(a));
+      const big = { center: P(0, 0), r: 10, a: at(0), b: at(sweep), sweep, start: 0 };
+      for (const t of [-0.02, 0, 0.3, 0.5, 0.9, 1, 1.02]) {
+        expect(arcParamSigned(big, at(sweep * t)), `${deg} ${t}`).toBeCloseTo(t, 9);
+        expect(arcParamSigned(reverseArc(big), at(sweep * t)), `${deg} ${t} back`).toBeCloseTo(1 - t, 9);
+      }
+    }
+  });
+
   it("arcParamSigned reads an OVERSHOOT as t > 1, where arcParamAt would clamp", () => {
     // A quarter arc, and a point a tenth of a quarter PAST its end on the same circle.
-    // The (−π, π] normalisation is what makes an overshoot read as t > 1 instead of
-    // wrapping round to just under 1; the room to overshoot into is `π − |sweep|`, so
-    // a near-half-turn face has none — which is why a mitre falls back to a bevel there.
+    // The (−π, π] normalisation about the arc's middle is what makes an overshoot read as
+    // t > 1 instead of wrapping round to just under 1.
     const quarter = arcFromChord(P(10, 0), P(0, 10), 10, "ccw", false)!;
     // Built from the angle directly: `arcPointAt` short-circuits t ≥ 1 to the authored
     // endpoint, so asking it for an overshoot would hand back the end and prove nothing.
