@@ -383,7 +383,7 @@ export interface BandWall {
 }
 
 /** One offset FACE, before it is joined to its neighbours. */
-type Face = { t: "line"; a: Point; b: Point; d: Vec2 } | { t: "arc"; arc: Arc };
+export type Face = { t: "line"; a: Point; b: Point; d: Vec2 } | { t: "arc"; arc: Arc };
 
 /**
  * What {@link wallBand} hands back through its `faces` argument: the segments that have a band,
@@ -413,11 +413,14 @@ const faceToEdge = (f: Face): Edge => (f.t === "line" ? { t: "line", a: f.a, b: 
  * The offset of one wall segment on side `σ`.
  *
  * For an arc the delta is `−sign(sweep)·σ·h` — see the header for the derivation, and
- * `test/band.test.ts`'s tangent-continuity case for the pin.
+ * `test/band.test.ts`'s tangent-continuity case for the pin. Where the curve is tighter than half the
+ * wall is thick the inner face has no radius left: it is the centre, a point, and the wall a sector.
  */
-function offsetFace(seg: { a: Point; b: Point; arc?: Arc }, sigma: 1 | -1, h: number): Face {
+export function offsetFace(seg: { a: Point; b: Point; arc?: Arc }, sigma: 1 | -1, h: number): Face {
   if (seg.arc) {
     const delta = -Math.sign(seg.arc.sweep) * sigma * h;
+    const c = seg.arc.center;
+    if (seg.arc.r + delta <= 0) return { t: "arc", arc: { ...seg.arc, r: 0, a: c, b: c } };
     return { t: "arc", arc: arcOffset(seg.arc, delta) };
   }
   const d = unit2(sub2(seg.b, seg.a));
@@ -431,7 +434,7 @@ function offsetFace(seg: { a: Point; b: Point; arc?: Arc }, sigma: 1 | -1, h: nu
 }
 
 /** Candidate meeting points of two faces' supporting geometry (infinite line / full circle). */
-function faceMeetCandidates(prev: Face, next: Face): Point[] {
+export function faceMeetCandidates(prev: Face, next: Face): Point[] {
   if (prev.t === "line" && next.t === "line") {
     const m = meetLines(prev.a, prev.d, next.a, next.d);
     return m ? [m] : [];
@@ -456,6 +459,7 @@ function faceMeetCandidates(prev: Face, next: Face): Point[] {
 
 /** An arc face re-cut so it ENDS at `M` (which must lie on its circle). */
 function retargetArcEnd(arc: Arc, M: Point): Arc | null {
+  if (arc.r === 0) return arc;
   const t = arcParamSigned(arc, M);
   if (!(t > -0.5 && t < 1.5)) return null;
   return { center: arc.center, r: arc.r, a: arc.a, b: M, sweep: arc.sweep * t, start: arc.start };
@@ -463,6 +467,7 @@ function retargetArcEnd(arc: Arc, M: Point): Arc | null {
 
 /** An arc face re-cut so it STARTS at `M` (which must lie on its circle). */
 function retargetArcStart(arc: Arc, M: Point): Arc | null {
+  if (arc.r === 0) return arc;
   const t = arcParamSigned(arc, M);
   if (!(t > -0.5 && t < 1.5)) return null;
   return { center: arc.center, r: arc.r, a: M, b: arc.b, sweep: arc.sweep * (1 - t), start: arc.start + arc.sweep * t };
@@ -598,15 +603,15 @@ export function wallBand(w: BandWall, intern: PointInterner, faces?: BandFaces, 
   //
   // An end a junction cut (`ends`, from `./wall-ends.ts`) is not capped: each face stops at the
   // cut path's point on its own side, and the cap runs along the path instead.
-  const startCut = cutAt(ends?.start, first, "start", plus.faces[0]);
-  const endCut = cutAt(ends?.end, last, "end", plus.faces[plus.faces.length - 1]);
+  const startCut = cutAt(ends?.start, first, "start", plus.faces[0], minus.faces[0]);
+  const endCut = cutAt(ends?.end, last, "end", plus.faces[plus.faces.length - 1], minus.faces[minus.faces.length - 1]);
   const sideRun = (side: { faces: Face[]; bevels: Map<number, boolean> }, sigma: 1 | -1): Edge[] => {
     const head = startCut
       ? trimFace(side.faces, "start", sigma === 1 ? startCut[0]! : startCut[startCut.length - 1]!)
-      : capEnd(side.faces, "start", h);
+      : capEnd(side.faces, "start", h, first.arc);
     const tail = endCut
       ? trimFace(side.faces, "end", sigma === 1 ? endCut[0]! : endCut[endCut.length - 1]!)
-      : capEnd(side.faces, "end", h);
+      : capEnd(side.faces, "end", h, last.arc);
     return [...head, ...sideRunEdges(side.faces, side.bevels), ...tail];
   };
   const plusEdges = sideRun(plus, 1);
@@ -640,9 +645,10 @@ export function wallBand(w: BandWall, intern: PointInterner, faces?: BandFaces, 
  * reproduces `segmentRectangle`'s four points exactly and adds no fifth edge. An ARC
  * face cannot be extended along itself, so the cap becomes a short straight tail of
  * length `h` along the end tangent: the same two cap POINTS `arcBandRing` computes, with
- * a real arc between them instead of a dragged first chord.
+ * a real arc between them instead of a dragged first chord. `centre` is the segment's own curve, which
+ * still has a tangent where a face has shrunk to its centre.
  */
-function capEnd(faces: Face[], which: "start" | "end", h: number): Edge[] {
+function capEnd(faces: Face[], which: "start" | "end", h: number, centre: Arc | undefined): Edge[] {
   const idx = which === "start" ? 0 : faces.length - 1;
   const f = faces[idx]!;
   if (f.t === "line") {
@@ -651,25 +657,34 @@ function capEnd(faces: Face[], which: "start" | "end", h: number): Edge[] {
     return [];
   }
   if (which === "start") {
-    const t = arcTangentAt(f.arc, f.arc.a);
+    const t = f.arc.r === 0 ? arcTangentAt(centre!, centre!.a) : arcTangentAt(f.arc, f.arc.a);
     return [{ t: "line", a: along(f.arc.a, t, -h), b: f.arc.a }];
   }
-  const t = arcTangentAt(f.arc, f.arc.b);
+  const t = f.arc.r === 0 ? arcTangentAt(centre!, centre!.b) : arcTangentAt(f.arc, f.arc.b);
   return [{ t: "line", a: f.arc.b, b: along(f.arc.b, t, h) }];
 }
 
 /**
  * A junction cut path for one end, ordered so its FIRST point is on the `σ = +1` face (the side
  * `plusFace` lies on) and its last on the `σ = −1` face. `null` for no cut, or a cut that
- * cannot apply (a curved end segment, or a path whose ends are not either side of the wall).
+ * cannot apply (a path whose ends are not either side of the wall, or that a curved face cannot reach).
  */
 function cutAt(
   path: readonly Point[] | undefined,
   seg: { a: Point; b: Point; arc?: Arc },
   which: "start" | "end",
   plusFace: Face | undefined,
+  minusFace: Face | undefined,
 ): Point[] | null {
-  if (!path || path.length < 2 || seg.arc || !plusFace || plusFace.t !== "line") return null;
+  if (!path || path.length < 2 || !plusFace || !minusFace) return null;
+  if (plusFace.t === "arc" && minusFace.t === "arc") {
+    // A path starts on the + side of the wall seen LEAVING the junction, which is the wall's own + side
+    // at its start and its other side at its end. (A curve can carry a face point round past the end's
+    // tangent, so the test of sides below would not do.)
+    const cut = which === "start" ? [...path] : [...path].reverse();
+    const reach = which === "start" ? retargetArcStart : retargetArcEnd;
+    return reach(plusFace.arc, cut[0]!) && reach(minusFace.arc, cut[cut.length - 1]!) ? cut : null;
+  }
   const d = unit2(sub2(seg.b, seg.a));
   const V = which === "start" ? seg.a : seg.b;
   const n = perp(d);
@@ -680,11 +695,12 @@ function cutAt(
   return s0 > 0 ? [...path] : [...path].reverse();
 }
 
-/** Move a straight end face's endpoint to `p` (a point on its own line), in place. */
+/** Move an end face's endpoint to `p` (a point on its own line or circle), in place. */
 function trimFace(faces: Face[], which: "start" | "end", p: Point): Edge[] {
   const idx = which === "start" ? 0 : faces.length - 1;
   const f = faces[idx]!;
   if (f.t === "line") faces[idx] = which === "start" ? { ...f, a: p } : { ...f, b: p };
+  else faces[idx] = mapArcFace(which === "start" ? retargetArcStart(f.arc, p) : retargetArcEnd(f.arc, p)) ?? f;
   return [];
 }
 

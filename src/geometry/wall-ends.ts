@@ -44,10 +44,17 @@
  * Such a point can reach past the old square caps, which a wall's own `bounds()` (computed
  * without its neighbours) does not cover: by at most `MITER_LIMIT · h` from `V`.
  *
- * ## What is left alone
+ * ## Curved ends
  *
- * A junction with a curved segment at it (an arc end, or an arc passing through `V`) keeps the
- * square caps: the faces there are circles, and a line-only rule must not approximate them.
+ * Where only ENDS meet at `V`, some of them curved, the same rule holds with each curved wall's own
+ * faces, which are circles: a straight wall running on into a curve meets it as one wall written with
+ * an arc segment would. A curve and a wall of another thickness running on in line do not meet but
+ * step at `V`, as two straight walls do, though the circle would reach the other face further round.
+ *
+ * ## What is left alone, curves included
+ *
+ * A curved end that lands on a wall passing through `V`, and any end on another curve's wall or at its
+ * face, keep their square caps: a flat end does not close against a round face.
  * So does a junction where two rays leave in the same direction (walls drawn on top of each
  * other): there is no sector between them to cut.
  *
@@ -59,9 +66,11 @@ import type { Point } from "../ast.js";
 import type { Arc } from "./arc.js";
 import type { GridBox } from "./grid-index.js";
 import { overlapIndex } from "./grid-index.js";
+import { arcTangentAt, distPointToArc } from "./arc.js";
+import { faceMeetCandidates, offsetFace } from "./band.js";
 import { MITER_LIMIT } from "../scene.js";
 import type { Vec2 } from "./intersect.js";
-import { cross2, dot2, meetLines, perp, sub2, unit2 } from "./intersect.js";
+import { arcParamSigned, cross2, dot2, meetLines, perp, reverseArc, sub2, unit2 } from "./intersect.js";
 
 /**
  * How close (mm) a wall end must be to another wall's centreline to count as meeting it (a T).
@@ -94,7 +103,7 @@ export interface WallEndCuts {
 interface Seg {
   a: Point;
   b: Point;
-  arc: boolean;
+  arc?: Arc;
 }
 
 /** The straight-or-curved segments of a wall that have length, in order (as `wallBand` keeps them). */
@@ -106,7 +115,7 @@ function segsOf(w: JunctionWall): Seg[] {
     const a = w.points[k]!;
     const b = w.points[(k + 1) % n]!;
     const arc = w.arcs?.[k];
-    if (arc ? arc.sweep !== 0 && arc.r > 0 : a.x !== b.x || a.y !== b.y) out.push({ a, b, arc: !!arc });
+    if (arc ? arc.sweep !== 0 && arc.r > 0 : a.x !== b.x || a.y !== b.y) out.push(arc ? { a, b, arc } : { a, b });
   }
   return out;
 }
@@ -125,6 +134,8 @@ interface Ray {
   len: number;
   /** For a wall that ENDS here: which wall and which end. */
   cut?: { wall: number; which: "start" | "end" };
+  /** The end segment's curve, run away from the junction. */
+  arc?: Arc;
   /** Sort tie-break: the wall's index. */
   wall: number;
   angle: number;
@@ -195,22 +206,18 @@ export function wallEndCuts(walls: readonly JunctionWall[], capFreeEnds = false)
         done.add(f);
       }
     }
-    // A curve at the junction: leave it square.
-    if (here.some((x) => x.seg.arc)) continue;
-    if (
-      arcs.length &&
-      arcsNear(
-        arcs.map((a) => a.seg),
-        V,
-      )
-    )
+    // Beside a curve the end is not one of, a square cap stays: it may be the join.
+    if (arcs.some((o) => !here.some((x) => x.seg === o.seg) && onCurve(o.seg.arc!, walls[o.wall]!.thickness / 2, V)))
       continue;
+    const curved = here.some((x) => x.seg.arc);
 
     const rays: Ray[] = [];
     for (const x of here) {
-      const d = unit2(sub2(x.other, x.v));
+      const arc = x.seg.arc && (x.which === "start" ? x.seg.arc : reverseArc(x.seg.arc));
+      const d = arc ? arcTangentAt(arc, x.v) : unit2(sub2(x.other, x.v));
       rays.push({
         d,
+        ...(arc ? { arc } : {}),
         h: walls[x.wall]!.thickness / 2,
         base: x.v,
         len: Math.hypot(x.other.x - x.v.x, x.other.y - x.v.y),
@@ -244,6 +251,7 @@ export function wallEndCuts(walls: readonly JunctionWall[], capFreeEnds = false)
       rays.push({ d, h, base: seg.a, len: L - t, wall, angle: Math.atan2(d.y, d.x) });
       rays.push({ d: back, h, base: seg.a, len: t, wall, angle: Math.atan2(back.y, back.x) });
     }
+    if (curved && rays.length > here.length) continue; // a wall passes through: a curve landing on it
     // A FREE end (nothing else here): stop flush at the end point, not a square cap h past it.
     // The cap only ever stood in for a join, and every join is now cut here; a free end left
     // capped pokes h past its own end point (and, drawn to stop at another wall's face, h into it).
@@ -274,11 +282,12 @@ export function wallEndCuts(walls: readonly JunctionWall[], capFreeEnds = false)
       if (!a.cut && !b.cut) continue;
       const fa = facePoint(a, 1),
         fb = facePoint(b, -1);
-      const M = meetLines(fa, a.d, fb, b.d);
+      const M = a.arc || b.arc ? meetCurved(a, b, V) : meetLines(fa, a.d, fb, b.d);
       // Usable if it stays within each cut wall's own segment, and no further from V than the
       // mitre limit a polyline wall's own corner is held to (`MITER_LIMIT`, which the stroke
       // join shares), measured on the thicker wall.
-      const inSeg = (r: Ray): boolean => !r.cut || (M ? dot2(sub2(M, V), r.d) <= r.len : false);
+      const inSeg = (r: Ray): boolean =>
+        !r.cut || (M ? (r.arc ? arcParamSigned(r.arc, M) <= 1 : dot2(sub2(M, V), r.d) <= r.len) : false);
       const near = M ? Math.hypot(M.x - V.x, M.y - V.y) <= MITER_LIMIT * Math.max(a.h, b.h) : false;
       if (M && inSeg(a) && inSeg(b) && near) {
         plusSide[k]!.push(M);
@@ -311,25 +320,42 @@ export function wallEndCuts(walls: readonly JunctionWall[], capFreeEnds = false)
   return out;
 }
 
+/**
+ * Where ray `a`'s + face meets ray `b`'s − face, one of them at least curved: the meeting point nearest
+ * `V`. `null` where they do not meet, or where walls of two thicknesses run on nearly in line, which step.
+ */
+function meetCurved(a: Ray, b: Ray, V: Point): Point | null {
+  if (a.h !== b.h) {
+    const T = meetLines(facePoint(a, 1), a.d, facePoint(b, -1), b.d);
+    if (!T || Math.hypot(T.x - V.x, T.y - V.y) > MITER_LIMIT * Math.max(a.h, b.h)) return null;
+  }
+  const face = (r: Ray, side: 1 | -1) =>
+    offsetFace(
+      { a: r.base, b: { x: r.base.x + r.d.x, y: r.base.y + r.d.y }, ...(r.arc ? { arc: r.arc } : {}) },
+      side,
+      r.h,
+    );
+  let best: Point | null = null;
+  let least = Number.POSITIVE_INFINITY;
+  for (const p of faceMeetCandidates(face(a, 1), face(b, -1))) {
+    const d = Math.hypot(p.x - V.x, p.y - V.y);
+    if (d < least) {
+      best = p;
+      least = d;
+    }
+  }
+  return best;
+}
+
 /** Ray `r`'s face on `side`, at the point level with the junction `V` (a square stop at V). */
 function squareAt(r: Ray, V: Point, side: 1 | -1): Point {
   const n = perp(r.d);
   // The face line, projected to the foot of V on the centreline.
   const t = dot2(sub2(V, r.base), r.d);
-  return { x: r.base.x + t * r.d.x + side * r.h * n.x, y: r.base.y + t * r.d.y + side * r.h * n.y };
+  // A curve's inner face goes no further in than its centre.
+  const h = r.arc && side === Math.sign(r.arc.sweep) ? Math.min(r.h, r.arc.r) : r.h;
+  return { x: r.base.x + t * r.d.x + side * h * n.x, y: r.base.y + t * r.d.y + side * h * n.y };
 }
 
-/** Does any curved segment pass within the tolerance of `V` (its chord box grown by its bulge)? */
-function arcsNear(arcSegs: readonly Seg[], V: Point): boolean {
-  // Conservative: a curve whose chord's box, grown by the chord length, holds V is treated as
-  // near. Junctions on curved walls keep their square caps either way.
-  return arcSegs.some((s) => {
-    const l = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) + JUNCTION_TOL_MM;
-    return (
-      V.x >= Math.min(s.a.x, s.b.x) - l &&
-      V.x <= Math.max(s.a.x, s.b.x) + l &&
-      V.y >= Math.min(s.a.y, s.b.y) - l &&
-      V.y <= Math.max(s.a.y, s.b.y) + l
-    );
-  });
-}
+/** Is `V` on a curve's wall, `h` either side of `arc`, or within the tolerance of its face? */
+const onCurve = (arc: Arc, h: number, V: Point): boolean => distPointToArc(V, arc) <= h + JUNCTION_TOL_MM;

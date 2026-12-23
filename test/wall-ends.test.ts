@@ -9,7 +9,9 @@
 
 import { describe, expect, it } from "vitest";
 import type { Point } from "../src/ast.js";
-import { tessellateLoop } from "../src/geometry/band.js";
+import { type Arc, arcFromChord, arcTangentAt } from "../src/geometry/arc.js";
+import { edgeEnd, edgeStart, loopArea, tessellateLoop } from "../src/geometry/band.js";
+import { reverseArc } from "../src/geometry/intersect.js";
 import { JUNCTION_TOL_MM, wallEndCuts } from "../src/geometry/wall-ends.js";
 import { joinWallSet, type JoinableWall } from "../src/wall-lowering.js";
 
@@ -131,7 +133,13 @@ describe("wall ends at a junction", () => {
 
   it("stops a free end flush at its end point, not a square cap past it", () => {
     const pts = outline([wall(100, { x: 0, y: 0 }, { x: 1000, y: 0 })]);
-    for (const p of [{ x: 0, y: 50 }, { x: 0, y: -50 }, { x: 1000, y: 50 }, { x: 1000, y: -50 }]) expect(has(pts, p)).toBe(true);
+    for (const p of [
+      { x: 0, y: 50 },
+      { x: 0, y: -50 },
+      { x: 1000, y: 50 },
+      { x: 1000, y: -50 },
+    ])
+      expect(has(pts, p)).toBe(true);
     expect(Math.min(...pts.map((p) => p.x))).toBeCloseTo(0, 9);
     expect(Math.max(...pts.map((p) => p.x))).toBeCloseTo(1000, 9);
     // A wall drawn to stop at another wall's face stops there, not h inside it.
@@ -172,5 +180,152 @@ describe("wall ends at a junction", () => {
     const b = outline([ws[2]!, ws[0]!, ws[1]!]);
     expect(b).toHaveLength(a.length);
     for (const p of a) expect(has(b, p, 1e-6)).toBe(true);
+  });
+});
+
+describe("wall ends that meet a curve", () => {
+  const V = { x: 0, y: 0 };
+  const curve = (thickness: number, a: Point, b: Point, r: number, dir: "cw" | "ccw"): JoinableWall => ({
+    ...wall(thickness, a, b),
+    arcs: [arcFromChord(a, b, r, dir, false)!],
+  });
+  /** The same run as one wall. */
+  const bent = (thickness: number, points: Point[], arcs: (Arc | undefined)[]): JoinableWall => ({
+    ...wall(thickness, ...points),
+    arcs,
+  });
+  const loops = (walls: JoinableWall[]) => joinWallSet(walls, [])!.result.outline;
+  const area = (walls: JoinableWall[]) => loops(walls).reduce((n, l) => n + loopArea(l), 0);
+  const flipped = (w: JoinableWall): JoinableWall => ({
+    ...w,
+    points: [...w.points].reverse(),
+    ...(w.arcs ? { arcs: [...w.arcs].reverse().map((a) => a && reverseArc(a)) } : {}),
+  });
+  /** Every order and direction two walls can be written in. */
+  const written = ([a, b]: [JoinableWall, JoinableWall]): JoinableWall[][] =>
+    [a, flipped(a)].flatMap((p) =>
+      [b, flipped(b)].flatMap((q) => [
+        [p, q],
+        [q, p],
+      ]),
+    );
+
+  /** Two joined outlines are one: as many edges, the same area, every vertex shared. */
+  const same = (two: JoinableWall[], one: JoinableWall[], tol = 0.02): void => {
+    expect(loops(two)).toHaveLength(1);
+    const verts = (ws: JoinableWall[]) => loops(ws).flatMap((l) => l.map(edgeStart));
+    for (const p of verts(two)) expect(has(verts(one), p, tol), `${p.x},${p.y}`).toBe(true);
+    expect(Math.abs(area(two) - area(one))).toBeLessThan(100 * tol);
+  };
+
+  it("runs a straight wall into a tangent half circle without a nib", () => {
+    const far = { x: 0, y: 1160 };
+    const end = { x: 616.25, y: 0 };
+    const two: [JoinableWall, JoinableWall] = [wall(100, far, V), curve(100, V, end, 308.125, "cw")];
+    const one = [bent(100, [far, V, end], [undefined, two[1].arcs![0]!])];
+    for (const ws of written(two)) same(ws, one);
+    // The nib: the outer face at x = -50 went on past the joint.
+    expect(
+      outline(two)
+        .filter((p) => p.x < -49.99)
+        .every((p) => p.y > -0.01),
+    ).toBe(true);
+  });
+
+  it("meets a curve at an angle, and one curve another, as one wall does", () => {
+    for (const thickness of [50, 100, 300]) {
+      for (const dir of ["cw", "ccw"] as const) {
+        for (let deg = -150; deg <= 150; deg += 15) {
+          const th = (deg * Math.PI) / 180;
+          const arc = curve(thickness, V, { x: 1500, y: 0 }, 1400, dir);
+          const far = { x: -1800 * Math.cos(th), y: -1800 * Math.sin(th) };
+          const other = curve(thickness, far, V, 2600, "cw");
+          for (const w of [wall(thickness, far, V), other]) {
+            const one = bent(thickness, [far, V, { x: 1500, y: 0 }], [w.arcs?.[0], arc.arcs![0]]);
+            const turn = Math.abs(area([w, arc]) - area([one]));
+            expect(turn, `${thickness} ${dir} ${deg}`).toBeLessThan(2);
+          }
+        }
+      }
+    }
+  });
+
+  it("joins cleanly where rounding leaves the tangent a little out", () => {
+    for (const grid of [1000, 100, 10, 1]) {
+      const at = (x: number, y: number): Point => ({ x: Math.round(x * grid) / grid, y: Math.round(y * grid) / grid });
+      for (let k = 0; k < 24; k++) {
+        const th = 0.1 + (k * Math.PI) / 12;
+        const turn = (x: number, y: number) =>
+          at(x * Math.cos(th) - y * Math.sin(th), x * Math.sin(th) + y * Math.cos(th));
+        const r = 308.125 + 37 * k;
+        const ws = [wall(100, turn(0, 1160), V), curve(100, V, turn(r, -r), r * 1.0001 + 1 / grid, "cw")];
+        const out = loops(ws);
+        expect(out).toHaveLength(1);
+        // No line of the outline but the two far ends and a step no longer than the rounding makes it.
+        const steps = out[0]!
+          .filter((e) => e.t === "line")
+          .map((e) => Math.hypot(edgeEnd(e).x - edgeStart(e).x, edgeEnd(e).y - edgeStart(e).y))
+          .filter((n) => n < 99);
+        for (const n of steps)
+          expect(n === 50 || n < 1.5 / grid || Math.abs(n - 50) < 1e-6, `${grid} ${k} ${n}`).toBe(true);
+      }
+    }
+  });
+
+  it("steps at the joint where a thinner straight wall runs on into a thicker curve", () => {
+    const pts = outline([wall(50, { x: 0, y: 1160 }, V), curve(100, V, { x: 616.25, y: 0 }, 308.125, "cw")]);
+    for (const x of [-50, -25, 25, 50]) expect(has(pts, { x, y: 0 }, 0.02), `${x}`).toBe(true);
+    expect(pts.some((p) => p.y > 1 && Math.abs(p.x) > 25.01 && p.x < 100)).toBe(false);
+  });
+
+  it("stops a free curved end flush at its end point, square to the curve there", () => {
+    const c = curve(100, V, { x: 1000, y: 1000 }, 1000, "cw");
+    const [ring] = loops([c]);
+    expect(ring).toHaveLength(4); // two faces and two straight ends
+    const pts = outline([c]);
+    for (const p of [
+      { x: 0, y: -50 },
+      { x: 0, y: 50 },
+      { x: 1050, y: 1000 },
+      { x: 950, y: 1000 },
+    ])
+      expect(has(pts, p, 0.02), `${p.x},${p.y}`).toBe(true);
+    expect(Math.min(...pts.map((p) => p.x))).toBeGreaterThan(-0.02);
+    expect(Math.max(...pts.map((p) => p.y))).toBeLessThan(1000.02);
+  });
+
+  it("stops a free straight end flush though a curve is near, but not on the curve's own wall", () => {
+    const c = curve(100, { x: 0, y: 1000 }, { x: 1000, y: 0 }, 1000, "cw");
+    const cut = (y: number) => wallEndCuts([c, wall(100, { x: 5, y: -900 }, { x: 5, y })])[1]?.end;
+    expect(cut(500)).toHaveLength(2);
+    expect(cut(800)).toBeUndefined();
+  });
+
+  it("leaves a curve that lands on another wall square-capped there", () => {
+    const c = curve(100, V, { x: 1000, y: 1000 }, 1000, "cw");
+    const cuts = wallEndCuts([c, wall(100, { x: 0, y: -900 }, { x: 0, y: 900 })])[0];
+    expect(cuts?.start).toBeUndefined();
+    expect(cuts?.end).toHaveLength(2);
+  });
+
+  it("draws a curve tighter than half its thickness as a sector, its inner face the centre", () => {
+    for (const r of [5, 30, 49, 50]) {
+      for (const dir of ["cw", "ccw"] as const) {
+        for (const end of [
+          { x: 2 * r, y: 0 },
+          { x: r, y: r },
+        ]) {
+          const c = curve(100, V, end, r, dir);
+          const { sweep } = c.arcs![0]!;
+          // The outer face's sector, and nothing past it.
+          expect(loops([c])).toHaveLength(1);
+          expect(area([c]), `${r} ${dir}`).toBeCloseTo((Math.abs(sweep) * (r + 50) ** 2) / 2, 0);
+          // Run on from a straight wall, it is still the one wall.
+          const t = arcTangentAt(c.arcs![0]!, V);
+          const far = { x: -900 * t.x, y: -900 * t.y };
+          same([wall(100, far, V), c], [bent(100, [far, V, end], [undefined, c.arcs![0]!])]);
+        }
+      }
+    }
   });
 });

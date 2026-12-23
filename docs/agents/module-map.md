@@ -629,6 +629,7 @@ invariants; this file holds every module. The exports of `src/index.ts` are in t
 | `slab-area.ts` | Exact areas and boundary intervals of straight-edged regions, by vertical slabs (the clear-height fact, `src/analyze/headroom.ts`, card RM9.73). | none |
 | `swing-overlap.ts` | What a door leaf's swept quarter-disc meets: a rectangle ({@link sectorIntersectsRect}) or another leaf ({@link swingsCollide}, {@link swingsCollideAsIndependent}, {@link isDoubleDoorPair}). `sectorsObstruct` is the exact two-sector test… | none |
 | `union.ts` | Boolean of axis-aligned rectangles (union, and difference of "holes") → boundary loops. | none |
+| `wall-ends.ts` | **Wall ends at a junction** — where two or more walls meet, each wall END is cut along the lines where its faces meet its neighbours' faces, instead of being square-capped. | none |
 | `wall-intrusion.ts` | How far an axis-aligned rectangle (a furniture piece's footprint) intrudes into a wall segment's solid band, straight or curved: {@link wallIntrusionDepth} (openings subtracted, for lint) and {@link wallIntrusion} (openings ignored, for… | none |
 
 ## `src/grammar/`
