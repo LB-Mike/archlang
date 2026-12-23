@@ -278,6 +278,32 @@ describe("wall ends that meet a curve", () => {
     expect(pts.some((p) => p.y > 1 && Math.abs(p.x) > 25.01 && p.x < 100)).toBe(false);
   });
 
+  it("leaves one clean step where a thinner wall runs on into a curve a hair off its line", () => {
+    const at = { x: 1700, y: 1900 };
+    const ws: [JoinableWall, JoinableWall] = [
+      wall(50, { x: 1700, y: 3600 }, at),
+      curve(100, { x: 106.183, y: 1900 }, at, 796.909, "cw"),
+    ];
+    for (const set of written(ws)) {
+      expect(loops(set)).toHaveLength(1);
+      expect(loops(set)[0]).toHaveLength(8); // four faces, two ends, two steps
+    }
+    for (const grid of [1000, 100, 10, 1]) {
+      for (let k = 0; k < 40; k++) {
+        const th = k * 0.37;
+        const p = (x: number, y: number): Point => {
+          const q = { x: x * Math.cos(th) - y * Math.sin(th), y: x * Math.sin(th) + y * Math.cos(th) };
+          return { x: Math.round(q.x * grid) / grid, y: Math.round(q.y * grid) / grid };
+        };
+        const r = 400 + 29 * k;
+        const [thin, thick] = k % 2 ? [50, 100] : [300, 150];
+        const pair = [wall(thin!, p(0, 1700), V), curve(thick!, V, p(2 * r, 0), r + 1 + 1 / grid, "cw")];
+        for (const l of loops(pair)) expect(edgeEnd(l[l.length - 1]!), `${grid} ${k}`).toEqual(edgeStart(l[0]!));
+        expect(loops(pair), `${grid} ${k}`).toHaveLength(1);
+      }
+    }
+  });
+
   it("stops a free curved end flush at its end point, square to the curve there", () => {
     const c = curve(100, V, { x: 1000, y: 1000 }, 1000, "cw");
     const [ring] = loops([c]);

@@ -67,7 +67,7 @@ import type { Arc } from "./arc.js";
 import type { GridBox } from "./grid-index.js";
 import { overlapIndex } from "./grid-index.js";
 import { arcTangentAt, distPointToArc } from "./arc.js";
-import { faceMeetCandidates, offsetFace } from "./band.js";
+import { type Face, faceMeetCandidates, offsetFace } from "./band.js";
 import { MITER_LIMIT } from "../scene.js";
 import type { Vec2 } from "./intersect.js";
 import { arcParamSigned, cross2, dot2, meetLines, perp, reverseArc, sub2, unit2 } from "./intersect.js";
@@ -81,6 +81,9 @@ export const JUNCTION_TOL_MM = 1;
 
 /** Ends that meet within this distance (mm) are one junction: the band layer's own tolerance. */
 const SAME_POINT_MM = 0.015;
+
+/** Two rays run on nearly in line where the cosine between them is under this (about 25 degrees off straight). */
+const IN_LINE = -0.9;
 
 /** What the junction rule reads of a wall (a subset of `BandWall`). */
 export interface JunctionWall {
@@ -294,6 +297,17 @@ export function wallEndCuts(walls: readonly JunctionWall[], capFreeEnds = false)
         minusSide[(k + 1) % n]!.push(M);
         continue;
       }
+      // Two walls running on nearly in line, faces apart: the thinner stops on the thicker one's square
+      // end, so the step is one line. Each stopped square to itself would leave a sliver between them.
+      if (a.cut && b.cut && dot2(a.d, b.d) < IN_LINE) {
+        const thinA = a.h <= b.h;
+        const step = thinA ? stopOn(a, 1, squareAt(b, V, -1), V) : stopOn(b, -1, squareAt(a, V, 1), V);
+        if (step) {
+          plusSide[k]!.push(thinA ? step : squareAt(a, V, 1));
+          minusSide[(k + 1) % n]!.push(thinA ? squareAt(b, V, -1) : step);
+          continue;
+        }
+      }
       // Bevel: each cut wall stops square at V on this side; the first cut wall takes the
       // triangle between the two face points and V.
       const sa = squareAt(a, V, 1),
@@ -329,16 +343,31 @@ function meetCurved(a: Ray, b: Ray, V: Point): Point | null {
     const T = meetLines(facePoint(a, 1), a.d, facePoint(b, -1), b.d);
     if (!T || Math.hypot(T.x - V.x, T.y - V.y) > MITER_LIMIT * Math.max(a.h, b.h)) return null;
   }
-  const face = (r: Ray, side: 1 | -1) =>
-    offsetFace(
-      { a: r.base, b: { x: r.base.x + r.d.x, y: r.base.y + r.d.y }, ...(r.arc ? { arc: r.arc } : {}) },
-      side,
-      r.h,
-    );
+  return nearest(faceMeetCandidates(faceOf(a, 1), faceOf(b, -1)), V);
+}
+
+/** Where ray `r`'s face on `side` meets the line from `V` to `end`; `null` if not close to its own square end. */
+function stopOn(r: Ray, side: 1 | -1, end: Point, V: Point): Point | null {
+  const own = squareAt(r, V, side);
+  const line: Face = { t: "line", a: V, b: end, d: unit2(sub2(end, V)) };
+  const p = nearest(faceMeetCandidates(faceOf(r, side), line), own);
+  return p && Math.hypot(p.x - own.x, p.y - own.y) <= r.h ? p : null;
+}
+
+/** Ray `r`'s face on `side`: a line, or a circle's arc. */
+const faceOf = (r: Ray, side: 1 | -1): Face =>
+  offsetFace(
+    { a: r.base, b: { x: r.base.x + r.d.x, y: r.base.y + r.d.y }, ...(r.arc ? { arc: r.arc } : {}) },
+    side,
+    r.h,
+  );
+
+/** The point of `ps` nearest `to`, the first of equals. */
+function nearest(ps: readonly Point[], to: Point): Point | null {
   let best: Point | null = null;
   let least = Number.POSITIVE_INFINITY;
-  for (const p of faceMeetCandidates(face(a, 1), face(b, -1))) {
-    const d = Math.hypot(p.x - V.x, p.y - V.y);
+  for (const p of ps) {
+    const d = Math.hypot(p.x - to.x, p.y - to.y);
     if (d < least) {
       best = p;
       least = d;
