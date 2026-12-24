@@ -74,8 +74,8 @@ describe("the reporter's attic under a polygon", () => {
     expect(PEAK).toBeCloseTo(4632.26, 2);
     for (const id of ["west", "east"]) {
       expect(top(mesh, `L2/wall:${id}`), id).toBeCloseTo(PEAK, 2);
-      const end = pointsOf(mesh, `L2/wall:${id}`).filter((p) => p[1] === 1350);
-      expect(Math.max(...end.map((p) => p[2])), id).toBeCloseTo(under(1350), 2);
+      const end = pointsOf(mesh, `L2/wall:${id}`).filter((p) => p[1] === 1500);
+      expect(Math.max(...end.map((p) => p[2])), id).toBeCloseTo(under(1500), 2);
     }
     expect(flatOver(mesh)).toBe(false);
     expect(rows(mesh, READ)).toEqual([["roof_1", "over(L2)"]]);
@@ -309,8 +309,8 @@ describe("a roof over part of a storey", () => {
     const capAt = (x: number, y: number): number =>
       Math.max(...points.filter((p) => p[0] === x && p[1] === y).map((p) => p[2]));
     for (const y of [2350, 2650]) {
-      expect(capAt(-150, y), `covered, y ${y}`).toBeCloseTo(under(y), 2);
-      expect(capAt(7150, y), `past it, y ${y}`).toBe(FLAT[0]);
+      expect(capAt(0, y), `covered, y ${y}`).toBeCloseTo(under(y), 2);
+      expect(capAt(7000, y), `past it, y ${y}`).toBe(FLAT[0]);
     }
   });
 
@@ -446,7 +446,7 @@ describe("a room the roof only laps", () => {
     const { mesh } = built(house(roofTo(-650, 4800, eaves), ROOMS));
     const mid = pointsOf(mesh, "L2/wall:mid");
     const at = (y: number) => Math.max(...mid.filter((p) => p[1] === y).map((p) => p[2]));
-    expect(at(1600)).toBeCloseTo(Math.max(FLAT[0], under(1600, eaves)), 2);
+    expect(at(1650)).toBeCloseTo(Math.max(FLAT[0], under(1650, eaves)), 2);
     expect(at(3500)).toBeCloseTo(under(3500, eaves), 2);
     expect(top(mesh, "L2/wall:west")).toBeCloseTo(under(3500, eaves), 2);
     expect(top(mesh, "L2/wall:east")).toBe(FLAT[0]);
@@ -462,7 +462,7 @@ describe("a room the roof only laps", () => {
     const { mesh } = built(house(`${roofTo(-650, 5000, first)}\n    ${roofTo(4000, 9650, second)}`, ROOMS));
     const mid = pointsOf(mesh, "L2/wall:mid");
     const high = Math.max(first, second);
-    for (const y of [1600, 3500])
+    for (const y of [1650, 3500])
       expect(Math.max(...mid.filter((p) => p[1] === y).map((p) => p[2])), `y ${y}`).toBeCloseTo(under(y, high), 2);
     expect(flatOver(mesh)).toBe(false);
   });

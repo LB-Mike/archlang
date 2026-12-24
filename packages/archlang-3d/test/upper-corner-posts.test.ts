@@ -251,7 +251,8 @@ describe("what a post is not", () => {
             ],
           ],
           [200, SQUARE],
-          [3700, 0],
+          // The wall stops flush at x 3700, 100 past the loft's face.
+          [3650, 0],
         ],
         [
           [
@@ -264,7 +265,7 @@ describe("what a post is not", () => {
             ],
           ],
           [200, POINTED, true],
-          [3900, 0],
+          [3890, 0],
         ],
         [
           [
@@ -272,7 +273,7 @@ describe("what a post is not", () => {
               200,
               [
                 [0, 0],
-                [3600, 0],
+                [3700, 0],
               ],
             ],
           ],

@@ -189,14 +189,14 @@ describe("issue #1731: a gable on the upper floor is the attic's roof too", () =
   });
 
   it("cuts the attic's slab and finish where the roof's top is below them, and says how much (RM9.380)", () => {
-    // The slab is laid on the attic's whole footprint, y 1352…5648 at the gables' outer ends, where the roof's
-    // top is below the attic floor: 1250 + (1352 + 200) tan 37° − 2570 = −150.48 mm. The slab ends where the roof
+    // The slab is laid on the attic's whole footprint, y 1552…5448 at the gables' flush ends, where the roof's
+    // top is level with the attic floor: 1250 + (1552 + 200) tan 37° − 2570 = 0.23 mm. The slab ends where the roof
     // is 75 mm over it, in the middle of its thickness, at y 1651.23; the finish, 5 mm higher, at y 1657.86.
-    expect(1250 + (1352 + 200) * PITCH - DROP).toBeCloseTo(-150.48, 2);
+    expect(1250 + (1552 + 200) * PITCH - DROP).toBeCloseTo(0.23, 2);
     const [slabEnd, floorEnd] = [1395 / PITCH - 200, 1400 / PITCH - 200];
     expect([slabEnd, floorEnd].map((v) => v.toFixed(2))).toEqual(["1651.23", "1657.86"]);
-    // The four wall ends, 400 wide from y 1352, and the room between them, 8600 wide from y 1552.
-    const area = 4 * 400 * (slabEnd - 1352) + 2 * 8600 * (slabEnd - 1552);
+    // The four wall ends, 400 wide, and the room between them, 8600 wide, all from y 1552.
+    const area = (4 * 400 + 2 * 8600) * (slabEnd - 1552);
     const finish = 2 * 9000 * (floorEnd - 1552);
     const [slab, ...more] = rules(mesh, "slab-cut-under-carried-roof");
     expect(more).toEqual([]);
@@ -337,23 +337,23 @@ describe("an outline settles whole rooms", () => {
           const pts = pointsOf(wall, 2400);
           const x = kind === "offset" ? 4005 : 4000;
           const change = kind.startsWith("change");
-          // End caps add 100 at each end. At 45°, the ridge rises 3100
-          // above the eaves, and the far end is 2100 from the ridge.
+          // The wall stops flush at y 1000 and 5000. At 45°, the ridge rises
+          // 3100 above the eaves, and the far end is 2000 from the ridge.
           const ridge = 3100 - 150;
-          const end = ridge - 2100;
+          const end = ridge - 2000;
           const opening = kind === "door" ? 800 * 1900 : 0;
           // At the faces the change lies 400 mm before the ridge. The
           // wall must step there even without a bend in the roof.
           const divide = kind === "change at faces" ? 2600 : 3000;
           const rise = 3000 - divide;
-          const slope = rise * (ridge - rise / 2) + (2100 * (ridge + end)) / 2;
-          const profile = change ? (divide - 900) * 2000 + slope : 4200 * 2000 - opening;
+          const slope = rise * (ridge - rise / 2) + (2000 * (ridge + end)) / 2;
+          const profile = change ? (divide - 1000) * 2000 + slope : 4000 * 2000 - opening;
           expect(Math.round(volume)).toBe(200 * profile);
           expect(wall.shells).toHaveLength(change ? 2 : kind === "door" ? 3 : 1);
           expect(rules(mesh, "wall-through-roof").filter((r) => r.id === "slit")).toEqual([]);
           for (const face of [x - 100, x + 100]) {
-            expect(pts).toContainEqual([...transform(face, 900), 2000]);
-            expect(pts).toContainEqual([...transform(face, 5100), change ? end : 2000]);
+            expect(pts).toContainEqual([...transform(face, 1000), 2000]);
+            expect(pts).toContainEqual([...transform(face, 5000), change ? end : 2000]);
             if (change) {
               for (const z of [2000, ridge - rise]) expect(pts).toContainEqual([...transform(face, divide), z]);
             }
@@ -367,9 +367,9 @@ describe("an outline settles whole rooms", () => {
       const roof = nodeOf(mesh, "L3/roof:roof");
       expect(span(roof, 4800)).toEqual([2000, 2150]);
       expect(Math.max(...pointsOf(roof, 4800).map(along))).toBe(4000);
-      // Room A plus the 200 × 5200 gable, less the 100 × 5000 shared strip, in mm².
+      // Room A plus the 200 × 5000 gable, less the 100 × 5000 shared strip, in mm².
       const area = roof.shells.reduce((v, shell) => v + signedVolume(shell), 0) / 1e9 / 150;
-      expect(area).toBeCloseTo(4000 * 5000 + 200 * 5200 - 100 * 5000);
+      expect(area).toBeCloseTo(4000 * 5000 + 200 * 5000 - 100 * 5000);
       expect(roof.shells).toHaveLength(2);
       for (const shell of roof.shells) expect(openEdges(shell)).toBe(0);
       const view = drawView(middle, { kind: "section" });
@@ -412,7 +412,7 @@ describe("an outline settles whole rooms", () => {
         expect(wall.shells).toHaveLength(1);
         expect([...new Set(pointsOf(wall, 2400).map((p) => p[2]))].sort()).toEqual([0, 2000]);
         for (const x of [3900, 4100])
-          for (const y of [900, 5100]) expect(pointsOf(wall, 2400)).toContainEqual([...transform(x, y), 2000]);
+          for (const y of [1000, 5000]) expect(pointsOf(wall, 2400)).toContainEqual([...transform(x, y), 2000]);
       }
     }, 60_000);
 
@@ -645,18 +645,18 @@ describe("a roof the core carries two storeys up", () => {
   it("level 2's gables follow the roof up to level 3's slab; level 3's to the ridge", () => {
     const { scene, mesh } = built(PLAN);
     // Level 2: the underside over its floor, (y + 100) tan 60° − 150, until it reaches the bottom of level 3's
-    // 200 mm default slab at 2200, at y = 2350 / tan 60° − 100; at the wall's outer end, y 400, 716.03.
+    // 200 mm default slab at 2200, at y = 2350 / tan 60° − 100; at the wall's end, y 500, 889.23.
     const two = underOver(2400);
     const reach = 2350 / T60 - 100;
-    expect(two(400)).toBeCloseTo(716.03, 2);
+    expect(two(500)).toBeCloseTo(889.23, 2);
     expect(reach).toBeCloseTo(1256.77, 2);
     const fw = topsOn(nodeOf(mesh, "L2/wall:fw"), elevationOf(scene, 2), -100);
     const fwWant: Array<[number, number]> = [
-      [400, two(400)],
+      [500, two(500)],
       [reach, 2200],
       [3000, 2200],
       [6000 - reach, 2200],
-      [5600, two(400)],
+      [5500, two(500)],
     ];
     expect(fw.length).toBe(fwWant.length);
     fwWant.forEach(([y, z], i) => {
@@ -798,12 +798,15 @@ describe("the attic plan's section and elevation say what they leave out of the 
  * the middle of the roof's thickness: two nodes and three ledger rows of the mesh, and the slab's corners in the
  * views. The walls below stop at the slab that is laid, so `main` is split where it now ends, y 1458.806 and
  * 5541.194, not at the attic wall's ends, y 1352 and 5648; its volume is the same. `scene` did not move.
+ *
+ * Free wall ends flush at their end points: `scene` was ba03b664…, `mesh` aaeef2ed…, `glb` 4e0f2aae… and `views`
+ * 77ef77cc…. The two attic gable walls end at y 1552 and 5448 as written, not 200 past them.
  */
 const PINS: ReadonlyArray<readonly [what: string, sha256: string]> = [
-  ["scene", "ba03b66454b821bda062afc3b968bf98a4eaeb22550b8169dc837386b5688c3d"],
-  ["mesh", "aaeef2ed80c03475d635c44464c8cc94c13e4674bcfc09a9e9105d011e5a6231"],
-  ["glb", "4e0f2aaee4fba33b2f4a29335b500f96732bd94bba583966dcea0c587ace63e1"],
-  ["views", "77ef77cc98c609f97ac1ca73ce2b5db1d96b5857b72ad824121c2a25d826ede4"],
+  ["scene", "c9843018892251856373c7195b0d6919b342136ad7abd5c57d8e6686c32cf2d7"],
+  ["mesh", "56a5ad8bac800a5ed1b5c6e45f4facea9c8720239cf5049b989dd25930cd6677"],
+  ["glb", "2d58c06beb708c9d0ddc0f71cc82eaeeddab75dc071b5e5ac892f572f8f804eb"],
+  ["views", "e75e2426f243075ed92f327ef0b957b711194c21aea4a805f7d7395e3e340442"],
 ];
 describe("the attic plan: one digest per output on every machine, whatever the versions", () => {
   const { scene } = built(ATTIC);

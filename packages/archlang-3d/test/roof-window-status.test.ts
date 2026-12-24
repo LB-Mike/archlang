@@ -182,14 +182,17 @@ describe("the sheets and the replay", () => {
   });
 });
 
-/** Scene, mesh and GLB, and the roof plan, before card RM9.334. A plan without `demolish` never moves. */
+/**
+ * Scene, mesh and GLB, and the roof plan, before card RM9.334. A plan without `demolish` never moves.
+ * `wall` (was ba0dbd54…): its free-standing wall stops flush at its end points, 100 shorter at each end.
+ */
 describe("a plan that marks no roof window for demolition keeps its bytes", () => {
   const PINS: Record<string, string> = {
     gable: "d70a7c11111414aa072774dbcf21aa0fdd1348b36bc1a6e864dcf3c1ab06921f",
     hip: "2cec7b43e4e02835d124016c66d899ee84cdf5876490d0e23e53350d688ebe8a",
     mono: "ea1cd0699804b77aacb3e7c4f9c12aa2cece5c1ab322ee89b31f9c455b12e921",
     rotated: "a8e79f2f8bf3ac3185275cfb24c917fe04bf21744a25cf4bede44f97b620edc3",
-    wall: "ba0dbd54789aa3dc8d7c05ef7078360e14e7f4bf830182c903d05e679b1b5706",
+    wall: "0a71c7de90ffc0b36342945e1c5e5db26da7a150e566cfd48dc02b06f55b1937",
   };
   for (const name of ["gable", "hip", "mono", "rotated", "wall"])
     it(name, async () => {

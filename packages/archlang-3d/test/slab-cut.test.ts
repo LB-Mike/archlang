@@ -131,9 +131,10 @@ const refused = (m: Mesh3D): string[] =>
 
 describe("a wall under the slab above", () => {
   it("is cut as it was before the index and the limit: a room with 100 teeth, a wall folded 10 times", () => {
+    // d7bbf7f4… while the folded wall's two free ends ran 10 past their end points; they are flush now.
     const mesh = combs(100, 10);
     expect(refused(mesh)).toEqual([]);
-    expect(sha256(JSON.stringify(mesh))).toBe("d7bbf7f4999a2a1dd6d555b14afcce0723f94513a34367516ae2490348aeafc3");
+    expect(sha256(JSON.stringify(mesh))).toBe("bff256d760c5876d7df530d7fa0baeae1a143d6b11c0bab944a62d13fe8099ad");
   }, 60_000);
 
   /** `run`, and what it was charged. */

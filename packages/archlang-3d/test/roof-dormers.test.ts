@@ -578,9 +578,8 @@ describe("an attic whose floor a dormer rises through", () => {
           (y) => y < 3500 === front,
         ),
       );
-    // The dormer's underside, 2650 at the outer face, is 63 over the floor at the wall's centreline: the wall stands to its end,
-    // half its thickness past that.
-    expect(Math.min(...low("L2/wall:in", true))).toBeCloseTo(-50, 0);
+    // The dormer's underside, 2650 at the outer face, is 63 over the floor at the wall's centreline: the wall stands to its end.
+    expect(Math.min(...low("L2/wall:in", true))).toBeCloseTo(0, 0);
     // The main roof's underside meets the floor (2600 - 1570) / tan 40° in from the outer face.
     expect(Math.min(...low("L2/wall:by", true))).toBeCloseTo(1030 / tan(40) - 150, 0);
     expect(Math.max(...low("L2/wall:in", false))).toBeCloseTo(7150 - 1030 / tan(40), 0);
@@ -596,8 +595,8 @@ describe("an attic whose floor a dormer rises through", () => {
     const [ours, theirs] = [SOURCE, hand].map((src) => buildMesh(sceneOf(src)));
     for (const key of ["L2/wall:west", "L2/wall:east"])
       for (const [y0, y1] of [
-        [1300, 1400],
-        [5600, 5700],
+        [1450, 1550],
+        [5450, 5550],
         [0, 7000],
       ] as const) {
         const at = (m: Mesh3D) => highest(nodeOf(m, key), (_, y) => y >= y0 && y <= y1);

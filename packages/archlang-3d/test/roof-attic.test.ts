@@ -36,15 +36,15 @@ describe("the assumed slab stays over walls keeping storey height", () => {
   for (const [name, turn] of orientations)
     it(`both full-height returns stay covered to their ends, ${name}`, () => {
       const roof = node(built(attic(turn, wing)).mesh, "L3/roof:roof");
-      // Both 400 mm returns now reach y = +200, 800 beyond the eave.
-      expect(areas(roof)).toEqual([5400 * 400 + 2 * 4000 * 400]);
+      // Both 400 mm returns stop flush at y = 0, 600 beyond the eave.
+      expect(areas(roof)).toEqual([5400 * 400 + 2 * 3800 * 400]);
       const hit = (x: number, y: number) => {
         const [u, v] = turn(x, y);
         return roof.shells.some((s) => inside(s, [u * 1000, 4_100_000, v * 1000]));
       };
       for (const x of [4000, 9000]) {
-        expect(hit(x, 199)).toBe(true);
-        expect(hit(x, 201)).toBe(false);
+        expect(hit(x, -1)).toBe(true);
+        expect(hit(x, 1)).toBe(false);
       }
       expect(hit(0, 3500)).toBe(false);
       expect(hit(9000, 3500)).toBe(false);
@@ -218,29 +218,29 @@ describe("wall joints after the roof cut", () => {
       expect(mesh.nodes.some((n) => n.key === "L3/wall:s")).toBe(false);
       const ch = node(mesh, "L3/wall:ch");
       expect(ch.shells).toEqual(node(control.mesh, "L3/wall:ch").shells);
-      // 720 × 720 outside, less the 480 × 600 open centre. The open ends
-      // project 60 mm beyond y 7000. The opposite face is at 6400 - 60.
-      expect(areas(ch)).toEqual([720 * 720 - 480 * 600]);
+      // 720 × 660 outside, less the 480 × 540 open centre. The open ends
+      // stop flush at y 7000. The opposite face is at 6400 - 60.
+      expect(areas(ch)).toEqual([720 * 660 - 480 * 540]);
       const [u, v] = turn(0, 1);
       const ys = ch.shells.flatMap((s) =>
         s.positions.flatMap((x, i, p) => (i % 3 === 0 ? [(u * x + v * (p[i + 2] as number)) / 1000] : [])),
       );
-      expect([Math.min(...ys), Math.max(...ys)]).toEqual([6340, 7060]);
+      expect([Math.min(...ys), Math.max(...ys)]).toEqual([6340, 7000]);
       expect(warnings).toEqual([]);
     });
 
   for (const [name, turn] of orientations)
     it(`the original wall decides which side of half coverage it stands on, ${name}`, () => {
-      // x = -200 to 19300, covered up to 9600: 9800 of 19500 mm.
-      // Giving up 2 × 120 × 260 to the flue takes the share below half.
+      // x = 0 to 19100, covered up to 9600: more than half.
+      // Giving up 2 × 120 × 200 to the flue takes the share below half.
       const run = south.replace("9000", "19100");
       const cut = built(attic(turn, run + chimney));
-      expect(areas(node(cut.mesh, "L3/wall:s"))).toEqual([(19300 - 9600) * 400]);
+      expect(areas(node(cut.mesh, "L3/wall:s"))).toEqual([(19100 - 9600) * 400]);
       // Conversely a thicker crossing owns 600 × 400, so the original
-      // share is 9200 of 18900. Regaining it must not shorten the wall.
+      // share is 9000 of 18500. Regaining it must not shorten the wall.
       const cross = "wall id=c exterior thickness 600 { (4500,6600) (4500,7300) }";
       const full = built(attic(turn, run + cross));
-      expect(areas(node(full.mesh, "L3/wall:s"))).toEqual([19500 * 400]);
+      expect(areas(node(full.mesh, "L3/wall:s"))).toEqual([19100 * 400]);
       expect(full.mesh.nodes.some((n) => n.key === "L3/wall:c")).toBe(false);
       for (const { scene, mesh } of [cut, full]) {
         expect(buildMesh(JSON.parse(JSON.stringify(scene)))).toEqual(mesh);
@@ -249,8 +249,8 @@ describe("wall joints after the roof cut", () => {
         const walls = scene.levels[1]!.walls;
         for (const field of ["footprint", "body"] as const) {
           const released = walls.find((w) => w.id === (mesh === cut.mesh ? "s" : "c"))!;
-          const original = mesh === cut.mesh ? 19500 * 400 : 600 * 1300;
-          const returned = mesh === cut.mesh ? 2 * 260 * 120 : 600 * 400;
+          const original = mesh === cut.mesh ? 19100 * 400 : 600 * 700;
+          const returned = mesh === cut.mesh ? 2 * 200 * 120 : 600 * 400;
           expect(slab.planArea(released[field]) / 1e6).toBe(original - returned);
         }
       }
@@ -283,19 +283,24 @@ describe("wall joints after the roof cut", () => {
   it("even a low wall keeps both joints where it stands", () => {
     const { mesh, warnings } = built(attic(plain, gables + south + chimney, 2620));
     // At 45 degrees the underside is 2620 + (7200 - y) - 150 - 2570.
-    // From 300 at y 6800 down to 40 at 7060, both 120 mm legs lose 260.
+    // From 300 at y 6800 down to 100 at 7000, both 120 mm legs lose 200.
     expect(node(mesh, "L3/wall:s").extras.top_high_mm).toBe(300);
-    expect(areas(node(mesh, "L3/wall:ch"))).toEqual([230400 - 2 * 260 * 120]);
+    expect(areas(node(mesh, "L3/wall:ch"))).toEqual([216000 - 2 * 200 * 120]);
     expect(warnings).toMatchObject([
-      { code: "W3D_MIXED_HEIGHT_JOINT", owner: { id: "s", height: 300 }, notched: { id: "ch" }, lostMm2: 62400 },
+      {
+        code: "W3D_MIXED_HEIGHT_JOINT",
+        owner: { id: "s", height: 300 },
+        notched: { id: "ch" },
+        lostMm2: 2 * 200 * 120,
+      },
     ]);
   });
 
   it("a single joint straddling the floor contour loses only its standing strip", () => {
     const { mesh, warnings } = built(attic(plain, gables + south + chimney, 2420));
     // Zero at y = 7200 - (2570 + 150 - 2420) = 6900. Only 100 mm of
-    // each leg is taken. Beyond it each has a separate 160 × 120 return.
-    expect(areas(node(mesh, "L3/wall:ch"))).toEqual([160 * 120, 160 * 120, 168000]);
+    // each leg is taken. Beyond it each has a separate 100 × 120 return.
+    expect(areas(node(mesh, "L3/wall:ch"))).toEqual([100 * 120, 100 * 120, 168000]);
     expect(warnings).toMatchObject([{ owner: { id: "s", height: 100 }, lostMm2: 2 * 100 * 120 }]);
   });
 
@@ -311,9 +316,9 @@ describe("wall joints after the roof cut", () => {
       ),
     );
     // Zero at 7200 - (2570 + 150 - 1250) = 5730. The gable's inner
-    // face is x 200. A free end reaches x -60, the other end x 1060.
-    expect(areas(node(mesh, "L3/wall:live"))).toEqual([(1060 - 200) * 120]);
-    expect(areas(node(mesh, "L3/wall:gone"))).toEqual([(1060 + 60) * 120]);
-    expect(warnings).toMatchObject([{ owner: { id: "gw" }, notched: { id: "live" }, lostMm2: 260 * 120 }]);
+    // face is x 200. The walls run from x 0 to 1000, flush at both ends.
+    expect(areas(node(mesh, "L3/wall:live"))).toEqual([(1000 - 200) * 120]);
+    expect(areas(node(mesh, "L3/wall:gone"))).toEqual([1000 * 120]);
+    expect(warnings).toMatchObject([{ owner: { id: "gw" }, notched: { id: "live" }, lostMm2: 200 * 120 }]);
   });
 });

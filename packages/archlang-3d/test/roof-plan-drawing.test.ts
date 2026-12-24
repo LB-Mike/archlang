@@ -1241,9 +1241,9 @@ describe("the low cellar walls of #1734", () => {
   /** Where the 37° slope passes 1 µm over a top at +4.800: 149.999 mm below the eaves level, out from the wall face. */
   const POKES = Math.round(-200_000 - 149_999 / Math.tan((37 * Math.PI) / 180));
   const POKING: Array<[Pt, Pt, number]> = [
-    [[1_900_000, POKES], [1_900_000, -500_000], 4_800_000],
-    [[1_900_000, -500_000], [4_100_000, -500_000], 4_800_000],
-    [[4_100_000, -500_000], [4_100_000, POKES], 4_800_000],
+    [[2_000_000, POKES], [2_000_000, -500_000], 4_800_000],
+    [[2_000_000, -500_000], [4_000_000, -500_000], 4_800_000],
+    [[4_000_000, -500_000], [4_000_000, POKES], 4_800_000],
   ];
 
   it("draws a top below the eaves level where its outer corners pass up through the slope", () => {
@@ -1252,16 +1252,16 @@ describe("the low cellar walls of #1734", () => {
 
   it("draws the part of a low top outside the only slope it meets", () => {
     expect(topsSeen(drawSource(cellar(0, 0, { below: lowWall(900, -600) })))).toEqual([
-      [[1_900_000, -600_000], [1_900_000, -700_000], 900_000],
-      [[1_900_000, -700_000], [4_100_000, -700_000], 900_000],
-      [[4_100_000, -700_000], [4_100_000, -600_000], 900_000],
+      [[2_000_000, -600_000], [2_000_000, -700_000], 900_000],
+      [[2_000_000, -700_000], [4_000_000, -700_000], 900_000],
+      [[4_000_000, -700_000], [4_000_000, -600_000], 900_000],
     ]);
   });
 
   it("keeps a top flush with the slope at its outer edge, to the last micrometre that hides nothing", () => {
     // At 45° the slope is at +4.650 over the wall's outer edge, y = -500.
     const at = (height: number): Drawn => drawSource(cellar(0, 0, { pitch: 45, below: lowWall(height, -400) }));
-    const outer = (z: number): [Pt, Pt, number] => [[1_900_000, -500_000], [4_100_000, -500_000], z];
+    const outer = (z: number): [Pt, Pt, number] => [[2_000_000, -500_000], [4_000_000, -500_000], z];
     expect(topsSeen(at(4650))).toContainEqual(outer(4_650_000));
     expect(topsSeen(at(4649.999))).toEqual([outer(4_649_999)]);
     expect(topsSeen(at(4649.998))).toEqual([]);
@@ -1419,15 +1419,17 @@ describe("whole houses within the limit (RM9.462)", () => {
   }
 }`;
   };
+  // The short walls stop flush at their ends: written 100 longer at each end, they give the counts taken with square
+  // caps (1,161,252, 1,182,473 and 1,535,149) exactly.
   it.each([
-    ["two gable roofs", house(), 5_181_710, 1_161_252],
+    ["two gable roofs", house(), 5_181_710, 1_134_830],
     [
       "and a lean-to over the entrance",
       house({ extra: "roof polygon (1000,2600) (2900,2600) (2900,3790) (1000,3790) rise down pitch 10 eaves 2300" }),
       5_394_485,
-      1_182_473,
+      1_156_051,
     ],
-    ["and a dormer", house({ dormer: " dormer up 1500 4500 eaves 3200 pitch 10" }), 7_091_961, 1_535_149],
+    ["and a dormer", house({ dormer: " dormer up 1500 4500 eaves 3200 pitch 10" }), 7_091_961, 1_501_875],
   ])("a house of three storeys, %s", (_, src, before, looks) => {
     expect(before).toBeGreaterThan(MAX_VIEW_LOOKS);
     const { rp } = drawSource(src);
@@ -1816,13 +1818,15 @@ describe("archlang3d roof-plan", () => {
  * Veranda now draws its three hip stretches and loses the omission note and ledger row.
  * RM9.314 moved main-and-wing alone (was 67db4df6…): the wing runs on to its two valleys, drawn as solid lines, its
  * ridge ends at their head (y 7369, was 4960), and the sentence and row that the meeting is not declared are gone.
+ * Free wall ends flush at their end points moved window-wall (was df6e3d8d…) and hip-wall (was f940a1ce…), whose one
+ * free-standing wall through the roof is 100 shorter at each end.
  */
 const PINS: ReadonlyArray<readonly [plan: string, sha256: string]> = [
   ["window-gable", "a9283bf6c04c232978511ba18012325d88593b1269df02a7573d592d32db1cc3"],
   ["window-mono", "d716c12b4dc9ce00ecf8427dab293d1941a6477dffb2b9873c1e14849fcff57f"],
   ["window-rotated", "355e1dff1f8ad8fb1166b608af1f8fe3af201065b07e33f1f3379c4bf90e459c"],
   ["window-hip", "5ee82150c393ebda2108d6b08b36634d82c9467f51fa5501ba03298fd2a76088"],
-  ["window-wall", "df6e3d8d9adec2175dbfe9149289b1e3f58a6268bcf99494d314f56c51091143"],
+  ["window-wall", "6c2f01692d95de1fb025643a5e689a10cb38ba7d2158e50dc957eeecbd3d954a"],
   ["window-covered", "d4444b4166891f8914f28187fb00d0e1c2f3a02344903ce0bf311751685c351b"],
   ["main-and-wing", "b713f389b3791c72b77f4073e3b0fe986c3319c20991b5de8aab6405e37530c1"],
   ["gable-cottage", "7ccdc7c26d7daf4028d566695c743a146dd489b228703373702e227cdf57768b"],
@@ -1832,7 +1836,7 @@ const PINS: ReadonlyArray<readonly [plan: string, sha256: string]> = [
   ["hip-point", "ad9253e4b2e0512e8d34039db6ddd59eb72d9822cd5d5eb3b9c180a6802d0092"],
   ["hip-rotated", "80d67c10045a8d46f9ee34fc7b025c81445be8b7a7fdd1e7a2f69ee3de5de21b"],
   ["hip-covered", "f91a6b11e088e51f3323ca1158e8603eb2336c3de3b349b60398c365529a92be"],
-  ["hip-wall", "f940a1ce4287a9a38eb416f78b3f638bde6f407292ad1e7265f000e13f822b62"],
+  ["hip-wall", "9a0c1e4b0d3eb08d632f4e2182b59c6817685be4f2835139e5a192d35eda30fe"],
   ["hip-shared", "1cc067452b8a45cf00597aa3faa5724f93fa87b44b02b783908c5d35236789c5"],
   ["hip-25", "361ae62c7b53538d898d8c4809b80164454e594ecefd500055dec5557fc3903f"],
   ["hip-10", "78b99fd4e96c8d5694d8805365b9b9d2a61b1cc61cbc5015601306aa530a3406"],

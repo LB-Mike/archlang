@@ -72,9 +72,11 @@ describe("the part of a wall clear of the storey above reaches the roof", () => 
     for (const [x, y] of [
       [-60, 2500],
       [1000, -60],
-      [3550, 5060],
+      [3490, 5060],
     ] as const)
       expect(top(m, "L1/wall:shell", x, y)).toBe(2400);
+    // The loft's wall stops flush at x 3500, and the wall below goes up to the roof from there.
+    atRoof(m, "L1/wall:shell", [[3510, 5060]]);
     // 3250 + 2600 × tan 35°.
     expect(node(m, "L1/wall:shell").extras).toMatchObject({
       top_low_mm: 2400,
