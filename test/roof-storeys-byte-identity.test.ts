@@ -54,11 +54,11 @@ const API: CompilerApi = { compile, describe: describePlan, lint };
 // biome-ignore format: a row stays alone on its line, the one shape the secret scan reads as a digest row.
 const BASELINE: [string, string][] = [
   ["examples/accessible.arch", "90db6dadceeb4c8ebda69435201a449aedb02e64e060f3a18b7c80b3b4cd9789"],
-  ["examples/aquarium.arch", "8e8dd80882545c2d777c7dcbc00566e0507fd34142072d75917a60043ee14301"],
+  ["examples/aquarium.arch", "356c4ad28367325ffb287da2209eba2a7215846c43f40cb9128ad5298a2aade4"], // a wall end stops flush, or is cut to the wall it meets (was 8e8dd808)
   ["examples/attached.arch", "d337c30863b6fa49153709bd8040af20ae9c909454d99f27a3466440d57c505d"],
   // RM9.299: fridge redrawn (was 53c2ffed)
   ["examples/bungalow.arch", "c83dd3aea8038ce0123b32b3c8636ca5d793b426e7d944375b810524881d0643"],
-  ["examples/classroom-block.arch", "99d88f74540cba67bbc81b2a83c1583ea776eddfc8fdf94ef695ffbe836d536c"],
+  ["examples/classroom-block.arch", "61c9d2de898408cf2c1e34ac4013d2dba6751be932d16ca7444b26b61aa48ec3"], // a wall end stops flush, or is cut to the wall it meets (was 99d88f74)
   ["examples/clinic.arch", "f1544fcb815d57b85c8f9d3152404b636cf60bc0787e703d5b4eb1b2f724496e"],
   // RM9.299: fridge redrawn (was d740f0f9)
   ["examples/corner-cafe.arch", "c13be8a595eb01189d90b109d6886256e77087972108b02c8de367f5fe0139ae"],
@@ -70,9 +70,9 @@ const BASELINE: [string, string][] = [
   ["examples/garden-house.arch", "d2e64d738d6b768b9ffe27dd4ae6546ee1753bc4d97cac71137541683c00f68c"], // RM9.299: dryer, fridge redrawn (was 0a246a2e). RM9.299: the bicycle redrawn (was b23e8fb4)
   // RM9.299: fridge redrawn (was 0e156cc7)
   ["examples/garden-loft.arch", "c3ad3303c3e595f613cc868cfb076628a6511b636c2255375db7ce16deb85965"], // RM9.438: example source edited (was 30e7c6fd)
-  ["examples/hexagon-pavilion.arch", "4e8e51f9b0f7436a320f7ae8701829c73c886625ab37c942235eda2cdeb9c3c2"], // RM9.367: remove duplicate φ6000 (was 5e14cae9)
+  ["examples/hexagon-pavilion.arch", "eb5c1e96d31304f27a1f06e5b5aa15c08d76e213e32d3501db70398a25a3a2c7"], // RM9.367: remove duplicate φ6000 (was 5e14cae9); a wall end stops flush, or is cut to the wall it meets (was 4e8e51f9)
   // RM9.299: dishwasher, dryer, fridge redrawn (was bc081e81)
-  ["examples/hillside-villa.arch", "96602d892eb43b05ede4aae195ed151e02c53d60a301d1f572d64884157ac6c4"],
+  ["examples/hillside-villa.arch", "4a5710a7e6374938636722caabe5f0ca158357cec1624819983ba9ce5f10c613"], // a wall end stops flush, or is cut to the wall it meets (was 96602d89)
   ["examples/imports.arch", "949341c0b02b21c01e40ff3974bc5209daeb71fb31802ffd63dec43f74ed9dfa"],
   ["examples/knob-flat.arch", "78121ce7f68f9a8fff844f0c369160855971c9e9dec82f60d8195f6ccac71658"],
   // RM9.299: fridge redrawn (was 559e9ffd)
@@ -82,7 +82,7 @@ const BASELINE: [string, string][] = [
   ["examples/lib/furniture.arch", "adf16d60e17d76d76f092f95fb24dab4b7ba5ebaa977ed32bcc3a8eaddc7e05b"],
   // RM9.299: fridge redrawn (was 9814b7cb)
   ["examples/library.arch", "d14896a61e680552837bd3f818930faf57fbe462dd8eef32cb6c68cad0e2e5e4"], // RM9.367: remove duplicate R8000 and φ16000 (was 505c9984)
-  ["examples/materials.arch", "84ed2b03da481fe3ef881dedd8a5c8996f4b3bf8a3a6418e77f1b626fdb3bc53"], // RM9.424: the corner of two walls is mitred (was 576019fb)
+  ["examples/materials.arch", "5afdefe5e527a4ef6fca45361497b43fab4545d9af4757a8a5d9b94770849cd8"], // RM9.424: the corner of two walls is mitred (was 576019fb); a wall end stops flush, or is cut to the wall it meets (was 84ed2b03)
   ["examples/museum-wing.arch", "4533ff6cff3dab15d558c785314f3b72bccc72a9f49e37b5dcaab815ce5ce6b6"],
   ["examples/museum-wings.arch", "6ba8e1e8ad2ef611284a39f7948f23ec877b64d7281c7b5a52c7032eef3c6820"],
   ["examples/museum.arch", "65efe54e8fc184e91b697802cfcb2e493e8af25f78002ee8449dcc2eb3af16b3"],
@@ -93,7 +93,7 @@ const BASELINE: [string, string][] = [
   // RM9.299: fridge redrawn (was 10e13b28)
   ["examples/relational.arch", "f6dc90078ef71c8d069b5730bd012e18ea23f5f7ba09e368c7fe5557e28dbf19"],
   // RM9.299: fridge redrawn (was 793b3090)
-  ["examples/remodel.arch", "c040566daf93de50857536ae225c364cf39db157fca1bb2e719474967349f2d7"],
+  ["examples/remodel.arch", "2556cbb3f02f0f3a522457e8c6d3fac603c2320d4d28f883ed805758d0049aa2"], // a wall end stops flush, or is cut to the wall it meets (was c040566d)
   ["examples/sheet-notes.arch", "4b57206ddc28314545753b20e4a1b560f48de9d4d613d29a90de924b66b34f7f"],
   // RM9.299: dishwasher, fridge redrawn (was fa34161f)
   ["examples/showcase/cafe-bakery.arch", "86c46b0f9a0f6a659dac7e18c7c0e874cedb527107fcfe364f1431d8f7a48c60"], // RM9.438: example source edited (was 15eb6948)
@@ -106,7 +106,7 @@ const BASELINE: [string, string][] = [
   // RM9.299: dishwasher, dryer, fridge, laundry_sink redrawn (was fce3b93f)
   ["examples/showcase/drafting-sheets.dark.arch", "a29729b72c07ddef7ea42b5e0693d9549d9be28d26064dd947a3d3ec2c647cca"],
   // RM9.299: dishwasher, dryer, fridge, laundry_sink redrawn (was 6fa2e562)
-  ["examples/showcase/drafting-sheets.materials.arch", "54e75c6eb25fc21c04fac104259fada903899f72ee1cfa899cf1969a270d8d07"],
+  ["examples/showcase/drafting-sheets.materials.arch", "9402c5cabdc91c326136a64d4208afcef39f7f6a9d2378aa7b71f0b86ec4ce5e"], // a wall end stops flush, or is cut to the wall it meets (was 54e75c6e)
   // RM9.299: dishwasher, dryer, fridge, laundry_sink redrawn (was 4678d85d)
   ["examples/showcase/drafting-sheets.mono.arch", "ca8eedb9eb9a3f1553fdd4f7d15eab8129c2700423e00a27e91b2387193dab06"],
   // RM9.299: dishwasher, dryer, fridge, laundry_sink redrawn (was 16efdcc4)
@@ -118,7 +118,7 @@ const BASELINE: [string, string][] = [
   // RM9.299: dishwasher, dryer, fridge, laundry_sink redrawn (was b24128d3)
   ["examples/showcase/drafting-sheets.theme-override.arch", "b87003b5cc23bdadb573cfc9ab9e8b3352d2b719e157c153d1011ac2bdd98429"],
   // RM9.299: fridge redrawn (was ae036a3e)
-  ["examples/showcase/ferry-terminal.arch", "7d6609852a31ab5814328cdfdc8dab1af162d50e6e0dd4396695ae6f1c8bb756"],
+  ["examples/showcase/ferry-terminal.arch", "07f33651a3aed1fd01e4a79edd7bdf16d78f6c33813f4faa179b6e064f2f1601"], // a wall end stops flush, or is cut to the wall it meets (was 7d660985)
   ["examples/showcase/first-room.arch", "bbf1c984ff87b61236077b584152d045d54400aed0187bc237b2159056811613"],
   // RM9.299: dishwasher, dryer, fridge, laundry_sink redrawn (was 835da8c9)
   ["examples/showcase/garden-cottage.arch", "f071aba65e71973564159434603d87275d9631706a4eaab6a6e906e3e0c42571"],
@@ -136,12 +136,12 @@ const BASELINE: [string, string][] = [
   // RM9.299: fridge redrawn (was ab9bf8a5)
   ["examples/showcase/library-pavilion.arch", "fea2963c3ded2b7ab068626ecc150591d444a7eec93fd1f2e1b651baf04fcad7"],
   // RM9.299: dishwasher, dryer, fridge, laundry_sink redrawn (was df63aca9)
-  ["examples/showcase/renovation.arch", "848a7c7dd640740fda8d7ae029e2ccb2a199f2650e6c4f439c3288100c05a102"], // RM9.438: example source edited (was bb22ad57)
+  ["examples/showcase/renovation.arch", "5f3ab43734cfbcd1019c5ce7f77741f983211e21434dfb8948952f28f30653f9"], // RM9.438: example source edited (was bb22ad57); a wall end stops flush, or is cut to the wall it meets (was 848a7c7d)
   // RM9.299: dishwasher, dryer, fridge, laundry_sink redrawn (was 27899b44)
   ["examples/showcase/riverside-house.arch", "662f32808d4200ddbb586ef41000f848ac6f3cb9bd060b765cd10ba4d70757cd"],
   ["examples/showcase/row-houses.arch", "16d6229c3762f1c29d4596a0ac195d99d07ef5d77925755cf1ef9a0a185e21bb"], // RM9.299: fridge redrawn (was 6294fee6). RM9.299: the bicycle redrawn (was 70350e50)
   // RM9.299: dishwasher, fridge redrawn (was fc7069f8)
-  ["examples/showcase/studio-office.arch", "2254dad00ee846a151547c9de4cf4a5db38725e7cdc370d87d5511b579a7589f"],
+  ["examples/showcase/studio-office.arch", "531c2aa797ccdf574483ccf9a912910dc723df8ff3e2ebee57b6a88f7995b381"], // a wall end stops flush, or is cut to the wall it meets (was 2254dad0)
   // RM9.299: fridge redrawn (was 596c87df)
   ["examples/studio.arch", "a9b58bb664be21438d87ceebcd84aef9ff13ff1cee874ce0353ee6184ee8dfef"],
   // RM9.299: fridge redrawn (was 84613296)
@@ -150,7 +150,7 @@ const BASELINE: [string, string][] = [
   // RM9.299: fridge redrawn (was e3b75eb1)
   ["examples/tiny-house.arch", "cf0acbf812c70f2f540f822a962968d2aeca4aaac4aab3a4ff7c6e98f73f495b"], // RM9.438: example source edited (was 2007cec1)
   // RM9.299: fridge redrawn (was a8048bf0)
-  ["examples/townhouse.arch", "ce645eaa1baafe8d6b58d8e8c50ac5d2b6ea372462316deb40a731056ab4f453"],
+  ["examples/townhouse.arch", "cf47a396ff06064810fc03d831915667066f0c98b36b4af95f2ad6fd3ceb1f4b"], // a wall end stops flush, or is cut to the wall it meets (was ce645eaa)
   ["examples/transit-hall.arch", "c806b489447742f5b23c275f574cb3517bf03f9e19a81cedd53f554e50c786de"],
   ["examples/turning-stair.arch", "96bc8c1a796d342ba4815ffec3efe494ac9bef300ccfa4f80a2815d994ebe4af"],
   // RM9.299: fridge redrawn (was faa904f4)
@@ -184,21 +184,21 @@ const BASELINE: [string, string][] = [
   ["test/fixtures/star30.arch", "e7e9ea55219ba15cfdf493c37e53ad1020ca1cfb24e390be276d7b4b18c39447"],
   // RM9.299: fridge redrawn (was 770d2088)
   ["test/fixtures/storeys-eaves-overflow.arch", "3302ed7123b0bd6d87fbc8b4bafe2c75f84bc0a0483dbd7bb9514141fa6d5cac"], // RM9.438: lint gains W_FURN_CLEARANCE (was 9cf9db2b)
-  ["test/fixtures/wall-closure/annex-garage.arch", "5654674bdec5df43b945cb89c0bfdd99b6dc6e64ee235ad976927d53c0ee9a5e"],
-  ["test/fixtures/wall-closure/annex-porch.arch", "667548115b384b2a44b4e1358f175cadb0d34068c90e63de22f5e5bea9add30d"],
-  ["test/fixtures/wall-closure/not-boundary-wall.arch", "af70c2f171a8e8f7b8b1f3f3b2cf3ccaafc18c7461a6b839891cdef397a95d53"],
+  ["test/fixtures/wall-closure/annex-garage.arch", "a2b123c2d6ca6d76730475e752008c02ef934e3af86ea66de46e13d872b3b9bb"], // a wall end stops flush, or is cut to the wall it meets (was 5654674b)
+  ["test/fixtures/wall-closure/annex-porch.arch", "abf2f407d0363cbb75d0c00e2fe5f3fb2f0390b1af24f1105e349a942b9c9f51"], // a wall end stops flush, or is cut to the wall it meets (was 66754811)
+  ["test/fixtures/wall-closure/not-boundary-wall.arch", "8bbce02c8b2490d0ee64d1bf7fd7300755a847238adcffb5133d9f56a85dcd72"], // a wall end stops flush, or is cut to the wall it meets (was af70c2f1)
   ["test/fixtures/wall-closure/not-fence.arch", "692d41643167f965d0a9a9c755a23e49c12f2565e07a5992c4e0bb6ae686cc90"],
-  ["test/fixtures/wall-closure/not-free-standing.arch", "b70325de47ac21807e11a59169cc72d5763337e47aa628ee136e2d21f1d85a58"],
-  ["test/fixtures/wall-closure/not-garden-wall.arch", "ca3f8787dce1efca5f6ace3fdaec1b5f39e3194bf7b7d2bbc75b9c9a423436f3"],
-  ["test/fixtures/wall-closure/not-parapet.arch", "09a267a128412824d927d6bb7ed4da4077a5bdfc83e4780314754f08dede1b6e"],
-  ["test/fixtures/wall-closure/not-roof-terrace.arch", "1e494d56415368ae52a4ee6a5620d6d29671a79484803feafe692f35450047de"],
-  ["test/fixtures/wall-closure/open-ring.arch", "374e2a82ba103c693877d8a07105888032a228901993004b01709efa65764785"],
+  ["test/fixtures/wall-closure/not-free-standing.arch", "0e11d7fe68f0239451796e63eb6470334ee71bf22fb25eaddc9ad58c7ccf7d42"], // a wall end stops flush, or is cut to the wall it meets (was b70325de)
+  ["test/fixtures/wall-closure/not-garden-wall.arch", "c8ca2197f54beceed9144717a9d58d23367bc182670b4a80111e6fa0763da554"], // a wall end stops flush, or is cut to the wall it meets (was ca3f8787)
+  ["test/fixtures/wall-closure/not-parapet.arch", "8a7c38a48110553e9674df9c7f71a7f12cb5ff87aea008887e82d40f85616cf1"], // a wall end stops flush, or is cut to the wall it meets (was 09a267a1)
+  ["test/fixtures/wall-closure/not-roof-terrace.arch", "a9c4902a5d81adc659ed8baebfd5aa9a291fcfa6eb777546c6979a1ff57ecb4b"], // a wall end stops flush, or is cut to the wall it meets (was 1e494d56)
+  ["test/fixtures/wall-closure/open-ring.arch", "784b41cbdbd6a44a6f8b8ab960f3a95ed412b58d2594ae1969be66fdcd2a25af"], // a wall end stops flush, or is cut to the wall it meets (was 374e2a82)
   ["test/fixtures/window-kinds/window-kinds.arch", "3aed9e3916d60de103a6f4f9ff67640683ae4538d674b5ee05e84545ab6c8547"],
   ["test/fixtures/zones-levels.arch", "21c4b504af358718519aea5578a13c3a441ea218c01732f688c8cafff5059d1c"],
   ["test/fixtures/zones-wings.arch", "765e742eb1654f83f553e480944b676eca5a4ca9e758d683bdeb68deb125a2ed"],
   ["test/recovery-corpus/attached.arch", "d337c30863b6fa49153709bd8040af20ae9c909454d99f27a3466440d57c505d"],
   ["test/recovery-corpus/clinic.arch", "ec668c04ae35258788c0374c32ffe3378cf2688a2d819815c79b5705e0df695e"],
-  ["test/recovery-corpus/materials.arch", "7faad0c010c9a59cdaa463183661f13b30425edcc8b399bf2d3ab755cbfa775d"], // RM9.424: the corner of two walls is mitred (was a87f36ff)
+  ["test/recovery-corpus/materials.arch", "560ddcc63cd70adf0b4c993314417035e7be95e137a7c20cba723cacd78b436c"], // RM9.424: the corner of two walls is mitred (was a87f36ff); a wall end stops flush, or is cut to the wall it meets (was 7faad0c0)
   ["test/recovery-corpus/parametric.arch", "d79c84a2c4f12e11aa44d7a8be88a11329d9d5f17bb1175b8eb05b98f874baaf"],
   // RM9.299: fridge redrawn (was f33d2325)
   ["test/recovery-corpus/studio.arch", "cf29579b2e7c1212501d8e8765f49abf930b43321a4400904123757423fdae24"], // RM9.438: lint gains W_FURN_CLEARANCE (was 1c832c85)
@@ -267,12 +267,12 @@ const BASELINE: [string, string][] = [
   ["inline:collar-edge-snap", "279d0bef3c0fff1ef0a561e5cff29f528c69fcecab6683fe40114ae8ff9e5186"],
   ["inline:attic-before", "bfd36afc58af85d4f182540a28ec674956000752ab619d069792c67a447c0a22"],
   ["inline:attic-flat-2000", "bfd36afc58af85d4f182540a28ec674956000752ab619d069792c67a447c0a22"],
-  ["inline:attic-partition-void", "8ec61d2c34d05baf842484c0f4d5a8ceb4852d8100268b93862dc65b9e05a50a"],
+  ["inline:attic-partition-void", "a69b5a80812bda51260cd9d6ccd6f88fdf15be9239095fe62515c1f599db81d7"], // a wall end stops flush, or is cut to the wall it meets (was 8ec61d2c)
   ["inline:attic-partly-covered", "2246d502c56708f506cacf52bb090b5b65033966eeaeb67d04a90ebcedc66a46"],
-  ["inline:gable-attic", "33bc7172f9a677b1219c32c8a6678862a28a9a8133fa83b4eae6f22bc01b8e98"],
-  ["inline:wing-attic", "4d06d014ee9eb7f034e27dbb80a548c44ecca5b83ea3995a9235f2d548a8a33c"],
-  ["inline:section-attic", "cecaa8979f2560f28ec9690536eddb39c309e271d6e5c19568d8d84a1f606580"],
-  ["inline:low-attic", "ecbd4954545dc32ef2d81a5ceb0734404736f8e94716c1c0163cc78d044e26aa"],
+  ["inline:gable-attic", "cb74bc75081f7cfb4e4aed3ee3c3257ad6a1ac358c57cc76fdcc55055d39b51f"], // a wall end stops flush, or is cut to the wall it meets (was 33bc7172)
+  ["inline:wing-attic", "a856ac256913ee62f8d97277b02bf7bb012baf6fbc2636f20c8c1fb557cfd8e1"], // a wall end stops flush, or is cut to the wall it meets (was 4d06d014)
+  ["inline:section-attic", "fc80c8f0bed2277c53217990a91c3381554244d0b85526bb6bcd5623e3e1439d"], // a wall end stops flush, or is cut to the wall it meets (was cecaa897)
+  ["inline:low-attic", "523cab282929bf63866eee1d901374a573bbe7d81cecae234e0749e028957529"], // a wall end stops flush, or is cut to the wall it meets (was ecbd4954)
   ["inline:two-own-roofs", "87af0988672ad148f7c8aae1743d86043baeb67c676f48e92793c7099ac6ff96"],
 ];
 
@@ -300,12 +300,12 @@ const CLEAR_HEIGHT: [string, string][] = [
   ["inline:collar-edge-snap", "a4495eec946d1cf30076b963d8c073f0bd50ebd8ef1aa97a12f3e9669a4813d0"],
   ["inline:attic-before", "32551e38569b159f20bac492d82326774f828c7a3775676af360787043a5e228"],
   ["inline:attic-flat-2000", "17e4e5c9a840c495e815df6e350462656e963511e7b03976434775fdcc09c612"],
-  ["inline:attic-partition-void", "4049aaa038e0f107a0daada0f2b993e2815bcca3f8377b97f005fcb0ebf997c7"],
+  ["inline:attic-partition-void", "9f90a54839a84fb34aab8e3a308f406c74185e9ff8272343b4f475583063dc99"], // a wall end stops flush, or is cut to the wall it meets (was 4049aaa0)
   ["inline:attic-partly-covered", "688f3768b2586cb3c1d72b8453e79a065458a9482604393394caf2d8c30f7e7d"],
   // RM9.314 (owner ruling RM-D343): the hall's floor under the wing's lining goes to the 2 m band (11.93 to 7.21 m² under it), the 2.00 m line turns at the wing, the wing's ridge ends at its valleys (was 3a0657aa)
-  ["inline:wing-attic", "d2b527f82f4c0045132ef833b9e08d9b8bcff711c72ab5881e60b617046a38fc"],
-  ["inline:section-attic", "89c9e5e282c6452c13723b3d31ff452ff9162334e40b18a486a76a9f9e0233ec"],
-  ["inline:low-attic", "7db56388b0a6cc392b03ec6e398bc55a581c6a6f17fa475b1e21c013bd7b63bf"],
+  ["inline:wing-attic", "4ef8758456c10e83edbd83898af7ab45a7da31a40fd45c3cf4e3e5542881226d"], // a wall end stops flush, or is cut to the wall it meets (was d2b527f8)
+  ["inline:section-attic", "779dafc5d1637fe42ca131084a037090640472dcdd84e7e5b6f7f4edf757e9e4"], // a wall end stops flush, or is cut to the wall it meets (was 89c9e5e2)
+  ["inline:low-attic", "89360b40b67873ff961ddb9829394abbdec5f9d489e57b89314c89ad9331638b"], // a wall end stops flush, or is cut to the wall it meets (was 7db56388)
   ["inline:two-own-roofs", "dfec8032d704d879ea9d5eee79f257e7819143ac87313a19440b0f260998264d"],
   ["inline:woflv-no-use", "100b2da74b425d10b4e4c3adf9cd50f92ac78b92acff04ef3b73393c3dde07ef"],
   ["inline:woflv-storage", "7be7d7a1983a5db025f4a67b8fd5caff87f7c29ba060ca24914b968350d6f127"],
@@ -332,7 +332,7 @@ const CLEAR_HEIGHT: [string, string][] = [
   ["inline:woflv-pile-720", "58d9f07bab544eb44b8aefcf8906017ad11047d99453b85085da969282a44813"],
   ["inline:woflv-turning-stair-roof", "07e0a540a3aea32d0612a1497cb461230676732ee6c511210eaf8878d40b98a5"],
   // RM9.200 wide rule: each room with no lining on a storey with no measured headroom is named (was f0da9476)
-  ["inline:stairs-attic", "206c4213d6f724a2a6e8716d6130ca6b1b197635778042cde3042d4c0ad9bb2c"],
+  ["inline:stairs-attic", "ef5e1b1cdd45002795aa4b572873fc32e2ee2bde6a8c9a28b9639077fbb382d8"], // a wall end stops flush, or is cut to the wall it meets (was 206c4213)
 ];
 
 const GABLE = "inline:gable-attic";

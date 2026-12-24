@@ -63,9 +63,9 @@ function undone(dxf: string): string {
  *  and `test/arc-openings.test.ts`. */
 const BEFORE = {
   // RM9.299: fridge redrawn (was 6270602d)
-  remodelDxf: "54b2ca5ec82077cc61bda97beffbf49f1be3d7a95cd249977b46f9e28da7ab1f",
+  remodelDxf: "82e6456e7f7a1288292a9f3e6ba8b29cc736df7aeff6befbbc698e99b2700e00", // a wall end stops flush, or is cut to the wall it meets (was 54b2ca5e)
   // RM9.299: fridge redrawn (was 4cc31ae7)
-  remodelDxfFlat: "2782a3f3f4c7e102b219d4533af99c1c64249ce06d881eb278c223ef81f9dede",
+  remodelDxfFlat: "bc307897d1e1c32e6eb17851a1f98436f023c048999264219f731b63f9e37e56", // a wall end stops flush, or is cut to the wall it meets (was 2782a3f3)
   // RM9.299: fridge redrawn (was 90e952c9)
   bayDxf: "4038ac3c915d69208c87baa19de8dc01fda2ac9e2bf0503318c669244fc854c9",
   arc: [
@@ -100,9 +100,9 @@ describe("RM9.45: one DXF area-basis note per stamped sheet", () => {
       .scene!;
     expect([scene, { ...scene }, bay].map((s) => sha256(toDxf(s)))).toEqual([
       // RM9.299: fridge redrawn (was 9916cc73)
-      "8fb61ada6a26067e0b267492393075840294700008ed1a4b6c1d3f1367d85350",
+      "25787875055536bee0f62ba4caa4809d2b909ba15db9642169511b929b3e0e06", // a wall end stops flush, or is cut to the wall it meets (was 8fb61ada)
       // RM9.299: fridge redrawn (was 694adcf0)
-      "d1255672b912a3ec40d5386dc4a1cc11093c7e706e2b17beafad80b62d0b8242",
+      "add5b1466fd1b7e2cd15bda05955b3659d9a95b96d74bfc929936ddfd248c94e", // a wall end stops flush, or is cut to the wall it meets (was d1255672)
       // RM9.299: fridge redrawn (was 34709126)
       "9e3a9e8401a9ade289d3eff2624a0421ac4c84356f9e11c4e57b16eb44d5c89d",
     ]);
@@ -124,9 +124,9 @@ describe("RM9.45: one DXF area-basis note per stamped sheet", () => {
     const bay = beforeNetLabels(readFileSync(join(ROOT, "test/floor-unassigned/bay-bungalow-arc-living.arch"), "utf8"))
       .scene!;
     // RM9.299: fridge redrawn (was 9080d0f6)
-    expect(sha256(original(scene))).toBe("5497c8949ddc946f501c2dc8ac96aadee90f26a14c8139e1d953dee40d097851");
+    expect(sha256(original(scene))).toBe("e63d7cee1a82123f881c0fa4b40cd061bad80fe0f5ddb4b8e4e4c4e5d2853136"); // a wall end stops flush, or is cut to the wall it meets (was 5497c894)
     // RM9.299: fridge redrawn (was eef4badc)
-    expect(sha256(original({ ...scene }))).toBe("3c2a8cb2c0d5224b15bf3ff7aac23c5149a0db32139c2c96235be34d354453c5");
+    expect(sha256(original({ ...scene }))).toBe("95fa95dbcb34ecb46624ec7b7365ecce9f21ac0add6e68e5357a481e73d2adba"); // a wall end stops flush, or is cut to the wall it meets (was 3c2a8cb2)
     // RM9.299: fridge redrawn (was dc5e751f)
     expect(sha256(original(bay))).toBe("1a6936e0569d473d8ee59716b21fe5f88c99eded49b49e1a28cc7bd9f41934ec");
     const api = arcApi(original);
@@ -144,11 +144,11 @@ describe("RM9.45: one DXF area-basis note per stamped sheet", () => {
       .scene!;
     expect(sha256(withoutAreaBasis(toDxf(scene), OLD_NOTE))).toBe(
       // RM9.299: fridge redrawn (was 9f2cbeae)
-      "e2076720181c32cfef774e266419a4a10ad0052a9e008e3133482b487bdbd8d6",
+      "5f1e1a97f76bb4c7be78d5249ba328e775f4190f486e35d1d079c5e55b989e81", // a wall end stops flush, or is cut to the wall it meets (was e2076720)
     );
     expect(sha256(withoutAreaBasis(toDxf({ ...scene }), OLD_NOTE))).toBe(
       // RM9.299: fridge redrawn (was 71eb6ba3)
-      "99f3c58791b82bb24d199e3d73cfe101cff202fd56b94ef165c383d8608d687e",
+      "debb054350ead69f7c17a4f7f4ee44789a854d0921737a6b7611b69b59cf45db", // a wall end stops flush, or is cut to the wall it meets (was 99f3c587)
     );
     expect(sha256(withoutAreaBasis(toDxf(bay), OLD_NOTE))).toBe(
       // RM9.299: fridge redrawn (was 6d9f136e)

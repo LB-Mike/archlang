@@ -46,11 +46,11 @@ const writesTheField = (src: string): boolean => {
 /** Measured at `f1fb3a0cf` (see the header). */
 const BASELINE: [string, string][] = [
   ["examples/accessible.arch", "90db6dadceeb4c8ebda69435201a449aedb02e64e060f3a18b7c80b3b4cd9789"],
-  ["examples/aquarium.arch", "8e8dd80882545c2d777c7dcbc00566e0507fd34142072d75917a60043ee14301"],
+  ["examples/aquarium.arch", "356c4ad28367325ffb287da2209eba2a7215846c43f40cb9128ad5298a2aade4"], // a wall end stops flush, or is cut to the wall it meets (was 8e8dd808)
   ["examples/attached.arch", "d337c30863b6fa49153709bd8040af20ae9c909454d99f27a3466440d57c505d"],
   // RM9.299: fridge redrawn (was 53c2ffed)
   ["examples/bungalow.arch", "c83dd3aea8038ce0123b32b3c8636ca5d793b426e7d944375b810524881d0643"],
-  ["examples/classroom-block.arch", "99d88f74540cba67bbc81b2a83c1583ea776eddfc8fdf94ef695ffbe836d536c"],
+  ["examples/classroom-block.arch", "61c9d2de898408cf2c1e34ac4013d2dba6751be932d16ca7444b26b61aa48ec3"], // a wall end stops flush, or is cut to the wall it meets (was 99d88f74)
   ["examples/clinic.arch", "f1544fcb815d57b85c8f9d3152404b636cf60bc0787e703d5b4eb1b2f724496e"],
   // RM9.299: fridge redrawn (was d740f0f9)
   ["examples/corner-cafe.arch", "c13be8a595eb01189d90b109d6886256e77087972108b02c8de367f5fe0139ae"],
@@ -66,9 +66,9 @@ const BASELINE: [string, string][] = [
   ["examples/garden-house.arch", "d2e64d738d6b768b9ffe27dd4ae6546ee1753bc4d97cac71137541683c00f68c"],
   // RM9.299: fridge redrawn (was 0e156cc7)
   ["examples/garden-loft.arch", "c3ad3303c3e595f613cc868cfb076628a6511b636c2255375db7ce16deb85965"], // RM9.438: example source edited (was 30e7c6fd)
-  ["examples/hexagon-pavilion.arch", "4e8e51f9b0f7436a320f7ae8701829c73c886625ab37c942235eda2cdeb9c3c2"], // RM9.367: remove duplicate φ6000 (was 5e14cae9)
+  ["examples/hexagon-pavilion.arch", "eb5c1e96d31304f27a1f06e5b5aa15c08d76e213e32d3501db70398a25a3a2c7"], // RM9.367: remove duplicate φ6000 (was 5e14cae9); a wall end stops flush, or is cut to the wall it meets (was 4e8e51f9)
   // RM9.299: dishwasher, dryer, fridge redrawn (was bc081e81)
-  ["examples/hillside-villa.arch", "96602d892eb43b05ede4aae195ed151e02c53d60a301d1f572d64884157ac6c4"],
+  ["examples/hillside-villa.arch", "4a5710a7e6374938636722caabe5f0ca158357cec1624819983ba9ce5f10c613"], // a wall end stops flush, or is cut to the wall it meets (was 96602d89)
   ["examples/imports.arch", "bd045b4503d79af0349bec0876a4daba760c16995ae7cb24008f4381079c3fa9"],
   ["examples/knob-flat.arch", "78121ce7f68f9a8fff844f0c369160855971c9e9dec82f60d8195f6ccac71658"],
   // RM9.299: fridge redrawn (was 559e9ffd)
@@ -78,7 +78,7 @@ const BASELINE: [string, string][] = [
   ["examples/lib/furniture.arch", "adf16d60e17d76d76f092f95fb24dab4b7ba5ebaa977ed32bcc3a8eaddc7e05b"],
   // RM9.299: fridge redrawn (was 9814b7cb)
   ["examples/library.arch", "d14896a61e680552837bd3f818930faf57fbe462dd8eef32cb6c68cad0e2e5e4"], // RM9.367: remove duplicate R8000 and φ16000 (was 505c9984)
-  ["examples/materials.arch", "84ed2b03da481fe3ef881dedd8a5c8996f4b3bf8a3a6418e77f1b626fdb3bc53"], // RM9.424: the corner of two walls is mitred (was 576019fb)
+  ["examples/materials.arch", "5afdefe5e527a4ef6fca45361497b43fab4545d9af4757a8a5d9b94770849cd8"], // RM9.424: the corner of two walls is mitred (was 576019fb); a wall end stops flush, or is cut to the wall it meets (was 84ed2b03)
   ["examples/museum-wing.arch", "4533ff6cff3dab15d558c785314f3b72bccc72a9f49e37b5dcaab815ce5ce6b6"],
   ["examples/museum-wings.arch", "c6dbf64c3a35e4021c173e5a10e875cb9abdc6319bb2d1cd297bdde36a6a3794"],
   ["examples/museum.arch", "65efe54e8fc184e91b697802cfcb2e493e8af25f78002ee8449dcc2eb3af16b3"],
@@ -89,7 +89,7 @@ const BASELINE: [string, string][] = [
   // RM9.299: fridge redrawn (was 10e13b28)
   ["examples/relational.arch", "f6dc90078ef71c8d069b5730bd012e18ea23f5f7ba09e368c7fe5557e28dbf19"],
   // RM9.299: fridge redrawn (was 793b3090)
-  ["examples/remodel.arch", "c040566daf93de50857536ae225c364cf39db157fca1bb2e719474967349f2d7"],
+  ["examples/remodel.arch", "2556cbb3f02f0f3a522457e8c6d3fac603c2320d4d28f883ed805758d0049aa2"], // a wall end stops flush, or is cut to the wall it meets (was c040566d)
   ["examples/sheet-notes.arch", "4b57206ddc28314545753b20e4a1b560f48de9d4d613d29a90de924b66b34f7f"],
   // RM9.299: dishwasher, fridge redrawn (was fa34161f)
   ["examples/showcase/cafe-bakery.arch", "86c46b0f9a0f6a659dac7e18c7c0e874cedb527107fcfe364f1431d8f7a48c60"], // RM9.438: example source edited (was 15eb6948)
@@ -109,7 +109,7 @@ const BASELINE: [string, string][] = [
   [
     "examples/showcase/drafting-sheets.materials.arch",
     // RM9.299: dishwasher, dryer, fridge, laundry_sink redrawn (was 6fa2e562)
-    "54e75c6eb25fc21c04fac104259fada903899f72ee1cfa899cf1969a270d8d07",
+    "9402c5cabdc91c326136a64d4208afcef39f7f6a9d2378aa7b71f0b86ec4ce5e", // a wall end stops flush, or is cut to the wall it meets (was 54e75c6e)
   ],
   // RM9.299: dishwasher, dryer, fridge, laundry_sink redrawn (was 4678d85d)
   ["examples/showcase/drafting-sheets.mono.arch", "ca8eedb9eb9a3f1553fdd4f7d15eab8129c2700423e00a27e91b2387193dab06"],
@@ -134,7 +134,7 @@ const BASELINE: [string, string][] = [
     "b87003b5cc23bdadb573cfc9ab9e8b3352d2b719e157c153d1011ac2bdd98429",
   ],
   // RM9.299: fridge redrawn (was ae036a3e)
-  ["examples/showcase/ferry-terminal.arch", "7d6609852a31ab5814328cdfdc8dab1af162d50e6e0dd4396695ae6f1c8bb756"],
+  ["examples/showcase/ferry-terminal.arch", "07f33651a3aed1fd01e4a79edd7bdf16d78f6c33813f4faa179b6e064f2f1601"], // a wall end stops flush, or is cut to the wall it meets (was 7d660985)
   ["examples/showcase/first-room.arch", "bbf1c984ff87b61236077b584152d045d54400aed0187bc237b2159056811613"],
   // RM9.299: dishwasher, dryer, fridge, laundry_sink redrawn (was 835da8c9)
   ["examples/showcase/garden-cottage.arch", "f071aba65e71973564159434603d87275d9631706a4eaab6a6e906e3e0c42571"],
@@ -152,14 +152,14 @@ const BASELINE: [string, string][] = [
   // RM9.299: fridge redrawn (was ab9bf8a5)
   ["examples/showcase/library-pavilion.arch", "fea2963c3ded2b7ab068626ecc150591d444a7eec93fd1f2e1b651baf04fcad7"],
   // RM9.299: dishwasher, dryer, fridge, laundry_sink redrawn (was df63aca9)
-  ["examples/showcase/renovation.arch", "848a7c7dd640740fda8d7ae029e2ccb2a199f2650e6c4f439c3288100c05a102"], // RM9.438: example source edited (was bb22ad57)
+  ["examples/showcase/renovation.arch", "5f3ab43734cfbcd1019c5ce7f77741f983211e21434dfb8948952f28f30653f9"], // RM9.438: example source edited (was bb22ad57); a wall end stops flush, or is cut to the wall it meets (was 848a7c7d)
   // RM9.299: dishwasher, dryer, fridge, laundry_sink redrawn (was 27899b44)
   ["examples/showcase/riverside-house.arch", "662f32808d4200ddbb586ef41000f848ac6f3cb9bd060b765cd10ba4d70757cd"],
   // RM9.299: fridge redrawn (was 6294fee6)
   // RM9.299: the bicycle redrawn (was 70350e50)
   ["examples/showcase/row-houses.arch", "16d6229c3762f1c29d4596a0ac195d99d07ef5d77925755cf1ef9a0a185e21bb"],
   // RM9.299: dishwasher, fridge redrawn (was fc7069f8)
-  ["examples/showcase/studio-office.arch", "2254dad00ee846a151547c9de4cf4a5db38725e7cdc370d87d5511b579a7589f"],
+  ["examples/showcase/studio-office.arch", "531c2aa797ccdf574483ccf9a912910dc723df8ff3e2ebee57b6a88f7995b381"], // a wall end stops flush, or is cut to the wall it meets (was 2254dad0)
   // RM9.299: fridge redrawn (was 596c87df)
   ["examples/studio.arch", "a9b58bb664be21438d87ceebcd84aef9ff13ff1cee874ce0353ee6184ee8dfef"],
   // RM9.299: fridge redrawn (was 84613296)
@@ -168,7 +168,7 @@ const BASELINE: [string, string][] = [
   // RM9.299: fridge redrawn (was e3b75eb1)
   ["examples/tiny-house.arch", "cf0acbf812c70f2f540f822a962968d2aeca4aaac4aab3a4ff7c6e98f73f495b"], // RM9.438: example source edited (was 2007cec1)
   // RM9.299: fridge redrawn (was a8048bf0)
-  ["examples/townhouse.arch", "ce645eaa1baafe8d6b58d8e8c50ac5d2b6ea372462316deb40a731056ab4f453"],
+  ["examples/townhouse.arch", "cf47a396ff06064810fc03d831915667066f0c98b36b4af95f2ad6fd3ceb1f4b"], // a wall end stops flush, or is cut to the wall it meets (was ce645eaa)
   ["examples/transit-hall.arch", "c806b489447742f5b23c275f574cb3517bf03f9e19a81cedd53f554e50c786de"],
   ["examples/turning-stair.arch", "96bc8c1a796d342ba4815ffec3efe494ac9bef300ccfa4f80a2815d994ebe4af"],
   // RM9.299: fridge redrawn (was faa904f4)
@@ -210,35 +210,35 @@ const BASELINE: [string, string][] = [
   ["test/fixtures/star30.arch", "e7e9ea55219ba15cfdf493c37e53ad1020ca1cfb24e390be276d7b4b18c39447"],
   // RM9.299: fridge redrawn (was 770d2088)
   ["test/fixtures/storeys-eaves-overflow.arch", "3302ed7123b0bd6d87fbc8b4bafe2c75f84bc0a0483dbd7bb9514141fa6d5cac"], // RM9.438: lint gains W_FURN_CLEARANCE (was 9cf9db2b)
-  ["test/fixtures/wall-closure/annex-garage.arch", "5654674bdec5df43b945cb89c0bfdd99b6dc6e64ee235ad976927d53c0ee9a5e"],
-  ["test/fixtures/wall-closure/annex-porch.arch", "667548115b384b2a44b4e1358f175cadb0d34068c90e63de22f5e5bea9add30d"],
+  ["test/fixtures/wall-closure/annex-garage.arch", "a2b123c2d6ca6d76730475e752008c02ef934e3af86ea66de46e13d872b3b9bb"], // a wall end stops flush, or is cut to the wall it meets (was 5654674b)
+  ["test/fixtures/wall-closure/annex-porch.arch", "abf2f407d0363cbb75d0c00e2fe5f3fb2f0390b1af24f1105e349a942b9c9f51"], // a wall end stops flush, or is cut to the wall it meets (was 66754811)
   [
     "test/fixtures/wall-closure/not-boundary-wall.arch",
-    "af70c2f171a8e8f7b8b1f3f3b2cf3ccaafc18c7461a6b839891cdef397a95d53",
+    "8bbce02c8b2490d0ee64d1bf7fd7300755a847238adcffb5133d9f56a85dcd72", // a wall end stops flush, or is cut to the wall it meets (was af70c2f1)
   ],
   ["test/fixtures/wall-closure/not-fence.arch", "692d41643167f965d0a9a9c755a23e49c12f2565e07a5992c4e0bb6ae686cc90"],
   [
     "test/fixtures/wall-closure/not-free-standing.arch",
-    "b70325de47ac21807e11a59169cc72d5763337e47aa628ee136e2d21f1d85a58",
+    "0e11d7fe68f0239451796e63eb6470334ee71bf22fb25eaddc9ad58c7ccf7d42", // a wall end stops flush, or is cut to the wall it meets (was b70325de)
   ],
   [
     "test/fixtures/wall-closure/not-garden-wall.arch",
-    "ca3f8787dce1efca5f6ace3fdaec1b5f39e3194bf7b7d2bbc75b9c9a423436f3",
+    "c8ca2197f54beceed9144717a9d58d23367bc182670b4a80111e6fa0763da554", // a wall end stops flush, or is cut to the wall it meets (was ca3f8787)
   ],
-  ["test/fixtures/wall-closure/not-parapet.arch", "09a267a128412824d927d6bb7ed4da4077a5bdfc83e4780314754f08dede1b6e"],
+  ["test/fixtures/wall-closure/not-parapet.arch", "8a7c38a48110553e9674df9c7f71a7f12cb5ff87aea008887e82d40f85616cf1"], // a wall end stops flush, or is cut to the wall it meets (was 09a267a1)
   [
     "test/fixtures/wall-closure/not-roof-terrace.arch",
-    "1e494d56415368ae52a4ee6a5620d6d29671a79484803feafe692f35450047de",
+    "a9c4902a5d81adc659ed8baebfd5aa9a291fcfa6eb777546c6979a1ff57ecb4b", // a wall end stops flush, or is cut to the wall it meets (was 1e494d56)
   ],
-  ["test/fixtures/wall-closure/open-ring.arch", "374e2a82ba103c693877d8a07105888032a228901993004b01709efa65764785"],
+  ["test/fixtures/wall-closure/open-ring.arch", "784b41cbdbd6a44a6f8b8ab960f3a95ed412b58d2594ae1969be66fdcd2a25af"], // a wall end stops flush, or is cut to the wall it meets (was 374e2a82)
   ["test/fixtures/window-kinds/window-kinds.arch", "3aed9e3916d60de103a6f4f9ff67640683ae4538d674b5ee05e84545ab6c8547"],
   ["test/fixtures/zones-levels.arch", "21c4b504af358718519aea5578a13c3a441ea218c01732f688c8cafff5059d1c"],
   ["test/fixtures/zones-wings.arch", "765e742eb1654f83f553e480944b676eca5a4ca9e758d683bdeb68deb125a2ed"],
-  ["test/stair-facts-fixtures/haus_winders.arch", "c3d281efcd35d9f62c9971cab495217f4de83bfd9e709b2e94c66dffcef28710"],
+  ["test/stair-facts-fixtures/haus_winders.arch", "6b29310f635d7e65904ce796a926cf3c0dea240d935df43ba7aae4d95a8e0b5e"], // a wall end stops flush, or is cut to the wall it meets (was c3d281ef)
   ["inline:retaining-words-as-names", "6932234f59c0307335266330d1ea907517ed4e576637793c16393b0bf283f77c"],
-  ["inline:retaining-other-head-clauses", "f75455e2e91674a16b11f41051f3e8d98c3bcb8e00c2296c8c10ae99f52491c6"],
+  ["inline:retaining-other-head-clauses", "3c38f9dde692423f3403b7d6b34937e0e384972151ea943410751755c85132bf"], // a wall end stops flush, or is cut to the wall it meets (was f75455e2)
   ["inline:retaining-pairwise-walls", "743490bde0ac12c2683b5e691e8628f3d6ec4d3df5b019ab8ba6214edbf3fe1c"],
-  ["inline:retaining-mirrored-component", "d51ca0acf3bdda76d06bf1f9d638ba1a3ad75bb89b227cabb3197e2d304788fe"],
+  ["inline:retaining-mirrored-component", "e84573a29ff50c829cf73e0d38fcd6387a96d97dad2fa49b884732dbb0ab70db"], // a wall end stops flush, or is cut to the wall it meets (was d51ca0ac)
   [
     "table:helpers/rectilinear-rooms-law#INLINE_ROWS[inline:issue-hybrid]",
     "003aa83ad23fc80edd1db9fe108ec57de155a9c5a11d1175db0ee804ea805d06",
@@ -253,7 +253,7 @@ const BASELINE: [string, string][] = [
   ],
   [
     "table:helpers/rectilinear-rooms-law#INLINE_ROWS[inline:clauses]",
-    "2578deefd23d40ae1980c3d6c4eefb94e94d8096694e1be01e9530aaa58e0bb3",
+    "be5d0cd3d559a52d77c7d05dccf932b4c479464493a87f60339c1ca125f15653", // a wall end stops flush, or is cut to the wall it meets (was 2578deef)
   ],
   [
     "table:helpers/rectilinear-rooms-law#INLINE_ROWS[inline:door-beside-excepted-L]",
@@ -487,9 +487,9 @@ const BASELINE: [string, string][] = [
   ["table:open-crossing-plans#UNMOVED[0][1]", "b4146a0753f030f52e974f8c924bbfe97d0a240cfae30e35ed54bde4fa4740f0"],
   ["table:open-crossing-plans#UNMOVED[1][1]", "a1572b7c7860fbe4c2d9dfca3bbd95f2b84f63a4df2f0a222a09cd8ad2d95f55"],
   ["table:open-crossing-plans#UNMOVED[2][1]", "04f029b76c8cfbe4731351ec2d986f4525a11a2965fe7b9ea7e079563a29b02c"],
-  ["table:open-crossing-plans#UNMOVED[3][1]", "deed2d8862b30ff80f75b74cf66901f659377251058317b46f064d3ec9093e1f"],
-  ["table:open-crossing-plans#UNMOVED[4][1]", "1522a3c674d6436bedcca41577b3c66c188792fe10b5e662d842365f5d0f61ec"],
-  ["table:open-crossing-plans#UNMOVED[5][1]", "c968edb7aac1cb22e85396cd67730c370229e751974206279c65b49573aa06e1"],
+  ["table:open-crossing-plans#UNMOVED[3][1]", "8ea80b1fa83ee88266148aca60b5f57b3264caa2215015dcbe76d7778784e4bd"], // a wall end stops flush, or is cut to the wall it meets (was deed2d88)
+  ["table:open-crossing-plans#UNMOVED[4][1]", "fbbd882010386a60b1935630d1fbc83f1e928863faa282b1923ef522128cb8fb"], // a wall end stops flush, or is cut to the wall it meets (was 1522a3c6)
+  ["table:open-crossing-plans#UNMOVED[5][1]", "bb83fe6009311563d82224142fd29e8ab3bebf2dee617e9b274662942b5f6586"], // a wall end stops flush, or is cut to the wall it meets (was c968edb7)
   ["table:open-crossing-plans#UNMOVED[6][1]", "ed94d0de80c982e7bba8e308609ba01c6731031f68f1559a1a304c07d73322f2"],
   [
     "table:openings-between-plans#OPENINGS_BETWEEN_PLANS[0][1]",
@@ -543,7 +543,7 @@ const BASELINE: [string, string][] = [
   ],
   [
     "table:rectilinear-rooms-plans#RECTILINEAR_PLANS[8][1]",
-    "9fbfaa6bf5824ffe443c21c8613dade5768ffcde2913a058e2673c11c9fb38c2",
+    "8328b0f59e263af7e9f2d5b5a223b1f295e4056e0f56359fc6efb5726acf47a8", // a wall end stops flush, or is cut to the wall it meets (was 9fbfaa6b)
   ],
   [
     "table:rectilinear-rooms-plans#RECTILINEAR_PLANS[9][1]",
@@ -587,7 +587,7 @@ const BASELINE: [string, string][] = [
   ],
   [
     "table:segment-select-plans#SEGMENT_SELECT_PLANS[1][1]",
-    "95bc7ec52d5f6995e860a4b31542a9cd5df5d76a60b89338378d818306d6e4f5",
+    "4a1b0f1378b0f1d565cc58262fc6a7c42b4320d1fc7990a9e580771801517a84", // a wall end stops flush, or is cut to the wall it meets (was 95bc7ec5)
   ],
   [
     "table:segment-select-plans#SEGMENT_SELECT_PLANS[2][1]",
@@ -615,19 +615,19 @@ const BASELINE: [string, string][] = [
   ],
   [
     "table:shared-grid-plans#GRID_INLINE_ROWS[inline:grid-the-word-as-a-name]",
-    "e281fe670e21173f4800e7c2f8305faaa5f22f78fa57d57bc2c0e6634c84ad1d",
+    "c3c20e1357f2ac2f1a182d42692fa852a3c6973fa0a0046c74096ad08c447b72", // a wall end stops flush, or is cut to the wall it meets (was e281fe67)
   ],
   [
     "table:shared-grid-plans#GRID_INLINE_ROWS[inline:grid-a-room-named-axis]",
-    "6683b15ddf327a6b87f756c3cfd78aa956238b5ccd1334fbb6bd2a09ee15aa5d",
+    "f40f835d7a862acce1970b45434b7a09900c5b8a594585f49185af340d4cd0cc", // a wall end stops flush, or is cut to the wall it meets (was 6683b15d)
   ],
   [
     "table:shared-grid-plans#GRID_INLINE_ROWS[inline:grid-at-axis-the-binding]",
-    "37a680123c7ea03942d990e10ea8c0ebb339b7a403d8e12193633b58bf725566",
+    "72e1e1a111a455721578822a91bae8e6741d56d7b6e8c330ed17be0391e18160", // a wall end stops flush, or is cut to the wall it meets (was 37a68012)
   ],
   [
     "table:shared-grid-plans#GRID_INLINE_ROWS[inline:grid-at-axis-the-datum]",
-    "75cbbbc1436ac3118237fddee426f4e8b6033a79e3c138362860c3d9ac0c4008",
+    "d493a2d8df0e3563506128c031563e35fc1fe9b4a081a5d91e54af021c3efd36", // a wall end stops flush, or is cut to the wall it meets (was 75cbbbc1)
   ],
   [
     "table:shared-grid-plans#GRID_INLINE_ROWS[inline:grid-at-axis-unknown]",
@@ -635,7 +635,7 @@ const BASELINE: [string, string][] = [
   ],
   [
     "table:shared-grid-plans#GRID_INLINE_ROWS[inline:grid-keep-on-a-wall]",
-    "49e43a79241a523443875421b5c9dd88c2c8b41868a4ae0cb7ec68f75157c0d3",
+    "c1cac2f0d18fbae23d908f3176e2381f0505f8ead7de41d8d65bfe171a84ce99", // a wall end stops flush, or is cut to the wall it meets (was 49e43a79)
   ],
   [
     "table:shared-grid-plans#GRID_INLINE_ROWS[inline:grid-keep-a-column-aligned]",
@@ -655,15 +655,15 @@ const BASELINE: [string, string][] = [
   ],
   [
     "table:shared-grid-plans#GRID_INLINE_ROWS[inline:grid-two-storeys]",
-    "113f7ed9d6ab254f925252060ab5586ceca468c032e158149061a8120af5c0c0",
+    "7ef0ea41bd578fe166d2b31953746bf31a37f422df87e9bf8d14a3f2b146f6ca", // a wall end stops flush, or is cut to the wall it meets (was 113f7ed9)
   ],
   [
     "table:shared-grid-plans#GRID_INLINE_ROWS[inline:grid-two-storeys-one-value]",
-    "f4fa99537518ae6fce12d8a70d1a39002bc34facef432a91207f2628accb48da",
+    "69a84d473f3579fa7bf79adb489aab693b887d8b4143c35c555705a0bf1af90c", // a wall end stops flush, or is cut to the wall it meets (was f4fa9953)
   ],
   [
     "table:shared-grid-plans#GRID_INLINE_ROWS[inline:grid-a-placed-wall]",
-    "c4f48e50c9b0273b4ae6eba8dd01359108e022d6e51190456dbfafd293e8b02e",
+    "f80f3360040864fd8926adc3e3eda689232617dd0626273d9cbe8015030991e1", // a wall end stops flush, or is cut to the wall it meets (was c4f48e50)
   ],
   [
     "table:shared-grid-plans#GRID_INLINE_ROWS[inline:grid-a-datum-too-early]",
@@ -683,7 +683,7 @@ const BASELINE: [string, string][] = [
   ],
   [
     "table:sheet-text-plans#SHEET_INLINE_ROWS[inline:every-table]",
-    "9921c9d0b49c98972d7fddeac970df6249c6f622c709e25a1877b3f8e75b675d",
+    "2d26911c5583cd242c0ec5c22d3e678b1bdad07cb521591b987fa0a4a408de83", // a wall end stops flush, or is cut to the wall it meets (was 9921c9d0)
   ],
   [
     "table:sheet-text-plans#SHEET_INLINE_ROWS[inline:fractional-sites]",
@@ -799,7 +799,7 @@ const BASELINE: [string, string][] = [
   ],
   [
     "table:void-rail-plans#VOID_INLINE_ROWS[inline:void-in-tiling]",
-    "b9c8c691cb5e798f03b7f8c387b38e87d33310f1aafcd412384498197a0f3d05",
+    "103d64696366f23e238d8c56d9116c07c1e1473dc9e57f62cd6e28ff9ec3e915", // a wall end stops flush, or is cut to the wall it meets (was b9c8c691)
   ],
   [
     "table:void-rail-plans#VOID_INLINE_ROWS[inline:balcony-rails]",
@@ -823,7 +823,7 @@ const BASELINE: [string, string][] = [
   ],
   [
     "table:wall-between-around-plans#WALL_BETWEEN_AROUND_PLANS[1][1]",
-    "8447853a06fd5c53c00e84db65382a9ddfb198802358f1fe599110d45ccf628b",
+    "5f09bc886c1d06095334a69977f7c117ca0b1d659af43a4bdbea5b2db8df8f50", // a wall end stops flush, or is cut to the wall it meets (was 8447853a)
   ],
   [
     "table:wall-between-around-plans#WALL_BETWEEN_AROUND_PLANS[2][1]",
@@ -847,7 +847,7 @@ const BASELINE: [string, string][] = [
   ],
   [
     "table:walls-from-rooms-plans#WALLS_FROM_ROOMS_PLANS[5][1]",
-    "74854dc09c79815ad8c59b918100a6ac7d4729203015ada46cc5617a2c61e74e",
+    "4fcae9f19279d1924d8931a8fc4475297842f88efaf60ca5bf10e5aa47ce1bb7", // a wall end stops flush, or is cut to the wall it meets (was 74854dc0)
   ],
   [
     "table:walls-from-rooms-plans#WALLS_FROM_ROOMS_PLANS[6][1]",
@@ -855,7 +855,7 @@ const BASELINE: [string, string][] = [
   ],
   [
     "table:walls-from-rooms-plans#WALLS_FROM_ROOMS_PLANS[7][1]",
-    "b0b5c7d301aff3e4f37033aa7613141f302086b0037d47d1fc5cfefef53ae17c",
+    "e4d6786fb0ea9151d554325ca9a8e54a2444d6058df1da040db45973fd0f7237", // a wall end stops flush, or is cut to the wall it meets (was b0b5c7d3)
   ],
   [
     "table:walls-from-rooms-plans#WALLS_FROM_ROOMS_PLANS[8][1]",
@@ -863,11 +863,11 @@ const BASELINE: [string, string][] = [
   ],
   [
     "table:walls-from-rooms-plans#WALLS_FROM_ROOMS_PLANS[9][1]",
-    "b2be562feb989354def3e52968d1bc32d18935408f30a63729c3c3e0887ec406",
+    "11fd2b28ecbc1fe9a49b10cdfc9dfb8e5ca3d6335439ca16e05d0065bc21bd2f", // a wall end stops flush, or is cut to the wall it meets (was b2be562f)
   ],
   [
     "table:walls-from-rooms-plans#WALLS_FROM_ROOMS_PLANS[10][1]",
-    "5459983fe56184cb0fccbbca3d7b5c514dae4ccb6f62b1a01c76e11457d0f9bf",
+    "a60e1a5748eb93cec9bd048cfe8cfd774c23c5989820ad1bf67c6405c41cb9b0", // a wall end stops flush, or is cut to the wall it meets (was 5459983f)
   ],
   [
     "table:walls-from-rooms-plans#WALLS_FROM_ROOMS_PLANS[11][1]",
@@ -887,7 +887,7 @@ const BASELINE: [string, string][] = [
   ],
   [
     "table:window-kinds-plans#WINDOW_INLINE_ROWS[inline:window-placed-and-curved]",
-    "acfa7f432f8cce5fa53dd7dfec7af3fc0ac02da9342cd47fd47b197da3fabce9",
+    "1fd5cf48c27fe00f5d4c705458bc38f8454597c96479a8f4866bd17b275d76a9", // a wall end stops flush, or is cut to the wall it meets (was acfa7f43)
   ],
   [
     "table:window-kinds-plans#WINDOW_INLINE_ROWS[inline:door-every-older-kind]",
@@ -914,7 +914,7 @@ const BASELINE: [string, string][] = [
     "a6a1cc4a65be485a7f2a29bf4b6884faf90d37e0c8689ba5c5c0a85d8685e949",
   ],
   ["inline:terrain-words-as-names", "490b885875854e785782306ee67b018557186a2707326120e608a24bd898012d"],
-  ["inline:terrain-site-without-street", "abcbb2b56509bc6b15420dc394352638fe16ea187393e1b2d91709e0738096f6"],
+  ["inline:terrain-site-without-street", "d25cc8a63c058b7821a8ac0b392fe9095d87d2ba48205f1a201a0b26a47ee63b"], // a wall end stops flush, or is cut to the wall it meets (was abcbb2b5)
 ];
 
 suite("`site { … terrain { … } }` — the byte-identity law", () => {

@@ -10,6 +10,30 @@
  * PR legitimately moves a hashed output (never keep code), the table is re-taken by the generator, the
  * reason recorded below and the moved files listed in that commit's message.
  *
+ * Taken: on scratch/tests from 7a88cc056, same 351 inputs and 6 more the table had no row for. Resolution steps are unchanged.
+ * A free wall end stops flush, an end that meets another wall is cut to it (`src/geometry/wall-ends.ts`): the wall fill and
+ * outline move, and a figure measured to a free end by the old cap; in `remodel` a new wall also meets the existing one.
+ * examples/aquarium.arch (was 093b7918)
+ * examples/classroom-block.arch (was fed83af0)
+ * examples/hexagon-pavilion.arch (was 43cae206)
+ * examples/hillside-villa.arch (was 8e83efd4)
+ * examples/materials.arch (was 78bd9794)
+ * examples/remodel.arch (was 1eec3354)
+ * examples/townhouse.arch (was b5ac281e)
+ * test/defect-corpus/circulation-privacy/wc-utility-passage.arch (was 33a9f2fe)
+ * test/defect-corpus/circulation-privacy/wc-utility-passage.clean.arch (was e1a466d4)
+ * test/defect-corpus/openings-ignore-walls/door-notches-tee-wall.arch (was 198f4d5a)
+ * test/defect-corpus/openings-ignore-walls/door-notches-tee-wall.clean.arch (was c7fd6fff)
+ * test/defect-corpus/space-not-enclosed/bath-open-side.arch (was 29a21f65)
+ * test/defect-corpus/space-not-enclosed/bow-strip-unassigned.arch (was a2e4d6fb)
+ * test/defect-corpus/space-not-enclosed/exterior-ring-open.arch (was 1cf94281)
+ * test/defect-corpus/space-not-enclosed/fa-no-wall-living-bedrooms.arch (was 8a0781ea)
+ * test/defect-corpus/space-not-enclosed/wall-end-short-derived.arch (was aec720ec)
+ * test/defect-corpus/space-not-enclosed/wall-end-short-derived.clean.arch (was 48d53313)
+ * test/defect-corpus/space-not-enclosed/wall-end-short.arch (was cac9f379)
+ * test/defect-corpus/space-not-enclosed/wall-end-short.clean.arch (was d7f9cfac)
+ * test/plans/plan-soundness/repro/family-apartment.arch (was 4bc914eb)
+ * test/plans/plan-soundness/repro/gallery-bench-pinch.arch (was f72726b5)
  * Taken: RM9.424 on main 7edd65b6, same 351 inputs. Checked again by the generator with trains to #2254 and #2207 merged: these two rows and no other. The corner of two walls is mitred: only the drawings move. Resolution steps are unchanged.
  * examples/materials.arch (was f32605a2)
  * test/plans/plan-soundness/audits/first-contact-plans/4-cafe.arch (was cf485d64)
@@ -215,7 +239,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/aquarium.arch",
-    "093b79188f2b64ba2d472c76de582ec62db932d4ccf30c9d77e35f40a0188edc",
+    "dd1146c36775ba9da2ea799bf9456928e912b3f873a9e834ca8b1d340873e585",
     3350,
   ],
   [
@@ -230,7 +254,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/classroom-block.arch",
-    "fed83af0ec6da178cd6a1ec73965a7db14ec4709ebbc61075889bb0a9371a33d",
+    "4e8162ca5feee2293e1dcff755d7337f72c2fdcd3f8454b70446eeb3e5f3f33b",
     2413,
   ],
   [
@@ -275,12 +299,12 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/hexagon-pavilion.arch",
-    "43cae206b2a5ab68a0dd6f73effe51ae4be1aa7818a76d0babdee9861e4989c9",
+    "78c3273c9d10824f57047d12c5a5ae4518df45d173b93993606791b9bad2f825",
     1010,
   ],
   [
     "examples/hillside-villa.arch",
-    "8e83efd4a0fc7ba1580ff183b933cd856b0cccbaca48b9088ac91456fbd04b83",
+    "bebffe693150bbb8382e03b9b5a17005a35b3a1bcc99a5615a3b0ad571f0d4c6",
     5404,
   ],
   [
@@ -305,7 +329,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/materials.arch",
-    "78bd97946b3d62bdbc3e45e714c60c8a9abfcdd3e2977a138b6cf19515e4a419",
+    "fec2b32ff9cbdd903319e4c1d30a8b3c008b121f6b8695afacaa79f46ac17d1c",
     687,
   ],
   [
@@ -345,7 +369,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/remodel.arch",
-    "1eec3354afc9bd39f486d54ed79feb22988aef8de8976b01e3285147e14fc0fa",
+    "0c96b04b006a301b06c4ffa2da66d8ac75d904af67419fb84741537b1b6d17c7",
     1456,
   ],
   [
@@ -375,7 +399,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/townhouse.arch",
-    "b5ac281e03eebfa495252fbae762bacafd6ecbf367fb66ac79b43d44d1039f60",
+    "758784b795f5e15af71b291c40b19d2fc07b768bbf0d4e54a274eab715599488",
     4226,
   ],
   [
@@ -725,12 +749,12 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "test/defect-corpus/circulation-privacy/wc-utility-passage.arch",
-    "33a9f2fed5fcd337e741d802c749dae345d94c06f5a9c26243983624259795f8",
+    "fe438e24f17cff18df2d87ab639f77595e895cace601caa3d27a1df1c242ed5d",
     194,
   ],
   [
     "test/defect-corpus/circulation-privacy/wc-utility-passage.clean.arch",
-    "e1a466d4b10e2804d8408d8f9d478534f4485cf06b98142eb700667a6cf50a6b",
+    "d817c41592b3ca20d7b198124a1165dc522995544500cb35e72f780397da73eb",
     194,
   ],
   [
@@ -954,6 +978,16 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
     74,
   ],
   [
+    "test/defect-corpus/clearances/sink-opposite-dishwasher.arch",
+    "5c6627a08b692fbf078a046f04ae9284e97e54431ba65c73cc3d49da7c9ba1f0",
+    158,
+  ],
+  [
+    "test/defect-corpus/clearances/sink-opposite-dishwasher.clean.arch",
+    "04c27ad765f38f48865b302dd9bddfaf184ddf8070217f59edf71100634c00c5",
+    158,
+  ],
+  [
     "test/defect-corpus/clearances/sofa-l-transposed.arch",
     "3bb1b42787ed923ccb1a7d5e21e1ca8571c7ecdb9971e892faa359bad7195784",
     102,
@@ -1002,6 +1036,16 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
     "test/defect-corpus/clearances/wc-centre-to-basin.clean.arch",
     "eb545fdf5bd2eab0c8837e2b3eb463e9fd8cbc11a1af686cb8c74b453108ae64",
     166,
+  ],
+  [
+    "test/defect-corpus/clearances/wc-opposite-washer.arch",
+    "037a4d9bf1c1edd3ad9ca354eaee4f9cb0e1e37b10ae366a6c76a093928d9c56",
+    104,
+  ],
+  [
+    "test/defect-corpus/clearances/wc-opposite-washer.clean.arch",
+    "3032248e8fd0d1b5e202fa2ac9e50a20548733192deb06345dacf1f3a1e8db10",
+    104,
   ],
   [
     "test/defect-corpus/clearances/wc-side-clearance.arch",
@@ -1175,12 +1219,12 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "test/defect-corpus/openings-ignore-walls/door-notches-tee-wall.arch",
-    "198f4d5a39261df2b13a08793bbd9dcd34d4b5ab3ee9136bb4ea24d196e9d945",
+    "3a72f65883e0f81a14de659b9b6ee784f95ba5ed6c010ed4de65b30f74e1a478",
     104,
   ],
   [
     "test/defect-corpus/openings-ignore-walls/door-notches-tee-wall.clean.arch",
-    "c7fd6fff2d399416f8363b779ab0561e96537b53332d57db77368ba022adc34f",
+    "379a3ec1610b2d1f978df874c46f1ca3bc70604bc9e3b3a8b1d1288daf9170d2",
     104,
   ],
   [
@@ -1295,7 +1339,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "test/defect-corpus/space-not-enclosed/bath-open-side.arch",
-    "29a21f65c469fc2d415fb8564130c80eaaa2694f731058d479cbfb139afa70e8",
+    "135a0c0006bc071bfff309eb637538b9e94eddb7f66080820cd2528364d8a956",
     191,
   ],
   [
@@ -1305,7 +1349,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "test/defect-corpus/space-not-enclosed/bow-strip-unassigned.arch",
-    "a2e4d6fbc2e6e153bec45076ba6c5042e41d2b600c6a2be0e2f744725e487ac1",
+    "e5f6a5b2032ac6f23cf88582ebf9b0211524580066d5a3c237c1db059abd0527",
     99,
   ],
   [
@@ -1315,7 +1359,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "test/defect-corpus/space-not-enclosed/exterior-ring-open.arch",
-    "1cf942816a9da422c35391a6a1e207389539929b317b6cf8d1b27cd20440800a",
+    "85d3c8f71afbd65bf7ecf2beb1b0459ffdf598164ffaca38fb0bffa1847c2718",
     148,
   ],
   [
@@ -1325,7 +1369,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "test/defect-corpus/space-not-enclosed/fa-no-wall-living-bedrooms.arch",
-    "8a0781ea399fa228e2f1f4f6c046ec2e2586ed61b09709b3672c93bd3cfa6a05",
+    "1b85fa3082d002bbc9f165e73787878e195de1f32f916deee1bba4f7068886a9",
     183,
   ],
   [
@@ -1355,22 +1399,22 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "test/defect-corpus/space-not-enclosed/wall-end-short-derived.arch",
-    "aec720ec9a2955869e61777387240351891610e3797fa017dc82007ebd377a6f",
+    "6d36f548b46ef2f33b8c5ac7d806c6cf74f76416a2a3887d3774c2e8b235876d",
     295,
   ],
   [
     "test/defect-corpus/space-not-enclosed/wall-end-short-derived.clean.arch",
-    "48d53313fa84dadcf1e1482df05b864b2d8591e694463a393d9a72f2c6dcc09b",
+    "020a1b94eb734a4388632c5758cfe04b76ce778e5e39fc75e4142f328f74eded",
     295,
   ],
   [
     "test/defect-corpus/space-not-enclosed/wall-end-short.arch",
-    "cac9f37930db4a4b03c5239fc92c4c53e180b533ae8d08807fff07b5a8be88c2",
+    "2658d6b8b96f6deebc5ef913fbc52b113371962e70f564f112b4bb8051e012b8",
     131,
   ],
   [
     "test/defect-corpus/space-not-enclosed/wall-end-short.clean.arch",
-    "d7f9cfac95a5562f5c8101ff4eecfb1d56f516f53d132478b61901d7dec4dac0",
+    "0b6937ee71883168e756c942137e56c49a667162b11b74d80ad6265a5fe30e1a",
     131,
   ],
   [
@@ -1432,6 +1476,16 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
     "test/defect-corpus/stair-safety/head-against-wall.clean.arch",
     "fb503d9582f475b3e304578d3d469d581d89efef64b84e6a114b1e4fa30ce59f",
     199,
+  ],
+  [
+    "test/defect-corpus/stair-safety/next-flight.arch",
+    "b173279a2f789223a06bcc359173e7d39d8a77c2cfc6c77136177a8fe54e0ab2",
+    346,
+  ],
+  [
+    "test/defect-corpus/stair-safety/next-flight.clean.arch",
+    "28410c9017f5d40a117870a26affb33e4dc7af56d8036187818e3062652fc3f2",
+    359,
   ],
   [
     "test/defect-corpus/stair-safety/no-void-at-head.arch",
@@ -1945,12 +1999,12 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "test/plans/plan-soundness/repro/family-apartment.arch",
-    "4bc914eb45e2683625cd891b558ee69342bd6f03cd341c2815ae53c071719dc5",
+    "77cb68bb7819c8a4cc68653f337df83c7b190a3d792e41fe91d78a1290ac750c",
     769,
   ],
   [
     "test/plans/plan-soundness/repro/gallery-bench-pinch.arch",
-    "f72726b51271e54649ccbd0047b0a68282b02ec2104f081b5c79707e4312a3dc",
+    "08cc03306ec882ef74fe3b5616b873ff39a978b231a08dd4ea691ed2fe826c10",
     2039,
   ],
   [

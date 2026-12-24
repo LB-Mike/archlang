@@ -39,11 +39,11 @@ const API: CompilerApi = { compile, describe: describePlan, lint };
 /** Measured at `0c5ac5961` (see the header): `[digest, row]`. */
 const BASELINE: [string, string][] = [
   ["90db6dadceeb4c8ebda69435201a449aedb02e64e060f3a18b7c80b3b4cd9789", "examples/accessible.arch"],
-  ["8e8dd80882545c2d777c7dcbc00566e0507fd34142072d75917a60043ee14301", "examples/aquarium.arch"],
+  ["356c4ad28367325ffb287da2209eba2a7215846c43f40cb9128ad5298a2aade4", "examples/aquarium.arch"], // a wall end stops flush, or is cut to the wall it meets (was 8e8dd808)
   ["d337c30863b6fa49153709bd8040af20ae9c909454d99f27a3466440d57c505d", "examples/attached.arch"],
   // RM9.299: fridge redrawn (was 53c2ffed)
   ["c83dd3aea8038ce0123b32b3c8636ca5d793b426e7d944375b810524881d0643", "examples/bungalow.arch"],
-  ["99d88f74540cba67bbc81b2a83c1583ea776eddfc8fdf94ef695ffbe836d536c", "examples/classroom-block.arch"],
+  ["61c9d2de898408cf2c1e34ac4013d2dba6751be932d16ca7444b26b61aa48ec3", "examples/classroom-block.arch"], // a wall end stops flush, or is cut to the wall it meets (was 99d88f74)
   ["f1544fcb815d57b85c8f9d3152404b636cf60bc0787e703d5b4eb1b2f724496e", "examples/clinic.arch"],
   // RM9.299: fridge redrawn (was d740f0f9)
   ["c13be8a595eb01189d90b109d6886256e77087972108b02c8de367f5fe0139ae", "examples/corner-cafe.arch"],
@@ -62,16 +62,16 @@ const BASELINE: [string, string][] = [
   ["d2e64d738d6b768b9ffe27dd4ae6546ee1753bc4d97cac71137541683c00f68c", "examples/garden-house.arch"],
   // RM9.299: fridge redrawn (was 0e156cc7)
   ["c3ad3303c3e595f613cc868cfb076628a6511b636c2255375db7ce16deb85965", "examples/garden-loft.arch"], // RM9.438: example source edited (was 30e7c6fd)
-  ["4e8e51f9b0f7436a320f7ae8701829c73c886625ab37c942235eda2cdeb9c3c2", "examples/hexagon-pavilion.arch"], // RM9.367: remove duplicate φ6000 (was 5e14cae9)
+  ["eb5c1e96d31304f27a1f06e5b5aa15c08d76e213e32d3501db70398a25a3a2c7", "examples/hexagon-pavilion.arch"], // RM9.367: remove duplicate φ6000 (was 5e14cae9); a wall end stops flush, or is cut to the wall it meets (was 4e8e51f9)
   // RM9.299: dishwasher, dryer, fridge redrawn (was bc081e81)
-  ["96602d892eb43b05ede4aae195ed151e02c53d60a301d1f572d64884157ac6c4", "examples/hillside-villa.arch"],
+  ["4a5710a7e6374938636722caabe5f0ca158357cec1624819983ba9ce5f10c613", "examples/hillside-villa.arch"], // a wall end stops flush, or is cut to the wall it meets (was 96602d89)
   ["949341c0b02b21c01e40ff3974bc5209daeb71fb31802ffd63dec43f74ed9dfa", "examples/imports.arch"],
   ["78121ce7f68f9a8fff844f0c369160855971c9e9dec82f60d8195f6ccac71658", "examples/knob-flat.arch"],
   // RM9.299: fridge redrawn (was 559e9ffd)
   ["280a574d745a0740d87b2510e3238504aea87d8ecc750981ceed3d44eca70b44", "examples/laneway-house.arch"],
   // RM9.299: fridge redrawn (was 9814b7cb)
   ["d14896a61e680552837bd3f818930faf57fbe462dd8eef32cb6c68cad0e2e5e4", "examples/library.arch"], // RM9.367: remove duplicate R8000 and φ16000 (was 505c9984)
-  ["84ed2b03da481fe3ef881dedd8a5c8996f4b3bf8a3a6418e77f1b626fdb3bc53", "examples/materials.arch"], // RM9.424: the corner of two walls is mitred (was 576019fb)
+  ["5afdefe5e527a4ef6fca45361497b43fab4545d9af4757a8a5d9b94770849cd8", "examples/materials.arch"], // RM9.424: the corner of two walls is mitred (was 576019fb); a wall end stops flush, or is cut to the wall it meets (was 84ed2b03)
   ["4533ff6cff3dab15d558c785314f3b72bccc72a9f49e37b5dcaab815ce5ce6b6", "examples/museum-wing.arch"],
   ["6ba8e1e8ad2ef611284a39f7948f23ec877b64d7281c7b5a52c7032eef3c6820", "examples/museum-wings.arch"],
   ["65efe54e8fc184e91b697802cfcb2e493e8af25f78002ee8449dcc2eb3af16b3", "examples/museum.arch"],
@@ -82,7 +82,7 @@ const BASELINE: [string, string][] = [
   // RM9.299: fridge redrawn (was 10e13b28)
   ["f6dc90078ef71c8d069b5730bd012e18ea23f5f7ba09e368c7fe5557e28dbf19", "examples/relational.arch"],
   // RM9.299: fridge redrawn (was 793b3090)
-  ["c040566daf93de50857536ae225c364cf39db157fca1bb2e719474967349f2d7", "examples/remodel.arch"],
+  ["2556cbb3f02f0f3a522457e8c6d3fac603c2320d4d28f883ed805758d0049aa2", "examples/remodel.arch"], // a wall end stops flush, or is cut to the wall it meets (was c040566d)
   ["4b57206ddc28314545753b20e4a1b560f48de9d4d613d29a90de924b66b34f7f", "examples/sheet-notes.arch"],
   // RM9.299: fridge redrawn (was 596c87df)
   ["a9b58bb664be21438d87ceebcd84aef9ff13ff1cee874ce0353ee6184ee8dfef", "examples/studio.arch"],
@@ -92,7 +92,7 @@ const BASELINE: [string, string][] = [
   // RM9.299: fridge redrawn (was e3b75eb1)
   ["cf0acbf812c70f2f540f822a962968d2aeca4aaac4aab3a4ff7c6e98f73f495b", "examples/tiny-house.arch"], // RM9.438: example source edited (was 2007cec1)
   // RM9.299: fridge redrawn (was a8048bf0)
-  ["ce645eaa1baafe8d6b58d8e8c50ac5d2b6ea372462316deb40a731056ab4f453", "examples/townhouse.arch"],
+  ["cf47a396ff06064810fc03d831915667066f0c98b36b4af95f2ad6fd3ceb1f4b", "examples/townhouse.arch"], // a wall end stops flush, or is cut to the wall it meets (was ce645eaa)
   ["c806b489447742f5b23c275f574cb3517bf03f9e19a81cedd53f554e50c786de", "examples/transit-hall.arch"],
   ["96bc8c1a796d342ba4815ffec3efe494ac9bef300ccfa4f80a2815d994ebe4af", "examples/turning-stair.arch"],
   // RM9.299: fridge redrawn (was faa904f4)

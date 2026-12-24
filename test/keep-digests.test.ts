@@ -56,7 +56,7 @@ const K3_DIGESTS: [string, string][] = [
   ["grid50-cx", "228ee2ace2ddb073968fb94ba4373256f03c6f2155fbd51ac21f987a9a536132"], // AF7 (RM-D69): only added related notes (was e795fbb0, AF7_MAIN)
   ["instance", "23b38922d5e070ea652b1560cc3f22e0129891cc0cf8f025f92be4c6d374f2b3"], // AF7 (RM-D69): only added related notes (was 90cc05d6, AF7_MAIN); AF7 round 1: `east.shell` and `west.shell` are noted at their two `place` statements, not once at the body (was 663f52ba)
   ["loops", "9e6d4833ecd871d814eb1555d848f54a3ad90957a018c54795141cf061eb9dec"],
-  ["min-clear-arcbbox", "0c2e5d959babb03fa8a41b522c68646e3dbe69d270d319b0d6a518f246c899eb"], // #367, see the header
+  ["min-clear-arcbbox", "b24265c7edca7b44819c45a06bcedd84d5acbc15d0191d1a1dbf43c5b2d2f69b"], // #367, see the header; a wall end stops flush, or is cut to the wall it meets (was 0c2e5d95)
   ["min-clear-derived", "50217fb42eed03770f6adab3455b56d8f160d25a845872f6499006a3b56ef192"],
   ["min-clear-joins", "52c4fe0a1eeb591fda17359ec89681687fe5c3b2fd63afa2eae20063a9b697da"], // overlap warning quotes the net stamp (was 27c1b91a); round 2: the `skipped` reasons; #367 and AL3b, see the header // AF7 (RM-D69): only added related notes (was b3c96b56, AF7_MAIN); SR7.71a: catalogue Fix text for W_ANNOTATION_OVERLAP reworded; lint verdicts unchanged (was 4b5fb812); SR7.71c: the same Fix text gives the remedies for a number over the outdoor name (alone or with the area figure) and over the area figure alone apart; lint verdicts unchanged (was f558bdfa)
   ["min-clear-lining300", "1a329c0703b658bb4e2f7c5cfd5b83e29bb8f946dbfb684945119ca5327b9f83"], // AF7 (RM-D69): only added related notes (was 6e792240, AF7_MAIN)

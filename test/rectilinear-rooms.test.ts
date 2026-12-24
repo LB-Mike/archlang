@@ -932,7 +932,7 @@ const DIGESTS: [string, string][] = [
   ["b229bafbf59ca1fb429b448f0c313e3bc4808cc1ba1a3cb186a504814a913f29", "interlocked"], // net room stamps and basis note (was 62946cee)
   ["0584db965c549a34be56449a3e1d6e54998a3136709d61b2e6c0f8cf78b37115", "two-runs-one-line"], // net room stamps and basis note (was 3a73d893)
   ["a991e5e39886fa73f387777c5dbbc6afe2c2281982e178c1b7a4dd00aa8de6a8", "courtyard"], // net room stamps and basis note (was 95511dfd)
-  ["9fbfaa6bf5824ffe443c21c8613dade5768ffcde2913a058e2673c11c9fb38c2", "coexist-second-run"], // net room stamps and basis note (was de0183f0)
+  ["8328b0f59e263af7e9f2d5b5a223b1f295e4056e0f56359fc6efb5726acf47a8", "coexist-second-run"], // net room stamps and basis note (was de0183f0); a wall end stops flush, or is cut to the wall it meets (was 9fbfaa6b)
   ["1f96bdf04bb7acec002f3bf23fcd67fcd07f43fcdd0eb5b7c1686f79ef3afb18", "open-one-run"], // net room stamps and basis note (was 818566c7)
   ["c47717416d0954cf16695be25f768d4e9d6220cc142c33bf62b6e20b408a30eb", "door-at"], // net room stamps and basis note (was 8cf9a11a)
   ["66e6d9cee8eb634ae69cbf03a0d57350f74027fcd655011288a76919779808fe", "placed"], // net room stamps and basis note (was 70d9682e)

@@ -282,7 +282,7 @@ describe("overlapping arc walls (RM9.182)", () => {
     const r = compile(src, { noCache: true });
     expect(r.errors).toEqual([]);
     expect(r.scene?.walls).toHaveLength(60);
-    expect(sha256(r.svg)).toBe("65782fa63ae7bf121505c8839057d3bd4be1aa1196f4468e603d283d311bb3fe");
+    expect(sha256(r.svg)).toBe("4de90cc85401d0b4ebc7625ab6d916af5fda6901785292aee80b060f3beec236"); // a wall end stops flush, or is cut to the wall it meets (was 65782fa6)
   }, 30_000);
 
   it("draws both sides of the 46-tier arena byte for byte", () => {
@@ -297,7 +297,7 @@ describe("overlapping arc walls (RM9.182)", () => {
     const r = compile(src, { noCache: true });
     expect(r.errors).toEqual([]);
     expect(r.scene?.walls).toHaveLength(92);
-    expect(sha256(r.svg)).toBe("73250c0cee63dc9ee25b88ee0f481b5ceb9bea8fcab5e16f257e4be6c51b1277");
+    expect(sha256(r.svg)).toBe("a31077358e649f6f228bf7fd4ad3ad5659139245c7ab2ef33e5332b1aea5d48e"); // a wall end stops flush, or is cut to the wall it meets (was 73250c0c)
   }, 30_000);
 
   it("keeps concentric walls with space between their bands", () => {

@@ -423,7 +423,7 @@ const DIGESTS: [string, string][] = [
   ["plain", "bf4ec026e434a89c2be176ae8804621ab852770bb61212799711fd0424efd38a"],
   ["frames", "6d4253e3406b68e8c6156ecbdd324da4849ac0034dac5edd892d5556eac5fdb5"],
   ["compass", "191ab353c23a79afc4140e86b389c3e30e86c66e525525f10a3d79e908eabdac"],
-  ["half-grid", "4909a420c01abe135e079c76b785d0f7ba290b635de6e19b34577ce8e688ee7b"],
+  ["half-grid", "8130b79dc685b96e7daf485e487bc3feba3af5dc901c5119374405f574ff2ed3"], // a wall end stops flush, or is cut to the wall it meets (was 4909a420)
 ];
 
 suite("datum plans: digest table", () => {

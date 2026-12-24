@@ -44,25 +44,25 @@ const ATTIC = 3;
 /** `[plan, digest of the overlay-on surface]`, measured on this tree. */
 // biome-ignore format: a row stays alone on its line, the one shape the secret scan reads as a digest row.
 const ON: [string, string][] = [
-  ["inline:gable-attic", "febf7909045a4a26acb56c2e2a005b2e0afbe08d4c0c023dce7c26e44d65a40d"],
+  ["inline:gable-attic", "8da97dd70e36ec11744edcdd2d7e167ed54f7e61fbd1dca3db042844a33e5b6f"], // a wall end stops flush, or is cut to the wall it meets (was febf7909)
   // RM9.314 (owner ruling RM-D343): the hall's floor under the wing's lining goes to the 2 m band (11.93 to 7.21 m² under it), the 2.00 m line turns at the wing, the wing's ridge ends at its valleys (was 3a0657aa)
-  ["inline:wing-attic", "d2b527f82f4c0045132ef833b9e08d9b8bcff711c72ab5881e60b617046a38fc"],
-  ["inline:section-attic", "89c9e5e282c6452c13723b3d31ff452ff9162334e40b18a486a76a9f9e0233ec"],
-  ["inline:low-attic", "7db56388b0a6cc392b03ec6e398bc55a581c6a6f17fa475b1e21c013bd7b63bf"],
+  ["inline:wing-attic", "4ef8758456c10e83edbd83898af7ab45a7da31a40fd45c3cf4e3e5542881226d"], // a wall end stops flush, or is cut to the wall it meets (was d2b527f8)
+  ["inline:section-attic", "779dafc5d1637fe42ca131084a037090640472dcdd84e7e5b6f7f4edf757e9e4"], // a wall end stops flush, or is cut to the wall it meets (was 89c9e5e2)
+  ["inline:low-attic", "89360b40b67873ff961ddb9829394abbdec5f9d489e57b89314c89ad9331638b"], // a wall end stops flush, or is cut to the wall it meets (was 7db56388)
   // RM9.200 wide rule: each room with no lining on a storey with no measured headroom is named (was f0da9476)
-  ["inline:stairs-attic", "206c4213d6f724a2a6e8716d6130ca6b1b197635778042cde3042d4c0ad9bb2c"],
+  ["inline:stairs-attic", "ef5e1b1cdd45002795aa4b572873fc32e2ee2bde6a8c9a28b9639077fbb382d8"], // a wall end stops flush, or is cut to the wall it meets (was 206c4213)
 ];
 
 /** `[plan, digest of that surface less the attic page's ridge strokes]`, measured on the tree before the ridge was carried. */
 // biome-ignore format: a row stays alone on its line, the one shape the secret scan reads as a digest row.
 const WITHOUT_RIDGES: [string, string][] = [
-  ["inline:gable-attic", "c511c50dc302a6d2264d4d54ee8eac2b1a9d4767809faff38508db55ac3c2a10"],
+  ["inline:gable-attic", "3b3ed96f289e03147646a29a64761696346a68be1898d80c52c675de94e4b0f1"], // a wall end stops flush, or is cut to the wall it meets (was c511c50d)
   // RM9.314: the lower storey's page and facts, as above; the attic's own do not move (was 9c3dd931)
-  ["inline:wing-attic", "3b7322522610003dc3ac53a82d35b98c0f4153721b18a6332b285f8febae3712"],
-  ["inline:section-attic", "9b0231e5a4777bd4d0358f2864f52f0d1421458f960cd15f225ea5f9ef7d184a"],
-  ["inline:low-attic", "bb354cd2f5174242c609b58b2dab3cf26ecf4d297a5e10822b51663071e49a50"],
+  ["inline:wing-attic", "f6ada322f781b3339361129d9352772253ad0c41bc24d70f17663c3174abeed9"], // a wall end stops flush, or is cut to the wall it meets (was 3b732252)
+  ["inline:section-attic", "1e763ea80e602eb96502c80996a040c7241d0deb6c948793dc5756bf0b8706b1"], // a wall end stops flush, or is cut to the wall it meets (was 9b0231e5)
+  ["inline:low-attic", "9cb68e304cc9962afda9fe136da77bec14b6a76a01a2eace6527cf6e1f88d8b3"], // a wall end stops flush, or is cut to the wall it meets (was bb354cd2)
   // RM9.200 wide rule: each room with no lining on a storey with no measured headroom is named (was af0af36d)
-  ["inline:stairs-attic", "14167322ae79ac80d8f33957129ce57dab0abaf1896e8e93bd16498bc9e24a6b"],
+  ["inline:stairs-attic", "915a433bbb6c1b9c996d0cdcee78dd604fbc0dbea7a8f32040dcb6fa6914138a"], // a wall end stops flush, or is cut to the wall it meets (was 14167322)
 ];
 
 suite("the ridge carried onto an attic page — the byte-identity law", () => {

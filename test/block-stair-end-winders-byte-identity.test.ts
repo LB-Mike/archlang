@@ -29,10 +29,10 @@ const API: CompilerApi = { compile, describe: describePlan, lint };
 /** Measured at `199acf9d` (see the header): `[digest, row]`. */
 const BASELINE: [string, string][] = [
   ["90db6dadceeb4c8ebda69435201a449aedb02e64e060f3a18b7c80b3b4cd9789", "examples/accessible.arch"],
-  ["8e8dd80882545c2d777c7dcbc00566e0507fd34142072d75917a60043ee14301", "examples/aquarium.arch"],
+  ["356c4ad28367325ffb287da2209eba2a7215846c43f40cb9128ad5298a2aade4", "examples/aquarium.arch"], // a wall end stops flush, or is cut to the wall it meets (was 8e8dd808)
   ["d337c30863b6fa49153709bd8040af20ae9c909454d99f27a3466440d57c505d", "examples/attached.arch"],
   ["c83dd3aea8038ce0123b32b3c8636ca5d793b426e7d944375b810524881d0643", "examples/bungalow.arch"],
-  ["99d88f74540cba67bbc81b2a83c1583ea776eddfc8fdf94ef695ffbe836d536c", "examples/classroom-block.arch"],
+  ["61c9d2de898408cf2c1e34ac4013d2dba6751be932d16ca7444b26b61aa48ec3", "examples/classroom-block.arch"], // a wall end stops flush, or is cut to the wall it meets (was 99d88f74)
   ["f1544fcb815d57b85c8f9d3152404b636cf60bc0787e703d5b4eb1b2f724496e", "examples/clinic.arch"],
   ["c13be8a595eb01189d90b109d6886256e77087972108b02c8de367f5fe0139ae", "examples/corner-cafe.arch"],
   ["b296d002716fce1849ff8f73980ae532f79a06d31f877255e5b4a81a5cee63b8", "examples/courtyard-family.arch"],
@@ -41,13 +41,13 @@ const BASELINE: [string, string][] = [
   ["18a96064fb9da89162e146ddd18b316cb6db1b548a6eff89f186ba4ae1037bfa", "examples/gallery-l.arch"],
   ["d2e64d738d6b768b9ffe27dd4ae6546ee1753bc4d97cac71137541683c00f68c", "examples/garden-house.arch"],
   ["c3ad3303c3e595f613cc868cfb076628a6511b636c2255375db7ce16deb85965", "examples/garden-loft.arch"],
-  ["4e8e51f9b0f7436a320f7ae8701829c73c886625ab37c942235eda2cdeb9c3c2", "examples/hexagon-pavilion.arch"],
-  ["96602d892eb43b05ede4aae195ed151e02c53d60a301d1f572d64884157ac6c4", "examples/hillside-villa.arch"],
+  ["eb5c1e96d31304f27a1f06e5b5aa15c08d76e213e32d3501db70398a25a3a2c7", "examples/hexagon-pavilion.arch"], // a wall end stops flush, or is cut to the wall it meets (was 4e8e51f9)
+  ["4a5710a7e6374938636722caabe5f0ca158357cec1624819983ba9ce5f10c613", "examples/hillside-villa.arch"], // a wall end stops flush, or is cut to the wall it meets (was 96602d89)
   ["bd045b4503d79af0349bec0876a4daba760c16995ae7cb24008f4381079c3fa9", "examples/imports.arch"],
   ["78121ce7f68f9a8fff844f0c369160855971c9e9dec82f60d8195f6ccac71658", "examples/knob-flat.arch"],
   ["280a574d745a0740d87b2510e3238504aea87d8ecc750981ceed3d44eca70b44", "examples/laneway-house.arch"],
   ["d14896a61e680552837bd3f818930faf57fbe462dd8eef32cb6c68cad0e2e5e4", "examples/library.arch"],
-  ["84ed2b03da481fe3ef881dedd8a5c8996f4b3bf8a3a6418e77f1b626fdb3bc53", "examples/materials.arch"], // RM9.424: the corner of two walls is mitred (was 576019fb)
+  ["5afdefe5e527a4ef6fca45361497b43fab4545d9af4757a8a5d9b94770849cd8", "examples/materials.arch"], // RM9.424: the corner of two walls is mitred (was 576019fb); a wall end stops flush, or is cut to the wall it meets (was 84ed2b03)
   ["4533ff6cff3dab15d558c785314f3b72bccc72a9f49e37b5dcaab815ce5ce6b6", "examples/museum-wing.arch"],
   ["c6dbf64c3a35e4021c173e5a10e875cb9abdc6319bb2d1cd297bdde36a6a3794", "examples/museum-wings.arch"],
   ["65efe54e8fc184e91b697802cfcb2e493e8af25f78002ee8449dcc2eb3af16b3", "examples/museum.arch"],
@@ -55,13 +55,13 @@ const BASELINE: [string, string][] = [
   ["1d1e292f3a2a718c845d8ead56c532293645b6ac5fea15506fba3e5ca8fe1cce", "examples/parametric.arch"],
   ["7af5a92058c6539631c4968a130dcffdb2e868f6ed6b715232d6016729ed4b1f", "examples/practice-office.arch"],
   ["f6dc90078ef71c8d069b5730bd012e18ea23f5f7ba09e368c7fe5557e28dbf19", "examples/relational.arch"],
-  ["c040566daf93de50857536ae225c364cf39db157fca1bb2e719474967349f2d7", "examples/remodel.arch"],
+  ["2556cbb3f02f0f3a522457e8c6d3fac603c2320d4d28f883ed805758d0049aa2", "examples/remodel.arch"], // a wall end stops flush, or is cut to the wall it meets (was c040566d)
   ["4b57206ddc28314545753b20e4a1b560f48de9d4d613d29a90de924b66b34f7f", "examples/sheet-notes.arch"],
   ["a9b58bb664be21438d87ceebcd84aef9ff13ff1cee874ce0353ee6184ee8dfef", "examples/studio.arch"],
   ["590c3bbdad5bf25c5960f6dd8b17b0bcaa491666b25b0b45c6f9f45a4336777d", "examples/terrace-row.arch"],
   ["b560bb35c21655923abdad5a3425836533c0341919ed3a1939bc538f9ebb60d1", "examples/themed.arch"],
   ["cf0acbf812c70f2f540f822a962968d2aeca4aaac4aab3a4ff7c6e98f73f495b", "examples/tiny-house.arch"],
-  ["ce645eaa1baafe8d6b58d8e8c50ac5d2b6ea372462316deb40a731056ab4f453", "examples/townhouse.arch"],
+  ["cf47a396ff06064810fc03d831915667066f0c98b36b4af95f2ad6fd3ceb1f4b", "examples/townhouse.arch"], // a wall end stops flush, or is cut to the wall it meets (was ce645eaa)
   ["c806b489447742f5b23c275f574cb3517bf03f9e19a81cedd53f554e50c786de", "examples/transit-hall.arch"],
   ["96bc8c1a796d342ba4815ffec3efe494ac9bef300ccfa4f80a2815d994ebe4af", "examples/turning-stair.arch"],
   ["ba94c20998ccb7d7ffc2218b8b1f718b72aa5651a0a4649c17038feb9bf7d473", "examples/two-bed.arch"],
@@ -76,7 +76,7 @@ const BASELINE: [string, string][] = [
   ],
   ["a29729b72c07ddef7ea42b5e0693d9549d9be28d26064dd947a3d3ec2c647cca", "examples/showcase/drafting-sheets.dark.arch"],
   [
-    "54e75c6eb25fc21c04fac104259fada903899f72ee1cfa899cf1969a270d8d07",
+    "9402c5cabdc91c326136a64d4208afcef39f7f6a9d2378aa7b71f0b86ec4ce5e", // a wall end stops flush, or is cut to the wall it meets (was 54e75c6e)
     "examples/showcase/drafting-sheets.materials.arch",
   ],
   ["ca8eedb9eb9a3f1553fdd4f7d15eab8129c2700423e00a27e91b2387193dab06", "examples/showcase/drafting-sheets.mono.arch"],
@@ -96,7 +96,7 @@ const BASELINE: [string, string][] = [
     "b87003b5cc23bdadb573cfc9ab9e8b3352d2b719e157c153d1011ac2bdd98429",
     "examples/showcase/drafting-sheets.theme-override.arch",
   ],
-  ["7d6609852a31ab5814328cdfdc8dab1af162d50e6e0dd4396695ae6f1c8bb756", "examples/showcase/ferry-terminal.arch"],
+  ["07f33651a3aed1fd01e4a79edd7bdf16d78f6c33813f4faa179b6e064f2f1601", "examples/showcase/ferry-terminal.arch"], // a wall end stops flush, or is cut to the wall it meets (was 7d660985)
   ["bbf1c984ff87b61236077b584152d045d54400aed0187bc237b2159056811613", "examples/showcase/first-room.arch"],
   ["f071aba65e71973564159434603d87275d9631706a4eaab6a6e906e3e0c42571", "examples/showcase/garden-cottage.arch"],
   ["5845f0d3682e756f0c48a8d9cfb283dbee2e38d79e1c9e9be35c3728323e1b82", "examples/showcase/garden-courtyard.arch"],
@@ -104,11 +104,11 @@ const BASELINE: [string, string][] = [
   ["fa24218d2719a00f5c887083c2813f625b31a4e15363201547ad3ef1488fb785", "examples/showcase/kit-of-parts.arch"],
   ["4c4b7093f6ec6d185dec080d2f8f57cde2ef054697814f4cd9f635f09fc87736", "examples/showcase/kit-of-parts.inline.arch"],
   ["fea2963c3ded2b7ab068626ecc150591d444a7eec93fd1f2e1b651baf04fcad7", "examples/showcase/library-pavilion.arch"],
-  ["848a7c7dd640740fda8d7ae029e2ccb2a199f2650e6c4f439c3288100c05a102", "examples/showcase/renovation.arch"],
+  ["5f3ab43734cfbcd1019c5ce7f77741f983211e21434dfb8948952f28f30653f9", "examples/showcase/renovation.arch"], // a wall end stops flush, or is cut to the wall it meets (was 848a7c7d)
   ["662f32808d4200ddbb586ef41000f848ac6f3cb9bd060b765cd10ba4d70757cd", "examples/showcase/riverside-house.arch"],
   ["16d6229c3762f1c29d4596a0ac195d99d07ef5d77925755cf1ef9a0a185e21bb", "examples/showcase/row-houses.arch"],
-  ["2254dad00ee846a151547c9de4cf4a5db38725e7cdc370d87d5511b579a7589f", "examples/showcase/studio-office.arch"],
-  ["c3d281efcd35d9f62c9971cab495217f4de83bfd9e709b2e94c66dffcef28710", "test/stair-facts-fixtures/haus_winders.arch"],
+  ["531c2aa797ccdf574483ccf9a912910dc723df8ff3e2ebee57b6a88f7995b381", "examples/showcase/studio-office.arch"], // a wall end stops flush, or is cut to the wall it meets (was 2254dad0)
+  ["6b29310f635d7e65904ce796a926cf3c0dea240d935df43ba7aae4d95a8e0b5e", "test/stair-facts-fixtures/haus_winders.arch"], // a wall end stops flush, or is cut to the wall it meets (was c3d281ef)
   ["4f6a20821e86f3e3bedacbe9b9fbe7f39558b65eefb0261cda02686d6053bcc0", "quarter-turn dir up, no height"],
   ["1f5f72afda9a329ef169721c9e88379733918555818ce98a58cbf5f541819b11", "quarter-turn dir up, height 2750"],
   ["1cba089c386a9153e429564de8c95f77f02a1698f2336c639b4c658a651e0a0a", "quarter-turn dir down, no height"],

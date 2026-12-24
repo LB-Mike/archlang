@@ -26,7 +26,7 @@ const DIGESTS: [string, string][] = [
   // raise `W_EXIT_APPROACH_BLOCKED`, which the hint's set verification now re-lints, PS2.17), so it
   // names the fixtures and says why; same code, same span, no new code.
   ["pairwise-forms", "46c756a39ddb1f529b1eef638c9a23fa028ad219f950d8079b5793ab6cb61a68"], // net room stamps and basis note (was 40e35506); `centreline_at`, see ./byte-identity-baseline.ts
-  ["beside-walls-from-rooms", "8447853a06fd5c53c00e84db65382a9ddfb198802358f1fe599110d45ccf628b"], // net room stamps and basis note (was 2b099428); `centreline_at`, see ./byte-identity-baseline.ts
+  ["beside-walls-from-rooms", "5f09bc886c1d06095334a69977f7c117ca0b1d659af43a4bdbea5b2db8df8f50"], // net room stamps and basis note (was 2b099428); `centreline_at`, see ./byte-identity-baseline.ts; a wall end stops flush, or is cut to the wall it meets (was 8447853a)
   ["frames", "d27f327f9170b7db6c111f21a1637562e2113a5040f5d1c1fd320a5b31f4c494"], // net room stamps and basis note (was 9538cf26); `centreline_at`, see ./byte-identity-baseline.ts; #367, see test/byte-identity-baseline.ts; AL3a: SVG + lint, see ./byte-identity-baseline.ts; CV-F1 (was d9f1e88d): only lint()'s W_ROOM_NO_FIXTURE / W_ROOM_MISSING_DEFINING hint text moved (the CV-F1 quote); with that quote turned off the old digest returns
   ["widen-4000", "c510a75dafd9df600fdaa9059b22ac936c842be5e19670ce2d2d0507f7de9773"], // net room stamps and basis note (was c728d0c5); `centreline_at`, see ./byte-identity-baseline.ts
   ["widen-4500", "ce08de4af5b262d6ed695189f43a771eac3089ecabc6d152d8a03930514fd64d"], // net room stamps and basis note (was 867ccff0); `centreline_at`, see ./byte-identity-baseline.ts
