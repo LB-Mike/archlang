@@ -364,7 +364,7 @@ describe("wallBand — the hillside-villa bay (a NON-tangent line/arc mitre)", (
     expect(Math.abs(t.y)).toBeGreaterThan(0.1);
   });
 
-  it("the mitre point lies on BOTH the offset line and the offset circle, to 1e-9", () => {
+  it("the inner mitre point lies on the offset circle, the outer on the arc's tangent at its end, to 1e-9", () => {
     const loops = wallBand(w, new PointInterner());
     expect(loops).toHaveLength(1);
     const loop = loops[0]!;
@@ -373,12 +373,19 @@ describe("wallBand — the hillside-villa bay (a NON-tangent line/arc mitre)", (
       const faceY = 10200 + sigma * h * perp(unit2(sub2(P(4400, 10200), P(13800, 10200)))).y;
       const delta = -Math.sign(arc.sweep) * sigma * h;
       const offCircle = arcOffset(arc, delta);
-      const hit = verts(loop).filter(
-        (p) =>
-          Math.abs(p.y - faceY) < 1e-9 &&
-          Math.abs(Math.hypot(p.x - offCircle.center.x, p.y - offCircle.center.y) - offCircle.r) < 1e-9,
+      const onLine = verts(loop).filter((p) => Math.abs(p.y - faceY) < 1e-9);
+      const onCircle = onLine.filter(
+        (p) => Math.abs(Math.hypot(p.x - offCircle.center.x, p.y - offCircle.center.y) - offCircle.r) < 1e-9,
       );
-      expect(hit.length).toBeGreaterThan(0);
+      // The bay bows out, so its outer face stops short of the straight run's and goes straight on to it.
+      const t = arcTangentAt(arc, arc.a);
+      const onTail = onLine.filter(
+        (p) => Math.abs((p.x - offCircle.a.x) * t.y - (p.y - offCircle.a.y) * t.x) < 1e-9 && !onCircle.includes(p),
+      );
+      const turn = perp(unit2(sub2(P(4400, 10200), P(13800, 10200))));
+      const outer = sigma * (turn.x * t.x + turn.y * t.y) < 0;
+      expect(outer ? onTail.length : onCircle.length).toBeGreaterThan(0);
+      if (outer) expect(onCircle).toHaveLength(0);
     }
   });
 

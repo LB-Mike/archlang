@@ -46,15 +46,16 @@
  *
  * ## Curved ends
  *
- * Where only ENDS meet at `V`, some of them curved, the same rule holds with each curved wall's own
- * faces, which are circles: a straight wall running on into a curve meets it as one wall written with
- * an arc segment would. A curve and a wall of another thickness running on in line do not meet but
- * step at `V`, as two straight walls do, though the circle would reach the other face further round.
+ * Where ends meet at `V`, some of them curved, the same rule holds with each curved wall's own faces,
+ * which are circles as far as `V` and run straight on along the tangent there past it (`meetPastEnds`). So does a wall that lands part-way along another, whichever of them is curved. A
+ * straight wall running on into a curve meets it as one wall written with an arc segment would. A curve
+ * and a wall of another thickness running on in line do not meet but step at `V`, as two straight walls
+ * do, though the circle would reach the other face further round.
  *
  * ## What is left alone, curves included
  *
- * A curved end that lands on a wall passing through `V`, and any end on another curve's wall or at its
- * face, keep their square caps: a flat end does not close against a round face.
+ * An end on another curve's wall but off its centreline, or at its face, keeps its square cap: a flat
+ * end does not close against a round face.
  * So does a junction where two rays leave in the same direction (walls drawn on top of each
  * other): there is no sector between them to cut. Unless they all do, as a curve that leaves a wall's
  * end along it: they stop flush at `V`, as a free end.
@@ -68,10 +69,18 @@ import type { Arc } from "./arc.js";
 import type { GridBox } from "./grid-index.js";
 import { overlapIndex } from "./grid-index.js";
 import { arcTangentAt, distPointToArc } from "./arc.js";
-import { type Face, faceMeetCandidates, offsetFace } from "./band.js";
+import {
+  type Face,
+  type FaceEnd,
+  type FaceMeeting,
+  faceMeetCandidates,
+  IN_LINE,
+  meetPastEnds,
+  offsetFace,
+} from "./band.js";
 import { MITER_LIMIT } from "../scene.js";
 import type { Vec2 } from "./intersect.js";
-import { arcParamSigned, cross2, dot2, meetLines, perp, reverseArc, sub2, unit2 } from "./intersect.js";
+import { arcParamSigned, cross2, dot2, meetLines, perp, reverseArc, sub2, subArc, unit2 } from "./intersect.js";
 
 /**
  * How close (mm) a wall end must be to another wall's centreline to count as meeting it (a T).
@@ -82,9 +91,6 @@ export const JUNCTION_TOL_MM = 1;
 
 /** Ends that meet within this distance (mm) are one junction: the band layer's own tolerance. */
 const SAME_POINT_MM = 0.015;
-
-/** Two rays run on nearly in line where the cosine between them is under this (about 25 degrees off straight). */
-const IN_LINE = -0.9;
 
 /** What the junction rule reads of a wall (a subset of `BandWall`). */
 export interface JunctionWall {
@@ -143,6 +149,8 @@ interface Ray {
   cut?: { wall: number; which: "start" | "end" };
   /** The end segment's curve, run away from the junction. */
   arc?: Arc;
+  /** One way along a curve that goes on past the junction the other way. */
+  through?: boolean;
   /** Sort tie-break: the wall's index. */
   wall: number;
   angle: number;
@@ -213,10 +221,11 @@ export function wallEndCuts(walls: readonly JunctionWall[], capFreeEnds = false)
         done.add(f);
       }
     }
-    // Beside a curve the end is not one of, a square cap stays: it may be the join.
-    if (arcs.some((o) => !here.some((x) => x.seg === o.seg) && onCurve(o.seg.arc!, walls[o.wall]!.thickness / 2, V)))
-      continue;
-    const curved = here.some((x) => x.seg.arc);
+    // The curves it is on the wall of, but not an end of. Off their centreline, a square cap stays: it may be the join.
+    const under = arcs.filter(
+      (o) => !here.some((x) => x.seg === o.seg) && onCurve(o.seg.arc!, walls[o.wall]!.thickness / 2, V),
+    );
+    if (under.some((o) => distPointToArc(V, o.seg.arc!) > JUNCTION_TOL_MM)) continue;
 
     const rays: Ray[] = [];
     for (const x of here) {
@@ -258,7 +267,20 @@ export function wallEndCuts(walls: readonly JunctionWall[], capFreeEnds = false)
       rays.push({ d, h, base: seg.a, len: L - t, wall, angle: Math.atan2(d.y, d.x) });
       rays.push({ d: back, h, base: seg.a, len: t, wall, angle: Math.atan2(back.y, back.x) });
     }
-    if (curved && rays.length > here.length) continue; // a wall passes through: a curve landing on it
+    for (const { wall, seg } of under) {
+      const arc = seg.arc!;
+      const t = arcParamSigned(arc, V);
+      const atEnd = (s: number): boolean => Math.abs(t - s) * Math.abs(arc.sweep) * arc.r <= JUNCTION_TOL_MM;
+      // One ray each way along the curve, but for the way it doesn't go on.
+      const through = !atEnd(0) && !atEnd(1);
+      for (const part of [atEnd(1) ? null : subArc(arc, t, 1), atEnd(0) ? null : reverseArc(subArc(arc, 0, t))]) {
+        if (!part) continue;
+        const d = arcTangentAt(part, part.a);
+        const len = Math.hypot(part.b.x - part.a.x, part.b.y - part.a.y);
+        const h = walls[wall]!.thickness / 2;
+        rays.push({ d, arc: part, through, h, base: part.a, len, wall, angle: Math.atan2(d.y, d.x) });
+      }
+    }
     // A FREE end (nothing else here): stop flush at the end point, not a square cap h past it.
     // The cap only ever stood in for a join, and every join is now cut here; a free end left
     // capped pokes h past its own end point (and, drawn to stop at another wall's face, h into it).
@@ -295,16 +317,21 @@ export function wallEndCuts(walls: readonly JunctionWall[], capFreeEnds = false)
       if (!a.cut && !b.cut) continue;
       const fa = facePoint(a, 1),
         fb = facePoint(b, -1);
-      const M = a.arc || b.arc ? meetCurved(a, b, V) : meetLines(fa, a.d, fb, b.d);
+      const met = a.arc || b.arc ? meetCurved(a, b, V) : null;
+      const M = met ? met.p : a.arc || b.arc ? null : meetLines(fa, a.d, fb, b.d);
+      const [tailA, tailB] = met?.tails ?? [false, false];
       // Usable if it stays within each cut wall's own segment, and no further from V than the
       // mitre limit a polyline wall's own corner is held to (`MITER_LIMIT`, which the stroke
       // join shares), measured on the thicker wall.
-      const inSeg = (r: Ray): boolean =>
-        !r.cut || (M ? (r.arc ? arcParamSigned(r.arc, M) <= 1 : dot2(sub2(M, V), r.d) <= r.len) : false);
+      const inSeg = (r: Ray, tail: boolean): boolean =>
+        !r.cut || tail || (M ? (r.arc ? arcParamSigned(r.arc, M) <= 1 : dot2(sub2(M, V), r.d) <= r.len) : false);
       const near = M ? Math.hypot(M.x - V.x, M.y - V.y) <= MITER_LIMIT * Math.max(a.h, b.h) : false;
-      if (M && inSeg(a) && inSeg(b) && near) {
+      if (M && inSeg(a, tailA) && inSeg(b, tailB) && near) {
+        // A curve that runs straight on to `M` leaves its own face at its end.
+        if (tailA) plusSide[k]!.push(squareAt(a, V, 1));
         plusSide[k]!.push(M);
         minusSide[(k + 1) % n]!.push(M);
+        if (tailB) minusSide[(k + 1) % n]!.push(squareAt(b, V, -1));
         continue;
       }
       // Two walls running on nearly in line, faces apart: the thinner stops on the thicker one's square
@@ -348,13 +375,23 @@ export function wallEndCuts(walls: readonly JunctionWall[], capFreeEnds = false)
  * Where ray `a`'s + face meets ray `b`'s − face, one of them at least curved: the meeting point nearest
  * `V`. `null` where they do not meet, or where walls of two thicknesses run on nearly in line, which step.
  */
-function meetCurved(a: Ray, b: Ray, V: Point): Point | null {
+function meetCurved(a: Ray, b: Ray, V: Point): FaceMeeting | null {
   if (a.h !== b.h) {
     const T = meetLines(facePoint(a, 1), a.d, facePoint(b, -1), b.d);
     if (!T || Math.hypot(T.x - V.x, T.y - V.y) > MITER_LIMIT * Math.max(a.h, b.h)) return null;
   }
-  return nearest(faceMeetCandidates(faceOf(a, 1), faceOf(b, -1)), V);
+  const met = meetPastEnds(endOf(a, 1), endOf(b, -1), V);
+  if (met) return met;
+  const p = nearest(faceMeetCandidates(faceOf(a, 1), faceOf(b, -1)), V);
+  return p && { p, tails: [false, false] };
 }
+
+/** Ray `r`'s face on `side`, as it comes to the junction. */
+const endOf = (r: Ray, side: 1 | -1): FaceEnd => ({
+  face: faceOf(r, side),
+  which: "start",
+  ...(r.through ? {} : { out: { x: -r.d.x, y: -r.d.y } }),
+});
 
 /** Where ray `r`'s face on `side` meets the line from `V` to `end`; `null` if not close to its own square end. */
 function stopOn(r: Ray, side: 1 | -1, end: Point, V: Point): Point | null {

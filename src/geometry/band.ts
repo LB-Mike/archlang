@@ -44,6 +44,8 @@
  * `MITER_LIMIT · h` — the same cap `scene.ts` puts on the stroke join, so the fill and
  * the stroke agree about where a spike stops — the corner is BEVELLED instead, keeping
  * both faces at their own offset endpoints and inserting a straight edge between them.
+ * On the outside of a corner a curve's face runs straight on along its end tangent to `M`, as a
+ * cap does, never further round its circle ({@link meetPastEnds}).
  * A tangent-continuous join mitres at a point that already IS both endpoints, so no
  * bevel edge appears; a zero-length bevel is dropped rather than emitted.
  *
@@ -488,6 +490,67 @@ export function faceMeetCandidates(prev: Face, next: Face): Point[] {
   return [];
 }
 
+/** Two walls run on nearly in line where the cosine between them is under this (about 25 degrees off straight). */
+export const IN_LINE = -0.9;
+
+/** How far (mm) short of a face's end a point may be and still count as past it. */
+const PAST_MM = 1e-6;
+
+/** An end of a face at a corner: which end, and the unit direction the wall leaves it by. */
+export interface FaceEnd {
+  face: Face;
+  which: "start" | "end";
+  /** Absent: the wall goes on past the corner, so its face does too. */
+  out?: Vec2;
+}
+
+/** Where two faces meet at a corner, and which of them get there along a straight tail past a curve's end. */
+export interface FaceMeeting {
+  p: Point;
+  tails: readonly [boolean, boolean];
+}
+
+/**
+ * Where the faces of two wall ends meet at the corner `V` when a curve goes on STRAIGHT past its end, along its
+ * tangent there. Round its circle instead, a curve's outer face would bend away from (or in to) the corner
+ * beyond the point the two centrelines share. The meeting nearest `V`, or `null`: for two straight faces, for
+ * walls running on nearly in line (where tangent and face are too near parallel to meet well, and the circle
+ * reaches the same place), and where there is none.
+ */
+export function meetPastEnds(a: FaceEnd, b: FaceEnd, V: Point): FaceMeeting | null {
+  if (a.face.t === "line" && b.face.t === "line") return null;
+  if (a.out && b.out && dot2(a.out, b.out) < IN_LINE) return null;
+  let best: FaceMeeting | null = null;
+  let least = Number.POSITIVE_INFINITY;
+  for (const m of runsOf(a)) {
+    for (const n of runsOf(b)) {
+      for (const p of faceMeetCandidates(m.face, n.face)) {
+        const d = Math.hypot(p.x - V.x, p.y - V.y);
+        if (d < least && m.has(p) && n.has(p)) {
+          best = { p, tails: [m.tail, n.tail] };
+          least = d;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+/** What a face can meet another on: a line all along; a curve on its own circle up to its end, and on the tail past it. */
+function runsOf({ face, which, out }: FaceEnd): { face: Face; tail: boolean; has: (p: Point) => boolean }[] {
+  if (face.t === "line" || !out || !(face.arc.r > 0)) return [{ face, tail: false, has: () => true }];
+  const { arc } = face;
+  const end = which === "start" ? arc.a : arc.b;
+  const slack = PAST_MM / (arc.r * Math.abs(arc.sweep));
+  const within = (p: Point): boolean =>
+    which === "start" ? arcParamSigned(arc, p, 0) >= -slack : arcParamSigned(arc, p, 1) <= 1 + slack;
+  const tail: Face = { t: "line", a: end, b: { x: end.x + out.x, y: end.y + out.y }, d: out };
+  return [
+    { face, tail: false, has: within },
+    { face: tail, tail: true, has: (p) => dot2(sub2(p, end), out) >= -PAST_MM },
+  ];
+}
+
 const FULL_TURN = 2 * Math.PI;
 
 /** Can an arc face be re-cut to `t` of its sweep? (`any` below leaves it out, for a corner already allowed.) */
@@ -510,14 +573,37 @@ function retargetArcStart(arc: Arc, M: Point, any = false): Arc | null {
 /**
  * Join `faces[i]` to `faces[i+1]` at original vertex `V`, in place.
  *
- * Returns `true` when the pair was mitred (they now share `M`), `false` when it must be
- * bevelled — the caller then inserts a straight edge between the two face endpoints.
+ * Returns `null` when the pair was mitred (they now share `M`), else the points the caller joins the two
+ * face endpoints through: none where the corner must be bevelled, `M` where a curve runs straight on to it.
+ *
+ * `outs`, on the outside of a corner: the directions the two segments leave it by, past their ends.
  */
-function joinAt(faces: Face[], i: number, j: number, V: Point, h: number, any = false): boolean {
+function joinAt(
+  faces: Face[],
+  i: number,
+  j: number,
+  V: Point,
+  h: number,
+  outs: readonly [Vec2, Vec2] | null,
+  any = false,
+): readonly Point[] | null {
   const prev = faces[i]!;
   const next = faces[j]!;
+  const met =
+    outs && meetPastEnds({ face: prev, which: "end", out: outs[0] }, { face: next, which: "start", out: outs[1] }, V);
+  if (met && (met.tails[0] || met.tails[1])) {
+    const { p, tails } = met;
+    if (!(Math.hypot(p.x - V.x, p.y - V.y) <= MITER_LIMIT * h)) return [];
+    // A curve that runs on keeps its own end; the other face is cut at the meeting as for any mitre.
+    const cutPrev = tails[0] ? prev : endAt(prev, p, any);
+    const cutNext = tails[1] ? next : startAt(next, p, any);
+    if (!cutPrev || !cutNext) return [];
+    faces[i] = cutPrev;
+    faces[j] = cutNext;
+    return [p];
+  }
   const candidates = faceMeetCandidates(prev, next);
-  if (candidates.length === 0) return false;
+  if (candidates.length === 0) return [];
   let M = candidates[0]!;
   let best = Math.hypot(M.x - V.x, M.y - V.y);
   for (const c of candidates.slice(1)) {
@@ -529,13 +615,26 @@ function joinAt(faces: Face[], i: number, j: number, V: Point, h: number, any = 
   }
   // The mitre cap: a joint's point grows as 1/sin(θ/2), so an acute corner would shoot a
   // needle out of the building. Same limit the stroke join uses, so fill and stroke agree.
-  if (!(best <= MITER_LIMIT * h)) return false;
-  const newPrev: Face | null = prev.t === "line" ? { ...prev, b: M } : mapArcFace(retargetArcEnd(prev.arc, M, any));
-  const newNext: Face | null = next.t === "line" ? { ...next, a: M } : mapArcFace(retargetArcStart(next.arc, M, any));
-  if (!newPrev || !newNext) return false;
+  if (!(best <= MITER_LIMIT * h)) return [];
+  const newPrev = endAt(prev, M, any);
+  const newNext = startAt(next, M, any);
+  if (!newPrev || !newNext) return [];
   faces[i] = newPrev;
   faces[j] = newNext;
-  return true;
+  return null;
+}
+
+/** A face cut so it ends, or starts, at `M`; `null` where a curve can't be. */
+const endAt = (f: Face, M: Point, any: boolean): Face | null =>
+  f.t === "line" ? { ...f, b: M } : mapArcFace(retargetArcEnd(f.arc, M, any));
+const startAt = (f: Face, M: Point, any: boolean): Face | null =>
+  f.t === "line" ? { ...f, a: M } : mapArcFace(retargetArcStart(f.arc, M, any));
+
+/** The directions two segments leave the corner between them by, past their ends, if side `sigma` is its outside. */
+function outsOf(prev: WallSegment, next: WallSegment, sigma: 1 | -1): readonly [Vec2, Vec2] | null {
+  const on = travelAt(prev, prev.b),
+    into = travelAt(next, next.a);
+  return sigma * cross2(on, into) < 0 ? [on, { x: -into.x, y: -into.y }] : null;
 }
 
 /**
@@ -544,7 +643,13 @@ function joinAt(faces: Face[], i: number, j: number, V: Point, h: number, any = 
  * any corner is cut, and a face's two ends together, so a wall draws the same from either end: of two corners
  * that carry a face round too far, the one that reaches further goes, or both where they reach as far.
  */
-function cutOff(offset: readonly Face[], segs: readonly WallSegment[], joins: number, h: number): Set<number> {
+function cutOff(
+  offset: readonly Face[],
+  segs: readonly WallSegment[],
+  joins: number,
+  h: number,
+  sigma: 1 | -1,
+): Set<number> {
   const out = new Set<number>();
   const n = segs.length;
   /** How much further round (radians) corner `k` takes the curves before and after it: under 0 where it cuts back. */
@@ -553,7 +658,8 @@ function cutOff(offset: readonly Face[], segs: readonly WallSegment[], joins: nu
     const was = [offset[k]!, offset[(k + 1) % n]!];
     if (was[0]!.t === "line" && was[1]!.t === "line") continue;
     const now = [...was];
-    if (joinAt(now, 0, 1, segs[k]!.b, h)) reach.set(k, [further(was[0]!, now[0]!), further(was[1]!, now[1]!)]);
+    const via = joinAt(now, 0, 1, segs[k]!.b, h, outsOf(segs[k]!, segs[(k + 1) % n]!, sigma));
+    if (!via || via.length > 0) reach.set(k, [further(was[0]!, now[0]!), further(was[1]!, now[1]!)]);
     else out.add(k);
   }
   const look = offset.flatMap((f, i) => (f.t === "arc" ? [i] : []));
@@ -584,7 +690,7 @@ const further = (was: Face, now: Face): number =>
 /** One side of a wall: its faces, and where two of them do not share a corner, what runs between them. */
 interface Side {
   faces: Face[];
-  /** By the first face's index: the points a bevel passes through (none: straight across). */
+  /** By the first face's index: the points the way between passes through (none: straight across, a bevel). */
   bevels: Map<number, readonly Point[]>;
 }
 
@@ -727,7 +833,7 @@ export function wallBand(
   const joins = cyclic ? segs.length : segs.length - 1;
   const build = (sigma: 1 | -1): Side => {
     const offset = segs.map((s) => offsetFace(s, sigma, h));
-    const cut = cutOff(offset, segs, joins, h);
+    const cut = cutOff(offset, segs, joins, h, sigma);
     const mitre = (over: ReadonlySet<number>): Side => {
       const faces = [...offset];
       const bevels = new Map<number, readonly Point[]>();
@@ -735,7 +841,10 @@ export function wallBand(
         const j = (i + 1) % segs.length;
         const V = segs[j]!.a;
         if (over.has(i)) bevels.set(i, [V]);
-        else if (cut.has(i) || !joinAt(faces, i, j, V, h, true)) bevels.set(i, []);
+        else {
+          const via = cut.has(i) ? [] : joinAt(faces, i, j, V, h, outsOf(segs[i]!, segs[j]!, sigma), true);
+          if (via) bevels.set(i, via);
+        }
       }
       return { faces, bevels };
     };

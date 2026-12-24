@@ -254,6 +254,49 @@ describe("wall ends that meet a curve", () => {
     }
   });
 
+  it("runs a curve's face straight on past its end at a corner, not further round its circle", () => {
+    // A wall down from V, and a curve that sets off level from it: past V its outer face runs on level too.
+    const down = { x: 0, y: 1500 };
+    const c = arcFromChord(V, { x: 1200, y: -400 }, 2000, "ccw", false)!;
+    const lay = Math.atan2(arcTangentAt(c, V).y, arcTangentAt(c, V).x);
+    const turn = ({ x, y }: Point): Point => ({
+      x: x * Math.cos(-lay) - y * Math.sin(-lay),
+      y: x * Math.sin(-lay) + y * Math.cos(-lay),
+    });
+    for (const [t, u] of [
+      [100, 100],
+      [100, 300],
+      [300, 100],
+    ] as const) {
+      const end = turn({ x: 1200, y: -400 });
+      const two: [JoinableWall, JoinableWall] = [wall(t, down, V), curve(u, V, end, 2000, "ccw")];
+      const sets = written(two);
+      if (t === u) sets.push([bent(t, [down, V, end], [undefined, two[1].arcs![0]])]);
+      for (const ws of sets) {
+        const pts = outline(ws);
+        expect(has(pts, { x: -t / 2, y: -u / 2 }, 0.02), `${t} ${u}`).toBe(true); // the corner, level with the end
+        expect(has(pts, { x: 0, y: -u / 2 }, 0.02), `${t} ${u}`).toBe(true); // where the curve starts
+        expect(loops(ws)).toHaveLength(1);
+        expect(Math.min(...pts.filter((q) => q.x < 0.01).map((q) => q.y))).toBeGreaterThan(-u / 2 - 0.02);
+      }
+    }
+  });
+
+  it("meets two curves at a corner on the straight lines they set off along", () => {
+    const [p, q] = [curve(100, V, { x: 1500, y: 0 }, 1400, "cw"), curve(100, V, { x: 0, y: 1500 }, 1400, "cw")];
+    const lines = [p, q].map((w) => arcTangentAt(w.arcs![0]!, V));
+    // The point 50 mm outside both of those lines.
+    const [d, e] = lines as [Point, Point];
+    const bisector = { x: -(d.x + e.x), y: -(d.y + e.y) };
+    const n = Math.hypot(bisector.x, bisector.y);
+    const half = Math.acos(d.x * e.x + d.y * e.y) / 2;
+    const M = { x: (bisector.x / n) * (50 / Math.sin(half)), y: (bisector.y / n) * (50 / Math.sin(half)) };
+    for (const ws of written([p, q])) {
+      expect(loops(ws)).toHaveLength(1);
+      expect(has(outline(ws), M, 0.02)).toBe(true);
+    }
+  });
+
   it("joins cleanly where rounding leaves the tangent a little out", () => {
     for (const grid of [1000, 100, 10, 1]) {
       const at = (x: number, y: number): Point => ({ x: Math.round(x * grid) / grid, y: Math.round(y * grid) / grid });
@@ -368,11 +411,92 @@ describe("wall ends that meet a curve", () => {
     }
   });
 
-  it("leaves a curve that lands on another wall square-capped there", () => {
-    const c = curve(100, V, { x: 1000, y: 1000 }, 1000, "cw");
-    const cuts = wallEndCuts([c, wall(100, { x: 0, y: -900 }, { x: 0, y: 900 })])[0];
-    expect(cuts?.start).toBeUndefined();
-    expect(cuts?.end).toHaveLength(2);
+  it("cuts a curve that lands part-way along a straight wall to its near face, with no nib past the far one", () => {
+    const rad = Math.PI / 180;
+    for (const through of [100, 300]) {
+      for (const thin of [100, 60]) {
+        for (const r of [400, 1000, 3000]) {
+          // How far the curve is off square to the wall where it lands, and which way it bends.
+          for (const lean of [-60, -45, -20, 0, 20, 45, 60]) {
+            for (const dir of ["cw", "ccw"] as const) {
+              // It leaves the wall (x = 0) at V, into x > 0, and turns 40 degrees.
+              const d = { x: Math.cos(lean * rad), y: Math.sin(lean * rad) };
+              const k = dir === "cw" ? 1 : -1;
+              const c = { x: -k * d.y * r, y: k * d.x * r };
+              const turn = (p: Point, by: number): Point => {
+                const [x, y] = [p.x - c.x, p.y - c.y];
+                return { x: c.x + x * Math.cos(by) - y * Math.sin(by), y: c.y + x * Math.sin(by) + y * Math.cos(by) };
+              };
+              const bent = curve(thin, V, turn(V, k * 40 * rad), r, dir);
+              const spine = wall(through, { x: 0, y: -5000 }, { x: 0, y: 5000 });
+              const label = `${through} ${thin} ${r} ${lean} ${dir}`;
+              for (const set of [
+                [bent, spine],
+                [spine, bent],
+              ]) {
+                const pts = outline(set);
+                expect(Math.min(...pts.map((p) => p.x)), label).toBeCloseTo(-through / 2, 6);
+                expect(loops(set), label).toHaveLength(1);
+              }
+              // Between the wall's near face and the curve's own start, the whole width of the curve is there.
+              const solid = loops([bent, spine]);
+              for (let t = -20; t <= 20; t++)
+                for (const side of [-0.48, 0, 0.48]) {
+                  const on = turn(V, (k * t * 4) / r);
+                  const u = { x: on.x - c.x, y: on.y - c.y };
+                  const p = { x: on.x + (u.x / r) * side * thin, y: on.y + (u.y / r) * side * thin };
+                  if (p.x > 0) expect(loopsContain(solid, p), `${label} at ${t} ${side}`).toBe(true);
+                }
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it("cuts a wall that lands part-way along a curve to its near face, with no nib past the far one", () => {
+    const rad = Math.PI / 180;
+    for (const r of [500, 1000, 3000]) {
+      // A curve through V, about (-r, 0): 35 degrees either way of it.
+      const c = { x: -r, y: 0 };
+      const at = (deg: number, by = r): Point => ({
+        x: c.x + by * Math.cos(deg * rad),
+        y: c.y + by * Math.sin(deg * rad),
+      });
+      const spine = curve(100, at(-35), at(35), r, "cw");
+      expect(Math.hypot(spine.arcs![0]!.center.x - c.x, spine.arcs![0]!.center.y)).toBeLessThan(1e-6);
+      for (const thin of [100, 60]) {
+        for (const from of ["outside", "inside"] as const) {
+          for (const lean of [-50, -30, 0, 30, 50]) {
+            const k = from === "outside" ? 1 : -1;
+            const d = { x: k * Math.cos(lean * rad), y: Math.sin(lean * rad) };
+            const far = { x: d.x * 300, y: d.y * 300 };
+            const enters: JoinableWall[] = [wall(thin, V, far)];
+            if (lean === 0) enters.push(curve(thin, V, far, 900, "cw"), curve(thin, V, far, 900, "ccw"));
+            for (const w of enters)
+              for (const set of [
+                [w, spine],
+                [spine, w],
+              ]) {
+                const label = `${r} ${thin} ${from} ${lean} ${w.arcs ? "curve" : "straight"}`;
+                // How far each point is past the face on the other side of the curve.
+                const past = outline(set).map((p) => {
+                  const by = Math.hypot(p.x - c.x, p.y - c.y);
+                  return from === "outside" ? r - 50 - by : by - (r + 50);
+                });
+                // (The outline is read off as chords, a little inside its outer circle and the inner one.)
+                const isNear = outline(set).map((p) => Math.hypot(p.x, p.y) < 250);
+                expect(Math.max(...past.filter((_, i) => isNear[i])), label).toBeLessThan(0.01);
+                expect(loops(set), label).toHaveLength(1);
+                for (let t = 0; t <= 60; t += 5) {
+                  const p = { x: d.x * t, y: d.y * t };
+                  if (!w.arcs) expect(loopsContain(loops(set), p), `${label} at ${t}`).toBe(true);
+                }
+              }
+          }
+        }
+      }
+    }
   });
 
   it("draws a curve tighter than half its thickness as a sector, its inner face the centre", () => {

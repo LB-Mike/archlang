@@ -485,21 +485,34 @@ describe("a curve with a corner at both its ends", () => {
   });
 
   it("cuts off the corner that reaches further round where both would carry the face past a full turn", () => {
-    /** How far round the outer face goes, in degrees: 345 and what each pointed corner adds. */
+    /** How far round the outer face goes, in degrees: the curve's turn and what each pointed corner adds. */
     const outerTurn = (w: WallSpec): number => {
       const [loop] = wallBand({ ...w, closed: false }, new PointInterner());
       const sweeps = loop!.map((e) => (e.t === "arc" && e.arc.r === 400 ? Math.abs(e.arc.sweep) / RAD : 0));
       return Math.max(...sweeps);
     };
-    // A 30, 40, 50 or 60 degree corner on this face adds 4.1, 5.5, 7.1 or 8.7.
+    // Nearly in line, a face runs on round its circle: a 5, 10, 15 or 20 degree corner adds 0.67, 1.34, 2.02 or 2.70.
     for (const [t1, t2, turned] of [
-      [60, 30, 357.8], // room for both
-      [60, 50, 352.1], // the 50 degree one keeps its point
-      [40, 70, 350.5],
-      [60, 60, 345], // neither goes before the other
+      [10, 5, 359.01], // room for both
+      [20, 10, 358.34], // the 10 degree one keeps its point
+      [10, 15, 358.34],
+      [20, 20, 357], // neither goes before the other
+    ] as const) {
+      const w = between(300, 357, t1, t2);
+      for (const spec of [w, fromOtherEnd(w)]) expect(outerTurn(spec), `${t1} ${t2}`).toBeCloseTo(turned, 1);
+    }
+    // At a sharper corner it runs straight on from its end, so it never goes further round than the curve.
+    for (const [t1, t2] of [
+      [60, 30],
+      [60, 50],
+      [40, 70],
+      [60, 60],
     ] as const) {
       const w = between(300, 345, t1, t2);
-      for (const spec of [w, fromOtherEnd(w)]) expect(outerTurn(spec), `${t1} ${t2}`).toBeCloseTo(turned, 1);
+      for (const spec of [w, fromOtherEnd(w)]) {
+        expect(outerTurn(spec), `${t1} ${t2}`).toBeCloseTo(345, 1);
+        for (const l of join([spec]).outline) expect(edgeEnd(l[l.length - 1]!), `${t1} ${t2}`).toBe(edgeStart(l[0]!));
+      }
     }
   });
 });
