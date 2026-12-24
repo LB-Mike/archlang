@@ -895,12 +895,14 @@ describe("the most a view may take", () => {
  * sheet, and only with the reason in the commit. Stairs drawn (card DS15) moved garden-house, haus_winders,
  * hillside-villa and two-storey: the stair in the section where it shows, and on every sheet the notes (no "Not
  * drawn: stairs (1).", the drawn one where a stair shows), which moves the drawing on the sheet by half a line.
+ * Free wall ends flush at their end points moved aquarium (d9af5ee4…); separate walls cut to each other where they
+ * meet, haus_winders (97951d72…). With `wallEndCuts` giving no cut, both hash as before.
  */
 const PINS: ReadonlyArray<readonly [plan: string, sha256: string]> = [
-  ["aquarium", "d9af5ee44d362c18ace3c57747c6bcc4b66e1049fbbefe1b0ae448e59b209949"],
+  ["aquarium", "61e56916bd2a5a82fedb48ad73b4b3a16623b5a53ca812033f1a02bde37cea8b"],
   ["gable-cottage", "5e5a30681765aad9ff851cc67d3d1982f47641800fa3f8b2224118bc99e2cb25"],
   ["garden-house", "b753a8538b00bf3d9842d07a2c26d67fcaa08ca36ca25e76323f4ccd7262fed6"],
-  ["haus_winders", "97951d72cedc9b9f0bd6c9d28cdeb7abdce7896254b670fc3e65d3dc3fe4388c"],
+  ["haus_winders", "a22d54b89e0164e5f2b4e6527bf40bd4a91681f5e6b338ab3b7ee97b7a1f18be"],
   ["hillside-villa", "27e69e008405d222d7c029d42f5a175822e5647ef1e7d8b03acb43611dad8634"],
   ["two-storey", "219a308e5336b45345d28e92920e922f1d5f7f96a69a2448027de4ac1ab88f46"],
   ["veranda", "c054d0bdb2ef14b6b0d1f7aab4016fac14249ddda3e37baa661c9bcf6585ba9f"],

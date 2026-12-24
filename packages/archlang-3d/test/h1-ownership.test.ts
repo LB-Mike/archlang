@@ -81,20 +81,21 @@ describe("H1 on the synthetic stress plans s1…s11", () => {
   });
 
   it("splits the thinner wall where a thicker one crosses it (one solid per connected piece)", () => {
-    // s1: the 150 mm p2 ends inside the 100 mm p1's band; s2: the 200 mm `a` crosses the 100 mm
-    // `b`; s11: the 300 mm `lowthick` crosses the 100 mm `tall`. Each thinner wall owns two pieces.
-    expect(pieces("s1-t-junction")).toEqual({ shell: 1, p1: 2, p2: 1 });
+    // s2: the 200 mm `a` crosses the 100 mm `b`; s11: the 300 mm `lowthick` crosses the 100 mm
+    // `tall`. Each thinner wall owns two pieces. s1: the 150 mm p2 ends on the 100 mm p1, and is cut
+    // to a point on p1's centreline, so p1 runs past it in one piece.
+    expect(pieces("s1-t-junction")).toEqual({ shell: 1, p1: 1, p2: 1 });
     expect(pieces("s2-cross")).toEqual({ a: 1, b: 2, c: 1 });
     expect(pieces("s11-mixed-thick-low")).toEqual({ tall: 2, lowthick: 1 });
-    // s3: three equal 200 mm walls meet at 60°; the tie goes to the first listed, and `b`'s
-    // remainder is two pieces that touch at a point (the spike's "pinch"): two solids, not one.
-    expect(pieces("s3-y-60deg")).toEqual({ a: 1, b: 2, c: 1 });
+    // s3: the ends of three equal 200 mm walls meet at 60°, each cut where its faces meet its neighbours', so
+    // none crosses another and each is one piece.
+    expect(pieces("s3-y-60deg")).toEqual({ a: 1, b: 1, c: 1 });
   });
 
   it("gives a wall that a heavier duplicate covers nothing, and loses no area", () => {
     // s8: `b` duplicates `a` and `c` lies inside it; the first listed owns the overlap.
     expect(pieces("s8-duplicate-overlap")).toEqual({ a: 1, b: 0, c: 0 });
-    expect(own["s8-duplicate-overlap"]?.fillArea).toBe(840000);
+    expect(own["s8-duplicate-overlap"]?.fillArea).toBe(4000 * 200);
   });
 
   it("keeps a closed ring's inside as a hole of its one piece", () => {
@@ -121,23 +122,23 @@ describe("H1 on the synthetic stress plans s1…s11", () => {
   });
 
   // The red-team's probes (PR #325 round 1): thickness alone said "notched" where the lower wall
-  // took nothing. A 300 mm wall's square cap reaches 150 mm past its end.
+  // took nothing. A wall's free end stops flush at its end point.
   const joints = (walls: string): string[] => {
-    const src = `plan "p" { units mm grid 50 ${walls} }`;
+    const src = `plan "p" { units mm grid 10 ${walls} }`;
     return mixedHeightJoints(wallOwnership(storeys(src)[0]?.walls ?? [])).map((m) => `${m.owner.id}>${m.notched.id}`);
   };
   const TALL = "wall id=tall partition thickness 100 height 3000 { (0,2000) (6000,2000) }";
 
-  it("does not report a butt joint: a lower wall whose cap ends on the taller wall's face", () => {
-    expect(joints(`${TALL} wall id=low partition thickness 300 height 1200 { (3000,0) (3000,1800) }`)).toEqual([]);
+  it("does not report a butt joint: a lower wall that ends on the taller wall's face", () => {
+    expect(joints(`${TALL} wall id=low partition thickness 300 height 1200 { (3000,0) (3000,1950) }`)).toEqual([]);
   });
 
   it("does not report bands that meet at one corner point", () => {
-    expect(joints(`${TALL} wall id=low partition thickness 300 height 1200 { (6200,0) (6200,1800) }`)).toEqual([]);
+    expect(joints(`${TALL} wall id=low partition thickness 300 height 1200 { (6150,0) (6150,1950) }`)).toEqual([]);
   });
 
   it("reports the same pair once the lower wall's band overlaps the taller one's", () => {
-    expect(joints(`${TALL} wall id=low partition thickness 300 height 1200 { (3000,0) (3000,1900) }`)).toEqual([
+    expect(joints(`${TALL} wall id=low partition thickness 300 height 1200 { (3000,0) (3000,1970) }`)).toEqual([
       "low>tall",
     ]);
   });
