@@ -65,11 +65,12 @@ suite("PS4.4 — GIA beside the audits' figures (first-contact apartment, house,
     });
   }
 
-  it("the walls-first apartment: 82.08 m² GIA (WA's 70.6 is the flat alone; this shell also wraps the corridor)", () => {
+  it("the walls-first apartment: 80.64 m² GIA (WA's 70.6 is the flat alone; this shell also wraps the corridor)", () => {
     // `wR` (exterior) stands between the flat and the corridor `wC` wraps. Rooms stand on both
-    // sides, so both are floor, as in the armB apartment above, whose corridor wall is a partition.
+    // sides, so both floors count; the exterior wall between them does not, as the partition in the
+    // armB apartment above does.
     const t = totals(read(`${FC}/2026-10-26-walls-first/1-apartment.arch`));
-    expect(t.gross_internal_area_m2).toBe(82.08); // 11400 × 7200
+    expect(t.gross_internal_area_m2).toBe(80.64); // 11400 × 7200, less the wall between, 7200 × 200
     expect(t.gross_internal_area_omitted).toBeUndefined();
   });
 });
@@ -121,7 +122,7 @@ suite("PS4.4 — the GIA rule, case by case", () => {
     expect(two.gross_internal_area_m2).toBe(32.68); // 4800 × 3800 + 3800 × 3800
   });
 
-  it("refuses rather than guesses: open run, no shell, an exterior wall with rooms on one side, a ring in a court", () => {
+  it("refuses rather than guesses: open run, no shell, an exterior wall across a shell with no room, a ring in a court", () => {
     const why = (body: string) => totals(plan(body)).gross_internal_area_omitted;
     expect(
       why(
@@ -129,11 +130,9 @@ suite("PS4.4 — the GIA rule, case by case", () => {
       ),
     ).toBe("no-closed-exterior-ring");
     expect(why('  room id=a at (0,0) size 9000x7000 label "A"')).toBe("no-closed-exterior-ring");
-    expect(
-      why(
-        `${SHELL}\n  wall id=x exterior thickness 200 { (6000,0) (6000,8000) }\n  room id=a at (0,0) size 6000x8000 label "A"`,
-      ),
-    ).toBe("exterior-ring-subdivided");
+    expect(why(`${SHELL}\n  wall id=x exterior thickness 200 { (6000,0) (6000,8000) }`)).toBe(
+      "exterior-ring-subdivided",
+    );
     expect(
       why(
         `  wall id=s exterior thickness 200 { (0,0) (20000,0) (20000,20000) (0,20000) close }\n  wall id=c exterior thickness 200 { (4000,4000) (16000,4000) (16000,16000) (4000,16000) close }\n  wall id=p exterior thickness 200 { (8000,8000) (12000,8000) (12000,12000) (8000,12000) close }\n  room id=a at (0,0) size 20000x4000 label "A"`,
@@ -156,13 +155,10 @@ suite("PS4.4 — the GIA rule, case by case", () => {
         "gross_internal_area_all_levels_m2" in s.totals !== "gross_internal_area_all_levels_omitted" in s.totals,
       ).toBe(true);
     }
-    // courtyard-home's exterior walls enclose its court, which no room covers: the building figure names it.
-    expect(
-      describe(read("examples/showcase/courtyard-home.arch")).totals.gross_internal_area_all_levels_omitted,
-    ).toEqual({
-      level: 1,
-      reason: "exterior-ring-subdivided",
-    });
+    // courtyard-home's exterior walls enclose its court too, which no indoor room stands in: not counted.
+    expect(describe(read("examples/showcase/courtyard-home.arch")).totals.gross_internal_area_all_levels_m2).toBe(
+      156.78,
+    );
   });
 
   it("no wall is no work: an empty set is refused before the joinery", () => {
@@ -364,7 +360,7 @@ suite("PS4.4 round 1 — the building's figure and storey-aware binding", () => 
     expect(r.violations.map((v) => [v.code, v.message])).toEqual([
       [
         "E_INTENT_UNMEASURED",
-        "intent /grossInternalAreaM2: cannot measure gross internal area over 3 storeys: level 3: the plan has no closed exterior wall ring",
+        "intent /grossInternalAreaM2: cannot measure gross internal area over 3 storeys: level 3: the plan has no closed exterior wall ring with an indoor room in it",
       ],
     ]);
     expect(r.measures![0]).toMatchObject({ reason: "no-closed-exterior-ring", level: 3, pass: false });
@@ -493,8 +489,10 @@ suite("PS4.4 round 1 — caps, reasons and the caption path", () => {
     expect(t.gross_internal_area_omitted).toBe("too-much-work");
   });
 
-  it("300 rings are measured: 300 × 2300²", () => {
-    expect(describe(rings(300)).totals.gross_internal_area_m2).toBe(Math.round(300 * 2300 * 2300 * 1e-4) / 100);
+  it("300 rings are measured, the one with a room in it counted: 2300²", () => {
+    expect(describe(rings(300)).totals.gross_internal_area_m2).toBe(5.29);
+    const noRoom = rings(300).replace(/\n {2}room [^\n]+/, "");
+    expect(describe(noRoom).totals.gross_internal_area_m2).toBe(1587); // 300 × 2300²
   });
 
   it("GROSS_AREA_REASONS is exactly the reason list `docs/analysis.md` documents", () => {

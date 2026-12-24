@@ -155,8 +155,8 @@ suite("a ring closing elsewhere hides no gap", () => {
     const fixed = plan(`${OPEN}\n  ${stmt}\n${ROOM}\n${annex}`);
     expect(found(fixed)).toEqual([]);
     // Two rings now share a wall, a room in each: the house and the porch, no longer the porch passed off
-    // as the house. 5800 × 3800, and 2000 × 1800 up to the house's inner face.
-    expect(totals(fixed).gross_internal_area_m2).toBe(25.64);
+    // as the house. 5800 × 3800, and 1800 × 1800, the wall between them in neither.
+    expect(totals(fixed).gross_internal_area_m2).toBe(25.28);
     expect(totals(fixed).gross_internal_area_leaves_out).toBeUndefined();
   });
 
