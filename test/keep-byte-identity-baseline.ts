@@ -10,6 +10,15 @@
  * PR legitimately moves a hashed output (never keep code), the table is re-taken by the generator, the
  * reason recorded below and the moved files listed in that commit's message.
  *
+ * Taken: on feat/gia-by-room, same 357 inputs (0 added). Resolution steps are unchanged.
+ * The gross internal area sums the enclosures an indoor room stands in, the exterior wall between two in neither: only that
+ * figure in `describe()` moves.
+ * examples/hillside-villa.arch (was 4532d4b0)
+ * examples/museum-wings.arch (was dd549ed8)
+ * examples/parametric.arch (was 7c8035d6)
+ * examples/terrace-row.arch (was 8fffb39c)
+ * eval/goldens/scripting-units.arch (was 602ac095)
+ * test/plans/plan-soundness/audits/first-contact-plans/2026-10-26-walls-first/1-apartment.arch (was c060d12b)
  * Taken: on scratch/all, same 357 inputs (0 added). Resolution steps are unchanged.
  * A shell an exterior wall divides, with rooms on every side, has its gross internal area: only that figure in `describe()` moves.
  * examples/hillside-villa.arch (was bebffe69)
@@ -312,7 +321,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/hillside-villa.arch",
-    "4532d4b0c95056c07c9ddd8d45cd4be73c5670aa36f7d7f71874b7646eb2dae9",
+    "44c4f41fcb766a572fa048e08483732ba4b4557e99b8676e25b8a798aacda4dc",
     5404,
   ],
   [
@@ -347,7 +356,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/museum-wings.arch",
-    "dd549ed8d13a68a4bf5c37b6f5e9491dc9510d9b4c178ab7c91d6fb24dbbbb10",
+    "30a27d0221a3274e892b6ebdc00a7224485dcf761d6b128dafbe4b5ac8c57d95",
     781,
   ],
   [
@@ -362,7 +371,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/parametric.arch",
-    "7c8035d6ae263cf6aec7eb6897ef6893e3447f7dbe929d826f5a514f2fdee938",
+    "037687f3a4e7cbaa68fb0e4f3b128aca7f19323caab60f7453add8a15694e39d",
     1015,
   ],
   [
@@ -392,7 +401,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/terrace-row.arch",
-    "8fffb39c1117f976f735220c76d4f39bff2dd012a692c04af95d41ab48af38ad",
+    "52e220b7a99ba45f07fa24e7a8aeadd96665c6a6ad23a1be0345c1fe0d1784d1",
     5482,
   ],
   [
@@ -507,7 +516,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "eval/goldens/scripting-units.arch",
-    "602ac0950ea441905590e9f79cfe4c75a567b2d3e026be84ad6427439773a69a",
+    "62c35ea3414725f064b678bc4ed1757c5accd7eed39b17175f7d4b9ff0ba8d06",
     940,
   ],
   [
@@ -1887,7 +1896,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "test/plans/plan-soundness/audits/first-contact-plans/2026-10-26-walls-first/1-apartment.arch",
-    "c060d12b39ef0f3f74883b0deab63502ec89923d7645bdb9644c1150a8988956",
+    "c97c6e6218d655fb018a4a939a0b62c95793526b4f76c6b5e3f4e99024138e2b",
     784,
   ],
   [

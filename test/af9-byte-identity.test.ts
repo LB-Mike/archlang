@@ -91,7 +91,7 @@ const BASELINE: [string, string][] = [
   ["9f764bb379ed37d097257b44ef1cd07dcf4d36f6766523defd86a379cec070a2", "inline:af9-datum-through-end"],
   ["1c64135d994348595828b6ab010463045a65cb4f87aaf4811c91ffabc81a6aad", "inline:af9-one-exterior-edge"],
   ["6637eb2399a85225cf370ea060f8e47ebc4ae3942f38103bdbabbe7e2995ea1b", "inline:af9-doorway-clear"],
-  ["049eb4aa0156ad3ae6a814116a01aab23834f36b0da6e4b5c18ff8f19dbe5c0a", "inline:af9-placed-relational"], // a shell an exterior wall divides has its gross area (was 2ed75e5a)
+  ["e40be67d6bdeb905bd2c7376259974c8e5c38e7b22917fc52db807a4d14a2dc4", "inline:af9-placed-relational"], // a shell an exterior wall divides has its gross area (was 2ed75e5a); a wall between two enclosures is not in the gross area (was 049eb4aa)
 ];
 
 const worldOf = (dir: string | undefined): World | undefined => (dir ? makeNodeWorld(dir) : undefined);

@@ -42,23 +42,23 @@ const BASELINE: [string, string][] = [
   ["f3b6080d66c225aa5f1b51f5646ed717d467966d2d402b1854c3a22b64a363c6", "examples/garden-house.arch"],
   ["8952df035fd8928f5d9d0899c97190ad89f0b898c4206a1e5550eeacbd5cf62a", "examples/garden-loft.arch"], // RM9.438: example source edited (was bbb8682a)
   ["74db6a9ce6df2823eb21e4855a72b9ba2e38f956d381c61761a43af98199aba0", "examples/hexagon-pavilion.arch"], // a wall end stops flush, or is cut to the wall it meets (was b8537075)
-  ["1448baaf6b9b5ec15a8bb692fd601ab92611c84d70a62c5f086f930f51740df8", "examples/hillside-villa.arch"], // a wall end stops flush, or is cut to the wall it meets (was 6a32c0df); a shell an exterior wall divides has its gross area (was 4c872f4c)
+  ["9e3124072b5f44e351f63eeb9de7a92d6a92b2220a408108764192244fff4aab", "examples/hillside-villa.arch"], // a wall end stops flush, or is cut to the wall it meets (was 6a32c0df); a shell an exterior wall divides has its gross area (was 4c872f4c); a wall between two enclosures is not in the gross area (was 1448baaf)
   ["482f8a845cc6d397ae64ea2dab999e03d0e9719eccfe4146bac65f71fc1524ce", "examples/imports.arch"],
   ["971f1173f28b12efdb16c7c05564f35f7c50e6a6d26c6f08f9680781e2f596e0", "examples/knob-flat.arch"],
   ["69c717a3a90d4a9724fd68714961a3f8ee195811cd14602cc98398234f72bcd8", "examples/laneway-house.arch"],
   ["9dbead9196e9411d2b2bd9680d7ceb76649502008ddce339d0c12729728fe3a4", "examples/library.arch"],
   ["ff83b23fc43bdadc2cde39056e1d18d7132570258dac0ac800384d84677bfcb0", "examples/materials.arch"], // RM9.424: the corner of two walls is mitred (was 346d7bc0); a wall end stops flush, or is cut to the wall it meets (was f767bb99)
   ["65d55eba364491af7f25d6e2b1d5ec04b9ca698168566b3784ec2c1a238a7a4a", "examples/museum-wing.arch"],
-  ["756b5fe11522492b574b4d7761cb1b73cb09b6544c89609593c516783534845e", "examples/museum-wings.arch"], // a shell an exterior wall divides has its gross area (was 1b2c2360)
+  ["5ffd3f446d8c11d2d53ab4606dfbc1583340318619e361c739ffa5120d1323d4", "examples/museum-wings.arch"], // a shell an exterior wall divides has its gross area (was 1b2c2360); a wall between two enclosures is not in the gross area (was 756b5fe1)
   ["2e07883602444af7574435591d14585498fceb03896c37f8e052ceb86859ff03", "examples/museum.arch"],
   ["acea3068233d3e12346d31d042ca44773ed9b42247eed137e2249a66dc6ddf74", "examples/one-room.arch"],
-  ["a55a570a43939f55eca16938a69eb3e78417e32b238c9f9babf255417a1f201f", "examples/parametric.arch"], // a shell an exterior wall divides has its gross area (was fea07eb3)
+  ["7a4a67ef28663f36d7eb53aec2ac35b06e5f9fbe1fa141ad439479b384b1eac5", "examples/parametric.arch"], // a shell an exterior wall divides has its gross area (was fea07eb3); a wall between two enclosures is not in the gross area (was a55a570a)
   ["eeee7d85b9698b95c2a95310bcae005c11867390818a531de4db72a4cd0eee2a", "examples/practice-office.arch"],
   ["a38cea5066ab7f5f94a558b29c824014a1733c79d703fbac8776b0fba8cd7f7c", "examples/relational.arch"],
   ["06a808037eca40c0d76a4ecb6b6ffb73a0e34e15bab609962c3479d8f9654e94", "examples/remodel.arch"], // a wall end stops flush, or is cut to the wall it meets (was b4ace808)
   ["fdcaf7c6732040a44ffb32ef591e4fe5404af82a4fda41f8263ca66ac54f3e30", "examples/sheet-notes.arch"],
   ["801ad2e1649925be60fa04c8a80d3c028c4eaaa7d06cd2551726c9916d86d03f", "examples/studio.arch"],
-  ["2bd8874b8b4809a74bb88af1f18db730fab53f58c1813d61b7f083f478743d0f", "examples/terrace-row.arch"], // a shell an exterior wall divides has its gross area (was c3ce52b7)
+  ["0608a1caa5d3d0b1487163b6c8ed0935faf48d64120f9ebd6e9e4f5174019b83", "examples/terrace-row.arch"], // a shell an exterior wall divides has its gross area (was c3ce52b7); a wall between two enclosures is not in the gross area (was 2bd8874b)
   ["08dad9b0bd38d01f5992975fba72db495b1bbc24d7d1fb1ca060a073e259967e", "examples/themed.arch"],
   ["734bc34c4508bf0a31866bfcee55e16079bdd4ecbc30d291ff9f81a7cdc2a3a8", "examples/tiny-house.arch"], // RM9.438: example source edited (was 4de50ecb)
   ["10aa4baf27be15373a97dfd79026c58b0d76d48e1acca8775e30f888df6b3d63", "examples/townhouse.arch"], // a wall end stops flush, or is cut to the wall it meets (was 7ee57d72)
@@ -74,7 +74,7 @@ const BASELINE: [string, string][] = [
   ["9452867e737d4d3d09033a2fd2573967e94f379114b191f701b8745a2060825e", "inline:mono"],
   ["da06417114d1d14cc69612497aa921ba9e8e476245ebec0f80d37efe50a40eb9", "inline:edges"],
   ["305cdba3b5afd3055df639b5d4f6f2c20270f6eeb6b6c18833292187e9288383", "inline:gable-window"],
-  ["2cdd6ec3655de4d1c4094d5f69c55dda5ed4ccf15b56fff8c6daed84e442f221", "inline:wing"], // a shell an exterior wall divides has its gross area (was ca3e624e)
+  ["d0071fec152510519bf210525b01b81d6c57d8c3b125449805cb517aff0bd556", "inline:wing"], // a shell an exterior wall divides has its gross area (was ca3e624e); a wall between two enclosures is not in the gross area (was 2cdd6ec3)
   ["3d5f7216a3ce0a1af54c37c79818199cb1db7eeb0fb2d5487ab8ea01d4c07446", "inline:attic-above"],
   ["ef2103ead25afa047a10f2754ebef4b9aea2506bf1e43bf2ca873669a0765f8e", "inline:dormer-as-a-name"],
   ["80ea0fb33cf1dd03bfeb386e580f4677f29c6199c0533be7b3400ffb37f83863", "inline:dormer-reassigned-after-roof"],

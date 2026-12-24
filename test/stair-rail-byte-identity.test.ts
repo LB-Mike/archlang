@@ -49,12 +49,12 @@ const INLINE: Record<string, string> = {
 /** Digest first: a row keyed by a path holding `access` reads as a credential to the secret scanner. */
 const BASELINE: [digest: string, row: string][] = [
   ["d2e64d738d6b768b9ffe27dd4ae6546ee1753bc4d97cac71137541683c00f68c", "examples/garden-house.arch"],
-  ["2aac3220cc2936f1efbbed0296f89778f8cdff2d73fc000b79d89ffae0401b43", "examples/hillside-villa.arch"], // a wall end stops flush, or is cut to the wall it meets (was 96602d89); a shell an exterior wall divides has its gross area (was 4a5710a7)
+  ["760ef6d1b8d39808a685a901f8cb864b513a81dc16d5a1deab69c2ca53c94dad", "examples/hillside-villa.arch"], // a wall end stops flush, or is cut to the wall it meets (was 96602d89); a shell an exterior wall divides has its gross area (was 4a5710a7); a wall between two enclosures is not in the gross area (was 2aac3220)
   ["d14896a61e680552837bd3f818930faf57fbe462dd8eef32cb6c68cad0e2e5e4", "examples/library.arch"], // RM9.367: remove duplicate R8000 and φ16000 (was 505c9984)
   ["07f33651a3aed1fd01e4a79edd7bdf16d78f6c33813f4faa179b6e064f2f1601", "examples/showcase/ferry-terminal.arch"], // a wall end stops flush, or is cut to the wall it meets (was 7d660985)
   ["fea2963c3ded2b7ab068626ecc150591d444a7eec93fd1f2e1b651baf04fcad7", "examples/showcase/library-pavilion.arch"],
   ["662f32808d4200ddbb586ef41000f848ac6f3cb9bd060b765cd10ba4d70757cd", "examples/showcase/riverside-house.arch"],
-  ["121f3131dd98a13c0b3487b4e5789e2b6db022d22f2bca4307dc9c9bd86bbd5f", "examples/showcase/row-houses.arch"], // a shell an exterior wall divides has its gross area (was 16d6229c)
+  ["bb258065e83a87401ac0c36b4e862652ce5bbeeba7c7d0820215dae66eb104b3", "examples/showcase/row-houses.arch"], // a shell an exterior wall divides has its gross area (was 16d6229c); a wall between two enclosures is not in the gross area (was 121f3131)
   ["cf47a396ff06064810fc03d831915667066f0c98b36b4af95f2ad6fd3ceb1f4b", "examples/townhouse.arch"], // a wall end stops flush, or is cut to the wall it meets (was ce645eaa)
   ["96bc8c1a796d342ba4815ffec3efe494ac9bef300ccfa4f80a2815d994ebe4af", "examples/turning-stair.arch"],
   ["e40b0696d564fc6aa1fc48b53487922cd635cabcebdb1fd1e40b6c59edf50644", "examples/two-storey.arch"], // RM9.438: example source edited (was 626ffd42)

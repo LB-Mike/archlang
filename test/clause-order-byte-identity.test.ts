@@ -195,7 +195,7 @@ const BASELINE: [string, string, string][] = [
     "examples/hexagon-pavilion.arch",
   ],
   [
-    "2aac3220cc2936f1efbbed0296f89778f8cdff2d73fc000b79d89ffae0401b43", // RM9.299: dishwasher, dryer, fridge redrawn (was bc081e81). net room stamps and basis note (was 90afea4a); SR7.76: the island's hob plate stands a pan landing (HOB_LANDING_MM) from its end (was 84ce07e0); SR7.73: lounger drawn along its length (was 55ff1b97); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 6f3c8e38); SR7.1 (was afc3780b; chains stand off the building, not the ground); SR7.37 (was 9cc9775a; label mask); RM9.2, see ./byte-identity-baseline.ts; CV14: example source edited (stairwell void added) (was 123f2af2); CV11-examples (was 846971b8): example source edited (hob landings added); a wall end stops flush, or is cut to the wall it meets (was 96602d89); a shell an exterior wall divides has its gross area (was 4a5710a7)
+    "760ef6d1b8d39808a685a901f8cb864b513a81dc16d5a1deab69c2ca53c94dad", // RM9.299: dishwasher, dryer, fridge redrawn (was bc081e81). net room stamps and basis note (was 90afea4a); SR7.76: the island's hob plate stands a pan landing (HOB_LANDING_MM) from its end (was 84ce07e0); SR7.73: lounger drawn along its length (was 55ff1b97); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 6f3c8e38); SR7.1 (was afc3780b; chains stand off the building, not the ground); SR7.37 (was 9cc9775a; label mask); RM9.2, see ./byte-identity-baseline.ts; CV14: example source edited (stairwell void added) (was 123f2af2); CV11-examples (was 846971b8): example source edited (hob landings added); a wall end stops flush, or is cut to the wall it meets (was 96602d89); a shell an exterior wall divides has its gross area (was 4a5710a7); a wall between two enclosures is not in the gross area (was 2aac3220)
     // CO.1: the parse holds the 3 `size` clauses the example now writes; without them, offsets mapped back, it is the parse pinned here (was db3a5d1e)
     // AF9: the parse holds the `posSpan` and `wallSpan` an opening's lead now records (no semantics); without them it is the parse pinned here (was 664292dc)
     "924a6a289987cd5742edbddabd81e7306579b04a4e9a4b1b1b8a5512ad7f26f3", // SR7.73: lounger drawn along its length (was 95c0d952); CV14: example source edited (stairwell void added) (was b122bb73); CV11-examples (was 4b224a4d): example source edited (hob landings added)
@@ -252,7 +252,7 @@ const BASELINE: [string, string, string][] = [
     "examples/museum-wing.arch",
   ],
   [
-    "13eeaf14d5adbd5b77713d2075f1c58475ceba0a2ba2a76b05ee77bfe0bef23b", // net room stamps and basis note (was 4acccb8e); a shell an exterior wall divides has its gross area (was 6ba8e1e8)
+    "155a190f4a063cbe32227be7bdfe4fc96b8b150837840b77e0a6a2d12724db05", // net room stamps and basis note (was 4acccb8e); a shell an exterior wall divides has its gross area (was 6ba8e1e8); a wall between two enclosures is not in the gross area (was 13eeaf14)
     "5138c8eb05d19204ef65fa34ac995bd1e465d387b82a5bb77c9023a383fd5cd8",
     "examples/museum-wings.arch",
   ],
@@ -269,7 +269,7 @@ const BASELINE: [string, string, string][] = [
     "examples/one-room.arch",
   ],
   [
-    "fc1f7387c080a8a6ac34242e3fbd91340cd5aeb3bf0515f7719ab091febe37ab", // net room stamps and basis note (was 8fe64d76); RM-D228, RM9.124 (4) B (was 9d5cc323): the example declares `paper A4 landscape`; a shell an exterior wall divides has its gross area (was 1d1e292f)
+    "5b07d8092c3f7fd4f7c354db8d04d95ac725556642db220d4caf37f6883768b5", // net room stamps and basis note (was 8fe64d76); RM-D228, RM9.124 (4) B (was 9d5cc323): the example declares `paper A4 landscape`; a shell an exterior wall divides has its gross area (was 1d1e292f); a wall between two enclosures is not in the gross area (was fc1f7387)
     "b48f5d07618729f9aac460ad79a1716fe4aa31a84344c515dc103025173c3946", // RM-D228, RM9.124 (4) B (was 1cb3caef): the example declares `paper A4 landscape` (was a4d1f8cf): the example's comment lines cut
     "examples/parametric.arch",
   ],
@@ -311,7 +311,7 @@ const BASELINE: [string, string, string][] = [
     "examples/showcase/city-apartment.arch",
   ],
   [
-    "95042c997c82717fa2ae9ad664ae9828b228ed71b867c83020307824a40f91f4", // RM9.438: example source edited (was 330b8458). RM9.299: dishwasher, fridge redrawn (was 008ddfd0). RM9.299: bunk_bed and crib redrawn (was bb73aa8a); RM9.299: the bicycle redrawn (was 310ea148); net room stamps and basis note (was 3ba4f14f); SR7.1a: `dims auto rooms`, with the street-side dims kept by hand; garden pieces moved clear of the chains (was 2dc4b6ac); SR7.37 (was 62335792; label mask); SR2: new showcase file, measured on this tree
+    "990123bfc8ee4dc231f2f0c05120a8b4c93bff1722710cbeabeedb6299680931", // RM9.438: example source edited (was 330b8458). RM9.299: dishwasher, fridge redrawn (was 008ddfd0). RM9.299: bunk_bed and crib redrawn (was bb73aa8a); RM9.299: the bicycle redrawn (was 310ea148); net room stamps and basis note (was 3ba4f14f); SR7.1a: `dims auto rooms`, with the street-side dims kept by hand; garden pieces moved clear of the chains (was 2dc4b6ac); SR7.37 (was 62335792; label mask); SR2: new showcase file, measured on this tree; a wall between two enclosures is not in the gross area (was 95042c99)
     "6955f30689fa218ab323425f2f23ff44f13d8bcba124ef4b1676168aeb7c5050", // RM9.438: example source edited (was 17fe4162). SR7.1a: `dims auto rooms`, with the street-side dims kept by hand; garden pieces moved clear of the chains (was 7f35ef86)
     "examples/showcase/courtyard-home.arch",
   ],
@@ -429,7 +429,7 @@ const BASELINE: [string, string, string][] = [
   ],
   [
     // SR7.8 (was 24041f74 on main): example source edited, separate chairs drawn twice round dining_table (W_SEAT_DRAWN_TWICE, SR7.8): the four chairs round each ground-floor dining_table removed; the old source gives 24041f74 with the rule out of LINT_RULES and 105cf44f with it
-    "121f3131dd98a13c0b3487b4e5789e2b6db022d22f2bca4307dc9c9bd86bbd5f", // RM9.299: fridge redrawn (was 6294fee6). RM9.299: the bicycle redrawn (was 70350e50); net room stamps and basis note (was be73bb4f); SR7.1a: `dims auto all` replaces the hand dims; a bicycle 100 mm nearer the street (was 002760cc); SR7.2: upper storey drops the lot line and its frame (was f605e64f); SR7.37 (was c02d25fe; label mask); SR2: new showcase file, measured on this tree; a shell an exterior wall divides has its gross area (was 16d6229c)
+    "bb258065e83a87401ac0c36b4e862652ce5bbeeba7c7d0820215dae66eb104b3", // RM9.299: fridge redrawn (was 6294fee6). RM9.299: the bicycle redrawn (was 70350e50); net room stamps and basis note (was be73bb4f); SR7.1a: `dims auto all` replaces the hand dims; a bicycle 100 mm nearer the street (was 002760cc); SR7.2: upper storey drops the lot line and its frame (was f605e64f); SR7.37 (was c02d25fe; label mask); SR2: new showcase file, measured on this tree; a shell an exterior wall divides has its gross area (was 16d6229c); a wall between two enclosures is not in the gross area (was 121f3131)
     // SR7.8 (was 500d2c61): the same source edit, four `furniture chair` statements removed from `ground`
     "7794e0ccbe89a01845978b03b911fb2af66f5422b3ae1229ba26e03f6049af25", // SR7.1a: `dims auto all` replaces the hand dims; a bicycle 100 mm nearer the street (was 85b4cac5)
     "examples/showcase/row-houses.arch",
@@ -445,7 +445,7 @@ const BASELINE: [string, string, string][] = [
     "examples/studio.arch",
   ],
   [
-    "03d5cbfa92763468fb35d3f2a8d9cc4a9378d90bf44f81da3743dc84fbc3774f", // RM9.299: fridge redrawn (was 84613296). Net stamp precision (was 5d42ac0c). single rounding of room stamps (was 84613296); net room stamps and basis note (was fa5792f3); CV08 (was 6667da00): example source edited (sofa turned to face the room); CV11-examples (was 3e8d6696): example source edited (hob landings added); a shell an exterior wall divides has its gross area (was 590c3bbd)
+    "34aec58ce98d87b5128df49b6242072d76d6b22273e2bc392cdd22c09908b0d4", // RM9.299: fridge redrawn (was 84613296). Net stamp precision (was 5d42ac0c). single rounding of room stamps (was 84613296); net room stamps and basis note (was fa5792f3); CV08 (was 6667da00): example source edited (sofa turned to face the room); CV11-examples (was 3e8d6696): example source edited (hob landings added); a shell an exterior wall divides has its gross area (was 590c3bbd); a wall between two enclosures is not in the gross area (was 03d5cbfa)
     // AF9: the parse holds the `posSpan` and `wallSpan` an opening's lead now records (no semantics); without them it is the parse pinned here (was 3d73f2d0)
     "47f52f88fca5c36e2b5b3db62967bacd8e710fc83c2bb414bfa7de5e753e4c38", // CV08 (was 4833269d): example source edited (sofa turned to face the room); CV11-examples (was 293020ff): example source edited (hob landings added)
     "examples/terrace-row.arch",

@@ -90,7 +90,7 @@ const BASELINE: [string, string][] = [
   ["examples/materials.arch", "5afdefe5e527a4ef6fca45361497b43fab4545d9af4757a8a5d9b94770849cd8"], // net room stamps and basis note (was 1c510145); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was b3d62967); RM9.424: the corner of two walls is mitred (was 576019fb); a wall end stops flush, or is cut to the wall it meets (was 84ed2b03)
   ["examples/museum-wing.arch", "4533ff6cff3dab15d558c785314f3b72bccc72a9f49e37b5dcaab815ce5ce6b6"], // net room stamps and basis note (was add9b13a)
   ["examples/one-room.arch", "3cb63c1c69dace44f28f1ebe13d7e334743be2234ef787cf2e831a1469cd67a5"], // net room stamps and basis note (was 8c47e263)
-  ["examples/parametric.arch", "fc1f7387c080a8a6ac34242e3fbd91340cd5aeb3bf0515f7719ab091febe37ab"], // net room stamps and basis note (was 8fe64d76); RM-D228, RM9.124 (4) B (was 9d5cc323): the example declares `paper A4 landscape`; a shell an exterior wall divides has its gross area (was 1d1e292f)
+  ["examples/parametric.arch", "5b07d8092c3f7fd4f7c354db8d04d95ac725556642db220d4caf37f6883768b5"], // net room stamps and basis note (was 8fe64d76); RM-D228, RM9.124 (4) B (was 9d5cc323): the example declares `paper A4 landscape`; a shell an exterior wall divides has its gross area (was 1d1e292f); a wall between two enclosures is not in the gross area (was fc1f7387)
   ["examples/remodel.arch", "2556cbb3f02f0f3a522457e8c6d3fac603c2320d4d28f883ed805758d0049aa2"], // RM9.299: fridge redrawn (was 793b3090). net room stamps and basis note (was 42e944e1); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 1f173b82); SR7.32 (was b73fe28b); SR.15 (was 5fd914bb); `centreline_at`, see ./byte-identity-baseline.ts; CV13 (was f0f4a5aa): example source edited (chairs added); CV11-examples (was b7fc3b7f): example source edited (hob landings added); a wall end stops flush, or is cut to the wall it meets (was c040566d)
   ["examples/sheet-notes.arch", "4b57206ddc28314545753b20e4a1b560f48de9d4d613d29a90de924b66b34f7f"], // issued sheet note (was 27e4713c); net room stamps and basis note (was a269821b); SR7.37 (was 708332c1; tag fill)
   ["examples/turning-stair.arch", "96bc8c1a796d342ba4815ffec3efe494ac9bef300ccfa4f80a2815d994ebe4af"], // net room stamps and basis note (was 547f1250); SR7.38 (was 4278a96b; thickness figure outside its unchained wall); new example (S2), see header; `centreline_at`, see ./byte-identity-baseline.ts; RM1.3a, see ./byte-identity-baseline.ts; RM1.2a, see ./byte-identity-baseline.ts; RM9.2, see ./byte-identity-baseline.ts; CV14: example source edited (stairwell void added) (was 4d2fb9dc)
@@ -262,7 +262,7 @@ const MAIN_SOURCES: [path: string, payload: string, source: string, undo: [branc
   ],
   [
     "examples/hillside-villa.arch",
-    "430f685968f8aec0fd2751436e38461cb7531df9c5034565c0e35cf471610c3c", // RM9.299: dishwasher, dryer, fridge redrawn (was d93cfa07). net room stamps and basis note (was b8f8989a); SR7.76: the island's hob plate stands a pan landing (HOB_LANDING_MM) from its end (was f639aecb); SR7.73: lounger drawn along its length (was 30c01c1b); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 1bd99f3f); SR7.1 (was 1d76944e; chains stand off the building, not the ground); SR7.37 (was 67918842; label mask); RM1.3a, see ./byte-identity-baseline.ts; RM9.2, see ./byte-identity-baseline.ts; CV14: example source edited (stairwell void added) (was 9e118d9f); a wall end stops flush, or is cut to the wall it meets (was 9ec73d42); a shell an exterior wall divides has its gross area (was 2ba62344)
+    "4927c275fae77ff5ba464e4e8a7eca3666a6b3f8d1a0e6256360eea94ea98c71", // RM9.299: dishwasher, dryer, fridge redrawn (was d93cfa07). net room stamps and basis note (was b8f8989a); SR7.76: the island's hob plate stands a pan landing (HOB_LANDING_MM) from its end (was f639aecb); SR7.73: lounger drawn along its length (was 30c01c1b); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 1bd99f3f); SR7.1 (was 1d76944e; chains stand off the building, not the ground); SR7.37 (was 67918842; label mask); RM1.3a, see ./byte-identity-baseline.ts; RM9.2, see ./byte-identity-baseline.ts; CV14: example source edited (stairwell void added) (was 9e118d9f); a wall end stops flush, or is cut to the wall it meets (was 9ec73d42); a shell an exterior wall divides has its gross area (was 2ba62344); a wall between two enclosures is not in the gross area (was 430f6859)
     "c2e194f3bbc3cb0461579826c6a3bc5c57d35a05f2cd242d77603b37b9213783", // SR7.73: lounger drawn along its length (was 9e212d07); source: RM1.4 writes the 17 snapped values and its comment of one (same length; was 8aff5c59); CO.1 writes its snapped `against` sizes out, here and in the undo block: less those clauses the rebuilt source is main's, and the payload is unchanged (was 743e5cde); CV14: example source edited (stairwell void added) (was 44fdb87e)
     [
       // CV11-examples: undo the hob-landing edits first, so the rows below rebuild the same source.
@@ -391,7 +391,7 @@ const MAIN_SOURCES: [path: string, payload: string, source: string, undo: [branc
   ],
   [
     "examples/terrace-row.arch",
-    "6183b3c2b9b99009947c1c5e6be1e980f20061a3f81d4a6df6cd9b611d9eb159", // RM9.299: fridge redrawn (was 51539b06). Net stamp precision (was 21d1178d). single rounding of room stamps (was 51539b06); net room stamps and basis note (was 682a2584); CV08 (was 5b45dd46): example source edited (sofa turned to face the room); a shell an exterior wall divides has its gross area (was 5ee73d24)
+    "b374b54c369c729c5ad53222e595ec965d1562caf1dd71612d36d89f0fd5f3b9", // RM9.299: fridge redrawn (was 51539b06). Net stamp precision (was 21d1178d). single rounding of room stamps (was 51539b06); net room stamps and basis note (was 682a2584); CV08 (was 5b45dd46): example source edited (sofa turned to face the room); a shell an exterior wall divides has its gross area (was 5ee73d24); a wall between two enclosures is not in the gross area (was 6183b3c2)
     "c4385d43d9030ec79ae4779b307dabf19d43cbe3c4660e43c74c27de44fc41c9", // CV08 (was ce926d75): example source edited (sofa turned to face the room)
     [
       // CV11-examples: undo the hob-landing edits first, so the rows below rebuild the same source.
@@ -526,7 +526,7 @@ const MAIN_SOURCES: [path: string, payload: string, source: string, undo: [branc
   ],
   [
     "test/fixtures/off-path-bypass.arch",
-    "421e67e21c6c29933c3ae24de5e7fa1f5a99893b30e9c93542bdfdb9beb95dfa", // net room stamps and basis note (was 406385c9); a shell an exterior wall divides has its gross area (was c3f503a4)
+    "93f1d536c1506dd6ccccbc601660e3a032a067c6d41a47655e26eaf5a1dffe13", // net room stamps and basis note (was 406385c9); a shell an exterior wall divides has its gross area (was c3f503a4); a wall between two enclosures is not in the gross area (was 421e67e2)
     "bc33e0d50b0e1d1b22866d599c109389c9d506613fa0903ef5312d0562272981",
     [],
   ],

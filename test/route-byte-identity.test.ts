@@ -47,7 +47,7 @@ const pins = [
   ["examples/garden-loft.arch", "c3ad3303c3e595f613cc868cfb076628a6511b636c2255375db7ce16deb85965"], // RM9.438: example source edited (was 30e7c6fd)
   ["examples/hexagon-pavilion.arch", "eb5c1e96d31304f27a1f06e5b5aa15c08d76e213e32d3501db70398a25a3a2c7"], // RM9.367: remove duplicate φ6000 (was 5e14cae9); a wall end stops flush, or is cut to the wall it meets (was 4e8e51f9)
   // RM9.299: dishwasher, dryer, fridge redrawn (was bc081e81)
-  ["examples/hillside-villa.arch", "2aac3220cc2936f1efbbed0296f89778f8cdff2d73fc000b79d89ffae0401b43"], // a wall end stops flush, or is cut to the wall it meets (was 96602d89); a shell an exterior wall divides has its gross area (was 4a5710a7)
+  ["examples/hillside-villa.arch", "760ef6d1b8d39808a685a901f8cb864b513a81dc16d5a1deab69c2ca53c94dad"], // a wall end stops flush, or is cut to the wall it meets (was 96602d89); a shell an exterior wall divides has its gross area (was 4a5710a7); a wall between two enclosures is not in the gross area (was 2aac3220)
   ["examples/imports.arch", "949341c0b02b21c01e40ff3974bc5209daeb71fb31802ffd63dec43f74ed9dfa"],
   ["examples/knob-flat.arch", "78121ce7f68f9a8fff844f0c369160855971c9e9dec82f60d8195f6ccac71658"],
   // RM9.299: fridge redrawn (was 559e9ffd)
@@ -59,10 +59,10 @@ const pins = [
   ["examples/library.arch", "d14896a61e680552837bd3f818930faf57fbe462dd8eef32cb6c68cad0e2e5e4"], // RM9.367: remove duplicate R8000 and φ16000 (was 505c9984)
   ["examples/materials.arch", "5afdefe5e527a4ef6fca45361497b43fab4545d9af4757a8a5d9b94770849cd8"], // RM9.424: the corner of two walls is mitred (was 576019fb); a wall end stops flush, or is cut to the wall it meets (was 84ed2b03)
   ["examples/museum-wing.arch", "4533ff6cff3dab15d558c785314f3b72bccc72a9f49e37b5dcaab815ce5ce6b6"],
-  ["examples/museum-wings.arch", "13eeaf14d5adbd5b77713d2075f1c58475ceba0a2ba2a76b05ee77bfe0bef23b"], // a shell an exterior wall divides has its gross area (was 6ba8e1e8)
+  ["examples/museum-wings.arch", "155a190f4a063cbe32227be7bdfe4fc96b8b150837840b77e0a6a2d12724db05"], // a shell an exterior wall divides has its gross area (was 6ba8e1e8); a wall between two enclosures is not in the gross area (was 13eeaf14)
   ["examples/museum.arch", "65efe54e8fc184e91b697802cfcb2e493e8af25f78002ee8449dcc2eb3af16b3"],
   ["examples/one-room.arch", "3cb63c1c69dace44f28f1ebe13d7e334743be2234ef787cf2e831a1469cd67a5"],
-  ["examples/parametric.arch", "fc1f7387c080a8a6ac34242e3fbd91340cd5aeb3bf0515f7719ab091febe37ab"], // RM-D228, RM9.124 (4) B (was 9d5cc323): the example declares `paper A4 landscape`; a shell an exterior wall divides has its gross area (was 1d1e292f)
+  ["examples/parametric.arch", "5b07d8092c3f7fd4f7c354db8d04d95ac725556642db220d4caf37f6883768b5"], // RM-D228, RM9.124 (4) B (was 9d5cc323): the example declares `paper A4 landscape`; a shell an exterior wall divides has its gross area (was 1d1e292f); a wall between two enclosures is not in the gross area (was fc1f7387)
   // RM9.299: fridge redrawn (was 1d151495)
   ["examples/practice-office.arch", "7af5a92058c6539631c4968a130dcffdb2e868f6ed6b715232d6016729ed4b1f"],
   // RM9.299: fridge redrawn (was 10e13b28)
@@ -79,7 +79,7 @@ const pins = [
   // RM9.299: dishwasher, fridge redrawn (was 008ddfd0)
   // RM9.299: the bicycle redrawn (was 310ea148)
   // RM9.299: bunk_bed and crib redrawn (was bb73aa8a)
-  ["examples/showcase/courtyard-home.arch", "95042c997c82717fa2ae9ad664ae9828b228ed71b867c83020307824a40f91f4"], // RM9.438: example source edited (was 330b8458)
+  ["examples/showcase/courtyard-home.arch", "990123bfc8ee4dc231f2f0c05120a8b4c93bff1722710cbeabeedb6299680931"], // RM9.438: example source edited (was 330b8458); a wall between two enclosures is not in the gross area (was 95042c99)
   // RM9.299: dishwasher, dryer, fridge, laundry_sink redrawn (was 91c3a002)
   ["examples/showcase/drafting-sheets.arch", "b30109efca34fac918ac34df42c611f005c8ebb42093fc46f2c004d83b57631a"],
   [
@@ -142,13 +142,13 @@ const pins = [
   ["examples/showcase/riverside-house.arch", "662f32808d4200ddbb586ef41000f848ac6f3cb9bd060b765cd10ba4d70757cd"],
   // RM9.299: fridge redrawn (was 6294fee6)
   // RM9.299: the bicycle redrawn (was 70350e50)
-  ["examples/showcase/row-houses.arch", "121f3131dd98a13c0b3487b4e5789e2b6db022d22f2bca4307dc9c9bd86bbd5f"], // a shell an exterior wall divides has its gross area (was 16d6229c)
+  ["examples/showcase/row-houses.arch", "bb258065e83a87401ac0c36b4e862652ce5bbeeba7c7d0820215dae66eb104b3"], // a shell an exterior wall divides has its gross area (was 16d6229c); a wall between two enclosures is not in the gross area (was 121f3131)
   // RM9.299: dishwasher, fridge redrawn (was fc7069f8)
   ["examples/showcase/studio-office.arch", "531c2aa797ccdf574483ccf9a912910dc723df8ff3e2ebee57b6a88f7995b381"], // a wall end stops flush, or is cut to the wall it meets (was 2254dad0)
   // RM9.299: fridge redrawn (was 596c87df)
   ["examples/studio.arch", "a9b58bb664be21438d87ceebcd84aef9ff13ff1cee874ce0353ee6184ee8dfef"],
   // RM9.299: fridge redrawn (was 84613296)
-  ["examples/terrace-row.arch", "03d5cbfa92763468fb35d3f2a8d9cc4a9378d90bf44f81da3743dc84fbc3774f"], // a shell an exterior wall divides has its gross area (was 590c3bbd)
+  ["examples/terrace-row.arch", "34aec58ce98d87b5128df49b6242072d76d6b22273e2bc392cdd22c09908b0d4"], // a shell an exterior wall divides has its gross area (was 590c3bbd); a wall between two enclosures is not in the gross area (was 03d5cbfa)
   ["examples/themed.arch", "b560bb35c21655923abdad5a3425836533c0341919ed3a1939bc538f9ebb60d1"],
   // RM9.299: fridge redrawn (was e3b75eb1)
   ["examples/tiny-house.arch", "cf0acbf812c70f2f540f822a962968d2aeca4aaac4aab3a4ff7c6e98f73f495b"], // RM9.438: example source edited (was 2007cec1)
