@@ -56,7 +56,8 @@
  * A curved end that lands on a wall passing through `V`, and any end on another curve's wall or at its
  * face, keep their square caps: a flat end does not close against a round face.
  * So does a junction where two rays leave in the same direction (walls drawn on top of each
- * other): there is no sector between them to cut.
+ * other): there is no sector between them to cut. Unless they all do, as a curve that leaves a wall's
+ * end along it: they stop flush at `V`, as a free end.
  *
  * Pure and deterministic: no Map-order dependence (walls are visited in index order, rays by
  * angle then wall index), no clock, no randomness.
@@ -122,6 +123,9 @@ function segsOf(w: JunctionWall): Seg[] {
   }
   return out;
 }
+
+/** Do two rays leave in the same direction? */
+const isAlong = (d: Vec2, e: Vec2): boolean => Math.abs(cross2(d, e)) < 1e-9 && dot2(d, e) > 0;
 
 const near = (p: Point, q: Point, d: number): boolean => Math.hypot(p.x - q.x, p.y - q.y) <= d;
 
@@ -271,9 +275,15 @@ export function wallEndCuts(walls: readonly JunctionWall[], capFreeEnds = false)
     for (let k = 0; k < rays.length; k++) {
       const a = rays[k]!,
         b = rays[(k + 1) % rays.length]!;
-      if (Math.abs(cross2(a.d, b.d)) < 1e-9 && dot2(a.d, b.d) > 0) overlap = true;
+      if (isAlong(a.d, b.d)) overlap = true;
     }
-    if (overlap) continue;
+    if (overlap) {
+      // All of them the one way: nothing on the other side of V to reach, so each stops flush, as a free end does.
+      if (!capFreeEnds && rays.every((r) => r.cut && isAlong(r.d, rays[0]!.d)))
+        for (const r of rays)
+          out[r.cut!.wall] = { ...out[r.cut!.wall], [r.cut!.which]: [squareAt(r, V, 1), squareAt(r, V, -1)] };
+      continue;
+    }
 
     // Each sector: the + face of ray k meets the − face of ray k+1.
     const n = rays.length;

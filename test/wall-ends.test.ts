@@ -150,7 +150,7 @@ describe("wall ends at a junction", () => {
     expect(Math.max(...t.map((p) => p.y))).toBeCloseTo(1000, 9);
   });
 
-  it("leaves rings and overlapping walls square-capped", () => {
+  it("leaves rings uncut, and overlapping walls flush at the end they share", () => {
     const cuts = wallEndCuts([
       wall(100, { x: 0, y: 0 }, { x: 1000, y: 0 }),
       wall(100, { x: 0, y: 0 }, { x: 500, y: 0 }),
@@ -164,9 +164,13 @@ describe("wall ends at a junction", () => {
         closed: true,
       },
     ]);
-    // The two overlapping walls are not cut where they overlap (their far ends are free: flush).
-    expect(cuts[0]?.start).toBeUndefined();
-    expect(cuts[1]?.start).toBeUndefined();
+    // The two overlapping walls are not cut into each other where they overlap (their far ends are free: flush).
+    const flush = [
+      { x: 0, y: 50 },
+      { x: 0, y: -50 },
+    ];
+    expect(cuts[0]?.start).toEqual(flush);
+    expect(cuts[1]?.start).toEqual(flush);
     expect(cuts[2]).toBeUndefined();
   });
 
@@ -344,6 +348,24 @@ describe("wall ends that meet a curve", () => {
     const cut = (y: number) => wallEndCuts([c, wall(100, { x: 5, y: -900 }, { x: 5, y })])[1]?.end;
     expect(cut(500)).toHaveLength(2);
     expect(cut(800)).toBeUndefined();
+  });
+
+  it("stops a wall and a curve that leaves its end along it flush at that end", () => {
+    // The wall runs down from V; the curve sets off the same way and bends aside. Rounding can leave the two a
+    // little out of line.
+    for (const dir of ["cw", "ccw"] as const) {
+      for (const off of [0, 0.001, 0.02, 0.5, 5]) {
+        for (const thin of [100, 60]) {
+          const side = dir === "cw" ? -1 : 1;
+          const pts = outline([
+            wall(100, V, { x: off, y: 3000 }),
+            curve(thin, V, { x: side * 2000, y: 0 }, 1000, dir === "cw" ? "cw" : "ccw"),
+          ]);
+          const past = Math.max(...pts.map((p) => -p.y));
+          expect(past, `${dir} ${off} ${thin}`).toBeLessThanOrEqual((50 * off) / 3000 + 1e-6);
+        }
+      }
+    }
   });
 
   it("leaves a curve that lands on another wall square-capped there", () => {
