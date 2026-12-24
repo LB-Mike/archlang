@@ -61,6 +61,7 @@
 
 import type { Point } from "../ast.js";
 import type { Arc } from "./arc.js";
+import { wallEndsOf } from "../ir/side-tables.js";
 import { arcExtremes, arcOffset, arcOpeningSpan, arcPointAt, arcTangentAt, arcTessellate, spanArc } from "./arc.js";
 import type { WallLike, WallSegment } from "../geometry.js";
 import type { WallEndCuts } from "./wall-ends.js";
@@ -378,6 +379,23 @@ export const tessellateLoops = (loops: readonly EdgeLoop[]): Point[][] => loops.
  * Building a wall's band
  * ------------------------------------------------------------------------- */
 
+/**
+ * An open end's face where another wall's end meets it (`./corners.ts`): the points the wall's `+σ`
+ * and `−σ` faces run to in place of a square cap, and what the end passes through on its way from
+ * the one to the other (a bevelled corner's), if anything.
+ */
+export interface WallEndFace {
+  plus: Point;
+  minus: Point;
+  via?: readonly Point[];
+}
+
+/** The ends of one wall that another wall's end meets; an end not listed is capped square. */
+export interface WallEnds {
+  start?: WallEndFace;
+  end?: WallEndFace;
+}
+
 /** What {@link wallBand} needs of a resolved wall — id and category are not read. */
 export interface BandWall {
   thickness: number;
@@ -510,6 +528,12 @@ function joinAt(faces: Face[], i: number, j: number, V: Point, h: number): boole
 
 const mapArcFace = (arc: Arc | null): Face | null => (arc ? { t: "arc", arc } : null);
 
+/** The straight edges from `a` to `b` by way of `via`. */
+function through(a: Point, via: readonly Point[] | undefined, b: Point): Edge[] {
+  const pts = [a, ...(via ?? []), b];
+  return pts.slice(1).map((p, i) => ({ t: "line", a: pts[i]!, b: p }));
+}
+
 /** Push a point `d` mm along `t` (the square cap at an open end). */
 const along = (p: Point, t: Vec2, d: number): Point => ({ x: p.x + t.x * d, y: p.y + t.y * d });
 
@@ -539,8 +563,18 @@ const along = (p: Point, t: Vec2, d: number): Point => ({ x: p.x + t.x * d, y: p
  * over). The edges are produced anyway and the nonzero winding rule over-covers the
  * pinch — which is what a drawing wants: the poché is solid there, rather than carrying
  * a hole the wall does not have.
+ *
+ * `ends` is what the wall's neighbours make of its two ends (`./corners.ts`), a resolved wall's own
+ * unless the caller has worked out others: every reader of a wall's band gets the same corner. `cuts` is
+ * what a junction of any kind makes of them (`./wall-ends.ts`), for those `ends` says nothing of.
  */
-export function wallBand(w: BandWall, intern: PointInterner, faces?: BandFaces, ends?: WallEndCuts): EdgeLoop[] {
+export function wallBand(
+  w: BandWall,
+  intern: PointInterner,
+  faces?: BandFaces,
+  ends: WallEnds | null | undefined = wallEndsOf(w),
+  cuts?: WallEndCuts,
+): EdgeLoop[] {
   const h = w.thickness / 2;
   if (!(h > 0)) return [];
   const all = segmentsOfWall(asWallLike(w));
@@ -605,17 +639,25 @@ export function wallBand(w: BandWall, intern: PointInterner, faces?: BandFaces, 
   // (that is what keeps a lone straight segment to exactly four points), so reading the
   // run between the two calls would emit the un-extended face and lose the far cap.
   //
-  // An end a junction cut (`ends`, from `./wall-ends.ts`) is not capped: each face stops at the
-  // cut path's point on its own side, and the cap runs along the path instead.
-  const startCut = cutAt(ends?.start, first, "start", plus.faces[0], minus.faces[0]);
-  const endCut = cutAt(ends?.end, last, "end", plus.faces[plus.faces.length - 1], minus.faces[minus.faces.length - 1]);
+  // An end a junction cut (`cuts`, from `./wall-ends.ts`) is not capped: each face stops at the
+  // cut path's point on its own side, and the cap runs along the path instead. An end
+  // that meets just one other stops on the corner's face (`ends`, from `./corners.ts`): that goes first.
+  const startCut = cutAt(ends?.start ? undefined : cuts?.start, first, "start", plus.faces[0], minus.faces[0]);
+  const endCut = cutAt(
+    ends?.end ? undefined : cuts?.end,
+    last,
+    "end",
+    plus.faces[plus.faces.length - 1],
+    minus.faces[minus.faces.length - 1],
+  );
   const sideRun = (side: { faces: Face[]; bevels: Map<number, boolean> }, sigma: 1 | -1): Edge[] => {
+    const at = sigma === 1 ? "plus" : "minus";
     const head = startCut
       ? trimFace(side.faces, "start", sigma === 1 ? startCut[0]! : startCut[startCut.length - 1]!)
-      : capEnd(side.faces, "start", h, first.arc);
+      : capEnd(side.faces, "start", h, first.arc, ends?.start?.[at]);
     const tail = endCut
       ? trimFace(side.faces, "end", sigma === 1 ? endCut[0]! : endCut[endCut.length - 1]!)
-      : capEnd(side.faces, "end", h, last.arc);
+      : capEnd(side.faces, "end", h, last.arc, ends?.end?.[at]);
     return [...head, ...sideRunEdges(side.faces, side.bevels), ...tail];
   };
   const plusEdges = sideRun(plus, 1);
@@ -629,10 +671,11 @@ export function wallBand(w: BandWall, intern: PointInterner, faces?: BandFaces, 
   // + side first, so the start cap walks it backwards.
   const endCap = endCut
     ? pathEdges([plusEnd, ...endCut.slice(1, -1), minusEnd])
-    : [{ t: "line", a: plusEnd, b: minusEnd } as Edge];
+    : through(plusEnd, ends?.end?.via, minusEnd);
+  const startVia = ends?.start?.via && [...ends.start.via].reverse();
   const startCap = startCut
     ? pathEdges([minusStart, ...startCut.slice(1, -1).reverse(), plusStart])
-    : [{ t: "line", a: minusStart, b: plusStart } as Edge];
+    : through(minusStart, startVia, plusStart);
   const loop = finish([...plusEdges, ...endCap, ...back, ...startCap]);
   if (loop.length === 0) return [];
   // Normalised POSITIVE, like the closed ring's outer loop - see the header's
@@ -651,13 +694,16 @@ export function wallBand(w: BandWall, intern: PointInterner, faces?: BandFaces, 
  * length `h` along the end tangent: the same two cap POINTS `arcBandRing` computes, with
  * a real arc between them instead of a dragged first chord. `centre` is the segment's own curve, which
  * still has a tangent where a face has shrunk to its centre.
+ *
+ * `to` is where the face runs instead when another wall's end meets this one, always on a line face
+ * (`./corners.ts` joins straight ends only).
  */
-function capEnd(faces: Face[], which: "start" | "end", h: number, centre: Arc | undefined): Edge[] {
+function capEnd(faces: Face[], which: "start" | "end", h: number, centre: Arc | undefined, to?: Point): Edge[] {
   const idx = which === "start" ? 0 : faces.length - 1;
   const f = faces[idx]!;
   if (f.t === "line") {
-    if (which === "start") faces[idx] = { ...f, a: along(f.a, f.d, -h) };
-    else faces[idx] = { ...f, b: along(f.b, f.d, h) };
+    if (which === "start") faces[idx] = { ...f, a: to ?? along(f.a, f.d, -h) };
+    else faces[idx] = { ...f, b: to ?? along(f.b, f.d, h) };
     return [];
   }
   if (which === "start") {
