@@ -690,7 +690,7 @@ describe("DXF units and wall layers", () => {
     }
   });
 
-  it("Tie: both statement orders split; they differ only by the junction squares the DRAWING gives differently", () => {
+  it("Tie: both statement orders split; they differ only by the junction tips the DRAWING gives differently", () => {
     const [name, a, b] = TIE_REPROS[1]!;
     const asReported = compile(tieSource(name, a, b), { noCache: true }).scene!;
     const swapped = compile(tieSource(name, b, a), { noCache: true }).scene!;
@@ -705,8 +705,9 @@ describe("DXF units and wall layers", () => {
       };
     };
     // Not byte-identical, and rightly: across MATERIALS the drawing itself breaks a thickness
-    // tie by statement order (the earlier wall's hatch fills the two 200 x 200 junction
-    // squares), and the DXF files exactly what is drawn. The scene's own fills show it:
+    // tie by statement order. The partition's two ends are cut to a point on the envelope's centreline
+    // (`src/geometry/wall-ends.ts`), and the earlier wall's hatch fills the two tips, 200 wide and 100 deep;
+    // the DXF files exactly what is drawn. The scene's own fills show it:
     const drawnArea = (scene: AnyScene, material: string): number => {
       const node = scene.nodes.find(
         (n) => n.layer === "wallFill" && n.prim.t === "hatch" && n.prim.material === material,
@@ -724,12 +725,12 @@ describe("DXF units and wall layers", () => {
         }, 0),
       );
     };
-    const squares = 2 * 200 * 200;
-    expect(drawnArea(asReported, "brick") - drawnArea(swapped, "brick")).toBeCloseTo(squares, 3);
+    const tips = 2 * ((200 * 100) / 2);
+    expect(drawnArea(asReported, "brick") - drawnArea(swapped, "brick")).toBeCloseTo(tips, 3);
     const r = hatchesOf(asReported);
     const s = hatchesOf(swapped);
-    expect(r.intr - s.intr).toBeCloseTo(squares, 3);
-    expect(s.extr - r.extr).toBeCloseTo(squares, 3);
+    expect(r.intr - s.intr).toBeCloseTo(tips, 3);
+    expect(s.extr - r.extr).toBeCloseTo(tips, 3);
     expect(r.extr + r.intr).toBeCloseTo(s.extr + s.intr, 3);
   });
 
@@ -740,16 +741,20 @@ describe("DXF units and wall layers", () => {
       dxfEntities(dxfOf(src)).filter(
         (e) => e.type === "LINE" && isWallEnt(e) && groupNum(e, 20) === 100 && groupNum(e, 21) === 100,
       );
-    // As reported (the scale-2 partition stated first): the drawing gives the junction
-    // squares to the partition's hatch, so the two 200 mm pieces of the envelope's outer face
-    // in front of it are the partition's, on A-WALL-INTR, as the drawn hatch shows them.
-    const reported = bottomFace(tieSource(name, a, b));
-    const piece = (e: Ent): boolean => [2400, 2600].includes(groupNum(e, 10)) && [2400, 2600].includes(groupNum(e, 11));
-    expect(reported.filter(piece).map((e) => e.layer)).toEqual(["A-WALL-INTR"]);
-    // Swapped (envelope first): the envelope owns the squares and its whole bottom face.
-    const swapped = bottomFace(tieSource(name, b, a));
-    expect(swapped.length).toBeGreaterThan(0);
-    expect(swapped.filter((e) => e.layer !== "A-WALL-EXTR")).toEqual([]);
+    // The partition's ends stop at a point on the envelope's centreline, so in either order the envelope owns its
+    // whole bottom face.
+    const intr = (src: string): number =>
+      hatchArea(dxfEntities(dxfOf(src)).filter((e) => isWallEnt(e) && e.layer === "A-WALL-INTR"));
+    for (const src of [tieSource(name, a, b), tieSource(name, b, a)]) {
+      const face = bottomFace(src);
+      expect(face.length).toBeGreaterThan(0);
+      expect(face.filter((e) => e.layer !== "A-WALL-EXTR")).toEqual([]);
+    }
+    // As reported (the scale-2 partition stated first): the drawing gives the two tips, 200 wide and 100 deep, to
+    // the partition's hatch, on A-WALL-INTR as the drawn hatch shows them. Swapped: the envelope owns them, and the
+    // partition is what stands between its faces.
+    expect(intr(tieSource(name, a, b))).toBeCloseTo(200 * 3800 + 2 * ((200 * 100) / 2), 3);
+    expect(intr(tieSource(name, b, a))).toBeCloseTo(200 * 3800, 3);
   });
 
   it("a one-class plan's entities are the plain export's, byte for byte, with only the layer renamed", () => {

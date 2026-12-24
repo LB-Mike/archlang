@@ -58,11 +58,18 @@ import { workCountPlans } from "./helpers/work-counts.js";
 import { worldFor } from "./helpers/world.js";
 import { settleWorkerRpc } from "./helpers/event-loop.js";
 
+/** Half the diagonal of a millimetre square: how far past its end, each way, a 1 mm wall's square end stood at 45°. */
+const HALF_DIAGONAL = Math.SQRT2 / 4;
+
 /** `n` zig-zag walls of `points` points, a millimetre apart and 100 mm thick: every band over every other. */
 const pile = (n: number, points: number): string => {
+  if (points % 2 || points < 4) throw new Error("an even number of points: the last piece runs up at 45°");
   const lines = ['plan "Pile" {', "  units mm"];
   for (let k = 0; k < n; k++) {
-    const pts = Array.from({ length: points }, (_, i) => `(${i},${k + (i % 2)})`);
+    // The first and last pieces run at 45°: each free end is written half a thickness (50) further out along it, where
+    // a square end reached, so every band is the one the counts below were taken on.
+    const off = (i: number) => (i === 0 ? -25 * Math.SQRT2 : i === points - 1 ? 25 * Math.SQRT2 : 0);
+    const pts = Array.from({ length: points }, (_, i) => `(${i + off(i)},${k + (i % 2) + off(i)})`);
     lines.push(`  wall partition thickness 100 { ${pts.join(" ")} }`);
   }
   lines.push("}");
@@ -102,12 +109,15 @@ const stacked = (n: number): string =>
  * RM9.128): the step's and the ends' tiny boxes are most of the wall index's boxes, so their median sets
  * its cell at about 6.5 mm, and each run's two faces fill some 12,000 cells apiece. Before RM9.128 an
  * edge was charged a flat forty units whatever it filled: 1,000 of these walls took 5.6 s and 3.9 GB,
- * 2,000 ran out of a 4 GB heap.
+ * 2,000 ran out of a 4 GB heap. A free wall end stops flush, so here and in the fixtures below each is written
+ * half a thickness longer than it was with square ends: the bands, and so the counts, are the same ones.
  */
 const kink = (n: number): string => {
   const lines = ['plan "Kink" {', "  units mm"];
   for (let k = 0; k < n; k++) {
-    lines.push(`  wall partition thickness 1 { (${k * 1000},0) (${k * 1000 + 1},1) (${k * 1000 + 700},700) }`);
+    lines.push(
+      `  wall partition thickness 1 { (${k * 1000 - HALF_DIAGONAL},${-HALF_DIAGONAL}) (${k * 1000 + 1},1) (${k * 1000 + 700 + HALF_DIAGONAL},${700 + HALF_DIAGONAL}) }`,
+    );
   }
   lines.push("}");
   return lines.join("\n");
@@ -122,7 +132,9 @@ const kink = (n: number): string => {
 const kinkRun = (n: number): string => {
   const lines = ['plan "Kink" {', "  units mm"];
   for (let k = 0; k < n; k++) {
-    lines.push(`  wall partition thickness 1 { (${k * 1000},0) (${k * 1000 + 1},1) (${k * 1000 + 100},100) }`);
+    lines.push(
+      `  wall partition thickness 1 { (${k * 1000 - HALF_DIAGONAL},${-HALF_DIAGONAL}) (${k * 1000 + 1},1) (${k * 1000 + 100 + HALF_DIAGONAL},${100 + HALF_DIAGONAL}) }`,
+    );
   }
   lines.push("}");
   return lines.join("\n");
@@ -139,12 +151,15 @@ const sparse = (h: number, m: number): string => {
   const lines = ['plan "Sparse" {', "  units mm"];
   for (let k = 0; k < h; k++) {
     const y = 15300 + 20 * k;
-    lines.push(`  wall partition thickness 1 { (0,${y}) (${y - 300},${y}) }`);
+    lines.push(`  wall partition thickness 1 { (-0.5,${y}) (${y - 299.5},${y}) }`);
   }
   for (let k = 0; k < 20; k++) {
-    lines.push(`  wall partition thickness 1 { (${-5000 - k * 10},-5000) (${-4999 - k * 10},-5000) }`);
+    lines.push(`  wall partition thickness 1 { (${-5000.5 - k * 10},-5000) (${-4998.5 - k * 10},-5000) }`);
   }
-  for (let k = 0; k < m; k++) lines.push(`  wall partition thickness 1 { (${3 * k},0) (${20000 + 3 * k},20000) }`);
+  for (let k = 0; k < m; k++) {
+    const [from, to] = [-HALF_DIAGONAL, 20000 + HALF_DIAGONAL];
+    lines.push(`  wall partition thickness 1 { (${3 * k + from},${from}) (${3 * k + to},${to}) }`);
+  }
   lines.push("}");
   return lines.join("\n");
 };
@@ -157,11 +172,11 @@ const sparse = (h: number, m: number): string => {
  */
 const stackOverflow = (): string => {
   const lines = ['plan "StackOverflow" {', "  units mm"];
-  for (let k = 0; k < 40; k++) lines.push("  wall partition thickness 1 { (0,0) (32000,0) }");
+  for (let k = 0; k < 40; k++) lines.push("  wall partition thickness 1 { (-0.5,0) (32000.5,0) }");
   for (let k = 0; k < 20; k++) {
-    lines.push(`  wall partition thickness 1 { (${-5000 - k * 10},-5000) (${-4999 - k * 10},-5000) }`);
+    lines.push(`  wall partition thickness 1 { (${-5000.5 - k * 10},-5000) (${-4998.5 - k * 10},-5000) }`);
   }
-  for (let k = 0; k < 20; k++) lines.push(`  wall partition thickness 1 { (${-k},0) (${40000 - k},0) }`);
+  for (let k = 0; k < 20; k++) lines.push(`  wall partition thickness 1 { (${-k - 0.5},0) (${40000.5 - k},0) }`);
   lines.push("}");
   return lines.join("\n");
 };
@@ -318,7 +333,8 @@ suite("the drawing's meter (card RM9.123 (c))", () => {
   // shows here.
   //
   // The whole-compile caps (card RM9.129) hold the same rule over every storey's counts summed: the
-  // largest is `tower24` above, 24 storeys of 145,470 units, 3,491,280. Each is at least its storey's
+  // largest is `tower24` above, 24 storeys of 142,640 units, 3,423,360 (3,491,280 while the free ends of its walls
+  // were square-capped). Each is at least its storey's
   // cap too, so a one-storey plan is never refused by the whole compile's cap before its own.
   //
   // The split's caps (card RM9.130) likewise: the largest storey is `offWall300` again, 337,396 units,
@@ -362,7 +378,7 @@ suite("the drawing's meter (card RM9.123 (c))", () => {
     for (const src of [comb(200), offWall300(), crowded900(), tower24()]) take(storeys(src));
     expect(joinery).toBeGreaterThanOrEqual(2_458_404);
     expect(tags).toBeGreaterThan(200_000);
-    expect(joineryTotal).toBeGreaterThanOrEqual(3_491_280);
+    expect(joineryTotal).toBeGreaterThanOrEqual(3_423_360);
     expect(split).toBeGreaterThanOrEqual(337_396);
     expect(MAX_JOINERY_SPLIT_WORK).toBeGreaterThanOrEqual(10 * split);
     expect(MAX_JOINERY_SPLIT_WORK_TOTAL).toBeGreaterThanOrEqual(Math.max(10 * splitTotal, MAX_JOINERY_SPLIT_WORK));
@@ -378,7 +394,7 @@ suite("the drawing's meter (card RM9.123 (c))", () => {
     expect(MAX_LABEL_WORK_TOTAL).toBeGreaterThanOrEqual(Math.max(10 * labelsTotal, MAX_LABEL_WORK));
   }, 120_000);
 
-  // The pile counts 210,666 units (105,106 reads, 279,732 wound edges) and 338,776 of the split; 150 stacked windows 450,900 tag tests. Each charge comes before its
+  // The pile counts 210,666 units (105,106 reads, 279,732 wound edges) and 337,230 of the split; 150 stacked windows 450,900 tag tests. Each charge comes before its
   // work, so the last one allowed is the cap itself.
   it("a storey that counts exactly to a cap passes, and one count more is refused", () => {
     const walls = pile(16, 16);
@@ -389,7 +405,7 @@ suite("the drawing's meter (card RM9.123 (c))", () => {
     expect(storeys(walls, [MAX_JOINERY_WORK - x!.used[0]!, 0])[0]!.signal).toBeUndefined();
     expect(storeys(walls, [MAX_JOINERY_WORK - x!.used[0]! + 1, 0])[0]!.signal?.count).toBe(0);
     // The split's count on the same pile (card RM9.130), held to its own cap the same way.
-    expect(x!.used[2]).toBe(338_776);
+    expect(x!.used[2]).toBe(337_230);
     expect(storeys(walls, [0, 0, MAX_JOINERY_SPLIT_WORK - x!.used[2]!])[0]!.signal).toBeUndefined();
     expect(storeys(walls, [0, 0, MAX_JOINERY_SPLIT_WORK - x!.used[2]! + 1])[0]!.signal?.count).toBe(2);
 
@@ -650,10 +666,10 @@ const annotationSkips = (coverage: ReturnType<typeof lintWithCoverage>["coverage
 suite("the joinery's split phase and lint()'s own drawing (card RM9.130)", () => {
   // The split index buckets every band and cut edge, and the crossing scan tests each pair it hands
   // over: one unit a cell filled, an eighth a pair's box test, one a pair intersected. One `kinkRun` wall
-  // counts 10,981 units, 20 of them 220,684, 303 of them 3,366,507 and 304 more than the cap.
+  // counts 10,982 units, 20 of them 221,705, 303 of them 3,366,507 and 304 more than the cap.
   it("is charged by the cells its index fills and the pairs it intersects, before either", () => {
-    expect(most(kinkRun(1), 2)).toBe(10_981);
-    expect(most(kinkRun(20), 2)).toBe(220_684);
+    expect(most(kinkRun(1), 2)).toBe(10_982);
+    expect(most(kinkRun(20), 2)).toBe(221_705);
     expect(compileWork(kinkRun(20)).joinerySplitTests).toBeGreaterThan(0);
     // The split index's inserts (made from `splitAll`, `src/geometry/joinery.ts`) in one storey.
     const indexed = (start: number) => {
@@ -692,7 +708,7 @@ suite("the joinery's split phase and lint()'s own drawing (card RM9.130)", () =>
   // read rounded up per query, each part before the read it pays for. On the fallback that is the
   // index's column count, each column's row count and each bucket's length, as `forEach` reports them.
   it("a query's walk over the index's fallback is charged as it reads, before each read", () => {
-    expect(most(sparse(20, 4), 2)).toBe(920_715);
+    expect(most(sparse(20, 4), 2)).toBe(920_700);
     // Every fallback query of the split: its reads, as `pay` reports them, and whether the meter had
     // been charged for all reads so far (and the overflow list) whenever a bucket's item was visited.
     const queries: { reads: number; behind: number }[] = [];
@@ -738,16 +754,18 @@ suite("the joinery's split phase and lint()'s own drawing (card RM9.130)", () =>
   }, 60_000);
 
   // Fix round 2: an edge on the overflow list whose query does not take the fallback is charged its
-  // range's cells, which its insert never paid for (1,400,820; without that charge 1,300,780).
+  // range's cells, which its insert never paid for (1,400,825; without that charge 1,300,780).
   it("an overflow edge's walk of its own range is charged", () => {
-    expect(most(stackOverflow(), 2)).toBe(1_400_820);
+    expect(most(stackOverflow(), 2)).toBe(1_400_825);
   }, 60_000);
 
   // Fix round 2: the fallback is charged what it reads, not the whole index each time. Charged the whole
   // index per query (round 1), this site was refused; it compiles in some 0.4 s on main.
-  // 935,602 before the corners of its outer ring, eight walls at 135°, were mitred (RM9.424).
+  // 935,602 before the corners of its outer ring, eight walls at 135°, were mitred (RM9.424), and 935,509 before
+  // the bays' walls were cut to each other where they cross: an end there has two short edges where it had one, so
+  // the index has more edges and, their boxes being smaller, a finer cell.
   it("a large site whose garden walls take the index's fallback compiles", () => {
-    expect(most(site(), 2)).toBe(935_509);
+    expect(most(site(), 2)).toBe(2_074_523);
     expect(refusals(site())).toEqual([]);
   }, 60_000);
 

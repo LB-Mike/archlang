@@ -110,11 +110,13 @@ suite("no plan's work moved past its bound", () => {
 suite("the joinery's split scan stays below all pairs, and linear where nothing meets", () => {
   // N straight walls meeting at one junction (a star): every band reaches the centre, so the scan
   // is inherently quadratic there, but the grid index must still hand it fewer pairs than every
-  // pair of the universe's 4N band edges, C(4N, 2) = 8N² - 2N. Measured 4,715 at N = 32 (about
-  // 4.6 N²; 4,627 before the scan's query grew by SNAP_MM, RM8.1d); the bound 5 N² = 5,120 sits
-  // under the all-pairs 8,128, so a scan that slips back to testing every pair turns this red.
+  // pair of the universe's 6N band edges, C(6N, 2) = 18N² - 3N: at the centre each end is cut to its
+  // neighbours by three edges, not one square cap (`src/geometry/wall-ends.ts`; past the mitre limit, a
+  // bevel and a point on the junction). Measured 12,074 at N = 32 (about 11.8 N², the same at N = 16 and
+  // 64; 4,715 with square caps, 4N edges and a bound of 5 N²); the bound 13 N² = 13,312 sits under the
+  // all-pairs 18,336, so a scan that slips back to testing every pair turns this red.
   // Counts, never time.
-  it("N walls at one junction: joinerySplitTests <= 5 N²", () => {
+  it("N walls at one junction: joinerySplitTests <= 13 N²", () => {
     const n = 32;
     const lines = ['plan "Star" {', "  units mm"];
     for (let k = 0; k < n; k++) {
@@ -126,8 +128,8 @@ suite("the joinery's split scan stays below all pairs, and linear where nothing 
     lines.push("}");
     const work = compileWork(lines.join("\n"));
     expect(work.joinerySplitTests, "the scan measured nothing").toBeGreaterThan(0);
-    expect(work.joinerySplitTests).toBeLessThanOrEqual(5 * n * n);
-    expect(5 * n * n).toBeLessThan(8 * n * n - 2 * n);
+    expect(work.joinerySplitTests).toBeLessThanOrEqual(13 * n * n);
+    expect(13 * n * n).toBeLessThan(18 * n * n - 3 * n);
   });
 
   // N parallel walls that touch nothing: no edge meets another wall's, so an effective index hands
@@ -167,11 +169,14 @@ suite("the joinery's split scan stays below all pairs, and linear where nothing 
 });
 
 suite("the joinery's classification reads stay local (card RM9.123)", () => {
-  /** N = 16 zig-zag walls of 16 points, a millimetre apart and 100 mm thick, at `o` on both axes. */
+  /** N = 16 zig-zag walls of 16 points, a millimetre apart and 100 mm thick, at `o` on both axes. Their first and last
+   *  pieces run at 45°, and each free end, which stops flush, is written half a thickness (50) further out along it,
+   *  where a square end reached: the bands are the ones the bounds below were measured on. */
   const pile = (o: number): string => {
+    const off = (i: number): number => (i === 0 ? -25 * Math.SQRT2 : i === 15 ? 25 * Math.SQRT2 : 0);
     const lines = ['plan "Pile" {', "  units mm"];
     for (let k = 0; k < 16; k++) {
-      const points = Array.from({ length: 16 }, (_, i) => `(${o + i},${o + k + (i % 2)})`);
+      const points = Array.from({ length: 16 }, (_, i) => `(${o + i + off(i)},${o + k + (i % 2) + off(i)})`);
       lines.push(`  wall partition thickness 100 { ${points.join(" ")} }`);
     }
     lines.push("}");

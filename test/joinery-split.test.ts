@@ -355,13 +355,16 @@ describe("joinery: a wall offset by less than the snap distance keeps every piec
 ${windows ? "  window id=wa on a at center width 800 sill 900 head 2100\n  window id=wb on b at 2000 width 800 sill 600 head 1800\n" : ""}}
 `;
   };
-  /** b's own share: its 3200 x 200 band, less what a (the earlier wall of the same thickness) owns
-   *  where they overlap, less b's window. Within SNAP_MM the faces are fused, so the overlap is the
-   *  full 200 deep; past it, b keeps the |dy|-deep strip beside a's face. */
+  /** b's own share, less its window. From 3000 it starts where a ends, and both stop flush there (`wallEndCuts`):
+   *  3000 x 200. From 2000 it starts on a, where the two run along each other and so keep their square ends: its band
+   *  runs from 1900 to its free end at 5000, less what a (the earlier wall of the same thickness) owns up to 3100.
+   *  Within SNAP_MM the faces are fused, so that overlap is the full 200 deep; past it, b keeps the |dy|-deep strip
+   *  beside a's face. */
   const bArea = (bx: number, dy: number, windows: boolean): number => {
-    const overlap = 3100 - (bx - 100);
+    const window = windows ? 800 * 200 : 0;
+    if (bx === 3000) return 3000 * 200 - window;
     const deep = Math.abs(dy) < SNAP_MM ? 200 : 200 - Math.abs(dy);
-    return 3200 * 200 - overlap * deep - (windows ? 800 * 200 : 0);
+    return (bx + 3000 - (bx - 100)) * 200 - (3100 - (bx - 100)) * deep - window;
   };
   const isClosed = (l: EdgeLoop): boolean =>
     l.length > 0 &&
@@ -439,10 +442,10 @@ ${windows ? "  window id=wa on a at center width 800 sill 900 head 2100\n  windo
           [3970.9425, 2737.54597],
           [6970.9425, 2737.54597],
         ]),
-      [640000, 600000],
+      [600000, 600000],
     ],
     [
-      // The stem's cap ends at y = 900.0049, the bar's face is at 900.0198.
+      // The stem's free end is flush at y = 900.0049, the bar's face is at 900.0198.
       "a T: the stem stops 0.0149 mm short of the bar's face",
       wall("bar", [
         [0, 1000.0198],
@@ -450,13 +453,13 @@ ${windows ? "  window id=wa on a at center width 800 sill 900 head 2100\n  windo
       ]) +
         wall("stem", [
           [2000, 0],
-          [2000, 800.0049],
+          [2000, 900.0049],
         ]),
-      [4200 * 200, 1000 * 200],
+      [4000 * 200, 900 * 200],
     ],
     [
-      // a's end cap at x = 3100.0049, b's outer face at 3100.0154, b's start cap 0.0105 mm above
-      // a's face: the corners are 0.01485 mm apart, inside SNAP_MM.
+      // The two ends are 0.01485 mm apart, inside SNAP_MM: one junction, mitred, so each wall has 100 mm more of its
+      // outer face than its centreline and 100 mm less of its inner one.
       "an L: the second leg 0.0105 mm off the first's end in x and in y",
       wall("a", [
         [0.0049, 0],
@@ -466,7 +469,7 @@ ${windows ? "  window id=wa on a at center width 800 sill 900 head 2100\n  windo
           [3000.0154, 0.0105],
           [3000.0154, 3000],
         ]),
-      [640000, 600000],
+      [600000, 600000],
     ],
     [
       // a's face at y = 100.0049, b's at 100.0198.
@@ -479,7 +482,7 @@ ${windows ? "  window id=wa on a at center width 800 sill 900 head 2100\n  windo
           [1000, 200.0198],
           [4000, 200.0198],
         ]),
-      [640000, 640000],
+      [600000, 600000],
     ],
     [
       "three in a chain, each 0.0149 mm off the last",
@@ -495,7 +498,7 @@ ${windows ? "  window id=wa on a at center width 800 sill 900 head 2100\n  windo
           [6000, 0.0298],
           [9000, 0.0298],
         ]),
-      [640000, 600000, 600000],
+      [600000, 600000, 600000],
     ],
   ] as const) {
     it(`${label}: closed chains, no SVG dust, every wall keeps its share`, () => {
