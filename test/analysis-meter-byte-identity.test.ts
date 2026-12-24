@@ -78,7 +78,7 @@ const PINNED: [string, string][] = [
   ["examples/garden-loft.arch", "c3ad3303c3e595f613cc868cfb076628a6511b636c2255375db7ce16deb85965"], // RM9.438: example source edited (was 30e7c6fd)
   ["examples/hexagon-pavilion.arch", "eb5c1e96d31304f27a1f06e5b5aa15c08d76e213e32d3501db70398a25a3a2c7"], // RM9.367: remove duplicate φ6000 (was 5e14cae9); a wall end stops flush, or is cut to the wall it meets (was 4e8e51f9)
   // RM9.299: dishwasher, dryer, fridge redrawn (was bc081e81)
-  ["examples/hillside-villa.arch", "4a5710a7e6374938636722caabe5f0ca158357cec1624819983ba9ce5f10c613"], // a wall end stops flush, or is cut to the wall it meets (was 96602d89)
+  ["examples/hillside-villa.arch", "2aac3220cc2936f1efbbed0296f89778f8cdff2d73fc000b79d89ffae0401b43"], // a wall end stops flush, or is cut to the wall it meets (was 96602d89); a shell an exterior wall divides has its gross area (was 4a5710a7)
   ["examples/imports.arch", "949341c0b02b21c01e40ff3974bc5209daeb71fb31802ffd63dec43f74ed9dfa"],
   ["examples/knob-flat.arch", "78121ce7f68f9a8fff844f0c369160855971c9e9dec82f60d8195f6ccac71658"],
   // RM9.299: fridge redrawn (was 559e9ffd)
@@ -90,10 +90,10 @@ const PINNED: [string, string][] = [
   ["examples/library.arch", "d14896a61e680552837bd3f818930faf57fbe462dd8eef32cb6c68cad0e2e5e4"], // RM9.367: remove duplicate R8000 and φ16000 (was 505c9984)
   ["examples/materials.arch", "5afdefe5e527a4ef6fca45361497b43fab4545d9af4757a8a5d9b94770849cd8"], // RM9.424: the corner of two walls is mitred (was 576019fb); a wall end stops flush, or is cut to the wall it meets (was 84ed2b03)
   ["examples/museum-wing.arch", "4533ff6cff3dab15d558c785314f3b72bccc72a9f49e37b5dcaab815ce5ce6b6"],
-  ["examples/museum-wings.arch", "6ba8e1e8ad2ef611284a39f7948f23ec877b64d7281c7b5a52c7032eef3c6820"],
+  ["examples/museum-wings.arch", "13eeaf14d5adbd5b77713d2075f1c58475ceba0a2ba2a76b05ee77bfe0bef23b"], // a shell an exterior wall divides has its gross area (was 6ba8e1e8)
   ["examples/museum.arch", "65efe54e8fc184e91b697802cfcb2e493e8af25f78002ee8449dcc2eb3af16b3"],
   ["examples/one-room.arch", "3cb63c1c69dace44f28f1ebe13d7e334743be2234ef787cf2e831a1469cd67a5"],
-  ["examples/parametric.arch", "1d1e292f3a2a718c845d8ead56c532293645b6ac5fea15506fba3e5ca8fe1cce"],
+  ["examples/parametric.arch", "fc1f7387c080a8a6ac34242e3fbd91340cd5aeb3bf0515f7719ab091febe37ab"], // a shell an exterior wall divides has its gross area (was 1d1e292f)
   // RM9.299: fridge redrawn (was 1d151495)
   ["examples/practice-office.arch", "7af5a92058c6539631c4968a130dcffdb2e868f6ed6b715232d6016729ed4b1f"],
   // RM9.299: fridge redrawn (was 10e13b28)
@@ -163,13 +163,13 @@ const PINNED: [string, string][] = [
   ["examples/showcase/renovation.arch", "5f3ab43734cfbcd1019c5ce7f77741f983211e21434dfb8948952f28f30653f9"], // RM9.438: example source edited (was bb22ad57); a wall end stops flush, or is cut to the wall it meets (was 848a7c7d)
   // RM9.299: dishwasher, dryer, fridge, laundry_sink redrawn (was 27899b44)
   ["examples/showcase/riverside-house.arch", "662f32808d4200ddbb586ef41000f848ac6f3cb9bd060b765cd10ba4d70757cd"],
-  ["examples/showcase/row-houses.arch", "16d6229c3762f1c29d4596a0ac195d99d07ef5d77925755cf1ef9a0a185e21bb"], // RM9.299: fridge redrawn (was 6294fee6). RM9.299: the bicycle redrawn (was 70350e50)
+  ["examples/showcase/row-houses.arch", "121f3131dd98a13c0b3487b4e5789e2b6db022d22f2bca4307dc9c9bd86bbd5f"], // RM9.299: fridge redrawn (was 6294fee6). RM9.299: the bicycle redrawn (was 70350e50); a shell an exterior wall divides has its gross area (was 16d6229c)
   // RM9.299: dishwasher, fridge redrawn (was fc7069f8)
   ["examples/showcase/studio-office.arch", "531c2aa797ccdf574483ccf9a912910dc723df8ff3e2ebee57b6a88f7995b381"], // a wall end stops flush, or is cut to the wall it meets (was 2254dad0)
   // RM9.299: fridge redrawn (was 596c87df)
   ["examples/studio.arch", "a9b58bb664be21438d87ceebcd84aef9ff13ff1cee874ce0353ee6184ee8dfef"],
   // RM9.299: fridge redrawn (was 84613296)
-  ["examples/terrace-row.arch", "590c3bbdad5bf25c5960f6dd8b17b0bcaa491666b25b0b45c6f9f45a4336777d"],
+  ["examples/terrace-row.arch", "03d5cbfa92763468fb35d3f2a8d9cc4a9378d90bf44f81da3743dc84fbc3774f"], // a shell an exterior wall divides has its gross area (was 590c3bbd)
   ["examples/themed.arch", "b560bb35c21655923abdad5a3425836533c0341919ed3a1939bc538f9ebb60d1"],
   // RM9.299: fridge redrawn (was e3b75eb1)
   ["examples/tiny-house.arch", "cf0acbf812c70f2f540f822a962968d2aeca4aaac4aab3a4ff7c6e98f73f495b"], // RM9.438: example source edited (was 2007cec1)
@@ -198,7 +198,7 @@ const PINNED: [string, string][] = [
   ["test/fixtures/lock-before.arch", "d79c1bbb7cfba5015694247f6792edb60d2482538d410e45f15f17cb1218761f"],
   ["test/fixtures/lock-partition-moved.arch", "6470c8ca56441c5fe55f7b0bc4fdce4ce2da48d8cffe23ed66b38dc0b2f44930"],
   ["test/fixtures/lock-window-moved.arch", "4a3b7f0a004e6ab484ee669708f2a64c3f6e07a8bd4928ef472243987684b9a8"],
-  ["test/fixtures/off-path-bypass.arch", "f934032f9bbe548604eb56b70e9471d09c91c0647207d3514c53d72d7c00fe9c"],
+  ["test/fixtures/off-path-bypass.arch", "5cf33d2d2611dc7ba7fc496d2ceb95b48281d0d33acf79484d4f91aa86e16a01"], // a shell an exterior wall divides has its gross area (was f934032f)
   ["test/fixtures/roof-planes/entry-canopy.arch", "7e02a0b4300c5317c2d5c71cc98f2517190ede7692dba9d206997e8b6504f810"],
   ["test/fixtures/roof-planes/gable-room.arch", "4bc73e0e392d3bf36fb76d4455a40d9db85197c9af46c30cba60948d29315675"],
   [
@@ -241,11 +241,11 @@ const PINNED: [string, string][] = [
   ["test/recovery-corpus/attached.arch", "d337c30863b6fa49153709bd8040af20ae9c909454d99f27a3466440d57c505d"],
   ["test/recovery-corpus/clinic.arch", "ec668c04ae35258788c0374c32ffe3378cf2688a2d819815c79b5705e0df695e"],
   ["test/recovery-corpus/materials.arch", "560ddcc63cd70adf0b4c993314417035e7be95e137a7c20cba723cacd78b436c"], // RM9.424: the corner of two walls is mitred (was a87f36ff); a wall end stops flush, or is cut to the wall it meets (was 7faad0c0)
-  ["test/recovery-corpus/parametric.arch", "d79c84a2c4f12e11aa44d7a8be88a11329d9d5f17bb1175b8eb05b98f874baaf"],
+  ["test/recovery-corpus/parametric.arch", "f3bf1445ae20cd6ec7b4af6adf837d75156f0e6c63e64baf7375935aa1591e96"], // a shell an exterior wall divides has its gross area (was d79c84a2)
   // RM9.299: fridge redrawn (was f33d2325)
   ["test/recovery-corpus/studio.arch", "cf29579b2e7c1212501d8e8765f49abf930b43321a4400904123757423fdae24"], // RM9.438: lint gains W_FURN_CLEARANCE (was 1c832c85)
   // RM9.299: fridge redrawn (was e675c101)
-  ["test/recovery-corpus/terrace-row.arch", "2ba32fb845e652017a5a73f4cbe3c7047e111924bbac2ab2d20545e4a4e4b404"],
+  ["test/recovery-corpus/terrace-row.arch", "cc88a7859af7e6498c56c395ad15b87b408ec46c858f90530f759bc719819642"], // a shell an exterior wall divides has its gross area (was 2ba32fb8)
   ["test/recovery-corpus/themed.arch", "15fd06ad46fbc80f52c3ecfccbffa784e1cb7862180bb1e4dbc2a59b04d1cd81"],
   ["test/recovery-corpus/two-storey.arch", "64704cb678fd6193b81215ec080ac8a5c5337f9a1cf1774bfb4fde911be8b7cb"], // RM9.438: the suggested shower stands clear of the basin (was 367887b6)
   ["eval/goldens/accessible-bath.arch", "c452bc67828c096a39d7bb8402e03f6e464936c9b8eb5eb696fcc860fad284c4"],
@@ -264,7 +264,7 @@ const PINNED: [string, string][] = [
   ["eval/goldens/open-plan-loft.arch", "0f64c0a0516dd18e74f7444d7001d963219213b7d53414b56bf7ffa8d6764fa6"],
   ["eval/goldens/reception-suite.arch", "6f0bea0ee8fa5a9fc77bba7c1784f4c80112dc408632e9d91f9bc7c329b1bd1c"],
   ["eval/goldens/relational-studio.arch", "77457febe1ff4821f7899bcbe084b1375699367e66acdb1fea53ff31123dc64a"],
-  ["eval/goldens/scripting-units.arch", "9d273c352fca9afad0b8187f8f09899c7cd36451199bbd2be27f94ba01ba7f0e"],
+  ["eval/goldens/scripting-units.arch", "b5cd8ba4202e54e8d4deba5f819903634e7e2c4e347a6cbc2189684543360e0d"], // a shell an exterior wall divides has its gross area (was 9d273c35)
   ["eval/goldens/sized-bedrooms.arch", "0d6cb81a6a118b56fdffcad61ecfe06a24a6a8fd8250bf4ff47d528762db1359"],
   // RM9.299: fridge redrawn (was b9aec50d)
   ["eval/goldens/sized-kitchen-flat.arch", "701f4a735a021b7c4431e45ae5dec4e055ae346dd1926f6aa3d63a9ab4648a5c"],

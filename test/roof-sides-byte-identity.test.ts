@@ -48,23 +48,23 @@ const BASELINE: [string, string][] = [
   ["f3b6080d66c225aa5f1b51f5646ed717d467966d2d402b1854c3a22b64a363c6", "examples/garden-house.arch"],
   ["8952df035fd8928f5d9d0899c97190ad89f0b898c4206a1e5550eeacbd5cf62a", "examples/garden-loft.arch"], // RM9.438: example source edited (was bbb8682a)
   ["74db6a9ce6df2823eb21e4855a72b9ba2e38f956d381c61761a43af98199aba0", "examples/hexagon-pavilion.arch"], // RM9.367: remove duplicate φ6000 (was 5ae99dd9); a wall end stops flush, or is cut to the wall it meets (was b8537075)
-  ["4c872f4c3949aed9aa56bde025b6fefda9b65a9b0f3d09c629231a3f1f6711ce", "examples/hillside-villa.arch"], // a wall end stops flush, or is cut to the wall it meets (was 6a32c0df)
+  ["1448baaf6b9b5ec15a8bb692fd601ab92611c84d70a62c5f086f930f51740df8", "examples/hillside-villa.arch"], // a wall end stops flush, or is cut to the wall it meets (was 6a32c0df); a shell an exterior wall divides has its gross area (was 4c872f4c)
   ["482f8a845cc6d397ae64ea2dab999e03d0e9719eccfe4146bac65f71fc1524ce", "examples/imports.arch"],
   ["971f1173f28b12efdb16c7c05564f35f7c50e6a6d26c6f08f9680781e2f596e0", "examples/knob-flat.arch"],
   ["69c717a3a90d4a9724fd68714961a3f8ee195811cd14602cc98398234f72bcd8", "examples/laneway-house.arch"],
   ["9dbead9196e9411d2b2bd9680d7ceb76649502008ddce339d0c12729728fe3a4", "examples/library.arch"], // RM9.367: remove duplicate R8000 and φ16000 (was dcc2cbe0)
   ["ff83b23fc43bdadc2cde39056e1d18d7132570258dac0ac800384d84677bfcb0", "examples/materials.arch"], // RM9.424: the corner of two walls is mitred (was 346d7bc0); a wall end stops flush, or is cut to the wall it meets (was f767bb99)
   ["65d55eba364491af7f25d6e2b1d5ec04b9ca698168566b3784ec2c1a238a7a4a", "examples/museum-wing.arch"],
-  ["1b2c23603b9586a11ae251e1eca24089b511e756da4af3ea5f8d25791d7c109e", "examples/museum-wings.arch"],
+  ["756b5fe11522492b574b4d7761cb1b73cb09b6544c89609593c516783534845e", "examples/museum-wings.arch"], // a shell an exterior wall divides has its gross area (was 1b2c2360)
   ["2e07883602444af7574435591d14585498fceb03896c37f8e052ceb86859ff03", "examples/museum.arch"],
   ["acea3068233d3e12346d31d042ca44773ed9b42247eed137e2249a66dc6ddf74", "examples/one-room.arch"],
-  ["fea07eb342057fe7f6bcd3cafe956617acf9881c69e2bb9847741614228ae9f1", "examples/parametric.arch"],
+  ["a55a570a43939f55eca16938a69eb3e78417e32b238c9f9babf255417a1f201f", "examples/parametric.arch"], // a shell an exterior wall divides has its gross area (was fea07eb3)
   ["eeee7d85b9698b95c2a95310bcae005c11867390818a531de4db72a4cd0eee2a", "examples/practice-office.arch"],
   ["a38cea5066ab7f5f94a558b29c824014a1733c79d703fbac8776b0fba8cd7f7c", "examples/relational.arch"],
   ["06a808037eca40c0d76a4ecb6b6ffb73a0e34e15bab609962c3479d8f9654e94", "examples/remodel.arch"], // a wall end stops flush, or is cut to the wall it meets (was b4ace808)
   ["fdcaf7c6732040a44ffb32ef591e4fe5404af82a4fda41f8263ca66ac54f3e30", "examples/sheet-notes.arch"],
   ["801ad2e1649925be60fa04c8a80d3c028c4eaaa7d06cd2551726c9916d86d03f", "examples/studio.arch"],
-  ["c3ce52b79d44655b8fcffd96e3d2da87d33d5818f7006b6a4d3decf17155bcc9", "examples/terrace-row.arch"],
+  ["2bd8874b8b4809a74bb88af1f18db730fab53f58c1813d61b7f083f478743d0f", "examples/terrace-row.arch"], // a shell an exterior wall divides has its gross area (was c3ce52b7)
   ["08dad9b0bd38d01f5992975fba72db495b1bbc24d7d1fb1ca060a073e259967e", "examples/themed.arch"],
   ["734bc34c4508bf0a31866bfcee55e16079bdd4ecbc30d291ff9f81a7cdc2a3a8", "examples/tiny-house.arch"], // RM9.438: example source edited (was 4de50ecb)
   ["10aa4baf27be15373a97dfd79026c58b0d76d48e1acca8775e30f888df6b3d63", "examples/townhouse.arch"], // a wall end stops flush, or is cut to the wall it meets (was 7ee57d72)

@@ -59,7 +59,7 @@ const BASELINE: [string, string][] = [
   ["examples/garden-loft.arch", "9461420385447560e8020396b6ea7686e2137a0ff077a3f5bb724a23127031b7"], // RM9.438: example source edited (was 75cb61ec)
   ["examples/hexagon-pavilion.arch", "717bd087e427f978b4d1be219b7441c7b90e4514c687931f06aafea2ebffca34"], // RM9.367: remove duplicate φ6000 (was 848edfc6); a wall end stops flush, or is cut to the wall it meets (was cacc16da)
   // RM9.299: dishwasher, dryer, fridge redrawn (was a1c3842c) — lint work on the new marks 14239 → 14231
-  ["examples/hillside-villa.arch", "1a7a0370b2c067616c343de8714566cb3cda0c5f0a6ff0984633752a948db0b0"], // a wall end stops flush, or is cut to the wall it meets (was 742778c4)
+  ["examples/hillside-villa.arch", "db020a79756cefc9127008e908d9be9d21f3312c075d50555f324105b928300f"], // a wall end stops flush, or is cut to the wall it meets (was 742778c4); a shell an exterior wall divides has its gross area (was 1a7a0370)
   ["examples/imports.arch", "0d6e470b94e921870ed529f3d190cd6f50a1e235f07fe9d0a039ec8930e4149c"],
   ["examples/knob-flat.arch", "933918f9eb8723250b796fb07fcb7af8c64d963facd6f56cb18f1f06b718fd04"],
   // RM9.299: fridge redrawn (was 1fd90218) — lint work on the new marks 2103 → 2139
@@ -68,10 +68,10 @@ const BASELINE: [string, string][] = [
   ["examples/library.arch", "e038f310de5f795aff079cf8f9c4d78e63ab0de2f2cec20e7871047b6538cab2"], // RM9.367: remove duplicate R8000 and φ16000 (was 2023cea3)
   ["examples/materials.arch", "99c6a8e610dec61f7c075d7717a54a944aaaa2e4d24792ffdb7bd6e8191a5d32"], // RM9.424: the corner of two walls is mitred (was 22684d75); a wall end stops flush, or is cut to the wall it meets (was e75f66bf)
   ["examples/museum-wing.arch", "d1f084134b53bcaf8485d2786c13fa7e3cd5d4fce307b339c580ba8a480a48c8"],
-  ["examples/museum-wings.arch", "398434401fb5c4986ab1ebc4c1f2aa872b1f675f739116aba83ec812ee02002b"],
+  ["examples/museum-wings.arch", "e01156631aa629e6d55c75903302ecf7a802df95a14d5d8f79d15a3fcdca041e"], // a shell an exterior wall divides has its gross area (was 39843440)
   ["examples/museum.arch", "570fba947b55a58b58028f19d357a2c68d15268ac471e5a6d5c25dc06e300f73"],
   ["examples/one-room.arch", "57acd334259281617f6d33ff232d116d544f6d0285bc817582ced5ae9e5f3086"],
-  ["examples/parametric.arch", "e792a361cacdea2658991ad78930ee92a6dede5a50f23f5cac295f0928e9bd01"],
+  ["examples/parametric.arch", "5a4a567f85685131ffb39cd5134ec3bca8647f1d4216f8448b27c6c0586f6f50"], // a shell an exterior wall divides has its gross area (was e792a361)
   // RM9.299: fridge redrawn (was fc94c116) — lint work on the new marks 5563 → 5586
   ["examples/practice-office.arch", "a534371103777db36fa4bb375a1482c1e39a01d9b88fdbc0303911eea4700be6"],
   // RM9.299: fridge redrawn (was 8e16d3e3) — lint work on the new marks 1833 → 1827
@@ -82,7 +82,7 @@ const BASELINE: [string, string][] = [
   // RM9.299: fridge redrawn (was e76cbdc8)
   ["examples/studio.arch", "b76d31108a36d527f1004ff9eae999e1bac6c7ccd9937f4978b07985516a1806"],
   // RM9.299: fridge redrawn (was 856a3970) — lint work on the new marks 6394 → 6385
-  ["examples/terrace-row.arch", "756ab4e13e4cf680d06dcd4d91e809c5e8efa4da021e53652d4fe35938c99e1b"],
+  ["examples/terrace-row.arch", "fe6e46b52b0d2867f43cc7d233dcc9baac61ec3ddddc5d79866bd72b9079010c"], // a shell an exterior wall divides has its gross area (was 756ab4e1)
   ["examples/themed.arch", "de96a131cac1e48f114354b8dcf0a3be336e94bab4dc27f200ac4a96edf70482"],
   // RM9.299: fridge redrawn (was 9e7f91ae) — lint work on the new marks 570 → 585
   ["examples/tiny-house.arch", "ba0da5264a38da57b0015f4d0172d3475157043728fb8360bc84eb091b0a805f"], // RM9.438: example source edited (was 5ae03abd)
@@ -98,7 +98,7 @@ const BASELINE: [string, string][] = [
   ["inline:gable-attic", "90d9131243ad898736f59ace61ebc466888447924d4289dcc607004f55e0951b"], // a wall end stops flush, or is cut to the wall it meets (was 1bd6df5d)
   // RM9.208: the roof conflict check reads both roofs of the wing (was 7c1a0e73) — lint work 955 → 1041, no drawn byte moved. Owner ruling RM-D361.
   // RM9.314: the opening-head check joins the wing's roof to the main roof (was 3ab8bdbe) — lint work 1041 → 1307, no drawn byte, fact or warning moved. Owner ruling RM-D343.
-  ["inline:wing-attic", "554527a8e6789af583cc228b295ad9f224ecabfa532da132adae19dc59aaed08"], // a wall end stops flush, or is cut to the wall it meets (was 55d77ca2)
+  ["inline:wing-attic", "a0c0af8e7738f8fa7419fd0577bd97ae2b103d190393b3b3045cf24e2905b4aa"], // a wall end stops flush, or is cut to the wall it meets (was 55d77ca2); a shell an exterior wall divides has its gross area (was 554527a8)
   ["inline:section-attic", "352663108678811f04e091e33c686d22af015592541feaa2aaa2b21c0c579989"], // a wall end stops flush, or is cut to the wall it meets (was 46da5eaa)
   ["inline:low-attic", "bd0f8db045e1b1901c9073e4c837a450dfdde7a16a1e769e30233cc294af56e7"], // a wall end stops flush, or is cut to the wall it meets (was f60d68e3)
   ["inline:two-own-roofs", "6d6b27a3e3861c6ee7b760a50aaaf644f0c9fd0dab6169f6e03ec7c6077c8a3d"],

@@ -31,7 +31,7 @@ const BASELINE: [digest: string, row: string][] = [
   ["b296d002716fce1849ff8f73980ae532f79a06d31f877255e5b4a81a5cee63b8", "examples/courtyard-family.arch"],
   ["b9ef5206f792cf84fac58334e3cb8ec22309318c809ee5b07bf60e5509671442", "examples/courtyard-house.arch"],
   ["d2e64d738d6b768b9ffe27dd4ae6546ee1753bc4d97cac71137541683c00f68c", "examples/garden-house.arch"],
-  ["4a5710a7e6374938636722caabe5f0ca158357cec1624819983ba9ce5f10c613", "examples/hillside-villa.arch"], // a wall end stops flush, or is cut to the wall it meets (was 96602d89)
+  ["2aac3220cc2936f1efbbed0296f89778f8cdff2d73fc000b79d89ffae0401b43", "examples/hillside-villa.arch"], // a wall end stops flush, or is cut to the wall it meets (was 96602d89); a shell an exterior wall divides has its gross area (was 4a5710a7)
   ["86c46b0f9a0f6a659dac7e18c7c0e874cedb527107fcfe364f1431d8f7a48c60", "examples/showcase/cafe-bakery.arch"],
   ["cb47d9a5cb192da53a53b91ee1ac72691bcf3efcf215ab47ed7c1f90929fb67d", "examples/showcase/city-apartment.arch"],
   ["95042c997c82717fa2ae9ad664ae9828b228ed71b867c83020307824a40f91f4", "examples/showcase/courtyard-home.arch"],
@@ -71,7 +71,7 @@ const BASELINE: [digest: string, row: string][] = [
   ["fea2963c3ded2b7ab068626ecc150591d444a7eec93fd1f2e1b651baf04fcad7", "examples/showcase/library-pavilion.arch"],
   ["5f3ab43734cfbcd1019c5ce7f77741f983211e21434dfb8948952f28f30653f9", "examples/showcase/renovation.arch"], // a wall end stops flush, or is cut to the wall it meets (was 848a7c7d)
   ["662f32808d4200ddbb586ef41000f848ac6f3cb9bd060b765cd10ba4d70757cd", "examples/showcase/riverside-house.arch"],
-  ["16d6229c3762f1c29d4596a0ac195d99d07ef5d77925755cf1ef9a0a185e21bb", "examples/showcase/row-houses.arch"],
+  ["121f3131dd98a13c0b3487b4e5789e2b6db022d22f2bca4307dc9c9bd86bbd5f", "examples/showcase/row-houses.arch"], // a shell an exterior wall divides has its gross area (was 16d6229c)
   ["31fdd59ab04ca85d828cca8c71577ac843d08fd4696ee55486890d7b75eb9134", "test/fixtures/sheet-text/sheet-text.arch"],
   ["761ee952f92950f13c48211d6a4afb33ba5119eced33f55367399d44d8884a09", "every surface form"],
   ["0bfea55ee9bdf87fe5a874debfed78c51e85de609647f22742cd8f009358522d", "component steps after a surface"],

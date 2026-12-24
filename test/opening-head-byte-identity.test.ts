@@ -50,7 +50,7 @@ const BASELINE: [string, string][] = [
   ["af4ed8fc0aabfab5e12139624303d818ee18a6e85c80ce8f2d0e6b0f73c2e484", "examples/garden-loft.arch"], // RM9.438: example source edited (was 89b9b1a3)
   ["c4c9cc16060ea1ca6b378b5cd671189824d6e30346c1bfe9676decb49569e5d7", "examples/hexagon-pavilion.arch"], // RM9.367: remove duplicate φ6000 (was 43607b69); a wall end stops flush, or is cut to the wall it meets (was 61e4530f)
   // RM9.299: dishwasher, dryer, fridge redrawn (was e1f15f29)
-  ["1bc329bd888e9ac3c9d083601cfd24521018df6b2b25e6631cbb0b5247018b81", "examples/hillside-villa.arch"], // a wall end stops flush, or is cut to the wall it meets (was 93cf6747)
+  ["04316d8f2a57a4a966e35f3c5d67e2b0ffb77eba6efb8a82212813cce59455a0", "examples/hillside-villa.arch"], // a wall end stops flush, or is cut to the wall it meets (was 93cf6747); a shell an exterior wall divides has its gross area (was 1bc329bd)
   ["0fec015f7527bfe4366243eb66712399c6253f90f258689dfe24e85fbaf04ceb", "examples/imports.arch"],
   ["8c80c7447ca6d1c830b2367978c994c589465a5457fb4155e8f397b4df0e0478", "examples/knob-flat.arch"],
   // RM9.299: fridge redrawn (was ed4ae8f2)
@@ -59,10 +59,10 @@ const BASELINE: [string, string][] = [
   ["9e2778e8b7ab15aced5c43cbfdc384198cb0d1f5b8d5c5503f0c9014c0dc1cc0", "examples/library.arch"], // RM9.367: remove duplicate R8000 and φ16000 (was f6dcd777)
   ["b16a934f56fbe81667fa9c4e651e139e4f752deef0ace4db49cb27d2cb23ab3f", "examples/materials.arch"], // RM9.424: the corner of two walls is mitred (was 1554bde8); a wall end stops flush, or is cut to the wall it meets (was 91e0001f)
   ["fdaadb056c44dc78a04c1d722e90c3454e236d5581e0556116a64a585f92578f", "examples/museum-wing.arch"],
-  ["1d221884da2abe21068109e8f1aa4c587086860c4f6777520a70a154a6ec7fba", "examples/museum-wings.arch"],
+  ["5cf2c19ec1c2c0075787219288f8fc3f75b0fd1ebc21c5dee51e5b24cc128e68", "examples/museum-wings.arch"], // a shell an exterior wall divides has its gross area (was 1d221884)
   ["67822294f7e7a0f1178f525800b7fedf13acb192a75b3bc2daaeedb753640aeb", "examples/museum.arch"],
   ["9fa0a69ffa5b9b940f04d99fab5dcfff72af45a53116b9c8f97549f19a7ecc86", "examples/one-room.arch"],
-  ["637585bb9685299bd45990862c4af5eb8d6e41a0a9fc9a967f3bece6dbfa3b9e", "examples/parametric.arch"],
+  ["e3eb2f56d73bee9bc842815182bedfbbefbe9aa0a18a888df6e6b51e8f4b86f5", "examples/parametric.arch"], // a shell an exterior wall divides has its gross area (was 637585bb)
   // RM9.299: fridge redrawn (was 68de243b)
   ["2af50d1b638774fe3214f789ba3e7ee8768eda2388d482d5894f1bd08ced1ae5", "examples/practice-office.arch"],
   // RM9.299: fridge redrawn (was 5e02ae1e)
@@ -73,7 +73,7 @@ const BASELINE: [string, string][] = [
   // RM9.299: fridge redrawn (was d1a372b6)
   ["f7d33bbf1ac1341419cbccb27f7eb4798bd396060e2ccc5e4cc690ee499cb891", "examples/studio.arch"],
   // RM9.299: fridge redrawn (was 9d92daa8)
-  ["87a4d1ab50806a6b81c9154cc79a92719d6383bf638ea6324ccde8888d51b42b", "examples/terrace-row.arch"],
+  ["5b2051854bd68e4f84beac0fd556b1cf3021f54be12236fe9186ec76637642a8", "examples/terrace-row.arch"], // a shell an exterior wall divides has its gross area (was 87a4d1ab)
   ["80728759bccb1f2ca7066080cbf1c57b3aebd30e69410351e2df40e582d1609a", "examples/themed.arch"],
   // RM9.299: fridge redrawn (was 0accdf67)
   ["ec10f5de8b75384742e2c6c9c64fa38a7cb15bca9d109a4daadbcd0347dc4365", "examples/tiny-house.arch"], // RM9.438: example source edited (was d508c37f)

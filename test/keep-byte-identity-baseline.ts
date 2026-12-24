@@ -10,6 +10,14 @@
  * PR legitimately moves a hashed output (never keep code), the table is re-taken by the generator, the
  * reason recorded below and the moved files listed in that commit's message.
  *
+ * Taken: on scratch/all, same 357 inputs (0 added). Resolution steps are unchanged.
+ * A shell an exterior wall divides, with rooms on every side, has its gross internal area: only that figure in `describe()` moves.
+ * examples/hillside-villa.arch (was bebffe69)
+ * examples/museum-wings.arch (was 51298c0f)
+ * examples/parametric.arch (was a2fa0210)
+ * examples/terrace-row.arch (was 9849ca17)
+ * eval/goldens/scripting-units.arch (was 35f65de6)
+ * test/plans/plan-soundness/audits/first-contact-plans/2026-10-26-walls-first/1-apartment.arch (was 299ece87)
  * Taken: on scratch/tests from 7a88cc056, same 351 inputs and 6 more the table had no row for. Resolution steps are unchanged.
  * A free wall end stops flush, an end that meets another wall is cut to it (`src/geometry/wall-ends.ts`): the wall fill and
  * outline move, and a figure measured to a free end by the old cap; in `remodel` a new wall also meets the existing one.
@@ -304,7 +312,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/hillside-villa.arch",
-    "bebffe693150bbb8382e03b9b5a17005a35b3a1bcc99a5615a3b0ad571f0d4c6",
+    "4532d4b0c95056c07c9ddd8d45cd4be73c5670aa36f7d7f71874b7646eb2dae9",
     5404,
   ],
   [
@@ -339,7 +347,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/museum-wings.arch",
-    "51298c0fdd0c9b62f4974e3ade112f5848d80791dd4ac0e401198777a7120373",
+    "dd549ed8d13a68a4bf5c37b6f5e9491dc9510d9b4c178ab7c91d6fb24dbbbb10",
     781,
   ],
   [
@@ -354,7 +362,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/parametric.arch",
-    "a2fa02101dc94dab209a45c897f2e02774dd2e47edd7a77ec66c635287d2d650",
+    "7c8035d6ae263cf6aec7eb6897ef6893e3447f7dbe929d826f5a514f2fdee938",
     1015,
   ],
   [
@@ -384,7 +392,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/terrace-row.arch",
-    "9849ca17e0c6da31accac8c8cd347210e9a386b1cd6c58e16f29c4825b2c4e9b",
+    "8fffb39c1117f976f735220c76d4f39bff2dd012a692c04af95d41ab48af38ad",
     5482,
   ],
   [
@@ -499,7 +507,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "eval/goldens/scripting-units.arch",
-    "35f65de6987761534da1de06c80e0c14d1900e5c40c5ba85ef17a06577d89954",
+    "602ac0950ea441905590e9f79cfe4c75a567b2d3e026be84ad6427439773a69a",
     940,
   ],
   [
@@ -1879,7 +1887,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "test/plans/plan-soundness/audits/first-contact-plans/2026-10-26-walls-first/1-apartment.arch",
-    "299ece87f76cb96433d04ee140093e5ab0a92f4d6ffbee382525aff3ca08e4f5",
+    "c060d12b39ef0f3f74883b0deab63502ec89923d7645bdb9644c1150a8988956",
     784,
   ],
   [

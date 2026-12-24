@@ -46,7 +46,7 @@ const ATTIC = 3;
 const ON: [string, string][] = [
   ["inline:gable-attic", "8da97dd70e36ec11744edcdd2d7e167ed54f7e61fbd1dca3db042844a33e5b6f"], // a wall end stops flush, or is cut to the wall it meets (was febf7909)
   // RM9.314 (owner ruling RM-D343): the hall's floor under the wing's lining goes to the 2 m band (11.93 to 7.21 m² under it), the 2.00 m line turns at the wing, the wing's ridge ends at its valleys (was 3a0657aa)
-  ["inline:wing-attic", "4ef8758456c10e83edbd83898af7ab45a7da31a40fd45c3cf4e3e5542881226d"], // a wall end stops flush, or is cut to the wall it meets (was d2b527f8)
+  ["inline:wing-attic", "2ff9082ed7c207f38aef1052fb83d020f551696d5c7e40798c62c642944faaea"], // a wall end stops flush, or is cut to the wall it meets (was d2b527f8); a shell an exterior wall divides has its gross area (was 4ef87584)
   ["inline:section-attic", "779dafc5d1637fe42ca131084a037090640472dcdd84e7e5b6f7f4edf757e9e4"], // a wall end stops flush, or is cut to the wall it meets (was 89c9e5e2)
   ["inline:low-attic", "89360b40b67873ff961ddb9829394abbdec5f9d489e57b89314c89ad9331638b"], // a wall end stops flush, or is cut to the wall it meets (was 7db56388)
   // RM9.200 wide rule: each room with no lining on a storey with no measured headroom is named (was f0da9476)
@@ -58,7 +58,7 @@ const ON: [string, string][] = [
 const WITHOUT_RIDGES: [string, string][] = [
   ["inline:gable-attic", "3b3ed96f289e03147646a29a64761696346a68be1898d80c52c675de94e4b0f1"], // a wall end stops flush, or is cut to the wall it meets (was c511c50d)
   // RM9.314: the lower storey's page and facts, as above; the attic's own do not move (was 9c3dd931)
-  ["inline:wing-attic", "f6ada322f781b3339361129d9352772253ad0c41bc24d70f17663c3174abeed9"], // a wall end stops flush, or is cut to the wall it meets (was 3b732252)
+  ["inline:wing-attic", "627ee4133a2d7faedc33b2cf0bab670a788109e540daf8c0d120138ef499b2e4"], // a wall end stops flush, or is cut to the wall it meets (was 3b732252); a shell an exterior wall divides has its gross area (was f6ada322)
   ["inline:section-attic", "1e763ea80e602eb96502c80996a040c7241d0deb6c948793dc5756bf0b8706b1"], // a wall end stops flush, or is cut to the wall it meets (was 9b0231e5)
   ["inline:low-attic", "9cb68e304cc9962afda9fe136da77bec14b6a76a01a2eace6527cf6e1f88d8b3"], // a wall end stops flush, or is cut to the wall it meets (was bb354cd2)
   // RM9.200 wide rule: each room with no lining on a storey with no measured headroom is named (was af0af36d)
