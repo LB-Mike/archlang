@@ -1521,7 +1521,7 @@ room at (0,0) size 2000x2000 label "Bathroom" uses bath   # supply the missing r
 
 *error* — A brief-bound measure has no value on this plan.
 
-**Cause.** An intent `grossInternalAreaM2` or `roomDimensions[]` assertion cannot be measured: the room selector names no room or more than one, the room is not an axis-aligned rectangle, a clear span has a polygon room, missing sides or skipped walls, the plan did not resolve, or the plan has no gross internal area (no closed exterior wall ring, an exterior wall dividing the shell, a ring nested in a courtyard, or a counted cap; `describe().totals.gross_internal_area_omitted` names which). The question is unanswerable, not answered no.
+**Cause.** An intent `grossInternalAreaM2` or `roomDimensions[]` assertion cannot be measured: the room selector names no room or more than one, the room is not an axis-aligned rectangle, a clear span has a polygon room, missing sides or skipped walls, the plan did not resolve, or the plan has no gross internal area (no closed exterior wall ring, an exterior wall dividing the shell with no indoor room on one side, a ring nested in a courtyard, or a counted cap; `describe().totals.gross_internal_area_omitted` names which). The question is unanswerable, not answered no.
 
 **Fix.** Bind the room by its id or a unique label, give it a rectangular `size` with four spanning walls and no skipped segments for a clear span, or close the shell with one `exterior` wall ring (`walls from rooms` derives one). Gating tier: this failure fails `validateIntent`'s `ok` — a refusal, never a silent pass.
 

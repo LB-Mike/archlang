@@ -6,8 +6,8 @@
  * exterior wall, half a wall thickness past the floor a client walks on. A brief's "about
  * 70 m²" means that finished floor, so the brief binds to this figure instead of the
  * centreline sum. The figure counts the partitions inside the shell (they stand on floor the
- * shell encloses) and excludes the shell itself; it reads no room at all, so it is the same
- * whatever the rooms are or whether they tile.
+ * shell encloses) and excludes the shell itself. It reads no room, so it is the same whatever
+ * the rooms are or whether they tile, except to ask what an exterior wall divides (below).
  *
  * ## The rule
  *
@@ -21,8 +21,12 @@
  *   - with exactly one hole, its GIA is that hole's area, less every loop standing inside the
  *     hole: a courtyard ring (its outer face bounds the floor; the courtyard is not floor) or
  *     a free-standing run of exterior wall (its body stands on no floor);
- *   - with two or more holes, an exterior wall divides the enclosure, and which side is the
- *     building is a reading the plan does not state: refused (`exterior-ring-subdivided`);
+ *   - with two or more holes, an exterior wall divides the enclosure. When indoor rooms cover at
+ *     least half of every hole's floor, the plan states that each side is building: the outer ring
+ *     is the shell (`src/analyze/shell-ring.ts`), and an exterior wall joined inside it counts as a
+ *     partition does. A wall between two dwellings is counted too, since nothing says it is one.
+ *     When a hole has no such rooms, or rooms open to the sky, which side is the building is a
+ *     reading the plan does not state: refused (`exterior-ring-subdivided`);
  *   - anything enclosed inside a courtyard ring (a pavilion in the court) is refused
  *     (`nested-exterior-rings`).
  *
@@ -43,7 +47,8 @@
  * circular segment), never a tessellation and never a bounding box. The work is counted and
  * capped BEFORE it runs, with the same counts the walled-face rules charge
  * (`src/analyze/wall-faces.ts`): the segments and segment contacts before the joinery, then the
- * containment tests (loops × outline edges). Past a cap the figure is refused
+ * containment tests (loops × outline edges); on a divided shell also the rooms' floor on each side and
+ * the stretches of wall against the outline. Past a cap the figure is refused
  * (`too-much-work`), never approximated; a sum that comes out negative or not finite (a sign that a
  * configuration defeated the joinery) is `inconsistent`.
  *
@@ -58,7 +63,8 @@
  *
  * `inconsistent` is a guard, not a reachable outcome from source: the joinery's loops never
  * cross, so every loop standing in a hole is smaller than it and the sum is non-negative, and
- * every coordinate is finite within `MODEL_RANGE_MM`. It stays so that no future joinery
+ * every coordinate is finite within `MODEL_RANGE_MM`. On a divided shell it also stands guard over the
+ * ring: every building still closes, round no less floor than its sides hold. It stays so that no future joinery
  * change can print a negative or non-finite figure.
  *
  * Pure, synchronous, deterministic: the joinery's own order, then loops by size.
@@ -69,8 +75,22 @@ import { segmentsOfWall } from "../geometry.js";
 import { arcPointAt } from "../geometry/arc.js";
 import { type EdgeLoop, edgeMid, loopArea, loopBBox, loopWinding } from "../geometry/band.js";
 import type { GridBox } from "../geometry/grid-index.js";
-import type { RWall } from "../ir.js";
+import type { RRoom, RWall } from "../ir.js";
 import { type JoinedWallSet, joinWallSet, joinWallSetAcrossGaps } from "../wall-lowering.js";
+import {
+  boxesMeet,
+  curvesOfLoop,
+  MAX_NET_CURVES,
+  MAX_NET_PROBE_WORK,
+  netAreaPairWork,
+  netAreaProbeWork,
+  pieceCount,
+  regionBoundary,
+  roomRegion,
+  splitCurves,
+} from "./net-area.js";
+import { isOpenAir } from "./rooms.js";
+import { outerWalls } from "./shell-ring.js";
 import { MAX_FACE_WALL_SEGMENTS, MAX_WALL_CONTACTS, wallContacts } from "./wall-faces.js";
 
 /** Why a storey has no gross internal area (see the module header). */
@@ -105,6 +125,8 @@ const segmentCount = (walls: readonly RWall[]): number =>
 /** The storey's exterior walls joined into nesting loops: one reading, two readers. */
 interface ExteriorTree {
   shell: RWall[];
+  /** The join the outline was read from: the drawing's, or the one across small gaps. */
+  join: (walls: readonly RWall[]) => JoinedWallSet | null;
   outline: EdgeLoop[];
   /** Each loop's signed area: positive for an outer loop, negative for a hole. */
   signed: number[];
@@ -137,11 +159,11 @@ function buildExteriorTree(walls: readonly RWall[]): ExteriorTree | "too-much-wo
   if (segmentCount(shell) > MAX_FACE_WALL_SEGMENTS) return "too-much-work";
   if (wallContacts(shell, MAX_WALL_CONTACTS) > MAX_WALL_CONTACTS) return "too-much-work";
   // The band before any opening is cut: a door in the shell leaves the enclosure closed.
-  const solid = shell.map((w) => ({ ...w, openings: [] }));
-  const flush = treeOf(shell, joinWallSet(solid, []));
+  const solid = (set: readonly RWall[]): RWall[] => set.map((w) => ({ ...w, openings: [] }));
+  const flush = treeOf(shell, (set) => joinWallSet(solid(set), []));
   // Closed walls alone have no free end to carry across a gap.
   if (flush === null || flush === "too-much-work" || shell.every((w) => w.closed)) return flush;
-  const across = treeOf(shell, joinWallSetAcrossGaps(solid));
+  const across = treeOf(shell, (set) => joinWallSetAcrossGaps(solid(set)));
   if (across === null || across === "too-much-work") return flush;
   return closedBuildings(across) > closedBuildings(flush) ? across : flush;
 }
@@ -151,7 +173,8 @@ const closedBuildings = ({ parent, children }: ExteriorTree): number =>
   parent.filter((p, i) => p === -1 && children[i]!.length > 0).length;
 
 /** One join's outline, nested into a tree. */
-function treeOf(shell: RWall[], joined: JoinedWallSet | null): ExteriorTree | "too-much-work" | null {
+function treeOf(shell: RWall[], join: ExteriorTree["join"]): ExteriorTree | "too-much-work" | null {
+  const joined = join(shell);
   if (!joined) return null;
   const outline = joined.result.outline.filter((l) => l.length > 0);
   const edges = outline.reduce((n, l) => n + l.length, 0);
@@ -182,7 +205,7 @@ function treeOf(shell: RWall[], joined: JoinedWallSet | null): ExteriorTree | "t
   parent.forEach((pj, i) => {
     if (pj >= 0) children[pj]!.push(i);
   });
-  return { shell, outline, signed, boxes, parent, children, edges };
+  return { shell, join, outline, signed, boxes, parent, children, edges };
 }
 
 /** Outer faces of closed buildings, including the faces looking into a courtyard.
@@ -207,36 +230,90 @@ export function buildingOutlines(walls: readonly RWall[]): EdgeLoop[] | "too-muc
   return loops;
 }
 
-/** The gross internal area of one storey's walls (see the module header). */
-export function grossInternalArea(walls: readonly RWall[]): GrossArea {
+/** The holes of an outermost loop: the floors that building encloses, one unless something divides it. */
+const floorsOf = ({ signed, parent, children }: ExteriorTree, building: number): number[] =>
+  parent[building] === -1 && signed[building]! > 0 ? children[building]!.filter((c) => signed[c]! < 0) : [];
+
+/** A floor's area: its hole, less every loop standing inside it. */
+const floorArea = ({ signed, children }: ExteriorTree, floor: number): number =>
+  children[floor]!.reduce((area, c) => area - Math.abs(signed[c]!), Math.abs(signed[floor]!));
+
+/** Every floor of the tree summed. */
+function sumOfFloors(tree: ExteriorTree): GrossArea {
+  const floors = tree.outline.flatMap((_, i) => floorsOf(tree, i));
+  if (floors.length === 0) return { ok: false, reason: "no-closed-exterior-ring" };
+  // A courtyard ring's own holes (the court) must hold nothing: a pavilion in the court
+  // is a second building whose floor this rule does not read.
+  if (
+    floors.some((f) => tree.children[f]!.some((c) => tree.children[c]!.some((court) => tree.children[court]!.length)))
+  )
+    return { ok: false, reason: "nested-exterior-rings" };
+  const mm2 = floors.reduce((sum, f) => sum + floorArea(tree, f), 0);
+  // A sign that a configuration defeated the joinery; never printed as a figure.
+  if (!Number.isFinite(mm2) || mm2 < 0) return { ok: false, reason: "inconsistent" };
+  return { ok: true, mm2, buildings: floors.length };
+}
+
+/** Do indoor rooms cover at least half of every one of these floors? Charged before it is measured. */
+function roomsStandOn(
+  tree: ExteriorTree,
+  floors: readonly number[],
+  rooms: readonly RRoom[],
+): boolean | "too-much-work" {
+  const { outline, children, boxes } = tree;
+  const indoor = rooms.filter((r) => !isOpenAir(r)).map(roomRegion);
+  let work = 0;
+  for (const f of floors) {
+    const here = indoor.filter((r) => r.gross > 0 && boxesMeet(r.box, boxes[f]!, 0));
+    if (here.length === 0) return false;
+    const walls = [f, ...children[f]!].map((i) => outline[i]!);
+    const curves = [...walls.flatMap(curvesOfLoop), ...here.flatMap((r) => r.curves)];
+    work += netAreaPairWork(curves.length);
+    if (curves.length > MAX_NET_CURVES || work > MAX_NET_PROBE_WORK) return "too-much-work";
+    const splits = splitCurves(curves);
+    const probe = walls.reduce((n, l) => n + l.length, 0);
+    const inside = here.reduce((n, r) => n + r.insideCost, 0);
+    work += netAreaProbeWork(pieceCount(splits), probe, inside);
+    if (work > MAX_NET_PROBE_WORK) return "too-much-work";
+    const [hole, ...standing] = walls;
+    const covered = regionBoundary(
+      curves,
+      (p) =>
+        loopWinding(hole!, p) !== 0 && standing.every((l) => loopWinding(l, p) === 0) && here.some((r) => r.inside(p)),
+      { x: boxes[f]!.minX, y: boxes[f]!.minY },
+      undefined,
+      splits,
+    );
+    // A figure that is not a number covers nothing.
+    if (!(2 * covered >= floorArea(tree, f))) return false;
+  }
+  return true;
+}
+
+/**
+ * The gross internal area of one storey's walls (see the module header). `rooms` are read only when
+ * an exterior wall divides a shell; without them such a shell is refused.
+ */
+export function grossInternalArea(walls: readonly RWall[], rooms: readonly RRoom[] = []): GrossArea {
   const tree = exteriorTree(walls);
   if (tree === null) return { ok: false, reason: "no-closed-exterior-ring" };
   if (tree === "too-much-work") return { ok: false, reason: "too-much-work" };
-  const { outline, signed, parent, children } = tree;
+  const divided = tree.outline.map((_, i) => floorsOf(tree, i)).filter((floors) => floors.length > 1);
+  if (divided.length === 0) return sumOfFloors(tree);
 
-  let mm2 = 0;
-  let buildings = 0;
-  for (let i = 0; i < outline.length; i++) {
-    if (parent[i] !== -1 || !(signed[i]! > 0)) continue;
-    const holes = children[i]!.filter((c) => signed[c]! < 0);
-    if (holes.length === 0) continue;
-    if (holes.length > 1) return { ok: false, reason: "exterior-ring-subdivided" };
-    const hole = holes[0]!;
-    let area = Math.abs(signed[hole]!);
-    for (const c of children[hole]!) {
-      // A courtyard ring's own holes (the court) must hold nothing: a pavilion in the court
-      // is a second building whose floor this rule does not read.
-      for (const court of children[c]!)
-        if (children[court]!.length > 0) return { ok: false, reason: "nested-exterior-rings" };
-      area -= Math.abs(signed[c]!);
-    }
-    mm2 += area;
-    buildings++;
-  }
-  if (buildings === 0) return { ok: false, reason: "no-closed-exterior-ring" };
-  // A sign that a configuration defeated the joinery; never printed as a figure.
-  if (!Number.isFinite(mm2) || mm2 < 0) return { ok: false, reason: "inconsistent" };
-  return { ok: true, mm2, buildings };
+  const stated = roomsStandOn(tree, divided.flat(), rooms);
+  if (stated === "too-much-work") return { ok: false, reason: stated };
+  if (!stated) return { ok: false, reason: "exterior-ring-subdivided" };
+  const parts = sumOfFloors(tree);
+  if (!parts.ok) return parts;
+  const shell = outerWalls(tree.shell, tree.outline, new Set(divided.flat()), MAX_GROSS_AREA_TESTS);
+  const ring = shell && treeOf(shell, tree.join);
+  if (shell === null || ring === "too-much-work") return { ok: false, reason: "too-much-work" };
+  // Only walls inside the ring went: every building still closes, and round no less floor. If not, a
+  // stretch of the shell was misread and there is no figure to give.
+  if (!ring || closedBuildings(ring) !== closedBuildings(tree)) return { ok: false, reason: "inconsistent" };
+  const whole = sumOfFloors(ring);
+  return whole.ok && whole.mm2 < parts.mm2 - 1 ? { ok: false, reason: "inconsistent" } : whole;
 }
 
 /** A point on a wall's centreline, inside its band and clear of its ends. */

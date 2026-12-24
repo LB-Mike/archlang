@@ -972,7 +972,8 @@ export interface SceneSummary {
      * Why {@link gross_internal_area_m2} is absent, present only then:
      * `no-closed-exterior-ring` (no exterior wall encloses a region: a shell that does not
      * close, a room-only sketch, an open site), `exterior-ring-subdivided` (an exterior wall
-     * divides the enclosure, so which side is the building is not stated),
+     * divides the enclosure and indoor rooms do not stand on every side, so which side is the building
+     * is not stated),
      * `nested-exterior-rings` (something enclosed inside a courtyard ring), `too-much-work` (a
      * counted cap) or `inconsistent`. Never a guess (ADR 0005).
      */

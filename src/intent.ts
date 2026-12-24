@@ -1169,7 +1169,8 @@ const UNMEASURED_TEXT: Record<IntentUnmeasuredReason, string> = {
   "room-not-rectangular": "the room is not a rectangle, so it has no single width or depth",
   "plan-unresolved": "the plan did not resolve",
   "no-closed-exterior-ring": "the plan has no closed exterior wall ring",
-  "exterior-ring-subdivided": "an exterior wall divides the shell, so which side is the building is not stated",
+  "exterior-ring-subdivided":
+    "an exterior wall divides the shell and one side has no indoor room, so which side is the building is not stated",
   "nested-exterior-rings": "something is enclosed inside a courtyard ring",
   "too-much-work": "the measurement is over its counted cap",
   inconsistent: "the shell's joinery gave an inconsistent figure",

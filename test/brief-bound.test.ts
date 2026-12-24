@@ -65,12 +65,12 @@ suite("PS4.4 — GIA beside the audits' figures (first-contact apartment, house,
     });
   }
 
-  it("the walls-first apartment is refused: an exterior wall divides its shell (WA's 70.6 is the flat alone)", () => {
-    // `wR` (exterior) stands between the flat and the corridor `wC` wraps: which side is the
-    // building is the audit's reading, not a fact the plan states.
+  it("the walls-first apartment: 82.08 m² GIA (WA's 70.6 is the flat alone; this shell also wraps the corridor)", () => {
+    // `wR` (exterior) stands between the flat and the corridor `wC` wraps. Rooms stand on both
+    // sides, so both are floor, as in the armB apartment above, whose corridor wall is a partition.
     const t = totals(read(`${FC}/2026-10-26-walls-first/1-apartment.arch`));
-    expect(t.gross_internal_area_m2).toBeUndefined();
-    expect(t.gross_internal_area_omitted).toBe("exterior-ring-subdivided");
+    expect(t.gross_internal_area_m2).toBe(82.08); // 11400 × 7200
+    expect(t.gross_internal_area_omitted).toBeUndefined();
   });
 });
 
@@ -121,7 +121,7 @@ suite("PS4.4 — the GIA rule, case by case", () => {
     expect(two.gross_internal_area_m2).toBe(32.68); // 4800 × 3800 + 3800 × 3800
   });
 
-  it("refuses rather than guesses: open run, no shell, a dividing exterior wall, a ring in a court", () => {
+  it("refuses rather than guesses: open run, no shell, an exterior wall with rooms on one side, a ring in a court", () => {
     const why = (body: string) => totals(plan(body)).gross_internal_area_omitted;
     expect(
       why(
@@ -131,7 +131,7 @@ suite("PS4.4 — the GIA rule, case by case", () => {
     expect(why('  room id=a at (0,0) size 9000x7000 label "A"')).toBe("no-closed-exterior-ring");
     expect(
       why(
-        `${SHELL}\n  wall id=x exterior thickness 200 { (6000,0) (6000,8000) }\n  room id=a at (0,0) size 6000x8000 label "A"\n  room id=b at (6000,0) size 4000x8000 label "B"`,
+        `${SHELL}\n  wall id=x exterior thickness 200 { (6000,0) (6000,8000) }\n  room id=a at (0,0) size 6000x8000 label "A"`,
       ),
     ).toBe("exterior-ring-subdivided");
     expect(
@@ -156,8 +156,10 @@ suite("PS4.4 — the GIA rule, case by case", () => {
         "gross_internal_area_all_levels_m2" in s.totals !== "gross_internal_area_all_levels_omitted" in s.totals,
       ).toBe(true);
     }
-    // hillside-villa's ground storey is subdivided, so the building figure names it.
-    expect(describe(read("examples/hillside-villa.arch")).totals.gross_internal_area_all_levels_omitted).toEqual({
+    // courtyard-home's exterior walls enclose its court, which no room covers: the building figure names it.
+    expect(
+      describe(read("examples/showcase/courtyard-home.arch")).totals.gross_internal_area_all_levels_omitted,
+    ).toEqual({
       level: 1,
       reason: "exterior-ring-subdivided",
     });

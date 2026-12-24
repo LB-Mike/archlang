@@ -901,7 +901,7 @@ function summarizeStorey(
   const union = ir._roomUnions;
   const netFloor = netRoomTotal(rooms, (r) => r.net_area_m2, union?.all);
   const floorArea = outlineRoomTotal(rooms, (r) => r.area_m2, union?.all);
-  const gia = grossInternalArea(ir.walls);
+  const gia = grossInternalArea(ir.walls, roomEls);
   // Past its counted cap this says nothing: the figure stands, and no list is guessed at.
   const shells = gia.ok
     ? openShells({
