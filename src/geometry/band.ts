@@ -435,14 +435,11 @@ const faceToEdge = (f: Face): Edge => (f.t === "line" ? { t: "line", a: f.a, b: 
  * The offset of one wall segment on side `σ`.
  *
  * For an arc the delta is `−sign(sweep)·σ·h` — see the header for the derivation, and
- * `test/band.test.ts`'s tangent-continuity case for the pin. Where the curve is tighter than half the
- * wall is thick the inner face has no radius left: it is the centre, a point, and the wall a sector.
+ * `test/band.test.ts`'s tangent-continuity case for the pin.
  */
 export function offsetFace(seg: { a: Point; b: Point; arc?: Arc }, sigma: 1 | -1, h: number): Face {
   if (seg.arc) {
     const delta = -Math.sign(seg.arc.sweep) * sigma * h;
-    const c = seg.arc.center;
-    if (seg.arc.r + delta <= 0) return { t: "arc", arc: { ...seg.arc, r: 0, a: c, b: c } };
     return { t: "arc", arc: arcOffset(seg.arc, delta) };
   }
   const d = unit2(sub2(seg.b, seg.a));
@@ -484,7 +481,6 @@ const canRecut = (arc: Arc, t: number): boolean => t > -0.5 && t < 1.5 && Math.a
 
 /** An arc face re-cut so it ENDS at `M` (which must lie on its circle). */
 function retargetArcEnd(arc: Arc, M: Point): Arc | null {
-  if (arc.r === 0) return arc;
   const t = arcParamSigned(arc, M, 1);
   if (!canRecut(arc, t)) return null;
   return { center: arc.center, r: arc.r, a: arc.a, b: M, sweep: arc.sweep * t, start: arc.start };
@@ -492,7 +488,6 @@ function retargetArcEnd(arc: Arc, M: Point): Arc | null {
 
 /** An arc face re-cut so it STARTS at `M` (which must lie on its circle). */
 function retargetArcStart(arc: Arc, M: Point): Arc | null {
-  if (arc.r === 0) return arc;
   const t = arcParamSigned(arc, M, 0);
   if (!canRecut(arc, 1 - t)) return null;
   return { center: arc.center, r: arc.r, a: M, b: arc.b, sweep: arc.sweep * (1 - t), start: arc.start + arc.sweep * t };
@@ -630,10 +625,12 @@ export function wallBand(
     const a = finish(outEdges);
     const b = finish(inEdges);
     if (a.length === 0 || b.length === 0) return [a, b].filter((l) => l.length > 0);
-    // Outer = the larger area; then force outer positive and hole negative, so nonzero
-    // filling gives a wall ring a real hole however the author wound the wall.
+    // Outer = the larger area, forced positive, so nonzero filling gives a wall ring a real
+    // hole however the author wound the wall.
     const [outer, hole] = Math.abs(loopArea(a)) >= Math.abs(loopArea(b)) ? [a, b] : [b, a];
-    return [loopArea(outer) > 0 ? outer : reverseLoop(outer), loopArea(hole) < 0 ? hole : reverseLoop(hole)];
+    // Both turn over together, since the inner loop runs the other way of itself. Where the ring is so
+    // narrow that its inner face turned inside out it runs the outer's way: it is solid, not a hole.
+    return loopArea(outer) > 0 ? [outer, hole] : [reverseLoop(outer), reverseLoop(hole)];
   }
 
   // Open run: extend the two end faces by h along their own tangents (the square cap
@@ -695,13 +692,13 @@ export function wallBand(
  * reproduces `segmentRectangle`'s four points exactly and adds no fifth edge. An ARC
  * face cannot be extended along itself, so the cap becomes a short straight tail of
  * length `h` along the end tangent: the same two cap POINTS `arcBandRing` computes, with
- * a real arc between them instead of a dragged first chord. `centre` is the segment's own curve, which
- * still has a tangent where a face has shrunk to its centre.
+ * a real arc between them instead of a dragged first chord. Where the inner face has
+ * shrunk to the centre it has no tangent, and the wall's own `curve` gives it.
  *
  * `to` is where the face runs instead when another wall's end meets this one, always on a line face
  * (`./corners.ts` joins straight ends only).
  */
-function capEnd(faces: Face[], which: "start" | "end", h: number, centre: Arc | undefined, to?: Point): Edge[] {
+function capEnd(faces: Face[], which: "start" | "end", h: number, curve: Arc | undefined, to?: Point): Edge[] {
   const idx = which === "start" ? 0 : faces.length - 1;
   const f = faces[idx]!;
   if (f.t === "line") {
@@ -709,11 +706,12 @@ function capEnd(faces: Face[], which: "start" | "end", h: number, centre: Arc | 
     else faces[idx] = { ...f, b: to ?? along(f.b, f.d, h) };
     return [];
   }
+  const own = f.arc.r > 0 || !curve ? f.arc : curve;
   if (which === "start") {
-    const t = f.arc.r === 0 ? arcTangentAt(centre!, centre!.a) : arcTangentAt(f.arc, f.arc.a);
+    const t = arcTangentAt(own, own.a);
     return [{ t: "line", a: along(f.arc.a, t, -h), b: f.arc.a }];
   }
-  const t = f.arc.r === 0 ? arcTangentAt(centre!, centre!.b) : arcTangentAt(f.arc, f.arc.b);
+  const t = arcTangentAt(own, own.b);
   return [{ t: "line", a: f.arc.b, b: along(f.arc.b, t, h) }];
 }
 
@@ -735,8 +733,9 @@ function cutAt(
     // at its start and its other side at its end. (A curve can carry a face point round past the end's
     // tangent, so the test of sides below would not do.)
     const cut = which === "start" ? [...path] : [...path].reverse();
-    const reach = which === "start" ? retargetArcStart : retargetArcEnd;
-    return reach(plusFace.arc, cut[0]!) && reach(minusFace.arc, cut[cut.length - 1]!) ? cut : null;
+    return cutArcFace(plusFace.arc, which, cut[0]!) && cutArcFace(minusFace.arc, which, cut[cut.length - 1]!)
+      ? cut
+      : null;
   }
   const d = unit2(sub2(seg.b, seg.a));
   const V = which === "start" ? seg.a : seg.b;
@@ -748,12 +747,16 @@ function cutAt(
   return s0 > 0 ? [...path] : [...path].reverse();
 }
 
+/** An arc face cut at `p` by a junction. One that has shrunk to its centre is a point, and stays as it is. */
+const cutArcFace = (arc: Arc, which: "start" | "end", p: Point): Arc | null =>
+  arc.r === 0 ? arc : which === "start" ? retargetArcStart(arc, p) : retargetArcEnd(arc, p);
+
 /** Move an end face's endpoint to `p` (a point on its own line or circle), in place. */
 function trimFace(faces: Face[], which: "start" | "end", p: Point): Edge[] {
   const idx = which === "start" ? 0 : faces.length - 1;
   const f = faces[idx]!;
   if (f.t === "line") faces[idx] = which === "start" ? { ...f, a: p } : { ...f, b: p };
-  else faces[idx] = mapArcFace(which === "start" ? retargetArcStart(f.arc, p) : retargetArcEnd(f.arc, p)) ?? f;
+  else faces[idx] = mapArcFace(cutArcFace(f.arc, which, p)) ?? f;
   return [];
 }
 
