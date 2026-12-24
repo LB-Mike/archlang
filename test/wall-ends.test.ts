@@ -10,7 +10,7 @@
 import { describe, expect, it } from "vitest";
 import type { Point } from "../src/ast.js";
 import { type Arc, arcFromChord, arcTangentAt } from "../src/geometry/arc.js";
-import { edgeEnd, edgeStart, loopArea, tessellateLoop } from "../src/geometry/band.js";
+import { edgeEnd, edgeStart, loopArea, loopsContain, tessellateLoop } from "../src/geometry/band.js";
 import { reverseArc } from "../src/geometry/intersect.js";
 import { JUNCTION_TOL_MM, wallEndCuts } from "../src/geometry/wall-ends.js";
 import { joinWallSet, type JoinableWall } from "../src/wall-lowering.js";
@@ -391,6 +391,42 @@ describe("wall ends that meet a curve", () => {
           const t = arcTangentAt(c.arcs![0]!, V);
           const far = { x: -900 * t.x, y: -900 * t.y };
           same([wall(100, far, V), c], [bent(100, [far, V, end], [undefined, c.arcs![0]!])]);
+        }
+      }
+    }
+  });
+});
+
+describe("a free end on a curve tighter than half its wall, a sharp corner beside it", () => {
+  const h = 150;
+  const rad = Math.PI / 180;
+
+  it("stops flush, and takes nothing off the straight wall past the corner", () => {
+    for (const r of [20, 60, 100, 140]) {
+      for (const sweep of [40, 70, 90, 150]) {
+        for (const turn of [60, 100, 150, -60, -100, -150]) {
+          // The curve runs clockwise from (r, 0) round (0, 0); the straight leaves its end at `turn` to it.
+          const at = (th: number): Point => ({ x: r * Math.cos(th), y: r * Math.sin(th) });
+          const arc: Arc = { center: { x: 0, y: 0 }, r, a: at(0), b: at(sweep * rad), sweep: sweep * rad, start: 0 };
+          const th = (sweep + 90 + turn) * rad;
+          const [u, V] = [{ x: Math.cos(th), y: Math.sin(th) }, arc.b];
+          const far = { x: V.x + 1500 * u.x, y: V.y + 1500 * u.y };
+          const one = { ...wall(2 * h, arc.a, V, far), arcs: [arc, undefined] };
+          const other = { ...wall(2 * h, far, V, arc.a), arcs: [undefined, reverseArc(arc)] };
+          for (const w of [one, other]) {
+            const loops = joinWallSet([w], [])!.result.outline;
+            const what = `${r} ${sweep} ${turn}`;
+            for (let s = 5; s < 600; s += 35)
+              for (let v = 5 - h; v < h; v += 29) {
+                const p = { x: V.x + s * u.x - v * u.y, y: V.y + s * u.y + v * u.x };
+                expect(loopsContain(loops, p), `${what} at ${s},${v} of the straight`).toBe(true);
+              }
+            for (let q = 0.05; q < 1; q += 0.1)
+              for (let k = 5; k < r + h; k += 23) {
+                const p = { x: k * Math.cos(q * arc.sweep), y: k * Math.sin(q * arc.sweep) };
+                expect(loopsContain(loops, p), `${what} at ${q},${k} of the curve`).toBe(true);
+              }
+          }
         }
       }
     }
