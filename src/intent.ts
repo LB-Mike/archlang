@@ -1168,9 +1168,9 @@ const UNMEASURED_TEXT: Record<IntentUnmeasuredReason, string> = {
   "room-ambiguous": "more than one room has that id or label (bind it by an id no other room shares)",
   "room-not-rectangular": "the room is not a rectangle, so it has no single width or depth",
   "plan-unresolved": "the plan did not resolve",
-  "no-closed-exterior-ring": "the plan has no closed exterior wall ring",
+  "no-closed-exterior-ring": "the plan has no closed exterior wall ring with an indoor room in it",
   "exterior-ring-subdivided":
-    "an exterior wall divides the shell and one side has no indoor room, so which side is the building is not stated",
+    "an exterior wall divides the shell and there is no indoor room, so which side is the building is not stated",
   "nested-exterior-rings": "something is enclosed inside a courtyard ring",
   "too-much-work": "the measurement is over its counted cap",
   inconsistent: "the shell's joinery gave an inconsistent figure",
@@ -2241,7 +2241,7 @@ export const INTENT_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
       required: ["source"],
       anyOf: [{ required: ["min"] }, { required: ["max"] }],
       description:
-        "Gross internal area band in square metres: the floor inside the exterior walls' INNER FACES (`describe().totals.gross_internal_area_m2`), which is what a client's \"about 70 m²\" means — `totalAreaM2` runs to wall centrelines and reads several per cent larger. On a plan with `level` blocks it binds the BUILDING: the sum over every storey (`totals.gross_internal_area_all_levels_m2`). Same band conventions as `areaM2`. GATING. A plan with no closed exterior wall ring has no such figure and fails as E_INTENT_UNMEASURED, never a silent pass.",
+        "Gross internal area band in square metres: the floor inside the exterior walls' INNER FACES (`describe().totals.gross_internal_area_m2`), which is what a client's \"about 70 m²\" means — `totalAreaM2` runs to wall centrelines and reads several per cent larger. On a plan with `level` blocks it binds the BUILDING: the sum over every storey (`totals.gross_internal_area_all_levels_m2`). Same band conventions as `areaM2`. GATING. A plan with no closed exterior wall ring that has an indoor room in it has no such figure and fails as E_INTENT_UNMEASURED, never a silent pass.",
       properties: {
         min: { type: "number", description: "Lower bound (m²)." },
         max: { type: "number", description: 'Upper bound (m²); omit for an open "at least" band.' },

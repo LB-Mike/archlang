@@ -956,13 +956,14 @@ export interface SceneSummary {
      * GROSS INTERNAL AREA in m², 2 dp: the floor enclosed by the inner faces of the storey's
      * `exterior` walls (authored, or the ring `walls from rooms` derives), joined as the drawing
      * joins them, before any opening is cut. Exact from the shape: each loop's closed-form
-     * area, never a bbox. It counts the partitions and any floor no room covers inside the
-     * shell, and excludes the shell; a courtyard ring's court is excluded, a court bounded only
-     * by partitions is not. Several separate buildings on one storey sum. This, not the
+     * area, never a bbox. Each enclosure an indoor room stands in counts, with its partitions and
+     * any floor no room covers; the others add nothing. The exterior walls are excluded, one that
+     * divides the shell (a wall between two flats) included; a courtyard ring's court is excluded, a
+     * court bounded only by partitions is not. Separate enclosures on one storey sum. This, not the
      * centreline `floor_area_m2`, is the "about N m²" a brief means.
      * `src/analyze/gross-area.ts` holds the rule.
      *
-     * ABSENT when the storey has no closed exterior ring or the figure cannot be trusted, and
+     * ABSENT when no closed exterior ring has an indoor room in it or the figure cannot be trusted, and
      * then {@link gross_internal_area_omitted} says why: every resolving summary carries exactly
      * one of the two. Like every total here it is THIS storey's: the top level reports the
      * lowest storey, and each `levels[i].totals` its own.
@@ -971,9 +972,9 @@ export interface SceneSummary {
     /**
      * Why {@link gross_internal_area_m2} is absent, present only then:
      * `no-closed-exterior-ring` (no exterior wall encloses a region: a shell that does not
-     * close, a room-only sketch, an open site), `exterior-ring-subdivided` (an exterior wall
-     * divides the enclosure and indoor rooms do not stand on every side, so which side is the building
-     * is not stated),
+     * close, a room-only sketch, an open site; or no indoor room stands in one that does),
+     * `exterior-ring-subdivided` (an exterior wall divides the enclosure on a storey with no indoor
+     * room, so which side is the building is not stated),
      * `nested-exterior-rings` (something enclosed inside a courtyard ring), `too-much-work` (a
      * counted cap) or `inconsistent`. Never a guess (ADR 0005).
      */

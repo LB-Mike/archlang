@@ -105,8 +105,8 @@ signed residual (mm or m²; `0` inside a band) and the verdict. By default, `wid
 `sizeMm` read wall centrelines. They can also read an axis-aligned rectangle written as a
 four-corner polygon. A circle has no such dimensions. The selector must name exactly one
 room across all storeys, including matches by both id and label. On a multi-storey plan the
-message names the storey. A plan with no closed exterior wall ring has no gross internal
-area (`totals.gross_internal_area_omitted` says why). An unavailable measure fails with
+message names the storey. A plan with no closed exterior wall ring that has an indoor room in
+it has no gross internal area (`totals.gross_internal_area_omitted` says why). An unavailable measure fails with
 `E_INTENT_UNMEASURED`.
 
 #### Shorter clear span

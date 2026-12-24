@@ -65,4 +65,15 @@ describe("gross internal area across a gap in the shell", () => {
     const other = `\n  wall id=c exterior thickness ${T} { (20000,0) (28000,0) (28000,${D}) (20000,${D}) close }`;
     expect(gia(inLine(50, other))).toBeCloseTo(2 * CLOSED, 6);
   });
+
+  it("reads the same with rooms in the shell, and a party wall up to its far side divides the floor", () => {
+    const room = (id: string, x: number) => `\n  room id=${id} at (${x},0) size 4000x${D} label "Room ${id}"`;
+    const rooms = room("r1", 0) + room("r2", 4000);
+    const party = (to: number) => `\n  wall id=x exterior thickness ${T} { (4000,0) (4000,${to}) }`;
+    expect(gia(inLine(50, rooms))).toBeCloseTo(CLOSED, 6);
+    expect(gia(inLine(0, party(D) + rooms))).toBeCloseTo(CLOSED - (T * (D - T)) / 1e6, 6);
+    // 50 mm short of the far wall's face it divides nothing, and stands on no floor.
+    const short = D - T / 2 - 50;
+    expect(gia(inLine(0, party(short) + rooms))).toBeCloseTo(CLOSED - (T * (short - T / 2)) / 1e6, 2);
+  });
 });

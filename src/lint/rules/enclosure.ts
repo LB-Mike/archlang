@@ -1583,10 +1583,10 @@ function roofWords(
  * `W_EXTERIOR_RING_OPEN`: exterior walls that should enclose a room and do not, on the reading
  * `src/analyze/open-shell.ts` holds: which ends are a shell's, and how a shell is told from a garden
  * wall, a parapet or a fin. A closed ring elsewhere on the storey, or built off the shell (a closed
- * porch or garage), hides nothing: `describe()` then gives that ring's figure and names the rooms it
- * leaves out (`gross_internal_area_leaves_out`). A closed ring with a stub built off it encloses
- * floor and is not a finding, and a run standing free inside a building stands on a room a ring
- * encloses.
+ * porch or garage), hides nothing: `describe()` then gives that ring's figure, where an indoor room
+ * stands in it, and names the rooms it leaves out (`gross_internal_area_leaves_out`). A closed ring
+ * with a stub built off it encloses floor and is not a finding, and a run standing free inside a
+ * building stands on a room a ring encloses.
  *
  * **What it refuses, and why.** A storey with no room (nothing says the wall is a shell) or no
  * exterior wall. An end `W_WALL_END_SHORT` measures: that slit is its finding, read through the

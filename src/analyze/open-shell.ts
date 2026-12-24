@@ -3,8 +3,8 @@
  * reports them, and `describe()` says which rooms the gross internal area leaves out because of them
  * (`totals.gross_internal_area_leaves_out`), from this one reading.
  *
- * The gross internal area (`src/analyze/gross-area.ts`) adds a building for each ring its exterior
- * walls close. Whether a ring exists says nothing about the rest of those walls: a closed porch built
+ * The gross internal area (`src/analyze/gross-area.ts`) adds the floor of each ring its exterior
+ * walls close round an indoor room. Whether a ring exists says nothing about the rest of those walls: a closed porch built
  * off an open shell closes one, and the shell's own gap has not gone. So the question here is asked
  * of each wall's free end, never of the storey or the loop.
  *

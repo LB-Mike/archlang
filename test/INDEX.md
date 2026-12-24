@@ -331,7 +331,7 @@ The first sentence of each file's header comment, then the `src` modules and `te
 - `test/grid-index.test.ts` — GridIndex; room-overlap grid ≡ O(n²) (T3.7); room-overlap listing cap; GridIndex extreme extents, `cellsSpanned`, `cellsFilled`, `overflows`, `rangeCells` and the fallback's `pay`; overlapIndex ≡ a full scan; costedOv... Imports `src/analysis-steps.ts`, `src/analyze.ts`, `src/expr.ts`, `src/geometry/grid-index.ts`, `src/geometry/polygon.ts`, `src/index.ts`, `src/ir.ts`, `src/lint/context.ts`, `src/lint/rules/enclosure.ts`, `src/lint/rules/index.ts`, `src/lint/ruleset.ts`, `src/lint/storeys.ts`, `src/naming.ts`, `src/vocabulary.ts`, `test/setup/fast-check.ts`.
 - `test/grid-overlap-hint.test.ts` — `W_ROOM_OVERLAP` names the grid when the grid can be the cause (issue #405). Imports `src/index.ts`.
 - `test/gridsnap.test.ts` — grid-snap rounding. Imports `src/ir.ts`, `src/parser.ts`.
-- `test/gross-area-divided.test.ts` — `src/analyze/gross-area.ts` — exterior walls that divide a shell. Imports `src/index.ts`.
+- `test/gross-area-divided.test.ts` — `src/analyze/gross-area.ts` — which enclosures of the exterior walls count. Imports `src/index.ts`.
 - `test/gross-area-gaps.test.ts` — `src/analyze/gross-area.ts` — a small gap in the shell does not lose the gross internal area. Imports `src/index.ts`.
 - `test/ground-walkability.test.ts` — a door onto water is no way in or out; a deck or paving drawn over the water keeps it one (backlog 4.5). Imports `src/ast.ts`, `src/elements/outdoor.ts`, `src/index.ts`.
 - `test/headroom-byte-identity.test.ts` — `describe --facts headroom` (card RM9.73): the byte-identity law with the fact OFF. Imports `src/cli/io.ts`, `src/index.ts`, `test/helpers/byte-identity-payload.ts`, `test/helpers/headroom-law.ts`.
