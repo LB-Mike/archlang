@@ -294,16 +294,15 @@ const drawnGroupOf = (w: JoinableWall & { status?: string }): string =>
  * - **A square T: the wall that runs THROUGH the junction owns it, whatever its status.** A wall of
  *   the other status and the same thickness that ENDS on the through wall's centreline, at right
  *   angles to it, has that end cut
- *   back to the through wall's near face (its square cap and the overlap removed, both inside the
- *   through wall's band), so the through wall draws whole across the junction. "Through" is read
+ *   back to the through wall's near face, half a thickness, where it stops flush (`./geometry/wall-ends.ts`)
+ *   as every free end does, so the through wall draws whole across the junction. "Through" is read
  *   off the walls that run on along one line past the end, by at least the ending wall's half
  *   thickness each way: a run that `walls from rooms` split at the junction still runs through.
- * - **An in-line joint: each wall draws exactly its own length.** Two collinear walls of different
- *   status and the same thickness that end on one point both lose their square cap, so their fills
- *   meet on that point.
+ * - **An in-line joint needs no cut.** Two collinear walls that end on one point already stop flush there
+ *   (`wallEndCuts`), so each draws exactly its own length.
  *
  * Every cut lies inside another wall's band, so the union (the outline) is the same solid; only
- * which fill owns it changes. A joint that is neither (an L, a T at any angle but a right angle, a
+ * which fill owns it changes. Any other joint (an L, a T at any angle but a right angle, a
  * curved end, an end too short to cut, an end with an opening within the cut) keeps the joinery's
  * tie-break. Walls of one status
  * are never cut against each other, and a set with no new wall is returned as it is, so every other
@@ -312,7 +311,7 @@ const drawnGroupOf = (w: JoinableWall & { status?: string }): string =>
  */
 export function remodelJoints<W extends JoinableWall & { status?: string }>(walls: readonly W[]): readonly W[] {
   if (!walls.some(isNewWork) || walls.every(isNewWork)) return walls;
-  // Every straight segment of every open or closed wall, as a candidate run for a T or an in-line end.
+  // Every straight segment of every open or closed wall, as a candidate run for a T.
   interface Seg {
     wall: number;
     a: Point;
@@ -359,16 +358,15 @@ export function remodelJoints<W extends JoinableWall & { status?: string }>(wall
           const v = walls[s.wall]!;
           return s.wall !== i && isNewWork(v) !== isNewWork(w) && v.thickness === w.thickness;
         });
-      const cut = throughAt(e, d, h, others) ? 2 * h : inLineAt(e, d, others, walls) ? h : 0;
-      if (cut === 0 || !(len - cut > SNAP_MM)) continue;
+      if (!throughAt(e, d, h, others) || !(len - h > SNAP_MM)) continue;
       // An opening within the cut (its centre and half its width, measured back from the end) keeps the end.
-      if (w.openings.some((o) => (e.x - o.at.x) * d.x + (e.y - o.at.y) * d.y - o.width / 2 < cut + SNAP_MM)) continue;
+      if (w.openings.some((o) => (e.x - o.at.x) * d.x + (e.y - o.at.y) * d.y - o.width / 2 < h + SNAP_MM)) continue;
       pts ??= [...w.points];
-      pts[end] = { x: e.x - d.x * cut, y: e.y - d.y * cut };
+      pts[end] = { x: e.x - d.x * h, y: e.y - d.y * h };
     }
     if (!pts) return;
-    // An end cut here meets a run going through it or on in line, never a two-end corner, so the
-    // other end's corner, if it has one, still stands.
+    // An end cut here meets a run going through it, never a two-end corner, so the other end's
+    // corner, if it has one, still stands.
     carryWallEnds(w.points, pts);
     out[i] = { ...w, points: pts };
   });
@@ -376,7 +374,7 @@ export function remodelJoints<W extends JoinableWall & { status?: string }>(wall
 }
 
 /** |cos| of the angle between two walls under which {@link throughAt} reads them as perpendicular:
- *  the cut then strays from the through wall's band by at most 2h·1e-9, far below `SNAP_MM`. */
+ *  the cut then strays from the through wall's face by at most h·1e-9, far below `SNAP_MM`. */
 const PERPENDICULAR_COS = 1e-9;
 
 /** Does a run of `others` pass through `e` square to the direction `d`, by at least `h` each way? */
@@ -387,7 +385,7 @@ function throughAt(e: Point, d: Point, h: number, others: readonly { a: Point; b
   for (const s of others) {
     const len = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
     let u = { x: (s.b.x - s.a.x) / len, y: (s.b.y - s.a.y) / len };
-    // A SQUARE T only: the cut (2h back from the centreline) lies inside the through wall's band
+    // A SQUARE T only: the cut (h back from the centreline) ends on the through wall's face
     // only when the two are perpendicular. At any other angle the cut would leave the band and
     // notch the outline, so such a joint keeps the joinery's tie-break (review round 2, M1).
     if (Math.abs(u.x * d.x + u.y * d.y) > PERPENDICULAR_COS) continue;
@@ -411,29 +409,6 @@ function throughAt(e: Point, d: Point, h: number, others: readonly { a: Point; b
     }
   }
   return false;
-}
-
-/** Does a wall of `others` end on `e`, running on along `d` (an in-line joint)? */
-function inLineAt(
-  e: Point,
-  d: Point,
-  others: readonly { wall: number; a: Point; b: Point }[],
-  walls: readonly { points: Point[]; closed: boolean }[],
-): boolean {
-  return others.some((s) => {
-    const v = walls[s.wall]!;
-    if (v.closed) return false;
-    const first = v.points[0]!;
-    const last = v.points[v.points.length - 1]!;
-    // The segment must be the wall's end segment, ending on `e`, and point away from it along `d`.
-    const at = (p: Point) => Math.abs(p.x - e.x) <= SNAP_MM && Math.abs(p.y - e.y) <= SNAP_MM;
-    const startHere = at(s.a) && s.a === first;
-    const endHere = at(s.b) && s.b === last;
-    if (!startHere && !endHere) return false;
-    const away = startHere ? { x: s.b.x - s.a.x, y: s.b.y - s.a.y } : { x: s.a.x - s.b.x, y: s.a.y - s.b.y };
-    const len = Math.hypot(away.x, away.y);
-    return Math.abs(away.x * d.y - away.y * d.x) / len < 1e-9 && (away.x * d.x + away.y * d.y) / len > 0;
-  });
 }
 
 /** {@link joinWallSet}, counting the joinery's work into `work` when given (`src/compile-work.ts`). */

@@ -248,6 +248,26 @@ suite("a new wall is drawn solid in the wall pen (SR7.32)", () => {
     expect(outlineOf(sc)).toEqual(outlineOf(compile(run("")).scene!));
   });
 
+  it("leaves no gap where an infill, the run it fills and a third wall end on one point", () => {
+    const walls = (status: string) =>
+      plan(
+        "",
+        `${SHELL_RING}
+  wall id=a partition thickness 100 { (0,2500) (3000,2500) }
+  wall id=infill partition thickness 100${status} { (3000,2500) (5000,2500) }
+  wall id=b partition thickness 100 { (5000,2500) (8000,2500) }
+  wall id=stem partition thickness 100 { (3000,0) (3000,2500) }`,
+      );
+    const sc = compile(walls(" status new")).scene!;
+    expect(outlineOf(sc)).toEqual(outlineOf(compile(walls("")).scene!));
+    // Either side of the joint, and just inside the far face over it: one fill or the other, never white.
+    expect(fillAt(sc, { x: 2940, y: 2500 })).toBe("poche");
+    expect(fillAt(sc, { x: 3060, y: 2500 })).toBe("new");
+    expect(fillAt(sc, { x: 2990, y: 2540 })).toBe("poche");
+    expect(fillAt(sc, { x: 3010, y: 2540 })).toBe("new");
+    expect(fillAt(sc, { x: 3000, y: 2440 })).toBe("poche");
+  });
+
   it("a T at any angle but a right angle is not cut: the outline and the fill area are the plain plan's", () => {
     // Review round 2 (M1): cutting the ending wall back by its thickness stays inside the through
     // wall only at 90°; at 45° the round-1 cut left a 20.71 mm triangle white (690342.712 mm² of fill
