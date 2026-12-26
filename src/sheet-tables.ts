@@ -79,10 +79,11 @@ import { memoRoomNetAreaMm2, storeyNetAreaBands } from "./analyze/net-area-memo.
 import { r2 } from "./describe/shared.js";
 import { openingCount, openingTypeRows, type OpeningRow } from "./opening-schedule.js";
 import { PLAIN_SHEET_TEXT, type SheetText } from "./sheet-text.js";
-import { CORE_RATIO } from "./elements/wall-core-band.js";
+import { CORE_RATIO, drawsCoreBand } from "./elements/wall-core-band.js";
 import { cellCount, fitEnd, hasWide, inkWidth, JOINS, textWidth, WIDE } from "./text-metrics.js";
 import { rectRing } from "./geometry/polygon.js";
 import { pushAll } from "./many.js";
+import { nameOrId, writtenLabel } from "./element-name.js";
 
 // ---- schedule data -----------------------------------------------------------
 
@@ -245,7 +246,7 @@ export function roomScheduleFromAreas(
     return {
       no: String(i + 1).padStart(width, "0"),
       id: r.id,
-      name: r.label ?? r.id,
+      name: nameOrId(r),
       area_m2: r2(roomAreaMm2(r) / 1_000_000),
       ...(net !== undefined ? { net_area_m2: r2(net / 1_000_000) } : {}),
       ...(r._zone !== undefined ? { zone: r._zone } : {}),
@@ -344,7 +345,7 @@ function groupRoomsByZone<T extends { _zone?: string }>(
   for (const z of zones) {
     if (z.instance === true) continue; // never its own heading — its rooms sit in an ancestor
     const members = buckets.get(z.path);
-    if (members) out.push({ path: z.path, name: z.label ?? z.path, rooms: [...members] });
+    if (members) out.push({ path: z.path, name: writtenLabel(z) ?? z.path, rooms: [...members] });
   }
   // A room whose declared zone is not in `zones` cannot exist (the ledger is filled by the
   // very expansion that stamps membership), so the remainder is exactly the rooms no
@@ -384,7 +385,9 @@ export interface OutdoorSchedule {
 }
 
 /** A surface the schedule lists: one whose id the author wrote, or that carries a label. An auto id
- *  names nothing a reader wrote, so a surface with only that is left out. */
+ *  names nothing a reader wrote, so a surface with only that is left out. `label ""` counts, as it does for
+ *  the drawing, which prints that surface's area figure (`src/elements/outdoor.ts`): what the sheet measures,
+ *  the schedule lists, by its id. */
 const listedOutdoor = (e: { kind: string }): e is ROutdoor =>
   e.kind === "outdoor" && ((e as ROutdoor)._idAuthored === true || (e as ROutdoor).label !== undefined);
 
@@ -441,7 +444,7 @@ export function outdoorSchedule(
   const ordered = grouped ? grouped.flatMap((g) => g.rooms) : listed;
   const rows: OutdoorScheduleRow[] = ordered.map((o) => ({
     id: o.id,
-    name: o.label ?? o.id,
+    name: nameOrId(o),
     kind: o.surface,
     area_m2: r2(outdoorAreaMm2(o) / 1_000_000),
     ...(o._zone !== undefined ? { zone: o._zone } : {}),
@@ -1079,12 +1082,7 @@ type LegendWall = {
   hatchAngle: number;
   status?: string;
   loadBearing?: true;
-  thickness?: number;
 };
-
-/** Does a storey draw a core band (a wall annotated `load_bearing`, RM9.63), so its legend has the row? */
-export const drawsLoadBearing = (walls: readonly { loadBearing?: true; thickness?: number }[]): boolean =>
-  walls.some((w) => w.loadBearing === true && (w.thickness ?? 1) > 0);
 
 /**
  * The LEGEND rows a resolved storey draws under `legend` (`legendAll`: `legend all`), from the IR
@@ -1094,7 +1092,7 @@ export const drawsLoadBearing = (walls: readonly { loadBearing?: true; thickness
 export function planLegend(input: {
   legendAll?: boolean | undefined;
   rooms: readonly RRoom[];
-  walls: readonly LegendWall[];
+  walls: readonly (BandWall & LegendWall)[];
   furniture: readonly RFurniture[];
   outdoor?: readonly ROutdoor[];
   elements?: readonly { kind: string; windowKind?: string; doorKind?: string; routeKind?: string; _shown?: true }[];
@@ -1117,7 +1115,7 @@ export function planLegend(input: {
       hatched.length < standing.length,
       all,
       boardsLegendFields(input.rooms),
-      drawsLoadBearing(input.walls),
+      drawsCoreBand(input.walls),
     ),
     all,
   );
@@ -1166,7 +1164,7 @@ export function planTableWidth(
     notes: input.notes && input.notes.length > 0 ? [""] : null,
     text,
     roomNames: {
-      names: input.rooms.map((r) => r.label ?? r.id),
+      names: input.rooms.map((r) => nameOrId(r)),
       exteriorDoor: (input.elements ?? []).some((e) => e.kind === "door" && e.host?.category === "exterior"),
       exteriorCells: input.exteriorCells,
     },

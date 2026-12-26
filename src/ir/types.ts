@@ -31,6 +31,7 @@ import type {
 import type {
   DoorHinge,
   DoorKind,
+  DoorLift,
   DoorSlideDir,
   DoorSwingBuilding,
   DoorSwingDir,
@@ -466,6 +467,13 @@ export interface RDoor extends RBase {
   /** How far the panel is DRAWN open, 0–1. Present only on a non-hinged door. A
    *  drawing fact: no measured output may read it (see `E_DOOR_OPEN_RANGE`). */
   open?: number;
+  /**
+   * Where a `garage` door's open panel goes, present only when `lift` is written (and not refused).
+   * `rises` is how far the panel goes up the wall above the head, `depth` how far it reaches into the
+   * room, both in mm and both from the `head` as written: `depth + rises` is that head. `rises` is absent on a `vertical` one with no `head`. Lengths in no
+   * frame, so a `place` carries them unchanged.
+   */
+  lift?: { kind: DoorLift; rises?: number; depth: number };
   /**
    * This door's instance frame REFLECTS (`place … mirror`). XOR-composed by `door.transform`.
    * Read only by a `sliding` door, whose fixed panel's track is the product of `slide` and the
@@ -907,6 +915,9 @@ export interface RRoof extends RBase {
   /** The `overhang` form: the id of the closed wall ring it follows, named or inferred.
    *  Read by `describe --facts depends` and by the lint rules `opening-head-slope` and `roof-conflict`. Internal. */
   _follows?: string;
+  /** Set on a roof whose planes were written and refused by an error of its own: its `planes` alone, or with its
+   *  `outline`, which then says nothing about where it lies. Read by `roof_window`. Internal. */
+  _refused?: "planes" | "outline";
   /** The heights a side of a `ridge` roof writes of its own though both sides come out alike, so a hint that says to
    *  raise the common clause can say that this one goes with it. Internal. */
   _again?: readonly ("eaves" | "ceiling")[];

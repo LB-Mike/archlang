@@ -88,6 +88,9 @@ storey. `-f scene3d` needs all storeys because a roof can extend from one storey
 What a plan does not state is assumed, and `--json` lists each value under `assumptions`. Doors are
 closed unless you pass `--doors plan`, which opens them as the plan draws them: a hinged or double
 door at its swing, a sliding, barn or pocket door at its `open`. Bifold and garage doors stay closed.
+The panel of a garage door that writes `lift` is built closed in sections about 500 mm high, a drafting default
+(`door-lift-sections`). Where the preview opens it, it goes up the wall's inner face and turns level into the room as
+the clause says, also through a roof or a wall in its way.
 This is a preview of the plan, not a design or construction document.
 
 `npx archlang3d --version` prints the installed version. `npx archlang3d manifest --json` lists every command and flag, and `npx archlang3d schema scene3d`
@@ -346,7 +349,8 @@ terrace over a room, a balcony up to its railing, a landing. It stops at the doo
 ground is lower or slopes, at water, at a fence, where outdoor `steps` begin, and at a landing whose level the
 core does not know. In a yard within the outer walls, water, fences and the places of steps that lead up stop the
 visitor too, but the slab's outline takes such a yard in: where its ground is lower, the visitor still walks it at the
-height of the storey's floor. The playground's map of the walk draws the rooms and no terrace, so out there the visitor leaves it.
+height of the storey's floor. The playground's walk map fits the rooms and the dry outdoor surfaces the mesh
+lays at floor level. A terrace on the map adds no room to the visit count.
 
 Two known limits of the walk, both on a stair that climbs past a storey it does not stop on:
 

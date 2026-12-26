@@ -10,7 +10,7 @@
 import type { DerivedWallRow, RoomPlacement, OpeningPlacement, FurniturePlacement } from "../ir.js";
 import type { CompassWord, FenceStyle, OutdoorKind, Point, RailSide, RouteKind, VerticalDir } from "../ast.js";
 import type { GrossAreaReason } from "../analyze/gross-area.js";
-import type { DoorKind, WallStatus, WindowKind } from "../grammar/tokens.js";
+import type { DoorKind, DoorLift, WallStatus, WindowKind } from "../grammar/tokens.js";
 import type { Diagnostic } from "../diagnostics.js";
 import type { AccessGraph, BBox } from "../analyze.js";
 import type { PaperOrientation, PaperSize } from "../sheet.js";
@@ -139,6 +139,34 @@ export interface DoorSummary {
    * drafting handedness and stays out, as above; `width` is still the one doorway.
    */
   slide?: "both";
+  /**
+   * Where a `garage` door's panel goes when it opens, present only on a door that writes `lift`.
+   * `rises_mm` is how far it goes up the wall above the head (absent on a `vertical` one with no `head` written:
+   * the default is no figure of the door's) and `overhead_depth_mm` how far it
+   * reaches into the room at that height: the panel alone, with no allowance for track or springs.
+   * `clear_depth_mm` runs from the inner wall face to the nearest wall face opposite, the least over
+   * the door's width; absent when no wall stands there, and `clear_depth_omitted` instead when the
+   * plan has too many `lift` doors and walls to measure (`MAX_CLEAR_DEPTH_READS`).
+   *
+   * `headroom_mm` runs from the head to the lowest point of what is above, over the whole area the panel takes
+   * (`lift vertical`: the line of the wall face); negative where that is below the head. `headroom_to` says what it
+   * was measured to: a declared lining (`ceiling`), a pitched roof's outer face (`roof`), the storey's clear height
+   * (`clear`) or the wall's written height (`wall`). `unlined`: some of the area has no lining declared under its roof, so the figure
+   * is an upper limit. `headroom_omitted` stands instead of the figure: `no-height` (the plan writes none for what is above, or
+   * the door writes no `head`), `partly-covered` (only part of the area is under a declared roof whose height can be read) or
+   * `budget` (too many `lift` doors and roofs to measure).
+   */
+  lift?: {
+    kind: DoorLift;
+    rises_mm?: number;
+    overhead_depth_mm: number;
+    clear_depth_mm?: number;
+    clear_depth_omitted?: "budget";
+    headroom_mm?: number;
+    headroom_to?: "ceiling" | "roof" | "clear" | "wall";
+    unlined?: true;
+    headroom_omitted?: "no-height" | "partly-covered" | "budget";
+  };
   /**
    * The landing of a turning stair the door stands on (`on <stair>.landing [<n>]`, card RM9.478):
    * the stair's id and the landing's number, counted from 1 as a person climbs. Absent on a door
@@ -417,7 +445,8 @@ export interface VerticalSummary {
   /** The room the run is boarded in, or `null`: for a stair the room beyond the edge it is stepped
    *  onto (on a block stair, that of the flight boarded on this storey), never the room over the
    *  flight's centre; for a lift or an escalator the room that holds the footprint's centre
-   *  (`roomOfVertical`, `src/vertical.ts`). */
+   *  (`roomOfVertical`, `src/vertical-links.ts`). The rooms at an escalator's ends are its stops' in
+   *  {@link SceneSummary.vertical}. */
   room: string | null;
   /** The footprint; on a block stair the bounding box of its pieces, which holds floor that is no
    *  stair (read {@link flights} and {@link landings}). */

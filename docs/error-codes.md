@@ -5,7 +5,7 @@
 Every diagnostic carries a stable code. Look one up with `arch explain <CODE>`
 (e.g. `arch explain E_ROOM_SIZE`). Errors abort rendering; warnings do not.
 
-**195 errors** · **138 warnings**
+**196 errors** · **138 warnings**
 
 A `lint()` warning also has a confidence category, declared by its rule. It says how far the
 finding can be trusted. It is not part of a diagnostic: `arch explain <CODE>` prints it.
@@ -39,6 +39,7 @@ finding can be trusted. It is not part of a diagnostic: `arch explain <CODE>` pr
 | [`E_DOOR_KIND_CLAUSE`](#e_door_kind_clause) | error | That clause is not available on this kind of door. |
 | [`E_DOOR_KIND_CURVED`](#e_door_kind_curved) | error | A sliding-family or garage door cannot sit on a curved wall. |
 | [`E_DOOR_LANDING`](#e_door_landing) | error | A door's `on <stair>.landing` names no landing it can stand on. |
+| [`E_DOOR_LIFT`](#e_door_lift) | error | A garage door's `lift` needs a `head`, and `lift high` a length below it. |
 | [`E_DOOR_OPEN_RANGE`](#e_door_open_range) | error | `open` must be between 0 and 1. |
 | [`E_DOOR_WIDTH`](#e_door_width) | error | Door must have a positive width. |
 | [`E_DOTTED_DECL`](#e_dotted_decl) | error | A dotted name cannot be declared. |
@@ -263,7 +264,7 @@ finding can be trusted. It is not part of a diagnostic: `arch explain <CODE>` pr
 | [`W_GARAGE_OPENING_UNDERSIZED`](#w_garage_opening_undersized) | warning | A garage's vehicle door is too narrow to drive a car through. |
 | [`W_GARAGE_TOO_NARROW`](#w_garage_too_narrow) | warning | A garage is too narrow, or too shallow, to park in. |
 | [`W_GLYPH_UNSUPPORTED`](#w_glyph_unsupported) | warning | PDF/PNG text has characters no embedded font can draw. |
-| [`W_GRID_SNAPPED`](#w_grid_snapped) | warning | `grid` moved a written size or door position. |
+| [`W_GRID_SNAPPED`](#w_grid_snapped) | warning | `grid` moved a written size, or the position of a door or a window. |
 | [`W_HABITABLE_NO_WINDOW`](#w_habitable_no_window) | warning | A living room, dining room or kitchen has no window. |
 | [`W_HATCH_SCALE`](#w_hatch_scale) | warning | Hatch scale must be positive; using 1. |
 | [`W_HEADROOM_NOT_DRAWN`](#w_headroom_not_drawn) | warning | A room is missing some or all of its headroom lines, or a line is drawn without its label. |
@@ -708,7 +709,7 @@ let x = sqrt(4)   # fixed: within the domain
 
 *error* — That clause is not available on this kind of door.
 
-**Cause.** A `door` statement carries a clause its kind has no meaning for: `hinge` on any of the sliding family (`sliding`/`glazed_sliding`/`barn`/`bifold`/`pocket` — nothing is hinged to a jamb) or on a `double` door (a leaf hangs on each jamb, so there is no side to choose), `swing` on a `sliding`, `glazed_sliding` or `pocket` door (the panel stays in the plane of the wall, or inside it), or `slide`/`open` on a `hinged` or `double` door (nothing travels along the wall). `slide both` (two leaves, one past each jamb) belongs to `barn` and `pocket` only: on a `sliding` or `glazed_sliding` door the bypass panels never leave the reveal and `bifold` does not take it, so there it is this error at the word `both`, with no machine fix (the kind is the author's choice). ArchLang refuses rather than draws the statement as if the clause were absent — silently ignoring a written clause is the silent-error design this project rules out (the v1.23 precedent: rectangle-only clauses REFUSE a polygon room rather than approximate it).
+**Cause.** A `door` statement carries a clause its kind has no meaning for: `hinge` on any of the sliding family (`sliding`/`glazed_sliding`/`barn`/`bifold`/`pocket` — nothing is hinged to a jamb) or on a `double` door (a leaf hangs on each jamb, so there is no side to choose), `swing` on a `sliding`, `glazed_sliding` or `pocket` door (the panel stays in the plane of the wall, or inside it), or `slide`/`open` on a `hinged` or `double` door (nothing travels along the wall). `lift` (where the open panel goes) belongs to `garage` only, and a `garage` door takes nothing else. `slide both` (two leaves, one past each jamb) belongs to `barn` and `pocket` only: on a `sliding` or `glazed_sliding` door the bypass panels never leave the reveal and `bifold` does not take it, so there it is this error at the word `both`, with no machine fix (the kind is the author's choice). ArchLang refuses rather than draws the statement as if the clause were absent — silently ignoring a written clause is the silent-error design this project rules out (the v1.23 precedent: rectangle-only clauses REFUSE a polygon room rather than approximate it).
 
 **Fix.** Delete the clause (the machine-applicable fix does exactly that), or change the door's kind to one the clause belongs to. `swing` on a `barn` or `bifold` door is legal and means which FACE of the wall the panel hangs on or folds toward — it is not a leaf arc.
 
@@ -763,6 +764,27 @@ door on n at 1800 width 900 on st1.landing   # error: half of the doorway is pas
 stair id=st1 dir up width 1000 { flight at (0,1100) size 1000x1300 landing at (0,100) size 2000x1000 flight at (1000,1100) size 1000x1300 }
 wall id=n exterior thickness 200 { (0,0) (4000,0) }
 door on n at 1000 width 900 on st1.landing   # fixed: the whole doorway is against it
+```
+
+## E_DOOR_LIFT
+
+*error* — A garage door's `lift` needs a `head`, and `lift high` a length below it.
+
+**Cause.** `lift standard|high <mm>|vertical` says where a `garage` door's panel goes when it opens, and the plan draws how far it reaches into the room: the `head` for `standard`, the `head` less the length for `high`. Either is refused on a door that writes no `head`, because the default head is an assumption and a depth drawn from it would look measured. The length after `high` counts from the head of the opening up to where the panel turns level, so it must be more than 0 (at 0 the panel turns at the head: `lift standard`) and less than the `head` (from there on nothing is left to turn level: `lift vertical`). `lift vertical` reaches nowhere into the room and needs no `head`.
+
+**Fix.** Write the door's `head` in millimetres; for `lift high`, a length more than 0 and less than it, or the word the length already means: `lift standard` or `lift vertical`.
+
+```arch static
+wall id=w exterior thickness 240 { (0,0) (6000,0) }
+door garage on w at 50% width 3500 lift standard   # error: no head
+```
+
+**Fixed.**
+
+```arch static
+height 4000
+wall id=w exterior thickness 240 { (0,0) (6000,0) }
+door garage on w at 50% width 3500 lift standard head 3500   # fixed: the panel is 3500 deep
 ```
 
 ## E_DOOR_OPEN_RANGE
@@ -1720,16 +1742,17 @@ plan "K" {
 
 *error* — A keep where it cannot be checked.
 
-**Cause.** A `keep` sits inside a `component` (a `place`d instance, a bare call or an imported file), where it would be checked once per instance in the instance's own frame; or a `keep stacked` sits inside a `level` block or in a plan with fewer than two storeys (it compares storeys, so it belongs at the plan's root); or another form sits at the root of a multi-storey plan, where it measures no storey (refused once, with no level); or a `keep site …` sits inside a `level` block (it reads the whole lot and every storey, so it belongs at the plan's root).
+**Cause.** A `keep stacked` or `keep site …` sits inside a `component`, or a keep in a `place`d component names an `axis` (a component's keeps are checked in each instance, in its own frame, and that has no storeys, lot or axes); or a `keep stacked` sits inside a `level` block or in a plan with fewer than two storeys (it compares storeys, so it belongs at the plan's root); or another form sits at the root of a multi-storey plan, where it measures no storey (refused once, with no level); or a `keep site …` sits inside a `level` block (it reads the whole lot and every storey, so it belongs at the plan's root).
 
 **Fix.** Move the keep into the plan (or the `level` block) whose geometry it reads; put a `keep stacked` at the root of a multi-storey plan, and a `keep site` at the plan's root, outside every `level`.
 
 ```arch static
 plan "K" {
   units mm
+  axes { x at 0 }
   component bay() { room id=r at (0,0) size 3000x3000
-    keep min clear r 2800 }
-  place bay() as w at (0,0)   # error: a keep inside a component
+    keep align axis 1 r.left }
+  place bay() as w at (0,0)   # error: a placed component has no axis
 }
 ```
 
@@ -1738,9 +1761,11 @@ plan "K" {
 ```arch static
 plan "K" {
   units mm
-  component bay() { room id=r at (0,0) size 3000x3000 }
+  axes { x at 0 }
+  component bay() { room id=r at (0,0) size 3000x3000
+    keep fixed r.left at 0 }
   place bay() as w at (0,0)
-  keep min clear w.r 2800   # fixed: the keep is at plan level
+  keep align axis 1 w.r.left   # fixed: the keep on the axis is at plan level
 }
 ```
 
@@ -4410,7 +4435,7 @@ dim (300,-100)->(300,100) offset 0   # fixed: room chains, and the thickness by 
 
 **Category.** suspicious
 
-**Cause.** A piece of furniture/fixture or a `column` sits in the clear landing space immediately on either side of a door or a leaf-less (cased) `opening`, so you cannot pass through the doorway even when the leaf is open. The landing runs jamb to jamb and `doorwayLandingMm` deep (300 mm; 450 under `accessibility-advisory`) past each FACE of the wall, where a person standing in the doorway stands (the datum `W_LEAF_ACROSS_DOORWAY` reads too). This is the approach path, distinct from the leaf's swing arc (`W_SWING_OBSTRUCTED`). The warning states the landing depth required, the depth actually left, and the shortfall; a cased opening is named by the rooms it joins. A cased opening up to 1200 mm wide (a doorway's width) is judged as a door is: any piece or `column` in its landing blocks it. A wider one, an open-plan join or the full shared edge an `open between` derives, is blocked only when the pieces and columns in its landing leave no 1200 mm stretch of it clear (along the wall, jamb to jamb); its warning states the approach depth and the stretch left. A counter across a cased opening is a servery hatch and is not read, and a `garage` door is a vehicle door, not a pedestrian doorway: the car in front of it is not read. What stands in a reach-in closet does not block the doorway it is reached through: a rectangular room whose only use is `storage`, with walls at least 2100 mm high on all four sides and at most 700 mm deep between them, whose doors and openings are all in one long side and lead to one room. A `column` in it still counts. A `column` counts only where it stands clear of the walls, and touching the landing is clear; the plan does not say whether it can move, so the warning names it before any piece. A door on a stair landing (`on <stair>.landing`) stands above the furniture on the floor, so only a column is read there, and a move is given only when the doorway stays on the landing. A statement that draws several elements (a loop, a component used twice) carries a fix only when they all need the same edit.
+**Cause.** A piece of furniture/fixture or a `column` sits in the clear landing space immediately on either side of a door or a leaf-less (cased) `opening`, so you cannot pass through the doorway even when the leaf is open. The landing runs jamb to jamb and `doorwayLandingMm` deep (300 mm; 450 under `accessibility-advisory`) past each FACE of the wall, where a person standing in the doorway stands (the datum `W_LEAF_ACROSS_DOORWAY` reads too). This is the approach path, distinct from the leaf's swing arc (`W_SWING_OBSTRUCTED`). The warning states the landing depth required, the depth actually left, and the shortfall; a cased opening is named by the rooms it joins. A cased opening up to 1200 mm wide (a doorway's width) is judged as a door is: any piece or `column` in its landing blocks it. A wider one, an open-plan join or the full shared edge an `open between` derives, is blocked only when the pieces and columns in its landing leave no 1200 mm stretch of it clear (along the wall, jamb to jamb); its warning states the approach depth and the stretch left. A counter across a cased opening is a servery hatch and is not read, and a `garage` door is a vehicle door, not a pedestrian doorway: the car in front of it is not read. What stands in a reach-in closet, or in the room behind one, does not block the doorway it is reached through: a rectangular room whose only use is `storage`, with walls at least 2100 mm high on all four sides and at most 700 mm deep between them, whose doors and openings are all in one long side and lead to one room. A `column` in it still counts. A `column` counts only where it stands clear of the walls, and touching the landing is clear; the plan does not say whether it can move, so the warning names it before any piece. A door on a stair landing (`on <stair>.landing`) stands above the furniture on the floor, so only a column is read there, and a move is given only when the doorway stays on the landing. A statement that draws several elements (a loop, a component used twice) carries a fix only when they all need the same edit.
 
 **Fix.** Move the obstruction clear of the opening by the shortfall the warning quotes (`archlang repair` computes the smallest clearing shift), shrink it by that much on the axis facing the doorway (offered only where its `size`, with a new `at` when the hint quotes one, does that, and what is left is still a usable size: never a bed, a fixture its maker sizes, or a piece at a door from outside, whose clear floor is deeper), or move the door or opening along its wall so its landing misses it (an opening `open between` derives has the rooms' shared edge as its span, so there the piece moves). A fix, when one is found (maybe-incorrect), moves a door or an opening written at a literal position along its wall until its landing and swing are clear.
 
@@ -5034,9 +5059,9 @@ room at (0,0) size 4000x3000 label "ห้องครัว"   # -f pdf / -f pn
 
 ## W_GRID_SNAPPED
 
-*warning* — `grid` moved a written size or door position.
+*warning* — `grid` moved a written size, or the position of a door or a window.
 
-**Cause.** `grid <g>` rounds a written value to a multiple of `g` (under `grid 100`, `size 2750x7000` is drawn 2800 deep). Reported for a rectangle room or furniture `size`, a wall thickness (`walls from rooms` too) and a door's `at (x,y)`, with the value as written and as drawn. The snapping is unchanged. Informational: `validate` ranks it last for `next` (tier `info`).
+**Cause.** `grid <g>` rounds a written value to a multiple of `g` (under `grid 100`, `size 2750x7000` is drawn 2800 deep). Reported for a rectangle room or furniture `size`, a wall thickness (`walls from rooms` too) and the `at (x,y)` of a door or a window, with the value as written and as drawn. The snapping is unchanged. Informational: `validate` ranks it last for `next` (tier `info`).
 
 **Fix.** Write a multiple of the grid, or set a finer `grid`.
 
