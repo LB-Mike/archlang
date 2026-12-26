@@ -163,9 +163,9 @@ const BASELINE: [string, string, string][] = [
     "examples/hexagon-pavilion.arch",
     // RM9.536: no line across a doorway; extents and view (was 62e33d1d) — DXF
     // RM9.520 moves the block of a cased opening on an arc 1.7 mm onto it (was 2c06b5cf) — DXF
-    "5329f64103e020a2845acdc0fa15283e13e14753643061158da1a560d50daa9c", // RM9.510: a free wall end stops on its last point (was 9f4aa5a8). RM9.367: remove duplicate φ6000 (was 114a888c)
+    "88355c4fe1339dc8e206a385692c910f07e371c201a72fe0c4306528ed049378", // RM9.609: hexagon-pavilion's east and west partitions run into the drum (was 5329f641). RM9.510: a free wall end stops on its last point (was 9f4aa5a8). RM9.367: remove duplicate φ6000 (was 114a888c)
     // RM9.535: no box round a doorway, page at most 14,400 pt (was eb81ceac) — PDF
-    "e2b80d27c6e7c3679390ef2650c4c9252c3134e52fa5a0ca22c001f9ac010870", // RM9.510: a free wall end stops on its last point (was c93804d6) — PDF. RM9.367: remove duplicate φ6000 (was f04f6e01)
+    "957db9f17bed30992126cc6bf36715f6d8257d65bf76e38fc19c63d4229dcef6", // RM9.609: hexagon-pavilion's east and west partitions run into the drum (was e2b80d27). RM9.510: a free wall end stops on its last point (was c93804d6) — PDF. RM9.367: remove duplicate φ6000 (was f04f6e01)
   ],
   // RM4.2 (J18): a cased opening is a block; with its blocks taken off it is the previous digest (`test/dxf-pin-projection.test.ts`) (was d46dd867)
   [

@@ -39,6 +39,9 @@
  *   `wall:shell` of L1 stops at 2800 under it out to the middle of the wall, where it went to 3000. The ledger gains
  *   `slab-under-outdoor`, and the wall's `part-stops-under-slab-above` row has the larger plan.
  *
+ * RM9.609 (coordinator's approval on #2477, 2026-12-26): library-pavilion moves (was ab6590b4). Its round walls and the
+ * walls that end in them are cut at the same points; the code without the change still gives the old value.
+ *
  * An edited plan: take its value again from the code before the change. An intended change of the mesh: first check
  * that the old code still gives these, name the plans that moved and why, then take them from the new code. A new plan
  * need not be added.

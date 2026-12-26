@@ -165,6 +165,7 @@ export const PLAN_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
         hemisphere: { enum: [...HEMISPHERES], description: "Hemisphere the building sits in. Defaults to north." },
       },
     },
+    schedule_fixtures: { type: "boolean", description: "Draw the per-room fixture schedule from furniture." },
     dims_auto: {
       enum: [...AUTO_DIMS_MODES],
       description:
@@ -289,6 +290,12 @@ export const PLAN_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
           enum: [...WALL_STATUSES],
           description:
             "`status existing|demolish|new`: the status of every wall the statement derives (as on a wall). Omitted when not written.",
+        },
+        after_openings: {
+          type: "integer",
+          minimum: 0,
+          description:
+            "How many rows of `openings` the statement is written after, so an opening an `open` clause derives keeps its place among them. Omitted when it comes before them all.",
         },
         open: {
           type: "array",

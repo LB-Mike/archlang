@@ -103,6 +103,9 @@ export const LANEWAY_GLB_SHA256 = "6672e4937833d32e9eba25e9777251f7f3d7990b566d1
  * RM8.6c (2026-12-25): relational and two-bed move. A passage named after its two rooms (`open between a and b` with
  * no `id`) has its lining and casing, as one with an `id` had, except at an end where none of its wall is left. Taking
  * those nodes and their ledger rows away, with the old `opening-trim-omitted` rows back, gives the old values.
+ * RM9.609 (coordinator's approval on #2477, 2026-12-26): aquarium and hexagon-pavilion move. A round wall and the walls
+ * that end in it are cut at the same points, so the slivers up to 2 mm deep between their chords are gone. The code
+ * without the change still gives the old values.
  */
 export const NO_GROUND_GLBS: Readonly<Record<string, string>> = {
   "accessible.arch": "dd40ce66d84b073ea86a0c488c074917fae024829975633d49eafd84a5ed51a3",
@@ -171,6 +174,9 @@ export const NO_GROUND_GLBS: Readonly<Record<string, string>> = {
  * and b` with no `id`) has its lining and casing, as one with an `id` had, except at an end where none of its wall is
  * left. Taking those nodes and their ledger rows away, with the old `opening-trim-omitted` rows back, gives the old
  * values. knob-flat builds what it built: none of its passage's wall is left, and only its ledger row differs.
+ * RM9.609 (coordinator's approval on #2477, 2026-12-26): aquarium and hexagon-pavilion move. A round wall and the walls
+ * that end in it are cut at the same points, so the slivers up to 2 mm deep between their chords are gone. The code
+ * without the change still gives the old values.
  */
 export const NO_STEPS_MESHES: Readonly<Record<string, string>> = {
   "accessible.arch": "53ba297a17834f9c11d05417d4b91bcaf059adbe89903f29b12915db534814b6",

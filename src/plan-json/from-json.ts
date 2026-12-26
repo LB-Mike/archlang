@@ -227,6 +227,8 @@ export function validatePlanJson(json: unknown, val: Validator): PlanJson | null
 
   if (json.site !== undefined) validateSite(json.site, "/site", val);
   if (json.paper !== undefined) validatePaper(json.paper, "/paper", val);
+  if (json.schedule_fixtures !== undefined && typeof json.schedule_fixtures !== "boolean")
+    val.err("/schedule_fixtures", "expected a boolean");
 
   // Accept-list DERIVED from the parser's own `AUTO_DIMS_MODES`, never retyped — the same
   // law the `uses` enum learned when a thirteenth use kind made `planToJson` emit a
@@ -618,6 +620,8 @@ function validateWallsFromRooms(w: unknown, path: string, val: Validator): void 
     if (!(isNum(w[k]) && (w[k] as number) > 0)) val.err(`${path}/${k}`, "expected a number greater than 0");
   }
   validateWallStatus(w.status, `${path}/status`, val);
+  if (w.after_openings !== undefined && !(Number.isInteger(w.after_openings) && (w.after_openings as number) >= 0))
+    val.err(`${path}/after_openings`, "expected a whole number of `openings` rows, 0 or more");
   if (w.except !== undefined) {
     if (!Array.isArray(w.except)) val.err(`${path}/except`, "expected an array of room ids");
     else

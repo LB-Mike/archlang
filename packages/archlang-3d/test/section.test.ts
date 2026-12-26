@@ -963,6 +963,8 @@ describe("T4: the rays find each planted fault", () => {
  * row moves with the plan's source, its mesh or the envelope, and only with the reason in the commit. Stairs drawn
  * (card DS15) moved garden-house, haus_winders, hillside-villa and two-storey, each in the one section its stair
  * shows in, and in no elevation.
+ * RM9.609 (coordinator's approval on #2477): aquarium moves. Its round wall and the walls that end in it are cut at the
+ * same points (`wallOwnership`).
  */
 const PINS: ReadonlyArray<readonly [plan: string, sha256: string]> = [
   ["aquarium", "336af8364bbc9735a82cb27e8b10b935205539e42f0260438d8fdea2d5ea9a62"],
