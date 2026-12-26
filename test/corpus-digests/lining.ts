@@ -13,7 +13,7 @@ import { digestTable } from "../helpers/digest-table.js";
 export const LINING = digestTable("LINING", [
   ["b8a82cbd0301b1ca519eb0dd79dd587c1bc180e44ae7d75e88f3542568ff620b", "examples/accessible.arch"],
 
-  ["254623ea349f5bf9524a9a0344cacdd93eae136851823a21e7a35237039c53e6", "examples/aquarium.arch"],
+  ["2ac42535749f3f1182ad3d2e5b1fa7fa395d2bce996d60fd64dbe3d1c736645f", "examples/aquarium.arch"],
 
   ["c693164adf32ccbf35c4b674c58d7d1d162f7eef6a5538c9ab52780aee053e1d", "examples/attached.arch"],
 

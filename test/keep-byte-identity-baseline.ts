@@ -396,7 +396,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/aquarium.arch",
-    "093b79188f2b64ba2d472c76de582ec62db932d4ccf30c9d77e35f40a0188edc",
+    "dd1146c36775ba9da2ea799bf9456928e912b3f873a9e834ca8b1d340873e585",
     3350,
   ],
   [
@@ -1561,7 +1561,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "test/defect-corpus/space-not-enclosed/wall-end-short-derived.clean.arch",
-    "48d53313fa84dadcf1e1482df05b864b2d8591e694463a393d9a72f2c6dcc09b",
+    "020a1b94eb734a4388632c5758cfe04b76ce778e5e39fc75e4142f328f74eded",
     295,
   ],
   [
@@ -1571,7 +1571,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "test/defect-corpus/space-not-enclosed/wall-end-short.clean.arch",
-    "d7f9cfac95a5562f5c8101ff4eecfb1d56f516f53d132478b61901d7dec4dac0",
+    "0b6937ee71883168e756c942137e56c49a667162b11b74d80ad6265a5fe30e1a",
     131,
   ],
   [

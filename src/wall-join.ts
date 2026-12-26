@@ -40,5 +40,10 @@ export function joinWallSet<W extends JoinableWall>(
   return joinCounted(walls, groupKeys, split, undefined, materialGroupOf);
 }
 
+/** The walls' solid as the drawing has it: every end on the point it is written to, so a gap is open. */
+export function joinWallSetAsWritten<W extends JoinableWall>(walls: readonly W[]): JoinedWallSet | null {
+  return joinCounted(walls, [], undefined, undefined, materialGroupOf, undefined, undefined, true);
+}
+
 /** The joinery group a wall's fill joins by its hatch alone: {@link joinWallSet}'s, the public one. */
 const materialGroupOf = (w: JoinableWall): string => hatchKey(hatchOf(w));

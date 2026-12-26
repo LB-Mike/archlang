@@ -84,9 +84,9 @@ const BASELINE: [string, string][] = WHOLE.rows([
   // RM1.5b: a printed negative half rounds away from zero (was 312d45db)
   ["test/keep-corpus/min-clear-arcbbox.arch", "fd9354e0dffd72b93bee3c0b8b3c091b32220e7084598cbbb47bfd35905a7bbc"], // RM9.510: a free wall end stops on its last point (was 2ca87291).
   ["test/keep-corpus/min-clear-derived.arch", "9d01238394adb6ce67d83e97a6a6034be5655576b764eb0916c4b7515f1548f3"],
-  ["test/keep-corpus/min-clear-joins.arch", "ed6e80ab2e0d7cef6a077b5b85f0419e9a687e626f7f27be1d72b9518a0e5d0b"],
-  ["test/keep-corpus/min-clear-lining300.arch", "f39fadcdcc8407889e231de3bf62ce2195be899b0d1c5c5c91fdf29ee2f4faff"],
-  ["test/keep-corpus/min-clear-nib100.arch", "7db3972392a201cc83f5135f99d6c0511fb02a8f22bc8a482782fbacdc18e70a"],
+  ["test/keep-corpus/min-clear-joins.arch", "b8aec42634002555a7ef3ac2b7fd6acf7b8b61c71d0c82e77a8fdc0454afb75a"],
+  ["test/keep-corpus/min-clear-lining300.arch", "7c26524e64eed9c14b7b5783b53e6dc0be6a71da8294774f44df9db6e1bb598a"],
+  ["test/keep-corpus/min-clear-nib100.arch", "3ca472d54a505d98535d5b392df94c54447821ee66c45a5d3b9b1b3eb4b68e1d"],
   ["test/keep-corpus/min-clear-t45.arch", "2c20cae416ed9f577788a55cb861d07acea9a4ba5eb3e999330114fc15389e28"], // RM9.510: a free wall end stops on its last point (was 74e56c50).
   ["test/keep-corpus/min-clear-thick2face.arch", "2e8669cb3a688895176d05595a607cb5ed6dc107e816f017e2eb49f55f296858"],
   ["test/keep-corpus/min-clear-thick2full.arch", "1a52bae7fd37714cb53b9b9c94d9ce01dfcb9ca723697fe2d9f412880d487c71"],

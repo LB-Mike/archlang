@@ -30,7 +30,7 @@ const API: CompilerApi = { compile, describe: describePlan, lint };
 /** Measured with `src/` at `bceea2334` (see the header): `[digest, row]`. */
 const BASELINE: [string, string][] = [
   ["8b38509c80545ae419b96083f6cc9f1fcd89e429ba665d2e863a9790452977d0", "examples/accessible.arch"],
-  ["87c006704c06f204f3b3b70909a78ac774251cc2c8123dfdfdcd7b4ba2bf638c", "examples/aquarium.arch"],
+  ["6cd3776646cbd33fd10c7faefd1a25838a4eee93ab75eac0109081a10bed3984", "examples/aquarium.arch"],
   // RM9.458: `depends` lists what a room in a `strip` reads (`on`, `params`); owner agreed 2026-12-24 (was 0da97f1c)
   ["4476ab1871ddc63037064bdc3dc355cefafb463d6492433d4a70b1a2aa49d255", "examples/attached.arch"],
   // RM9.299: fridge redrawn (was f921f806)

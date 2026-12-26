@@ -24,6 +24,9 @@
  * An end that keeps its cap for a wall of another set, below or beside, is marked (`WallEnds.kept`), since the
  * walls it is joined with do not show why: a Scene carries the mark (`SceneWall._capped`) for a later re-join.
  *
+ * **As drawn.** The caps kept above are what the measures read ({@link wallEndFaces}). The drawing then stops each of
+ * them on its own point too ({@link endsAsWritten}), so a small gap shows and no wall is drawn longer than written.
+ *
  * A wall written twice over is one wall, whichever end each is written from: its copies take no part, and
  * stop where the first one stops. Nor do ends of one thickness close anything on each other where they leave one
  * point the same way, on one line or circle, as those of a wall written whole and again in parts: they share one cap.
@@ -423,27 +426,9 @@ export interface OtherWalls {
 /** A wall as {@link wallEndFaces} reads it: `_capped` names the ends an earlier reading kept for another set. */
 export type EndWall = CornerWall & { status?: string; _capped?: WallEnds["kept"] };
 
-/**
- * Each wall's end faces, by index into `walls`: the corner another wall's end makes with it
- * ({@link wallCorners}), or its own end point where it is free, and which ends keep their cap for a wall of
- * `others` alone. `undefined` for a wall that keeps both square caps of itself, `null` when every wall does.
- * The set is the walls that stand together.
- */
-export function wallEndFaces(
-  walls: readonly EndWall[],
-  { below = [], beside = [] }: OtherWalls = {},
-): Array<WallEnds | undefined> | null {
-  const first = firstOfEach(walls);
-  // A copy would be a third end on a corner's point: only the first of each wall makes corners.
-  const firsts = walls.flatMap((_, i) => (first[i]!.wall === i ? [i] : []));
-  const made = wallCorners(firsts.map((i) => walls[i]!));
-  const corners: Array<WallEnds | undefined> | null = made && walls.map(() => undefined);
-  firsts.forEach((i, k) => {
-    if (corners && made![k]) corners[i] = made![k];
-  });
-  const segs = bandSegments(walls, first);
+/** The caps of the ends that stand alone on their point, or share one cap there. */
+function loneCaps(walls: readonly EndWall[], segs: readonly WallSegment[][], intern: PointInterner): Cap[] {
   // Ends on one point stand in each other's caps: a corner, or a junction that keeps them. Unless they are one cap.
-  const intern = new PointInterner();
   const on = new Map<Point, End[]>();
   const take = (e: End): void => {
     const p = intern.get(e.at);
@@ -466,6 +451,78 @@ export function wallEndFaces(
     const e = ends[0]!;
     if (ends.every((o) => o === e || sameCap(e, o))) caps.push({ e, ends: new Map(ends.map((o) => [o.wall, o])) });
   }
+  return caps;
+}
+
+/** The two faces of a wall's end stopped flush on its point. */
+function flushAt({ s, which }: End): WallEndFace {
+  const side = (k: 1 | -1): Point => {
+    const f = offsetFace(s, k, s.thickness / 2);
+    return which === "start" ? faceStart(f) : faceEnd(f);
+  };
+  return { plus: side(1), minus: side(-1), free: true };
+}
+
+/** How near (mm) an end is to a curve's faces and still stands on its wall, as `./wall-ends.ts` reads a junction. */
+const ON_CURVE_MM = 1;
+
+/** Does `p` stand on the wall of the curve `s`, between its faces and within its sweep? */
+const onCurveWall = (p: Point, { arc, thickness }: WallSegment): boolean =>
+  arc !== undefined &&
+  Math.abs(Math.hypot(p.x - arc.center.x, p.y - arc.center.y) - arc.r) <= thickness / 2 + ON_CURVE_MM &&
+  arcContainsRay(arc, p);
+
+/**
+ * `ends` as the drawing lays them: a wall is drawn to the points it is written to. An end that keeps its square
+ * cap for a wall near it stops on its own point, so a gap in the plan shows as a gap, and a thick wall written to
+ * the face of a thin one does not come out of its far side. Left as they are: an end cut to its neighbours
+ * (`settled`), one kept for another set of walls, and one standing on a curved wall, which a square end would
+ * meet with a sliver. The measures (`../analyze/gross-area.ts`) read a small gap as closed.
+ */
+export function endsAsWritten(
+  walls: readonly EndWall[],
+  ends: ReadonlyArray<WallEnds | null | undefined>,
+  settled: (wall: number, which: Which) => boolean,
+): Array<WallEnds | null | undefined> {
+  const first = firstOfEach(walls);
+  const segs = bandSegments(walls, first);
+  const curves = segs.flat().filter((s) => s.arc);
+  const out = [...ends];
+  for (const { ends: shared } of loneCaps(walls, segs, new PointInterner())) {
+    const there = [...shared.values()];
+    if (there.some((e) => ends[e.wall]?.[e.which] || ends[e.wall]?.kept?.[e.which] || settled(e.wall, e.which)))
+      continue;
+    if (curves.some((s) => there.every((e) => e.s !== s) && onCurveWall(there[0]!.at, s))) continue;
+    for (const e of there) out[e.wall] = { ...out[e.wall], [e.which]: flushAt(e) };
+  }
+  first.forEach(({ wall, back }, i) => {
+    const w = out[wall];
+    if (wall !== i && w) out[i] = back ? reversedEnds(w) : w;
+  });
+  return out;
+}
+
+/**
+ * Each wall's end faces, by index into `walls`: the corner another wall's end makes with it
+ * ({@link wallCorners}), or its own end point where it is free, and which ends keep their cap for a wall of
+ * `others` alone. `undefined` for a wall that keeps both square caps of itself, `null` when every wall does.
+ * The set is the walls that stand together.
+ */
+export function wallEndFaces(
+  walls: readonly EndWall[],
+  { below = [], beside = [] }: OtherWalls = {},
+): Array<WallEnds | undefined> | null {
+  const first = firstOfEach(walls);
+  // A copy would be a third end on a corner's point: only the first of each wall makes corners.
+  const firsts = walls.flatMap((_, i) => (first[i]!.wall === i ? [i] : []));
+  const made = wallCorners(firsts.map((i) => walls[i]!));
+  const corners: Array<WallEnds | undefined> | null = made && walls.map(() => undefined);
+  firsts.forEach((i, k) => {
+    if (corners && made![k]) corners[i] = made![k];
+  });
+  const segs = bandSegments(walls, first);
+  const intern = new PointInterner();
+  const caps = loneCaps(walls, segs, intern);
   // Built, and charged, only where an end asks: closed walls and copies have none.
   const meets = caps.length > 0 ? capReader(walls, segs, (i) => corners?.[i], intern, true) : () => false;
   const asking = segs.reduce((n, of) => n + of.length, 0);
@@ -485,15 +542,9 @@ export function wallEndFaces(
       // Not by a wall that stops on the same line, as a new wall in a demolished one's place does.
       meetsBeside(c, capOf(c.e.s, c.e.which, -less, SNAP_MM, SNAP_MM));
     for (const e of ends) {
-      const side = (k: 1 | -1): Point => {
-        const f = offsetFace(e.s, k, e.s.thickness / 2);
-        return e.which === "start" ? faceStart(f) : faceEnd(f);
-      };
       out[e.wall] = {
         ...out[e.wall],
-        ...(kept
-          ? { kept: { ...out[e.wall]?.kept, [e.which]: true } }
-          : { [e.which]: { plus: side(1), minus: side(-1), free: true } }),
+        ...(kept ? { kept: { ...out[e.wall]?.kept, [e.which]: true } } : { [e.which]: flushAt(e) }),
       };
     }
     any = true;

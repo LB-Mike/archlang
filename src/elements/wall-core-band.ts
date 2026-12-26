@@ -62,6 +62,8 @@ export function coreBandNodes(
       work,
       () => "",
       (w) => (w.loadBearing ? w.thickness * ratio : 0),
+      undefined,
+      true,
     )?.result.fills[0]?.loops;
     return loops?.length
       ? [

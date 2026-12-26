@@ -57,7 +57,7 @@ const writesTheWord = (src: string): boolean => {
 /** Measured at `192bbca6c` (see the header). */
 const BASELINE: [string, string][] = [
   ["examples/accessible.arch", "e7a38f246ff6d2f558f12ba37a01667105eefc28cb65ff40c3d373a2e3af4ec3"],
-  ["examples/aquarium.arch", "19c309b531a000ed541478ffff7bf7b019ed33e17ab0fb4799d4e1848ba281cd"],
+  ["examples/aquarium.arch", "e763086b6704be8dff9f982d40e6f93070ae27b57325fdbf5ad9afd16f9ed0f1"],
   ["examples/attached.arch", "80e743735f2cfcb2ef2e2e00b237f0843afb987c82459d830cddad1f67296fac"],
   ["examples/bungalow.arch", "decdffcbd431009c52ea92795f0aba4acdf9668fdd0479ff83f58ad1b2a34d81"],
   ["examples/classroom-block.arch", "344493fb8fe0a119fbba564f018d84772fa48a728b7c09ef790745ff50485191"], // RM9.510: a free wall end stops on its last point (was f457e50a). RM9.542: classroom-block's first pupil pan stands 25 mm along its wall (was cd519559)

@@ -70,7 +70,7 @@ const worldOf = (dir: string | undefined): World | undefined => (dir ? makeNodeW
 /** Measured at `241fbfc3` (see the header): `[digest, row]`. */
 const BASELINE: [string, string][] = [
   ["ac74760a233566b21f2f6462f501d6ccffe8e90f14b30c7a2bda9c5515866a58", "examples/accessible.arch"], // net room stamps and basis note (was 7c828f62)
-  ["14be22ef571570013dac8074bffc0af2df1a22bb7173ec1d8c2d4fc3fb6d9563", "examples/aquarium.arch"], // Net stamp precision (was 14be22ef). net room stamps and basis note (was f0c7c61e). RM9.45 round 4: half-up net rounding (was d85c4e88)
+  ["5f5f2a8b744921b19192403d87109d8ca59ced554a621807366f58860522672f", "examples/aquarium.arch"], // Net stamp precision (was 14be22ef). net room stamps and basis note (was f0c7c61e). RM9.45 round 4: half-up net rounding (was d85c4e88)
   ["6786f684d55016db42fb0c56b29cc0f975c07cf2dd994bc6812fdf406f79e094", "examples/attached.arch"], // net room stamps and basis note (was 4bca852d)
   ["c1cb0d0399e2f3bad22e4fec706c922fb0c1d17c3ff6a252549b10b2b5a37eb5", "examples/bungalow.arch"], // RM9.299: fridge redrawn (was a0a7967f). net room stamps and basis note (was 22a74516); CV13 (was bbac7be3): example source edited (chairs added); CV11-examples (was 660fc41f): example source edited (hob landings added)
   ["fc9a2b507588780039b6bb66e457ee7d4f18c4a18cc7d4610a493a7c3b6671a0", "examples/classroom-block.arch"], // RM9.510: a free wall end stops on its last point (was 6b619300). RM9.542: classroom-block's first pupil pan stands 25 mm along its wall (was 954cfd0a). net room stamps and basis note (was 49800e96); SR7.37 (was c19f4ae4; tag fill)

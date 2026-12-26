@@ -19,7 +19,7 @@ export const WHOLE = digestTable("WHOLE", [
   ["90db6dadceeb4c8ebda69435201a449aedb02e64e060f3a18b7c80b3b4cd9789", "examples/accessible.arch"],
 
   // Net stamp precision (was 8e8dd808). net room stamps and basis note (was 0d4ae229); re-measured for PS2.4, see the header of test/import-module-lets.test.ts; PS2.10 dims fixed (byte-identity-baseline.ts); PS2.11e, see the header of test/import-module-lets.test.ts. RM9.45 round 4: half-up net rounding (was b9a763ab); re-measured for PS2.4, see the header of test/while-byte-identity-baseline.ts; PS2.11e, see the header of test/while-byte-identity-baseline.ts. RM9.45 round 4: half-up net rounding (was b9a763ab); RM1.4: benches written 1200x500. RM9.45 round 4: half-up net rounding (was b9a763ab)
-  ["8e8dd80882545c2d777c7dcbc00566e0507fd34142072d75917a60043ee14301", "examples/aquarium.arch"],
+  ["356c4ad28367325ffb287da2209eba2a7215846c43f40cb9128ad5298a2aade4", "examples/aquarium.arch"],
 
   // net room stamps and basis note (was 07995653)
   ["d337c30863b6fa49153709bd8040af20ae9c909454d99f27a3466440d57c505d", "examples/attached.arch"],
@@ -1037,10 +1037,10 @@ export const WHOLE = digestTable("WHOLE", [
   ["07748b9439fc5db018ad0d496762d3c37c2cedbf6c1d928a0a0f711fa58feb34", "table:open-crossing-plans#UNMOVED[3][1]"],
 
   // RM1.5b: a printed negative half rounds away from zero (was 1522a3c6). net room stamps and basis note (was 13ffcf3d); CV-F1 (was b063a68e): only lint()'s W_ROOM_NO_FIXTURE / W_ROOM_MISSING_DEFINING hint text moved (the CV-F1 quote); with that quote turned off the old digest returns
-  ["13e05b860f4e241d2c6fdabaff908f92bf75e24da12c5660eff3b1e63e85d385", "table:open-crossing-plans#UNMOVED[4][1]"],
+  ["cadb6e462c51639c7d38b197bf65029898dcde89f446bde70cb1dc58d92c3a9c", "table:open-crossing-plans#UNMOVED[4][1]"],
 
   // RM1.5b: a printed negative half rounds away from zero (was c968edb7). net room stamps and basis note (was 61c8f0c1); CV-F1 (was feb4d99b): only lint()'s W_ROOM_NO_FIXTURE / W_ROOM_MISSING_DEFINING hint text moved (the CV-F1 quote); with that quote turned off the old digest returns
-  ["dc8fa7a93803ee963c5087a1c07504da6635258caf2038048019b9d047abaa1d", "table:open-crossing-plans#UNMOVED[5][1]"],
+  ["f80ae8662f8849d1607573d166e56f8dafa9d755e387b7dc5938b67e1caaaafc", "table:open-crossing-plans#UNMOVED[5][1]"],
 
   // RM1.5b: a printed negative half rounds away from zero (was ed94d0de). net room stamps and basis note (was fd9f696d); CV-F1 (was d8516588): only lint()'s W_ROOM_NO_FIXTURE / W_ROOM_MISSING_DEFINING hint text moved (the CV-F1 quote); with that quote turned off the old digest returns
   ["ac787b2b56216e970c7635acf809e2ea48edc5eaaea11f777a286c5d30c663d8", "table:open-crossing-plans#UNMOVED[6][1]"],
@@ -1274,7 +1274,7 @@ export const WHOLE = digestTable("WHOLE", [
 
   // RM9.510: a free wall end stops on its last point (was 49e43a79)
   [
-    "18c2a606c264d811fb6bbee321a789f5ca8843f798092128441ca8b1c4c0a8d0",
+    "f00b6fa318fd33012ef32428b40e2bffe8755be342b92ea7b417a3b68e9ef02f",
     "table:shared-grid-plans#GRID_INLINE_ROWS[inline:grid-keep-on-a-wall]",
   ],
 

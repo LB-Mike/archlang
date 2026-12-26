@@ -35,8 +35,9 @@
  * shell that an exterior wall divides is refused (`exterior-ring-subdivided`), since nothing says
  * which side is the building.
  *
- * **A small gap in the shell.** Two ends that nearly meet keep their square caps (`src/geometry/free-ends.ts`),
- * which close a gap no wider than the two of them: it is measured as closed. A wider gap is an open shell.
+ * **A small gap in the shell.** The drawing shows it (`endsAsWritten`, `src/geometry/free-ends.ts`), but the square
+ * caps of two ends that nearly meet close a gap no wider than the two of them (`joinWallSet`), so it is
+ * measured as closed. A wider gap is an open shell.
  *
  * A storey with no floor that counts is `no-closed-exterior-ring` (walls-first plans whose shell
  * is an unjoined run, room-only sketches, open sites, rings with every room outside them). The

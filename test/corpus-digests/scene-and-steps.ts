@@ -15,7 +15,7 @@ export const SCENE_AND_STEPS = digestTable("SCENE_AND_STEPS", [
   ["c24b576ba79121aacd7f701e0e8de0ab6b040de19771f4347a0802ae3d4ad022", "examples/accessible.arch"],
 
   // RM9.520: two openings on arcs move 21 mm onto them (was be609874); Net stamp precision (was be609874). net room stamps and basis note (was a914093c); H10: +1469 ring scan, +939 overlap. RM9.45 round 4: half-up net rounding (was fbb15ba1)
-  ["707b9545a25de27c84948bb5eb5ad1af84992f124306babb591714f4655cf94b", "examples/aquarium.arch"],
+  ["3d57b3fa3a552be6d0373aa5017ffaef7bc5007eb7b956ddd848dfdca1a35701", "examples/aquarium.arch"],
 
   // net room stamps and basis note (was 44575ad4)
   ["61453cfb22c926e96be4b7810757fc84c87906c5e27f31d3384bfac9d065d738", "examples/attached.arch"],

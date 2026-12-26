@@ -111,7 +111,7 @@
 export const BASELINE: [string, string][] = [
   ["accessible", "63dc593f76e635558b755bcc4f3506ac237c4dca1d82ef39c5c1316c38ab79ea"], // net room stamps and basis note (was 697c1111)
 
-  ["aquarium", "b650cf833610c47cef3ddb4815b05a7af275e1dcd9f56e6167325b749147b7b0"], // Net stamp precision (was b650cf83). net room stamps and basis note (was e16a3e69); re-measured for PS2.4, see header; PS2.10 dims fixed, see header; PS2.11e, see header; ARC-W1, see header. RM9.45 round 4: half-up net rounding (was 5be2a96e)
+  ["aquarium", "26a4b3c1586b2874646498c09642a5bc9dd73197e1a4edd8ba51873a560b2965"], // Net stamp precision (was b650cf83). net room stamps and basis note (was e16a3e69); re-measured for PS2.4, see header; PS2.10 dims fixed, see header; PS2.11e, see header; ARC-W1, see header. RM9.45 round 4: half-up net rounding (was 5be2a96e)
 
   ["attached", "a91c27a202b69b1a16da36a4222c804a18e42f78591319c2ff24820ed43d273c"], // net room stamps and basis note (was ab37b900)
 

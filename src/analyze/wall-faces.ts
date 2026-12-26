@@ -5,7 +5,7 @@
  *
  * A face is a HOLE of the union of every wall's band: the solid the drawing draws for a wall
  * before any opening is cut (`wallBand()` in `src/geometry/band.ts`), joined by the one wall
- * joinery the drawing uses (`joinWallSet` in `src/wall-lowering.ts`). Doors and windows do
+ * joinery the drawing uses (`joinWallSetAsWritten`, `src/wall-join.ts`). Doors and windows do
  * not cut it, so a room with a door in its wall is still one closed face. The outline's
  * outer loops run with the solid on their right (positive area, clockwise on screen); a hole
  * runs the other way, so a face is an outline loop of negative area. A partition that stops
@@ -47,7 +47,7 @@ import { segmentsOfWall } from "../geometry.js";
 import { distPointToSegment } from "../geometry/polygon.js";
 import { roomCurveCount, roomExtent, roomRing } from "../geometry/room-ring.js";
 import type { RRoom, RWall } from "../ir.js";
-import { joinWallSet } from "../wall-join.js";
+import { joinWallSetAsWritten } from "../wall-join.js";
 import {
   type BoundaryPiece,
   boxesMeet,
@@ -278,10 +278,7 @@ export function wallFaces(
   const contacts = wallContacts(walls, MAX_WALL_CONTACTS);
   if (contacts > MAX_WALL_CONTACTS) return { refused: "too-many-wall-contacts", count: contacts };
   // The band before any opening is cut: a door in a wall leaves the face closed.
-  const joined = joinWallSet(
-    walls.map((w) => ({ ...w, openings: [] })),
-    [],
-  );
+  const joined = joinWallSetAsWritten(walls.map((w) => ({ ...w, openings: [] })));
   if (!joined) return null;
   const outline = joined.result.outline;
   const signed = outline.map(loopArea);

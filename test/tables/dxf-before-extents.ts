@@ -5,7 +5,7 @@
  */
 export const DXF_BEFORE_RM9_536: ReadonlyArray<readonly [row: string, digest: string]> = [
   ["examples/accessible.arch", "a4129468e4aef62a1a4661fcd6c35e2993a3aa5274ae51542538c2087a3ca10e"],
-  ["examples/aquarium.arch", "13c2b00514d66592e6abbc715d171b51aee4a3e1287105c75e49a68257df767f"], // RM9.520: two openings on arcs move 21 mm onto them (was d8653a51)
+  ["examples/aquarium.arch", "0efd9eda22480e1746e8cea4e4858cb40b3e68a326537288ebdaabcf5ce66a93"], // RM9.520: two openings on arcs move 21 mm onto them (was d8653a51)
   ["examples/attached.arch", "856a7a69e036bed60e0297f2e48bdb53a8a2bf27a6a790a2fe80d05aafa35324"],
   ["examples/bungalow.arch", "f79a98bcd55d29c332ec9e1479d5d80f9aa872d8b14d38e3019886d3275bbbee"],
   ["examples/classroom-block.arch", "f15d5ccb12399796c91433c4099c66f3a2be9f4eb4fb1211a3bbc78cf8f1c801"], // RM9.510: a free wall end stops on its last point (was 605d276f). RM9.542: its first pupil pan stands 25 mm along its wall (was 3f4240d6)

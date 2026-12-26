@@ -32,7 +32,7 @@ const API: OpeningHeadApi = { compile, describe: describePlan, lint, lintWithCov
 /** Measured at `9d2df988e` (see the header): `[digest, row]`. */
 const BASELINE: [string, string][] = [
   ["4a512ebc5602df4bd5b9cffe28773ee25f717a6890c48eeff03bc50253901dc7", "examples/accessible.arch"],
-  ["f36ff9bdbb47f65746de6f67ba3487b6d267d18ffc9f977eb3b52166238cec8b", "examples/aquarium.arch"],
+  ["40f5701bf1b7e552e20c4839402a1128a415f09a35aeb382f0e47ba4c2b5fa84", "examples/aquarium.arch"],
   ["db426e6de225b6e3f598dd143a298ae6c849f9f2170f48bc49912097ac2de144", "examples/attached.arch"],
   // RM9.299: fridge redrawn (was 46d1fc31)
   ["a80277a9c61433dd558fb37531d8490082f7cb703fde6b3cdb606b1081c10ee7", "examples/bungalow.arch"],

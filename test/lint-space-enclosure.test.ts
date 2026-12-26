@@ -790,7 +790,7 @@ describe("review round 3 — a room's inside test is charged per probe, before t
     expect(Math.max(...rooms.map((r) => r.poly?.length ?? 4))).toBe(56);
     const wf = wallFaces(ir!.walls, rooms, rooms);
     if (!wf || "refused" in wf) throw new Error(`refused: ${JSON.stringify(wf)}`);
-    expect(wf.budget.candidateTests).toBe(9_306_756);
+    expect(wf.budget.candidateTests).toBe(9_165_800);
     expect(wf.budget.candidateTests).toBeLessThan(FACE_BUDGET_CAPS.candidateTests / 20);
     expect(lintCoverage(src)!.families.find((f) => f.family === "enclosure")).toEqual({
       family: "enclosure",

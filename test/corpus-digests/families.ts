@@ -15,7 +15,7 @@ export const FAMILIES = digestTable("FAMILIES", [
   ["0fef2a3271d0208cb4e47b32ca2f112fa786fa3b9269b74b7c95793058b60abf", "examples/accessible.arch"],
 
   // Net stamp precision (was 3edb64cc). net room stamps and basis note (was 716e2346); RM9.45 round 4: half-up net rounding (was 21b55444)
-  ["3edb64ccdd0ab6cd4c8a3ed9d8f0730c65001d8a949eb04a77380357ecbd5be8", "examples/aquarium.arch"],
+  ["7b8ad09a641a96914d7c072614bf681768e9e8de6cfa556c1c64f04226e0cd3c", "examples/aquarium.arch"],
 
   // net room stamps and basis note (was b65120c0)
   ["6d3442eebc0865bbc16f0d75a065f5b5a00b2af9f12c845199c21cd30884079a", "examples/attached.arch"],

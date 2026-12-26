@@ -46,6 +46,7 @@ export function classifyWallSet(
     drawnGroupOf,
     undefined,
     around,
+    true,
   );
   const split = joined?.result.split;
   if (!joined || !split) return null;
@@ -69,6 +70,7 @@ export function classifyWallSet(
       (w) => (isNewWork(w) ? newKey(hatchOf(w)) : hatchKey(hatchOf(w))),
       undefined,
       around,
+      true,
     )?.result.split;
     if (byMaterial) materials = newHatches.map((hatch) => ({ hatch, byClass: byClassOf(byMaterial, newKey(hatch)) }));
   }

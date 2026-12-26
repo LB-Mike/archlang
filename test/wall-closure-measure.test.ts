@@ -55,9 +55,9 @@ suite("wall closure, measured (G5, issue #346)", () => {
     // shell's inner face at y 100, which is what the message gives).
     expect(svgOf(src)).toContain("M 3950,2100 L 3950,230 L 4050,230 L 4050,2100 Z");
     expect(svgOf(src)).toContain("L 6750,100 L 6750,-100");
-    // The clean twin is drawn flush on the face (4050,100 .. 3950,100 in one outline).
+    // The clean twin is drawn to its last point too, y 150: the check counts the 50 mm past it, the drawing doesn't.
     expect(codes(read(`${SHORT}.clean.arch`))).toEqual([]);
-    expect(svgOf(read(`${SHORT}.clean.arch`))).toContain("L 4050,100 L 4050,2100 L 3950,2100 L 3950,100");
+    expect(svgOf(read(`${SHORT}.clean.arch`))).toContain("M 3950,150 L 4050,150 L 4050,2100 L 3950,2100 Z");
   });
 
   it("an authored wall 80 mm from a derived partition raises it too, naming no id in the message", () => {

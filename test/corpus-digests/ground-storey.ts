@@ -13,7 +13,7 @@ import { digestTable } from "../helpers/digest-table.js";
  */
 export const GROUND_STOREY = digestTable("GROUND_STOREY", [
   // Net stamp precision (was b0938238). net room stamps and basis note (was c943f344); re-measured for PS2.4, see the header of test/outdoor-byte-identity.test.ts; PS2.10 dims fixed (byte-identity-baseline.ts); PS2.11e, see the header of test/outdoor-byte-identity.test.ts. RM9.45 round 4: half-up net rounding (was 790a74f6); re-measured for PS2.4, see the header of test/roof-void-byte-identity.test.ts; PS2.11e, see the header of test/roof-void-byte-identity.test.ts. RM9.45 round 4: half-up net rounding (was 790a74f6)
-  ["b0938238cb3aa586cd93d2dc26103f9b9a0970876cf5ed58608ac5bdf7020b5d", "examples/aquarium.arch"],
+  ["f178614c0862bbcd125476c4e0882b5ac9884f465190a3c8b65380f7177bf308", "examples/aquarium.arch"],
 
   // Net stamp precision (was d8a1bac0). single rounding of room stamps (was 7c7eaab2); net room stamps and basis note (was b523d020); PS2.10 dims fixed (byte-identity-baseline.ts); PS2.11e, see the header of test/outdoor-byte-identity.test.ts; PS2.11e, see the header of test/roof-void-byte-identity.test.ts
   ["7c7eaab20ff976eb8e837a2ae59082d3f571cc3bc574300709dbacefad33b6dc", "examples/gallery-l.arch"],

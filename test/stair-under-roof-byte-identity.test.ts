@@ -45,7 +45,7 @@ const BASELINE: [string, string][] = [
   // RM9.183 (decision on #2401): only the analysis steps `lint()` notes, 958 to 1225, for the index's columns (was 2c14a8fa)
   ["examples/accessible.arch", "e5ab913bb64bc0f2affb9480c9615d015b82daf01c7886764b6a2d6605fea53e"],
   // RM9.183 (decision on #2401): only the analysis steps `lint()` notes, 5904 to 7021, for the index's columns (was bdc06201)
-  ["examples/aquarium.arch", "b2faf6f0ff49a9e781ccdddc4ddef371da144fb9077cf223fb5d397a662d7fbb"],
+  ["examples/aquarium.arch", "b4cc62e450a5be86af220f30e34461822de303144ebca05af2edf6025537dcde"],
   // RM9.183 (decision on #2401): only the analysis steps `lint()` notes, 635 to 670, for the index's columns (was 351e1f23)
   ["examples/attached.arch", "c2af278cce4bf7a2932fc292e264e6712c1f5cea68c8e9b990680ea8ca1cc234"],
   // RM9.299: fridge redrawn (was 9972c649) — lint work on the new marks 5769 → 5808

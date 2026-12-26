@@ -51,9 +51,9 @@ const BASELINE: [string, string, string][] = [
     // RM9.520: two openings on arcs move 21 mm onto them (was d8653a51) — DXF
     // RM9.536: no line across a doorway; extents and view (was d8653a51) — DXF
     // RM4.2 (J18): a cased opening is a block, at the point RM9.520 moves onto the wall's line; with its blocks taken off it is the previous digest (was 136f783e) — DXF
-    "6a95383d368eb741b9350c00544f85336dc58e5236bcfa96f43778b389b7228e",
+    "db86c653651c7d91a7535618fc37b41ce37231607b3f34ed5fa5db500f73e0c8",
     // RM9.535: no box round a doorway, dashed line types, page at most 14,400 pt (was 407c70af) — PDF
-    "8de962ad3847dd2ce8203532b9f0050ee253fa90636808b795d580b35feaca39",
+    "4ff80a4138ebcf5d9eef2dea884ce6ac2dde1878cb6fc173785f3243397de41d",
   ],
   [
     "examples/attached.arch",
@@ -675,7 +675,7 @@ const worldOf = (name: string) => {
  * Every row's PDF pages without their compression (`pdfContent`), in table order: one digest for all, so a row
  * above that moves for its content moves this one too. Measured on the tree whose rows are above (RM9.384).
  */
-const PDF_CONTENT = "7d0551abba20bb39194284e4706da35234f7e97f892be280ef44add8e113ac60"; // RM9.510: a free wall end stops on its last point (was 5be12b85). RM9.542: classroom-block alone (was c09a6b3c)
+const PDF_CONTENT = "bef1a964245692f842a16fe01add454d23f748bffff273c2a4d641d2ba7dec16"; // RM9.510: a free wall end stops on its last point (was 5be12b85). RM9.542: classroom-block alone (was c09a6b3c)
 
 /** The optional `pdfkit` probe, once at collection time (see `test/roof.test.ts`). */
 async function hasPdfkit(): Promise<boolean> {

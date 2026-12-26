@@ -15,7 +15,7 @@ export const STAIR = digestTable("STAIR", [
   ["c5fcd91119181ed55f7bde038430193ebb05b4d3d43e6d487c0c935ffb5f2549", "examples/accessible.arch"],
 
   // RM9.520: two openings on arcs move 21 mm onto them (was 2cbb7a53); Net stamp precision (was 2cbb7a53). net room stamps and basis note (was bd2c1700); H10: +1469 ring scan, +939 overlap. RM9.45 round 4: half-up net rounding (was 8f2c02fb)
-  ["f1b02943dd42c680c0532ca936d8192be78bb2ed9d8c59873e036d70ff92012a", "examples/aquarium.arch"],
+  ["c6164ec8da096f69eebcde2a94d26b7dc06479613851d4aba04700b5da05ab78", "examples/aquarium.arch"],
 
   // net room stamps and basis note (was 90680592)
   ["d04f08347a425787c36d2927c09f0bb6b3f734f3ce7297c972873615f4490ccc", "examples/attached.arch"],

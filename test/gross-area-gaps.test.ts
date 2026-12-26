@@ -48,9 +48,9 @@ describe("gross internal area across a gap in the shell", () => {
     expect(omitted(inLine(1000))).toBe("no-closed-exterior-ring");
   });
 
-  it("the drawing closes a gap the caps reach across, and keeps a wider one", () => {
+  it("the drawing shows a gap the figure reads as closed, and a wider one", () => {
     const outline = (gap: number) => compile(plan(inLine(gap))).svg;
-    expect(outline(50)).not.toContain("3050");
+    expect(outline(50)).toContain("3050");
     expect(outline(1000)).toContain("4000");
   });
 
