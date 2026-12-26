@@ -396,7 +396,8 @@ suite("the drawing's meter (card RM9.123 (c))", () => {
     expect(MAX_LABEL_WORK_TOTAL).toBeGreaterThanOrEqual(Math.max(10 * labelsTotal, MAX_LABEL_WORK));
   }, 120_000);
 
-  // The pile counts 210,666 units (105,106 reads, 279,732 wound edges) and 338,776 of the split; 150 stacked windows 450,900 tag tests. Each charge comes before its
+  // The pile counts 221,536 reads, 470,541 wound edges and 260,844 of the split (105,106, 279,732 and 338,776 with
+  // its ends capped square, before `endsAsWritten`); 150 stacked windows 450,900 tag tests. Each charge comes before its
   // work, so the last one allowed is the cap itself.
   it("a storey that counts exactly to a cap passes, and one count more is refused", () => {
     const walls = pile(16, 16);
@@ -407,7 +408,7 @@ suite("the drawing's meter (card RM9.123 (c))", () => {
     expect(storeys(walls, [MAX_JOINERY_WORK - x!.used[0]!, 0])[0]!.signal).toBeUndefined();
     expect(storeys(walls, [MAX_JOINERY_WORK - x!.used[0]! + 1, 0])[0]!.signal?.count).toBe(0);
     // The split's count on the same pile (card RM9.130), held to its own cap the same way.
-    expect(x!.used[2]).toBe(338_776);
+    expect(x!.used[2]).toBe(260_844);
     expect(storeys(walls, [0, 0, MAX_JOINERY_SPLIT_WORK - x!.used[2]!])[0]!.signal).toBeUndefined();
     expect(storeys(walls, [0, 0, MAX_JOINERY_SPLIT_WORK - x!.used[2]! + 1])[0]!.signal?.count).toBe(2);
 
@@ -774,9 +775,9 @@ suite("the joinery's split phase and lint()'s own drawing (card RM9.130)", () =>
   }, 60_000);
 
   // Fix round 2: an edge on the overflow list whose query does not take the fallback is charged its
-  // range's cells, which its insert never paid for (1,400,825; without that charge 1,300,780).
+  // range's cells, which its insert never paid for (1,400,820; 1,400,825 before `endsAsWritten`, and 1,300,780 then without that charge).
   it("an overflow edge's walk of its own range is charged", () => {
-    expect(most(stackOverflow(), 2)).toBe(1_400_825);
+    expect(most(stackOverflow(), 2)).toBe(1_400_820);
   }, 60_000);
 
   // Fix round 2: the fallback is charged what it reads, not the whole index each time. Charged the whole

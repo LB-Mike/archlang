@@ -197,14 +197,17 @@ suite("the joinery's classification reads stay local (card RM9.123)", () => {
   // measures every edge it is handed (177,268). Its probes walked 279,732 walls and edges (393,492 when
   // every near wall was wound, before the box test that skips a band which cannot hold the probe); the
   // bound 320,000 holds that test. Counts, never time.
-  it("N overlapping zig-zags: joineryClassifyReads <= 120,000 and joineryWindingReads <= 320,000 at N = 16", () => {
+  // Those figures are with square caps. Each wall now stops where it is written (`endsAsWritten`), so these, 15 mm long and
+  // 100 mm thick, are thin strips cut into twice the pieces: 221,536 reads and 470,541 winds, so the bounds are 250,000
+  // and 540,000. Walls of a real length read what they did: 16 of them, 1 m a step, 35,376 against 33,431.
+  it("N overlapping zig-zags: joineryClassifyReads <= 250,000 and joineryWindingReads <= 540,000 at N = 16", () => {
     // Drawn whole, so the bounds read real counts: a refused drawing counts nothing (`src/draw-meter.ts`).
     expect(compile(pile(0), { noCache: true }).diagnostics.map((d) => d.code)).not.toContain("E_DRAWING_LIMIT");
     const work = compileWork(pile(0));
     expect(work.joineryClassifyReads, "the classification read nothing").toBeGreaterThan(0);
     expect(work.joineryWindingReads, "no probe was wound").toBeGreaterThan(0);
-    expect(work.joineryClassifyReads).toBeLessThanOrEqual(120_000);
-    expect(work.joineryWindingReads).toBeLessThanOrEqual(320_000);
+    expect(work.joineryClassifyReads).toBeLessThanOrEqual(250_000);
+    expect(work.joineryWindingReads).toBeLessThanOrEqual(540_000);
   });
 
   // The same pile 10 km and 32.9 km off the origin, inside `MODEL_RANGE_MM`. A prune is proven with a
