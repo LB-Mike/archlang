@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "practice/**"]
   pull_request:
     branches: [main]
   # The merge queue, kept but dormant: a merge queue is unavailable on a user-owned repository,
