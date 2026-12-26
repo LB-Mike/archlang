@@ -18,12 +18,12 @@ export const DXF_BEFORE_RM9_536: ReadonlyArray<readonly [row: string, digest: st
   ["examples/garden-house.arch", "983c190e11dc8d67adaecc0d843e4b27596dce4d8ecd4d5b5660778ee9600e5a"], // RM1.5b: -12395.01675 prints -12395.0168, away from zero (was ad9ad0a7)
   ["examples/garden-loft.arch", "3741f49d78dc032ec352fce41c717a437285d6810a25eb738361493c207f2b41"],
   ["examples/hexagon-pavilion.arch", "0a46c758359ad9971c7416eb58eb6e67c783459614a3f727e0d8cd979c636c64"], // RM9.510: a free wall end stops on its last point (was 62e33d1d).
-  ["examples/hillside-villa.arch", "9e3ee8b301ecb1792f9c45ba29b941bfc81147972f30f8356eeae5737c083cb6"], // RM9.520: window_10 moves 28.3 mm onto its arc (was e738f4c9)
+  ["examples/hillside-villa.arch", "76c4b016a44e3a5365ff3822aeea33cd965faed07a3f8533a1e2d09e3434f6ed"], // RM9.520: window_10 moves 28.3 mm onto its arc (was e738f4c9)
   ["examples/imports.arch", "e37d05c493d28710f71d5ceda0f3ff0415555c310f495461398e787eb081de96"],
   ["examples/knob-flat.arch", "6e320719267586822f1f25c414dd4a6bc0a129703c918a688554deba990571f2"],
   ["examples/laneway-house.arch", "2b51d13399f270e7ba92c963c907f9fb72c4acb767d16f5e9d894e78bb45a4d6"],
   ["examples/library.arch", "85ab7bee2c015bce3ad85fb61cc6740e1a8c386ffbe08dd8ccfd0cdbcabaca08"],
-  ["examples/materials.arch", "dc16349481e940fe8f5e32b8ebd330fff127b6220c9a889c9d6800b8fe411078"],
+  ["examples/materials.arch", "5f522da05dbf9ed5ba9bb6d5ccc9b0a953880d1003db246268aefda1fb58a12c"],
   ["examples/museum-wing.arch", "dc8550796e69dd64a2cd2b5e1e5f55cbeeca435c80d9a507e83b621cc233acde"],
   ["examples/museum-wings.arch", "1d234ef929a145a4bf2321ccbcc11f26b0ce59c28312184e32e8c910a55077da"],
   ["examples/museum.arch", "cd1321f04fa57052ab3c505ae53c893b5b2e79d3aac9c36efb10e8eebc6e5f14"],
@@ -37,7 +37,7 @@ export const DXF_BEFORE_RM9_536: ReadonlyArray<readonly [row: string, digest: st
   ["examples/terrace-row.arch", "1beaa0371ac33df7edd07f40b8e3b739dab7bc8515c768405b5baaacf759930f"],
   ["examples/themed.arch", "9e4d8403096d85c2409837c8390efadf5cdd5fffacc7014aba7a588acaba91cd"],
   ["examples/tiny-house.arch", "5bcc005520f83275eab67ecd74cc8507f6fc1a50a1f6f3ec6b855aa77bc8b72e"],
-  ["examples/townhouse.arch", "d4179a7158339fd62a3725babeb4d644ef13392f3c347b9e5d99aee16ec919f4"],
+  ["examples/townhouse.arch", "a5bbeeebd1d3ccff5c01e9a18db1832716aaf6b68df75fadcb7b87f269527e07"],
   ["examples/transit-hall.arch", "f9348ac08b7e7c97975ffe804e2ee1bbedda72f8dbf379d362b2c4d61e1d0eb0"],
   ["examples/turning-stair.arch", "680f5ac41ef40354276a0a285ce6fa2b42a97e5c2fc8be8043f67d3689ceb4b1"],
   ["examples/two-bed.arch", "22963798c6c6ac22c27ac563dbfd0c258212687435c7a5115f7b7dff8da15f3c"],

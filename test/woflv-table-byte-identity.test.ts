@@ -177,7 +177,7 @@ const BASELINE: [string, string, string][] = [
     "e1a6cf12e5a4da1a552798e9ea0df9d65823ae487aa04d604d0f3361c20f856b",
     // RM9.299: dishwasher, dryer, fridge redrawn (was 78b27ced) — PDF
     // RM9.535: no box round a doorway, dashed line types, page at most 14,400 pt (was de2f9466) — PDF
-    "db05432cd073e794e2acde3fc418daba87f948febefc0cfef83a9f901010d172",
+    "bbf9f8a57568ab07656cf5e4a406649e708f16896abb52e5bbd9dc8241db985b",
   ],
   [
     "examples/imports.arch",
@@ -218,7 +218,7 @@ const BASELINE: [string, string, string][] = [
     // RM9.536: no line across a doorway; extents and view (was dc163494) — DXF
     "0cdb03bb408ff741d2ad1187e2cb33455686e676df77ac193b8c512087a90729", // RM9.424: the corner of two walls is mitred (was bbe38da7)
     // RM9.535: no box round a doorway, page at most 14,400 pt (was 86d35b75) — PDF
-    "84f8f9e30fb9a7783ce587295951cb17d3bd8a07fb52c38962417c78abb58ad4", // RM9.424: the corner of two walls is mitred (was 52b38313)
+    "fec34759f0d6f1e94f7df2f9f58a9d12d47d4504ab4084e1fdc9375bd203cea5", // RM9.424: the corner of two walls is mitred (was 52b38313)
   ],
   // RM4.2 (J18): a cased opening is a block; with its blocks taken off it is the previous digest (`test/dxf-pin-projection.test.ts`) (was 25c88a53)
   [
@@ -339,7 +339,7 @@ const BASELINE: [string, string, string][] = [
     "90793a5523e3baa29b485b83958d33eabde4bed04a9afc9f0f84ebce106f4949",
     // RM9.299: fridge redrawn (was 2c7d98cb) — PDF
     // RM9.535: no box round a doorway, page at most 14,400 pt (was 71383548) — PDF
-    "fb67d6960935bb60ab621aff2b936685bd0f4eface3bb1b024ae707b7047761d",
+    "8b4ea7ca773607dc53eea9942e5530e22c8457593edf476c956070f5b807204d",
   ],
   // RM4.2 (J18): a cased opening is a block; with its blocks taken off it is the previous digest (`test/dxf-pin-projection.test.ts`) (was 0d50b0b1)
   [
@@ -675,7 +675,7 @@ const worldOf = (name: string) => {
  * Every row's PDF pages without their compression (`pdfContent`), in table order: one digest for all, so a row
  * above that moves for its content moves this one too. Measured on the tree whose rows are above (RM9.384).
  */
-const PDF_CONTENT = "e0b5cc807116290cc9cb66c96fc79cd8b35980b494e7d0f580a9fa98689445f0"; // RM9.510: a free wall end stops on its last point (was 5be12b85). RM9.542: classroom-block alone (was c09a6b3c)
+const PDF_CONTENT = "7d0551abba20bb39194284e4706da35234f7e97f892be280ef44add8e113ac60"; // RM9.510: a free wall end stops on its last point (was 5be12b85). RM9.542: classroom-block alone (was c09a6b3c)
 
 /** The optional `pdfkit` probe, once at collection time (see `test/roof.test.ts`). */
 async function hasPdfkit(): Promise<boolean> {

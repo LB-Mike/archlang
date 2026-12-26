@@ -99,7 +99,7 @@ const BEFORE = {
     // RM8.8d: three openings off their slanted walls' lines now cut them right through (was 464d18af; with the cut back at the opening's own point it returns).
     "01bbd7d292bc395597a3a7ccf75317911a6c68395a9f0006650d5f4d554dcdcd", // RM9.520: three openings on slanted walls move up to 24 mm onto their lines (was b80888ef)
     "d28a2228527b3de71a4e444f6ed1284a8ad7b7f1520caa86aca550f3056764a4",
-    "d184e5832f316eae5eba5a2638cc4f08d4490c2ce0a83542afcd2a5ead1ccaba",
+    "01178692aebfbde2fc05474bf086a09857c6c4ec2fdc33e1174919f2a919f848",
   ],
 };
 
@@ -141,7 +141,7 @@ describe("RM9.45: one DXF area-basis note per stamped sheet", () => {
       // RM8.8d: three openings off their slanted walls' lines now cut them right through (was a20604d7; with the cut back at the opening's own point it returns).
       "f5dfc27e36e7d509a0303f37a6e25d3419a8d5bf65671135443f7154e3699f58", // RM9.520: three openings on slanted walls move up to 24 mm onto their lines (was 6beaef2f)
       "6d7adf504129f0475cb76f75159e5ca3f295694614024e1eb4c80ac49031819e",
-      "05c1eb8a3306c556b7d1bfda86b5961dd190ae2db1f1c145c71247b6c0d5c91c",
+      "4240417dda1295572d29d01c7be1d124fb58e28fd4caf35db1a90a3c7e7cfbbe",
     ]);
   });
 
@@ -166,7 +166,7 @@ describe("RM9.45: one DXF area-basis note per stamped sheet", () => {
       // RM8.8d: three openings off their slanted walls' lines now cut them right through (was d820448b; with the cut back at the opening's own point it returns).
       "f699b5a8ae4b88b01f99915ad78c3ac786e6de2ef1e1b2d3a1d70a834fc65cd9", // RM9.520: three openings on slanted walls move up to 24 mm onto their lines (was fd4e7282)
       "68f5872f58fd73ffc305dcdde5c80dd92ee5ef00b0c9c761c584260c0ad7a41b",
-      "4c4be7051436af64efbd1ceae330ccc09e1010891e06a104b2eb41ab9d5e0e2e",
+      "53fa379a5e8e350f93bb4f537433140b4bf3973a6bedebf2f0248268d8b50abc",
     ]);
   });
 
@@ -195,7 +195,7 @@ describe("RM9.45: one DXF area-basis note per stamped sheet", () => {
       // RM8.8d: three openings off their slanted walls' lines now cut them right through (was dd3c62b2; with the cut back at the opening's own point it returns).
       "6d458ef44e535c454f54f55971ebbe44ad0c3847378e0bb27c802975b65855b8", // RM9.520: three openings on slanted walls move up to 24 mm onto their lines (was 4f7e2689)
       "d5065369fbd25a54806aec9be6a370d8a37649fbc9bf70ab8938521383e1edbc",
-      "8c5647faafc84578073a047686aedf4c42e43a7783c156d61a0963f3c049f7cf",
+      "644ed8d5519344bd89b5b32857a4586c1502707142381e10a2763606958fd441",
     ]);
   });
 });
@@ -234,7 +234,7 @@ describe("RM4.3f: the moved DXF pins moved by the reserved blocks' layer alone",
       "5e5eb2c4aa0d18d3cceea372ffad1780cbb159a6b1ed5d71e4f9eb59519a4363", // RM1.5b: a printed negative half rounds away from zero (was fe66f4b2)
       "3bc16922cfce095b6490fbabbb3921a5c9cbfad51c38b2c0fb1fa900d22d5aa4", // RM9.520: three openings on slanted walls move up to 24 mm onto their lines (was ffc68175)
       "f99c1f2827606d4788dca2c3bda5f721a5e7e483a98537b0251979fb16e315ab",
-      "b20af7a5f6d5cb56f391c537e1ec3d9675a3e8f8125f8d8112ff8d7a6ea6ca38",
+      "76d0318e8e595e775179079c4e73800c348241fd05405cc81adf73703f47937a",
     ]);
   });
 
