@@ -360,6 +360,8 @@ ${windows ? "  window id=wa on a at 1600 width 800 sill 900 head 2100\n  window 
    *  where they overlap, less b's window. Within SNAP_MM the faces are fused, so the overlap is the
    *  full 200 deep; past it, b keeps the |dy|-deep strip beside a's face. */
   const bArea = (bx: number, dy: number, windows: boolean): number => {
+    // Within SNAP_MM the two ends of the first plan meet, and both stop there (`src/geometry/wall-ends.ts`).
+    if (bx === 3000 && Math.abs(dy) < SNAP_MM) return 3100 * 200 - (windows ? 800 * 200 : 0);
     const overlap = 3100 - (bx - 100);
     const deep = Math.abs(dy) < SNAP_MM ? 200 : 200 - Math.abs(dy);
     return 3200 * 200 - overlap * deep - (windows ? 800 * 200 : 0);
@@ -440,7 +442,7 @@ ${windows ? "  window id=wa on a at 1600 width 800 sill 900 head 2100\n  window 
           [3870.9425, 2737.54597],
           [6970.9425, 2737.54597],
         ]),
-      [640000, 600000],
+      [620000, 620000], // both stop where they meet
     ],
     [
       // The stem's cap ends at y = 900.0049, the bar's face is at 900.0198.
@@ -467,7 +469,7 @@ ${windows ? "  window id=wa on a at 1600 width 800 sill 900 head 2100\n  window 
           [3000.0154, 0.0105],
           [3000.0154, 3100],
         ]),
-      [640000, 600000],
+      [620000, 620000], // mitred: each 100 mm longer on its outer face and shorter on its inner one
     ],
     [
       // a's face at y = 100.0049, b's at 100.0198.
@@ -496,7 +498,7 @@ ${windows ? "  window id=wa on a at 1600 width 800 sill 900 head 2100\n  window 
           [6000, 0.0298],
           [9100, 0.0298],
         ]),
-      [640000, 600000, 600000],
+      [620000, 600000, 620000],
     ],
   ] as const) {
     it(`${label}: closed chains, no SVG dust, every wall keeps its share`, () => {

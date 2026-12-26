@@ -1210,7 +1210,7 @@ const PINS: ReadonlyArray<readonly [plan: string, sha256: string]> = [
   ["aquarium", "043c6a1f49f6337332976f9ed75394eb8979313618cdc5d9e1efe4e781202e37"],
   ["gable-cottage", "b0feaf3d1e3a4cae1f4c2ee73935581767d53be1a448ab2ddc141bfc2ae46bd5"],
   ["garden-house", "b753a8538b00bf3d9842d07a2c26d67fcaa08ca36ca25e76323f4ccd7262fed6"],
-  ["haus_winders", "97951d72cedc9b9f0bd6c9d28cdeb7abdce7896254b670fc3e65d3dc3fe4388c"],
+  ["haus_winders", "a22d54b89e0164e5f2b4e6527bf40bd4a91681f5e6b338ab3b7ee97b7a1f18be"],
   ["hillside-villa", "27e69e008405d222d7c029d42f5a175822e5647ef1e7d8b03acb43611dad8634"],
   ["two-storey", "219a308e5336b45345d28e92920e922f1d5f7f96a69a2448027de4ac1ab88f46"],
   ["veranda", "3c2b9adf09fd2003ac2925a97b421a4384513421fe5609ac58b9375271ce1e01"],

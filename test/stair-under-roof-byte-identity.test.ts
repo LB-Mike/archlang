@@ -76,7 +76,7 @@ const BASELINE: [string, string][] = [
   ["examples/hexagon-pavilion.arch", "2efefa7a3aa2525633d59cdd21424ef6794e8ae4855b242ad1af73ffa9293747"], // RM9.510: a free wall end stops on its last point (was d77b9df2). RM9.367: remove duplicate φ6000 (was 848edfc6)
   // RM9.299: dishwasher, dryer, fridge redrawn (was a1c3842c) — lint work on the new marks 14239 → 14231
   // RM9.183 (decision on #2401): only the analysis steps `lint()` notes, 14231 to 17480, for the index's columns (was 742778c4)
-  ["examples/hillside-villa.arch", "0eec775aaf5c4314518c4ae9d50a8d0122b70a513184ad9632e76beedb21c2b3"],
+  ["examples/hillside-villa.arch", "71d54df2bfb79ab3a10a58c84a519f398efe5b499894647ddf691574eabf8afb"],
   // RM9.183 (decision on #2401): only the analysis steps `lint()` notes, 926 to 1157, for the index's columns (was 0d6e470b)
   ["examples/imports.arch", "0d2a0c75325dbcf30a42a0cacb581e5cdb46d2f8021687dec643a13bc86d5ebf"],
   // RM9.183 (decision on #2401): only the analysis steps `lint()` notes, 2453 to 2998, for the index's columns (was 933918f9)
@@ -88,16 +88,16 @@ const BASELINE: [string, string][] = [
   // RM9.183 (decision on #2401): only the analysis steps `lint()` notes, 7534 to 10772, for the index's columns (was e038f310)
   ["examples/library.arch", "1bb4d6c7dc60619b9e99faab360d39ab049605a990ff4a0caf794d87cae2314f"], // RM9.367: remove duplicate R8000 and φ16000 (was 2023cea3)
   // RM9.183 (decision on #2401): only the analysis steps `lint()` notes, 2551 to 3249, for the index's columns (was c7adfe92)
-  ["examples/materials.arch", "425e7daed6da09420afa1b975168e8d611a7748b5e9e86e05c3378f283fe588f"], // RM9.424: the corner of two walls is mitred (was 22684d75); RM9.460: bbox_outer follows the drawn corner; owner agreed 2026-12-25 (was e75f66bf)
+  ["examples/materials.arch", "18efafafc5b3b35f9da12a882e37438d0b5cb20f66bb636674e0ce79db36d28b"], // RM9.424: the corner of two walls is mitred (was 22684d75); RM9.460: bbox_outer follows the drawn corner; owner agreed 2026-12-25 (was e75f66bf)
   // RM9.183 (decision on #2401): only the analysis steps `lint()` notes, 570 to 883, for the index's columns (was d1f08413)
   ["examples/museum-wing.arch", "627bfd166c19531da876baf39442627f1ba46813ee0c942dc85f5c779811eeb0"],
   // RM9.183 (decision on #2401): only the analysis steps `lint()` notes, 1695 to 2500, for the index's columns (was d684dc60)
-  ["examples/museum-wings.arch", "e23a2a8d97a86a16ab2c2eb66821392350c9b35a8ea385086da1dc21305fc22b"], // RM1.3c: museum-wings' two main leaves are one doorway (was 39843440)
+  ["examples/museum-wings.arch", "98475f3908d86c7cd9192c438963024d186edbc59422d253563373cf9913c04e"], // RM1.3c: museum-wings' two main leaves are one doorway (was 39843440)
   // RM9.183 (decision on #2401): only the analysis steps `lint()` notes, 5033 to 6524, for the index's columns (was 570fba94)
   ["examples/museum.arch", "f0eae19c3ba99d8e51cfa7180eef5d50ac78aafd0f6233a26f979220bcc0754a"],
   ["examples/one-room.arch", "57acd334259281617f6d33ff232d116d544f6d0285bc817582ced5ae9e5f3086"],
   // RM9.183 (decision on #2401): only the analysis steps `lint()` notes, 2328 to 2671, for the index's columns (was e792a361)
-  ["examples/parametric.arch", "a94e47f600a219ccc421269def79084ba30efead087923d92cb9137e587aff39"],
+  ["examples/parametric.arch", "a9d328850e1af2ad6deb108ef5545d209613813840827958874bee882a483ed3"],
   // RM9.299: fridge redrawn (was fc94c116) — lint work on the new marks 5563 → 5586
   // RM9.183 (decision on #2401): only the analysis steps `lint()` notes, 5586 to 7080, for the index's columns (was a5343711)
   ["examples/practice-office.arch", "811f21e16bffd52dc39f9e71c2da6c7adf23e11eaeb31c6e297b95cb6c11a662"],
@@ -114,7 +114,7 @@ const BASELINE: [string, string][] = [
   ["examples/studio.arch", "d1bfa0e907be945eff94fe0e874f0c63694b15e5a3263a5121cbad0133aa6680"],
   // RM9.299: fridge redrawn (was 856a3970) — lint work on the new marks 6394 → 6385
   // RM9.183 (decision on #2401): only the analysis steps `lint()` notes, 6385 to 8190, for the index's columns (was 756ab4e1)
-  ["examples/terrace-row.arch", "99b969edc9de0afdb3b23e1c4f12e678b5ef2694d8f795ba5bbbe4272803c3f8"], // RM1.5b: the north arrow's last decimal rounds a half away from zero (was 737cc7d8)
+  ["examples/terrace-row.arch", "c0eebea535109733d6fa86ab9c8f2071e9eae75162c952161d887f5fba270f43"], // RM1.5b: the north arrow's last decimal rounds a half away from zero (was 737cc7d8)
   // RM9.183 (decision on #2401): only the analysis steps `lint()` notes, 884 to 1108, for the index's columns (was de96a131)
   ["examples/themed.arch", "59c294183ce8c335be3e3cbebaad598b21bb1ee2d99e06b12fb376703bc66dc3"], // RM1.5b: a printed negative half rounds away from zero (was d6001213)
   // RM9.299: fridge redrawn (was 9e7f91ae) — lint work on the new marks 570 → 585
@@ -122,7 +122,7 @@ const BASELINE: [string, string][] = [
   ["examples/tiny-house.arch", "ea577d4e630ab6a4999cd11ff0447ee8c7bb8afa58ab87db9a51e15ead2dc87a"], // RM9.438: example source edited (was 5ae03abd)
   // RM9.299: fridge redrawn (was 583b5f6a) — lint work on the new marks 5233 → 5213
   // RM9.183 (decision on #2401): only the analysis steps `lint()` notes, 5213 to 6666, for the index's columns (was b76b2302)
-  ["examples/townhouse.arch", "db8127ebcf891e5a5968d445318ff2f33508b991312f7446d6813bcc207bad81"],
+  ["examples/townhouse.arch", "39d4b4f189fca0818cf5d446a3e4ff71c1fb686d3bd433a6e2bc148657844f60"],
   // RM9.183 (decision on #2401): only the analysis steps `lint()` notes, 5789 to 7800, for the index's columns (was 61aab48d)
   ["examples/transit-hall.arch", "d7f9d0815aab08861df0daeef07a8c651394f8ce5aec4f8a93454e7c818ea03c"],
   // #2264: `stairs` landings gain `after_riser`, `level_mm`, `level_omitted`; owner agreed 2026-12-24 (was 74ece5db)
@@ -141,7 +141,7 @@ const BASELINE: [string, string][] = [
   // RM9.485 (decision on #2299): only the analysis steps `lint()` notes, 1307 to 1757, for joining the two roofs (was 55d77ca2)
   // RM9.290 (decision on #2360): only the analysis steps `lint()` notes, 1757 to 2335, for the same comparison (was 7e4278a2)
   // RM9.183 (decision on #2401): only the analysis steps `lint()` notes, 2335 to 2386, for the index's columns (was 54713ebc)
-  ["inline:wing-attic", "1990cebb33e94affddcaa214bc207ac30a7544acce9ef9f77bb1d8d5dce22211"], // RM1.5b: a printed negative half rounds away from zero (was 04e77970)
+  ["inline:wing-attic", "c56cc1475717e1bf3d4405612c885142f72ed745e3a22c16efb099009115e8c3"], // RM1.5b: a printed negative half rounds away from zero (was 04e77970)
   ["inline:section-attic", "ada2ddb4ec650a85107a24b1104a8ac4ddea35f0c80bd88f47e20c1e77e93760"],
   ["inline:low-attic", "f60d68e306cd4e5a0fa614fc888a6375ced2006686303c04144bdbb0d04ab4d3"],
   ["inline:two-own-roofs", "6d6b27a3e3861c6ee7b760a50aaaf644f0c9fd0dab6169f6e03ec7c6077c8a3d"],

@@ -54,14 +54,14 @@ import { PIN_TOOL } from "./pins.js";
 
 const BEFORE: Readonly<Record<string, string>> = {
   "examples/garden-house.arch": "57cdd473c80e04812272541c12dce596b51b2b45f9fc2b307c8c4ece0aa8ba03",
-  "examples/hillside-villa.arch": "fccedc95acbe9e64a522443cff0410ae200e76c2c09c0558274931c117432297", // RM9.520: window_10 moves 28.3 mm onto its arc (was 2e07bd4d)
-  "examples/showcase/ferry-terminal.arch": "2ef08b1299fa12746f19b202ba8d0a1fc32bb34ad0841ef63e977662f6d4ba5e",
+  "examples/hillside-villa.arch": "eaad3175410fc85dd5fea0508535f2e10a7975de8eef815e56869d38a8243de8", // RM9.520: window_10 moves 28.3 mm onto its arc (was 2e07bd4d)
+  "examples/showcase/ferry-terminal.arch": "f7111c8753819e398f7e64e2fc13184a2cef851b0741854248774098164b2627",
   // RM9.557: lawn_1, lawn_2, lawn_3 and planting_6 stop at the outer face of the walls (was faaa0b0c).
   "examples/showcase/library-pavilion.arch": "ab6590b4d877227e6659c57761db1bc8ee76fef31bd611be58b98b4738e156e8",
-  "examples/showcase/riverside-house.arch": "b4dc6fa47a9b5f81806e4d91a2d63aa3aa8a230bb6da5a93de7585f319cb4188",
+  "examples/showcase/riverside-house.arch": "92fd27330fcf773379d8b776c18d2ec6065a715caa7571145976a7f5a3033e67",
   // RM9.557: each house's lawn_2, and lawn_5 of the two end houses, stop at the outer face of the walls (was 6f0ead33).
-  "examples/showcase/row-houses.arch": "33933e27dbfaafe453e896ca8bac35fd86c1fc677ee5c0315e93eab2f2a8dba9",
-  "examples/townhouse.arch": "58f14737ecb4d91a3a24813cd28a13354ea87f49439c6f1041bcd0d073290f90",
+  "examples/showcase/row-houses.arch": "a11746b817c85beee29b225d9d99ef9d7926d7cfba5978cb6504d67d84ed5e10",
+  "examples/townhouse.arch": "dfe58432e2cced7dfff6dd08b10720133f967bf92ae4a93365f00ece78a58642",
   "examples/turning-stair.arch": "12414c13edf46870c23cb7f721647d34ff39f94b82cd48f7d313b2b69c8f9c62",
   "examples/two-storey.arch": "968adf6cbbfd69905b5e19f8eb25b1f2520f901a88ec03a80286c740537ae94b",
   "test/check-set/cross-jurisdiction/uk-stair-pitch.arch":
@@ -103,7 +103,7 @@ const BEFORE: Readonly<Record<string, string>> = {
   "test/fixtures/roof-planes/measured-living-room.arch":
     "e67f3d64f629dcf637fc01e06849464faf49eb1afcad02be64fabf7f11a11aea",
   "test/fixtures/section/marks.arch": "ade5c21a8af16b87d09357159131638dadd567b1bc18526825e7d6179f9e5c10",
-  "test/fixtures/shared-grid/shared-grid.arch": "af0642db735c3de6c07726841a6fa5563806ac6a88edda39fc6f9758fca65b63",
+  "test/fixtures/shared-grid/shared-grid.arch": "1c0eb5e4c416a52ccb1f2df6272913fed4dc8a00d4508af232d66288e9c72283",
   "test/fixtures/slab-clear/levels.arch": "d9d6a53ff6c47275a670799ac80e88e37f15f6facdc137035d1594ffc96ce106",
   "test/fixtures/storeys-eaves-overflow.arch": "731dcaec6ac6477fe6b85d854cf6ae6412e4343d09864d6aadb26a515e2ea8f3",
   "test/keep-corpus/paper.arch": "4574c7249a0a4cebb52c244bf3623749adf7b224086cff6a9bafaa9a9e469e9f",
@@ -113,12 +113,12 @@ const BEFORE: Readonly<Record<string, string>> = {
     "ad9bccf803852a163543adafbcd403e54c1b215911fc8618ed30d29e4b3c86be",
   "test/main-entrance-fixtures/q7-basement.arch": "0b701c075103a978a78bed7045e9bee08791bfbac90958e7c08c66f31c850742",
   "test/recovery-corpus/two-storey.arch": "02d1ede204231880a3eaa5d795947a54bcf1d5c641923e6f83c1571a3c53daa2",
-  "test/stair-facts-fixtures/haus_winders.arch": "49d609d645cf262f32ccafd2a939d366184e1e476ab5369c222ddb7e82119e8d",
-  "test/taste-corpus/r20-bath-off-the-stack.arch": "0f6acd6c9c6043d608e340c6809d7e8dfbdd88a395e5dd9146cb42e306bbd227",
+  "test/stair-facts-fixtures/haus_winders.arch": "8218808bc1e52698c4a08c8c2ebcac0ad28e567e0955e34fab6b7fa46aa59e80",
+  "test/taste-corpus/r20-bath-off-the-stack.arch": "352ba3c0d028ab218ece14f9abb44e9044d8dfbb2ee386c5dc6d3bf5d4bff56d",
   "test/taste-corpus/r20-bath-off-the-stack.good.arch":
-    "c76cc3c11d453ce2f45cd61a5759a4d8c7246ae3370dbaff17a09da1e6e6ac39",
+    "5f5a39bbe63eb0160b373c68eb4224094a6e5b6e827a8ad7184fdaf40c187be7",
   // RM8.8d: a window 0.416 mm off its slanted wall's line now cuts it right through (was 65782720; with the cut back at the opening's own point it returns).
-  "test/title-block/h15-215-west-gwinnett.arch": "d7d043c011a8cc083d7e840c75d4d78b41c60c7019c3a0c4adfc48ea0586a10c",
+  "test/title-block/h15-215-west-gwinnett.arch": "bb8d2d6fd3097810d5756ff2f01bd6f33617b52e45695984068e2b117c799143",
   // RM9.557: the lawn `under` is left out over the house; pv and tri, lifted over it, lie 0.5 mm lower (was 098e83a7).
   "packages/archlang-3d/test/fixtures/outdoor/site-edges.arch":
     "1dab5fe664620844d3e47299e6c47d38043a001d2607a3c8f16521fae614f073",

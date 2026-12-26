@@ -180,6 +180,8 @@ describe("an end whose cap touches a wall keeps it, so no gap opens", () => {
         [],
       )!;
       expect(vertices(before.result.outline).filter(away), name).toEqual(vertices(now).filter(away));
+      // Ends that meet are cut to each other there (`src/geometry/wall-ends.ts`), so caps go that are no free end's.
+      if (/^(three ends on a point|a thickness change in line)/.test(name)) continue;
       // Nothing that was wall anywhere but in a free end's cap has gone.
       const capped = cappedOf(walls);
       for (const [i, w] of walls.entries()) {
@@ -248,16 +250,16 @@ describe("the tip a mitre leaves out is nothing to close on (RM9.600)", () => {
   });
 
   it("a cap wholly inside the tip a bend with a curve does draw keeps its wall closed", () => {
-    // The outer faces, y -200 and 800 mm round (4000,0), meet at (3225.4,-200), past the radius the curve starts on.
+    // The outer faces, y -200 and 800 mm round (4000,0), meet at (3200,-200): the curve's runs straight on from its start.
     const host: W = { t: 400, pts: [[0, 0], [3000, 0], [4000, 1000]], bows: [undefined, { r: 1000, dir: "ccw" }] }; // biome-ignore format: as above
     const to = (x: number, y: number, from: Pt): W => ({ t: 20, pts: [from, [x, y]] });
     const turned = { ...host, pts: [...host.pts].reverse(), bows: [{ r: 1000, dir: "cw" as const }, undefined] };
     for (const h of [host, turned]) {
       expect(freeOf([h, to(3150, -60, [3900, -60])])[1]).toBe("s-");
       expect(freeOf([h, to(3180, -20, [5000, -1500])])[1]).toBe("s-");
-      // The curve's face is at x 3202.3 on y -60, and the cap 10 mm long.
-      expect(freeOf([h, to(3212, -60, [3900, -60])])[1]).toBe("s-");
-      expect(freeOf([h, to(3215, -60, [3900, -60])])[1]).toBe("se");
+      // That face is at x 3200 on y -60, and the cap 10 mm long.
+      expect(freeOf([h, to(3209, -60, [3900, -60])])[1]).toBe("s-");
+      expect(freeOf([h, to(3212, -60, [3900, -60])])[1]).toBe("se");
     }
   });
 

@@ -67,12 +67,13 @@ describe("the assumed flat roof is open over a garden (RM9.547)", () => {
 
   it.each([
     ["thin", [shell("height 2500"), garden("thickness 200")], 0],
-    ["thicker than the house's, with a corner of it", [shell("height 2500"), garden("thickness 400")], 350],
-    ["as thick and written first, with a corner of it", [garden("thickness 300"), shell("height 2500")], 300],
+    ["thicker than the house's, with a corner of it", [shell("height 2500"), garden("thickness 400")], 37_500],
+    ["as thick and written first, with a corner of it", [garden("thickness 300"), shell("height 2500")], 33_750],
   ])("lies on the house where that is lower than the garden's walls, %s", (_, walls, corner) => {
     const { hit, area, said } = roofOf(plan(living, ...walls, lawn));
-    // Such a wall owns either corner, as wide as this, and stands up through the roof there.
-    expect(area).toBe(HOUSE - 2 * corner ** 2);
+    // Such a wall owns this much of either corner, and stands up through the roof there. Its end is cut to the
+    // house's faces: half the house's thickness deep, less the triangle on the house's side of the centreline.
+    expect(area).toBe(HOUSE - 2 * corner);
     expect(hit(-140, 4000)).toBeCloseTo(2650, 6);
     expect(hit(4000, 2500)).toBeCloseTo(2650, 6);
     expect(said[0]?.value).toEqual({ area_mm2: expect.any(Number), walls: ["garden"] });

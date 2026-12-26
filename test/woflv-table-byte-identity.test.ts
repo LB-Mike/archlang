@@ -174,7 +174,7 @@ const BASELINE: [string, string, string][] = [
     // RM9.520: window_10 moves 28.3 mm onto its arc (was e738f4c9) — DXF
     // RM9.536: no line across a doorway; extents and view (was e738f4c9) — DXF
     // RM4.2 (J18): a cased opening is a block, at the point RM9.520 moves onto the wall's line; with its blocks taken off it is the previous digest (was 3388ee7a) — DXF
-    "10a4032953afc663713fe81cef93199050513aa6a7d15b3cd6a54d4fa0c1243e",
+    "e1a6cf12e5a4da1a552798e9ea0df9d65823ae487aa04d604d0f3361c20f856b",
     // RM9.299: dishwasher, dryer, fridge redrawn (was 78b27ced) — PDF
     // RM9.535: no box round a doorway, dashed line types, page at most 14,400 pt (was de2f9466) — PDF
     "db05432cd073e794e2acde3fc418daba87f948febefc0cfef83a9f901010d172",
@@ -216,7 +216,7 @@ const BASELINE: [string, string, string][] = [
   [
     "examples/materials.arch",
     // RM9.536: no line across a doorway; extents and view (was dc163494) — DXF
-    "f5b1092ec1420ca0f12da0d0e1549aca8f7315287d0f40268eec0e2e25d6829e", // RM9.424: the corner of two walls is mitred (was bbe38da7)
+    "0cdb03bb408ff741d2ad1187e2cb33455686e676df77ac193b8c512087a90729", // RM9.424: the corner of two walls is mitred (was bbe38da7)
     // RM9.535: no box round a doorway, page at most 14,400 pt (was 86d35b75) — PDF
     "84f8f9e30fb9a7783ce587295951cb17d3bd8a07fb52c38962417c78abb58ad4", // RM9.424: the corner of two walls is mitred (was 52b38313)
   ],
@@ -336,7 +336,7 @@ const BASELINE: [string, string, string][] = [
     "examples/townhouse.arch",
     // RM9.299: fridge redrawn (was 7461e840) — DXF
     // RM9.536: no line across a doorway; extents and view (was d4179a71) — DXF
-    "8775f6cd87d9c6239cf4696a43f674d276bac9e6555f2d408499e233e1b8428f",
+    "90793a5523e3baa29b485b83958d33eabde4bed04a9afc9f0f84ebce106f4949",
     // RM9.299: fridge redrawn (was 2c7d98cb) — PDF
     // RM9.535: no box round a doorway, page at most 14,400 pt (was 71383548) — PDF
     "fb67d6960935bb60ab621aff2b936685bd0f4eface3bb1b024ae707b7047761d",

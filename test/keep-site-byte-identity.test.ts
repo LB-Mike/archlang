@@ -87,11 +87,11 @@ const BASELINE: [string, string][] = WHOLE.rows([
   ["test/keep-corpus/min-clear-joins.arch", "ed6e80ab2e0d7cef6a077b5b85f0419e9a687e626f7f27be1d72b9518a0e5d0b"],
   ["test/keep-corpus/min-clear-lining300.arch", "f39fadcdcc8407889e231de3bf62ce2195be899b0d1c5c5c91fdf29ee2f4faff"],
   ["test/keep-corpus/min-clear-nib100.arch", "7db3972392a201cc83f5135f99d6c0511fb02a8f22bc8a482782fbacdc18e70a"],
-  ["test/keep-corpus/min-clear-t45.arch", "500c2f254d9b90f78c5a4cd70f7193d07777c160b1352e9fbc890b1159313704"], // RM9.510: a free wall end stops on its last point (was 74e56c50).
-  ["test/keep-corpus/min-clear-thick2face.arch", "79b48950842007d093ab50db6c96e353e95c08b82fdfeee2ae5618a1bc3c5a2b"],
-  ["test/keep-corpus/min-clear-thick2full.arch", "e37aa0d0f983af9d00a888c3badd06c77f95e6aca8caa485f1874aa1ff1b075e"],
-  ["test/keep-corpus/min-clear-thick4b.arch", "684d16b8d8979e34e1a5d9e6c011dc6c761e018dcb4dd29607bb0cfd41210cc0"],
-  ["test/keep-corpus/min-clear.arch", "e27d14cc6a3b7b20995ab9a8e55b841fa81f1ed1e941e24f0125c6c1246d3e93"], // RM9.510: a free wall end stops on its last point (was ef5800a8).
+  ["test/keep-corpus/min-clear-t45.arch", "2c20cae416ed9f577788a55cb861d07acea9a4ba5eb3e999330114fc15389e28"], // RM9.510: a free wall end stops on its last point (was 74e56c50).
+  ["test/keep-corpus/min-clear-thick2face.arch", "2e8669cb3a688895176d05595a607cb5ed6dc107e816f017e2eb49f55f296858"],
+  ["test/keep-corpus/min-clear-thick2full.arch", "1a52bae7fd37714cb53b9b9c94d9ce01dfcb9ca723697fe2d9f412880d487c71"],
+  ["test/keep-corpus/min-clear-thick4b.arch", "c5d32b1c43afc69b6f809930b2c8f79b261ebcdb37b095ec2978a8859fd8c4d0"],
+  ["test/keep-corpus/min-clear.arch", "98c26043973a7307b8c8ac58e9c8f5588dc2049a752b407c2a0c5b6d15fbcf2f"], // RM9.510: a free wall end stops on its last point (was ef5800a8).
   ["test/keep-corpus/offset-fixed.arch", "480441f13c7dbed1096464406beae79a81f8eee8a5e38ddeb3f809072db78097"],
   ["test/keep-corpus/on-axis.arch", "a454fa870efa8822ac96e9b7ccfe95f4c43a12e5fefc849a125e23f4e876ee0f"],
   // RM9.528: a stair brings people to a room; RM9.9 pinned the row before it (was 8dead2d8)

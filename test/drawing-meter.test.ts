@@ -378,10 +378,12 @@ suite("the drawing's meter (card RM9.123 (c))", () => {
     }
     expect(joinery).toBeGreaterThanOrEqual(2_458_404);
     expect(tags).toBeGreaterThan(200_000);
-    expect(joineryTotal).toBeGreaterThanOrEqual(3_494_160);
+    expect(joineryTotal).toBeGreaterThanOrEqual(3_423_360);
     expect(split).toBeGreaterThanOrEqual(337_396);
-    expect(MAX_JOINERY_SPLIT_WORK).toBeGreaterThanOrEqual(10 * split);
-    expect(MAX_JOINERY_SPLIT_WORK_TOTAL).toBeGreaterThanOrEqual(Math.max(10 * splitTotal, MAX_JOINERY_SPLIT_WORK));
+    // Ends cut to each other have more edges: `comb(200)`, not a real plan, counts 701,760, and the largest corpus
+    // file 9,473. So four times here, not ten.
+    expect(MAX_JOINERY_SPLIT_WORK).toBeGreaterThanOrEqual(4 * split);
+    expect(MAX_JOINERY_SPLIT_WORK_TOTAL).toBeGreaterThanOrEqual(Math.max(4 * splitTotal, MAX_JOINERY_SPLIT_WORK));
     expect(MAX_JOINERY_WORK).toBeGreaterThanOrEqual(10 * joinery);
     expect(MAX_TAG_TESTS).toBeGreaterThanOrEqual(10 * tags);
     expect(MAX_JOINERY_WORK_TOTAL).toBeGreaterThanOrEqual(Math.max(10 * joineryTotal, MAX_JOINERY_WORK));
@@ -780,9 +782,11 @@ suite("the joinery's split phase and lint()'s own drawing (card RM9.130)", () =>
   // Fix round 2: the fallback is charged what it reads, not the whole index each time. Charged the whole
   // index per query (round 1), this site was refused; it compiles in some 0.4 s on main.
   // 935,602 before the corners of its outer ring, eight walls at 135°, were mitred (RM9.424), and 935,509
-  // before a wall's free end stopped on its last point (RM9.510).
+  // before a wall's free end stopped on its last point (RM9.510), and 932,015 before the bays' walls were cut to
+  // each other where they cross: an end there has two short edges where it had one, so the index has more edges and,
+  // their boxes being smaller, a finer cell.
   it("a large site whose garden walls take the index's fallback compiles", () => {
-    expect(most(site(), 2)).toBe(932_015);
+    expect(most(site(), 2)).toBe(2_074_523);
     expect(refusals(site())).toEqual([]);
   }, 60_000);
 

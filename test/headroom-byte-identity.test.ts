@@ -49,7 +49,7 @@ const BASELINE: [string, string][] = [
   ["059c664d3c9bfe75ebf30a3ad458938ee2ab36e8a361a99a3d9c3d293e703c47", "examples/garden-loft.arch"], // RM9.438: example source edited (was 14b30258)
   ["9d45efcd6821d4b4b8bb668312e1b9367fb9b636dc99ad42894b3e356bd5d62b", "examples/hexagon-pavilion.arch"], // RM9.510: a free wall end stops on its last point (was 07ab7d29). RM9.367: remove duplicate φ6000 (was 9c421fb0)
   // RM9.299: dishwasher, dryer, fridge redrawn (was 11d02fc0)
-  ["87c812dd6fdcdd8d3ecd5f8de3dbb70cabec09b6a8e77ac94e29816101e012c7", "examples/hillside-villa.arch"],
+  ["c55b0d974c29dedcc141ff3882f9d0f2e361b2cd0991a7a5a400bf1f6b187e77", "examples/hillside-villa.arch"],
   ["b5f12eb41bdf007abfdcf33bf3348d67d0eb381d8760e5a4adb1553745716572", "examples/imports.arch"],
   ["1c1b50a07ea70a3f973ff16740512432efda9ce9678e7d4c550b57ffab2b1b7b", "examples/knob-flat.arch"],
   // RM9.299: fridge redrawn (was 1b3de0af)
@@ -57,12 +57,12 @@ const BASELINE: [string, string][] = [
   ["20cb90bd8119d02eb14f0d665bebeb8e0ba0c69294e62cb5194b0d116a2ec4bb", "examples/laneway-house.arch"], // RM1.5b: the north arrow's last decimal rounds a half away from zero (was 47890b83)
   // RM9.299: fridge redrawn (was 90d1377d)
   ["515142ca3163494e808dbfc7acc0c850e9023502e1fd8cc6da408ccfd00162f3", "examples/library.arch"], // RM9.367: remove duplicate R8000 and φ16000 (was 220417b4)
-  ["1edaa9d29928015671e44ba6c861954dfc48cf0d89e77da27857e455c948e1d7", "examples/materials.arch"], // RM9.424: the corner of two walls is mitred (was c2398a6f); RM9.460: bbox_outer follows the drawn corner; owner agreed 2026-12-25 (was 90ec665d)
+  ["bc93190442809c514d8c72a462f8da88e5c25353cb4f6b9ef02ad1d83d23048f", "examples/materials.arch"], // RM9.424: the corner of two walls is mitred (was c2398a6f); RM9.460: bbox_outer follows the drawn corner; owner agreed 2026-12-25 (was 90ec665d)
   ["0a22b195f2365cd493d6a757dc68e660cab82bd7454ad71a50ac61129f5b99ee", "examples/museum-wing.arch"],
-  ["226638b23d734fdafcbf29878760ce20e7b25767454dabe8cf6ac3463264e9c7", "examples/museum-wings.arch"], // RM1.3c: museum-wings' two main leaves are one doorway (was f2f259fc)
+  ["dc0d1978fa876d41d966c02f7a9bbcfca4597770f200cd56614508e955eda76d", "examples/museum-wings.arch"], // RM1.3c: museum-wings' two main leaves are one doorway (was f2f259fc)
   ["6b52488585a1711b5aed3f796f581c3d43cdd7197afb5fe5016524c0575796bf", "examples/museum.arch"],
   ["14f784bbc0e84e870fd17baeb4cf8c9f209cf1b13806dabd6fc0042202f02f1a", "examples/one-room.arch"],
-  ["6f0189c3dcf57fcf7ce0152a88578d56e729e0a28ecf0bbb7e0628c1a591222d", "examples/parametric.arch"],
+  ["76149d4f5c8c31b789fd54fdcb5bb8fed20abe8b3f0e1072fc2718b7b8e1d909", "examples/parametric.arch"],
   // RM9.299: fridge redrawn (was af784f78)
   ["64b450e59cdaf9d3e18d5b45f1ab0174a765ae30522deca59b22234f14239687", "examples/practice-office.arch"],
   // RM9.299: fridge redrawn (was ff6bc6f9)
@@ -73,12 +73,12 @@ const BASELINE: [string, string][] = [
   // RM9.299: fridge redrawn (was f9f4f0c6)
   ["da5fcbd54df469db44fee9d28cd220d0d1295ce9dca08ff92a202bb413f8e2b2", "examples/studio.arch"],
   // RM9.299: fridge redrawn (was 9c1a09ed)
-  ["cd71a04f1dbf7bb2d726e5b6a894eeaad03145bc23796ad25d530e8b8b87dce4", "examples/terrace-row.arch"], // RM1.5b: the north arrow's last decimal rounds a half away from zero (was 036bc363)
+  ["9b77df0e1aaa904e9068facb334b64f0cfb6b3b79b46155b6cf086bbd63ed535", "examples/terrace-row.arch"], // RM1.5b: the north arrow's last decimal rounds a half away from zero (was 036bc363)
   ["325e87a2136e6c7ec5a62e026197bb088100a8d1a0aca74553464e224bb02098", "examples/themed.arch"], // RM1.5b: a printed negative half rounds away from zero (was e2650d1a)
   // RM9.299: fridge redrawn (was fbc79fae)
   ["28c6e60ebfc68af7bdd2f2b8e7c02385475c9f950ce916c99b3e383830c43a91", "examples/tiny-house.arch"], // RM9.438: example source edited (was 8a24f719)
   // RM9.299: fridge redrawn (was 83127768)
-  ["2529c5a94b356292bbe3b5f77fbd94631b0765561cc017743434e7058082a298", "examples/townhouse.arch"],
+  ["2c600cd1fc1c5eaacc1f48935048b4265f22eddca46dca7def6840054da85fbb", "examples/townhouse.arch"],
   // RM9.458: `depends` lists what a room in a `strip` reads (`on`, `params`); owner agreed 2026-12-24 (was adec7405)
   ["f04a006fb8fdc282128dbde843987d0b833d5a529344707690ad203954024109", "examples/transit-hall.arch"],
   // #2264: `stairs` landings gain `after_riser`, `level_mm`, `level_omitted`; owner agreed 2026-12-24 (was 6d5968b4)

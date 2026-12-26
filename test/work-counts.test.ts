@@ -177,14 +177,11 @@ suite("the joinery's split scan stays below all pairs, and linear where nothing 
 });
 
 suite("the joinery's classification reads stay local (card RM9.123)", () => {
-  /** N = 16 zig-zag walls of 16 points, a millimetre apart and 100 mm thick, at `o` on both axes. Their first and last
-   *  pieces run at 45°, and each free end, which stops flush, is written half a thickness (50) further out along it,
-   *  where a square end reached: the bands are the ones the bounds below were measured on. */
+  /** N = 16 zig-zag walls of 16 points, a millimetre apart and 100 mm thick, at `o` on both axes. */
   const pile = (o: number): string => {
-    const off = (i: number): number => (i === 0 ? -25 * Math.SQRT2 : i === 15 ? 25 * Math.SQRT2 : 0);
     const lines = ['plan "Pile" {', "  units mm"];
     for (let k = 0; k < 16; k++) {
-      const points = Array.from({ length: 16 }, (_, i) => `(${o + i + off(i)},${o + k + (i % 2) + off(i)})`);
+      const points = Array.from({ length: 16 }, (_, i) => `(${o + i},${o + k + (i % 2)})`);
       lines.push(`  wall partition thickness 100 { ${points.join(" ")} }`);
     }
     lines.push("}");
