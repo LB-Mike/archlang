@@ -20,8 +20,12 @@ export default defineConfig({
       // The playground's compiler door reads its build entry (dist/compile-path.js in the
       // playground's build, card 3.19), likewise before the bare name.
       "archlang/compile-path": resolve(__dirname, "src/compile-path.ts"),
+      // Its site keeps door's, likewise (ADR 0038).
+      "archlang/site-keeps-path": resolve(__dirname, "src/site-keeps-path.ts"),
       // Its describe door's, likewise (card RM9.285).
       "archlang/describe-path": resolve(__dirname, "src/describe-path.ts"),
+      // Its PDF door's, likewise (backlog U.18).
+      "archlang/pdf-path": resolve(__dirname, "src/pdf-path.ts"),
       // The Checks panel's review sheet (dist/cli/review.js in the playground's build), likewise.
       "archlang/review": resolve(__dirname, "src/cli/review.ts"),
       archlang: resolve(__dirname, "src/index.ts"),

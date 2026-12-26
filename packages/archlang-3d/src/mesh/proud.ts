@@ -37,6 +37,8 @@ import {
   SAME_Z_UM,
   thinStrip,
 } from "./roof.js";
+import type { TopPiece } from "./sloped-pieces.js";
+import { maxOf, minOf, pushAll } from "../many.js";
 
 const MM = 1000;
 
@@ -57,8 +59,8 @@ export interface Stand {
 export interface Proud {
   /** `poly` with its top at `level` (µm over the floor): the part that comes out of the roof and the rest. */
   split(poly: Polygon, level: number): SlabSplit | null;
-  /** The solid over a part that comes out, from the slab's underside to `level` at the most, its top on the roof's underside. */
-  lowered(poly: Polygon, level: number, e: number): FollowedSolid;
+  /** From the slab's underside (raised over a short landing door) to the roof's underside, at most `level`. */
+  lowered(poly: Polygon, level: number, e: number, tops?: TopPiece[], from?: Um): FollowedSolid;
   /** The plan of what {@link lowered} builds over such parts. */
   wedge(parts: readonly Polygon[]): Polygon[];
   /** The roofs that parts at `level` come out of, by storey and id. */
@@ -144,6 +146,40 @@ function abut(a: Polygon, b: Polygon): boolean {
   });
 }
 
+/** Split a pitched plane by two horizontal levels. Its body band also gives the part
+ * that cuts through an assumed flat roof beside a carried polygon. */
+export function planeBands(p: RoofPlane, bottom: Um, clear: Um, cuts: Pick<RoofCuts, "charge">): Bands | null {
+  if (!cuts.charge(4 * p.ring.length ** 2)) return null;
+  const top = heightOf(p.ring, p.z);
+  const face: Face = { roof: 0, ring: p.ring, under: top };
+  const pts = new Points();
+  const whole = cellsOf({ outer: p.ring }, pts);
+  // Past `MAX_CAP_SPLIT_WORK` the bands are not known, as when the allowance here runs out.
+  if (!whole) return null;
+  let cells: Cell[] = whole;
+  for (const z of [clear, bottom]) {
+    const line = contour(face, z, cells, pts);
+    if (line) cells = cutCells(cells, line, pts);
+  }
+  const [x, y] = p.ring[0] as Pt;
+  const grade: Pt = [top([x + 1e6, y]) - top([x, y]), top([x, y + 1e6]) - top([x, y])];
+  const g = Math.hypot(...grade);
+  const out: Bands = {
+    ring: p.ring,
+    top,
+    ...(g > 1 ? { down: [-grade[0] / g, -grade[1] / g] } : {}),
+    body: [],
+    beneath: [],
+    over: [],
+  };
+  for (const c of cells) {
+    const at = top(centreOf(c, pts));
+    const low = minOf(c.map((i) => top(pts.at[i] as Pt))) < clear - SAME_Z_UM && at < clear;
+    (low ? (at < bottom ? out.beneath : out.body) : out.over).push({ outer: c.map((i) => pts.at[i] as Pt) });
+  }
+  return out;
+}
+
 /**
  * `carried` are the roofs carried onto the storey, `own` its own; `stands` gives what stands on the slab over a
  * region, `null` when it could not be asked. `slab` is the storey's whole slab before its voids are cut, `bottom` its underside (µm over the
@@ -160,35 +196,7 @@ export function proudOf(
   const field = roofField(carried.map(({ rooms: _, ...r }) => r));
   if (!field) return undefined;
 
-  const bandsOf = (p: RoofPlane, clear: number): Bands | null => {
-    if (!cuts.charge(4 * p.ring.length ** 2)) return null;
-    const top = heightOf(p.ring, p.z);
-    const face: Face = { roof: 0, ring: p.ring, under: top };
-    const pts = new Points();
-    let cells: Cell[] = cellsOf({ outer: p.ring }, pts);
-    for (const z of [clear, bottom]) {
-      const line = contour(face, z, cells, pts);
-      if (line) cells = cutCells(cells, line, pts);
-    }
-    const [x, y] = p.ring[0] as Pt;
-    const grade: Pt = [top([x + 1e6, y]) - top([x, y]), top([x, y + 1e6]) - top([x, y])];
-    const g = Math.hypot(...grade);
-    const out: Bands = {
-      ring: p.ring,
-      top,
-      ...(g > 1 ? { down: [-grade[0] / g, -grade[1] / g] } : {}),
-      body: [],
-      beneath: [],
-      over: [],
-    };
-    for (const c of cells) {
-      const at = top(centreOf(c, pts));
-      const low = Math.min(...c.map((i) => top(pts.at[i] as Pt))) < clear - SAME_Z_UM && at < clear;
-      (low ? (at < bottom ? out.beneath : out.body) : out.over).push({ outer: c.map((i) => pts.at[i] as Pt) });
-    }
-    return out;
-  };
-
+  const bandsOf = (p: RoofPlane, clear: number) => planeBands(p, bottom, clear, cuts);
   /** The parts of `roofs`' planes that are over a slab whose cover ends at `clear`. */
   const oversOf = (roofs: readonly { planes?: readonly RoofPlane[] }[], clear: number): Polygon[] | null => {
     const bands = roofs.flatMap((r) => (r.planes ?? []).map((p) => bandsOf(p, clear)));
@@ -244,7 +252,7 @@ export function proudOf(
     for (const s of slab) {
       const off = cut(s, rings)?.clear;
       if (!off) return null;
-      past.push(...off.filter(solidPart));
+      pushAll(past, off.filter(solidPart));
     }
     const standing = stands([...low, ...past]);
     const owned = oversOf(own, clear);
@@ -272,7 +280,10 @@ export function proudOf(
             for (const u of under) {
               const free = kept.length ? cut(u, kept)?.clear : [u];
               if (!free) return null;
-              parts.push(...free.filter(solidPart).map((poly) => ({ poly, of: b, roof, body })));
+              pushAll(
+                parts,
+                free.filter(solidPart).map((poly) => ({ poly, of: b, roof, body })),
+              );
             }
           }
     const ends = eavesEnds(
@@ -293,7 +304,7 @@ export function proudOf(
       }
       // Cut along the slope wherever something begins or ends beside it, so that one line down speaks for a cell.
       const across = (q: Pt): number => q[0] * down[1] - q[1] * down[0];
-      const [from, to] = [Math.min(...poly.outer.map(across)), Math.max(...poly.outer.map(across))];
+      const [from, to] = [minOf(poly.outer.map(across)), maxOf(poly.outer.map(across))];
       const marks = [...slab, ...beside]
         .flatMap((p) => edgesIn(p).map(([q]) => q))
         .filter((q) => across(q) > from + MM && across(q) < to - MM)
@@ -303,6 +314,8 @@ export function proudOf(
       if (!cuts.charge(reads + (lines.length + 1) * (edgesIn(poly).length + lines.length + reads))) return null;
       const pts = new Points();
       let cells = cellsOf(poly, pts);
+      // No cells because the cap is too large is not "all of it goes": nothing is known (card RM9.570).
+      if (!cells) return null;
       for (const q of lines) {
         if (!cuts.charge(cells.reduce((n, c) => n + c.length, 0))) return null;
         cells = cutCells(cells, [q, [q[0] + down[0] * 1e6, q[1] + down[1] * 1e6]], pts);
@@ -319,7 +332,11 @@ export function proudOf(
         return runOf(at, down, rings) >= end - MM;
       });
       if (goes.length === cells.length) out.push({ roof, poly });
-      else out.push(...goes.map((c) => ({ roof, poly: { outer: c.map((i) => pts.at[i] as Pt) } })));
+      else
+        pushAll(
+          out,
+          goes.map((c) => ({ roof, poly: { outer: c.map((i) => pts.at[i] as Pt) } })),
+        );
     }
     return out;
   };
@@ -371,7 +388,8 @@ export function proudOf(
         );
       return split && [...split.under, ...split.clear].every((p) => tidyRings(p)) ? split : null;
     },
-    lowered: (poly, level, e) => field.solid(poly, bottom, e, { cap: level }),
+    lowered: (poly, level, e, tops, from = bottom) =>
+      field.solid(poly, from, e, { cap: level, ...(tops ? { tops } : {}) }),
     wedge: (parts) => {
       const deep = oversOf(carried, bottom + ROOF_BUILDUP_MM * MM);
       if (!deep) return [...parts];

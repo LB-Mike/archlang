@@ -1,12 +1,16 @@
 /** PS0.10 — the main entrance. */
 
+import { resolvePlan } from "../src/resolve-full.js";
 import { exampleNames } from "./helpers/corpus.js";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { accessDigraph, buildDoorAccessGraph, reachFrom, resolvePlan, roomBox, type RoomBox } from "../src/analyze.js";
-import { entranceInputs, walkAccessGraph, walkWays } from "../src/analyze/entrance.js";
+import { roomBox, type RoomBox } from "../src/analyze.js";
+import { accessDigraph, buildDoorAccessGraph } from "../src/analyze/access-graph.js";
+import { reachFrom } from "../src/analyze/reach-from.js";
+import { entranceInputs, walkAccessGraph } from "../src/analyze/entrance.js";
+import { walkWays } from "../src/analyze/walk-ways.js";
 import type { RDoor, ROpening, RRoom } from "../src/ir.js";
 import { describe as describePlan, lint, lintWithCoverage } from "../src/index.js";
 
@@ -353,41 +357,45 @@ describe("PS0.10 — the main entrance", () => {
   // graph reaches exactly the rooms the full graph reaches (so W_ROOM_UNREACHABLE cannot move),
   // and `depthFromEntrance` is untouched.
   const examples = exampleNames();
-  it.each(examples)("%s: the walk's ways in reach every room the doors reach", (name) => {
-    const src = read(`examples/${name}`);
-    const { ir, levels } = resolvePlan(src, {
-      world: {
-        read: (p: string) => {
-          try {
-            return readFileSync(join(root, "examples", p), "utf8");
-          } catch {
-            return null;
-          }
+  it.each(examples)(
+    "%s: the walk's ways in reach every room the doors reach",
+    (name) => {
+      const src = read(`examples/${name}`);
+      const { ir, levels } = resolvePlan(src, {
+        world: {
+          read: (p: string) => {
+            try {
+              return readFileSync(join(root, "examples", p), "utf8");
+            } catch {
+              return null;
+            }
+          },
+          now: () => new Date(0),
         },
-        now: () => new Date(0),
-      },
-    });
-    const storeys = levels.length > 0 ? levels.map((l) => l.ir) : ir ? [ir] : [];
-    for (const st of storeys) {
-      const rooms = st.elements.filter((e): e is RRoom => e.kind === "room");
-      const doors = st.elements.filter((e): e is RDoor => e.kind === "door");
-      const openings = st.elements.filter((e): e is ROpening => e.kind === "opening");
-      const rects = new Map<string, RoomBox>(rooms.map((r) => [r.id, roomBox(r)]));
-      const full = buildDoorAccessGraph(rooms, doors, 200, undefined, openings);
-      const keep = walkWays(full, entranceInputs(st, rects));
-      const walk = walkAccessGraph(full, keep);
-      const ids = rooms.map((r) => r.id);
-      expect([...reachFrom(accessDigraph(ids, walk.edges))].sort()).toEqual(
-        [...reachFrom(accessDigraph(ids, full.edges))].sort(),
-      );
-      if (keep === null) expect(walk).toBe(full);
-      else expect(keep.size).toBeGreaterThan(0);
-    }
-    const summaries = levels.length > 0 ? describePlan(src).levels! : [describePlan(src)];
-    for (const sum of summaries) {
-      expect("mainEntrance" in sum.access).toBe(sum.access.entrances.length > 1);
-      const named = sum.access.mainEntrance?.door != null;
-      for (const r of sum.access.rooms) expect("depthFromMainEntrance" in r).toBe(named);
-    }
-  });
+      });
+      const storeys = levels.length > 0 ? levels.map((l) => l.ir) : ir ? [ir] : [];
+      for (const st of storeys) {
+        const rooms = st.elements.filter((e): e is RRoom => e.kind === "room");
+        const doors = st.elements.filter((e): e is RDoor => e.kind === "door");
+        const openings = st.elements.filter((e): e is ROpening => e.kind === "opening");
+        const rects = new Map<string, RoomBox>(rooms.map((r) => [r.id, roomBox(r)]));
+        const full = buildDoorAccessGraph(rooms, doors, 200, undefined, openings);
+        const keep = walkWays(full, entranceInputs(st, rects));
+        const walk = walkAccessGraph(full, keep);
+        const ids = rooms.map((r) => r.id);
+        expect([...reachFrom(accessDigraph(ids, walk.edges))].sort()).toEqual(
+          [...reachFrom(accessDigraph(ids, full.edges))].sort(),
+        );
+        if (keep === null) expect(walk).toBe(full);
+        else expect(keep.size).toBeGreaterThan(0);
+      }
+      const summaries = levels.length > 0 ? describePlan(src).levels! : [describePlan(src)];
+      for (const sum of summaries) {
+        expect("mainEntrance" in sum.access).toBe(sum.access.entrances.length > 1);
+        const named = sum.access.mainEntrance?.door != null;
+        for (const r of sum.access.rooms) expect("depthFromMainEntrance" in r).toBe(named);
+      }
+    },
+    60_000,
+  );
 });

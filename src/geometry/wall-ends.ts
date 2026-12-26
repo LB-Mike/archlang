@@ -164,12 +164,8 @@ const facePoint = (r: Ray, side: 1 | -1): Point => {
 
 /**
  * The end cuts for every wall in `walls`, by index. A wall with no cut end has no entry.
- *
- * `capFreeEnds` leaves an end that meets nothing with its square cap, `h` past its end point, so two
- * ends that nearly meet are joined across the gap: the gross area's reading of a shell with a small
- * gap in it (`src/analyze/gross-area.ts`), never the drawing's.
  */
-export function wallEndCuts(walls: readonly JunctionWall[], capFreeEnds = false): Array<WallEndCuts | undefined> {
+export function wallEndCuts(walls: readonly JunctionWall[]): Array<WallEndCuts | undefined> {
   const out: Array<WallEndCuts | undefined> = walls.map(() => undefined);
   const segs = walls.map((w) => (w.thickness > 0 ? segsOf(w) : []));
 
@@ -281,15 +277,7 @@ export function wallEndCuts(walls: readonly JunctionWall[], capFreeEnds = false)
         rays.push({ d, arc: part, through, h, base: part.a, len, wall, angle: Math.atan2(d.y, d.x) });
       }
     }
-    // A FREE end (nothing else here): stop flush at the end point, not a square cap h past it.
-    // The cap only ever stood in for a join, and every join is now cut here; a free end left
-    // capped pokes h past its own end point (and, drawn to stop at another wall's face, h into it).
-    if (rays.length === 1 && rays[0]!.cut) {
-      if (capFreeEnds) continue;
-      const r = rays[0]!;
-      out[r.cut!.wall] = { ...out[r.cut!.wall], [r.cut!.which]: [squareAt(r, V, 1), squareAt(r, V, -1)] };
-      continue;
-    }
+    // An end nothing meets here is `./free-ends.ts`'s to settle.
     if (rays.length < 2 || !rays.some((r) => r.cut)) continue;
     rays.sort((a, b) => a.angle - b.angle || a.wall - b.wall);
     // Two walls leaving in the same direction overlap: no sector to cut.
@@ -301,7 +289,7 @@ export function wallEndCuts(walls: readonly JunctionWall[], capFreeEnds = false)
     }
     if (overlap) {
       // All of them the one way: nothing on the other side of V to reach, so each stops flush, as a free end does.
-      if (!capFreeEnds && rays.every((r) => r.cut && isAlong(r.d, rays[0]!.d)))
+      if (rays.every((r) => r.cut && isAlong(r.d, rays[0]!.d)))
         for (const r of rays)
           out[r.cut!.wall] = { ...out[r.cut!.wall], [r.cut!.which]: [squareAt(r, V, 1), squareAt(r, V, -1)] };
       continue;

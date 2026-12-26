@@ -1,6 +1,6 @@
 /**
  * `door [id=] [<kind>] at (x,y) width N [wall ref] [hinge <side>] [swing <dir>]
- *  [slide <dir>] [open <0..1>] [head <mm>]` — opening + leaf + swing arc, or (for a non-hinged
+ *  [slide <dir>] [open <0..1>] [head <mm>] [on <stair>.landing [<n>]]` — opening + leaf + swing arc, or (for a non-hinged
  *  kind) opening + panels/track/cavity. The clauses after the placement come in any order
  *  (`src/clause-order.ts`). A re-printed statement (a fix, the hinge-flipped text) is built once
  *  per parse node and key per {@link ResolveCtx} (per wall set for the off-wall fix). A fix is
@@ -8,6 +8,7 @@
  *  build of each fix free; the hinge-flipped text is never charged.
  */
 
+import { noteIdUse, pendRefSpan } from "../id-spans.js";
 import type { DoorNode, Point } from "../ast.js";
 import type { Span } from "../diagnostics.js";
 import { evaluateIn } from "../evaluator.js";
@@ -28,7 +29,9 @@ import {
   tangentDoorLeaves,
   unit,
   wallFaceProbes,
+  onWallReach,
 } from "../geometry.js";
+import { settledPoint } from "../geometry/band.js";
 import { pointInPolygon, pointOnPolygonEdge } from "../geometry/polygon.js";
 import type { DoorClauseName, DoorKind, DoorSwingDir } from "../grammar/tokens.js";
 import type { DoorSwingBuilding } from "../grammar/tokens.js";
@@ -40,7 +43,15 @@ import {
   DOOR_SLIDE_BOTH_KINDS,
   DOOR_SWING_BUILDING,
 } from "../grammar/tokens.js";
-import { eatEnumValue, leadOf, parseAttachTarget, resolveOpeningLead, wallClause } from "../attach.js";
+import {
+  eatEnumValue,
+  leadOf,
+  parseAttachTarget,
+  placedBy,
+  resolveOpeningLead,
+  strayWallClause,
+  wallClause,
+} from "../attach.js";
 import {
   doorKindClauseFix,
   doorOpenRangeFix,
@@ -48,6 +59,7 @@ import {
   fixesFrom,
   offWallFix,
   openingWidthFix,
+  ownStatement,
 } from "../fix-producers.js";
 import { renderDoorPanels } from "./door-panels.js";
 import { openingCover } from "./glyph-lib.js";
@@ -61,7 +73,9 @@ import {
 import { idAfterKind, kindClause, missingClause, parseIdWithSpan, readClauses } from "../clause-order.js";
 import { noteSnap, noteSquare } from "../ir/silent-accepts.js";
 import { fmtMessage } from "../num-format.js";
-import { reprint } from "./reprint.js";
+import { landingClause, landingNote, settleLanding } from "./door-landing.js";
+import { canAttach, offWallHint, reprint } from "./reprint.js";
+import { pushAll } from "../many.js";
 
 /**
  * The words `set door(…)` reads, by key: the only `set` defaults a door applies. The parser holds
@@ -123,7 +137,7 @@ function swingInto(
   const room = rooms.find((r) => r.id === roomId);
   if (!room || !host || room._unplaced) return notAdjacent();
   // The room borders the wall if the door position sits on the room's perimeter.
-  const tol = host.thickness / 2 + Math.max(host.thickness, 1);
+  const tol = onWallReach(host.thickness);
   // —— Ring path: a `polygon` or `circle` room (a circle carries the 48-gon in `poly`). ——
   if (room.poly) {
     const ring = room.poly;
@@ -328,8 +342,9 @@ function drawDoor(dr: RDoor, ctx: RenderCtx, curved: boolean): SceneNode[] {
   // background, so painting it over a real hole laid a white band across the floor
   // either side of the door.
   //
-  // The polygon is still EMITTED, at the wall's own half-extent, because the ASCII and
-  // DXF backends locate the doorway by it on this pass.
+  // The polygon is still EMITTED, at the wall's own half-extent, because the ASCII
+  // backend locates the doorway by it on this pass. The SVG writes it unpainted; the PDF
+  // and the DXF, whose jambs already end the walls, write nothing for it.
   const h = seg.thickness / 2;
   const hw = dr.width / 2;
   const cover: Point[] = [
@@ -350,7 +365,7 @@ function drawDoor(dr: RDoor, ctx: RenderCtx, curved: boolean): SceneNode[] {
   // EXISTING code, unmoved and unrewritten, and a plan that names no kind emits the
   // same primitives in the same order it always did.
   if (dr.doorKind !== undefined && dr.doorKind !== "double") {
-    nodes.push(...renderDoorPanels(dr, { theme, sizes, dir: d, thickness: seg.thickness }));
+    pushAll(nodes, renderDoorPanels(dr, { theme, sizes, dir: d, thickness: seg.thickness }));
     return nodes;
   }
   // Leaf + minor-arc geometry is shared with the swing-clearance lint rule: one leaf for a
@@ -388,32 +403,7 @@ function drawDoor(dr: RDoor, ctx: RenderCtx, curved: boolean): SceneNode[] {
 export const door: ElementDef = {
   kind: "door",
   keyword: "door",
-  doc: "A door: an opening in its host wall with a leaf and swing arc.",
   setWords: DOOR_SET_WORDS,
-  params: [
-    { name: "at", type: "point", doc: "Hinge/center position (x, y) in mm." },
-    { name: "width", type: "number", doc: "Door width (leaf length) in mm." },
-    { name: "wall", type: "name", optional: true, doc: "Host wall by id or category (else nearest)." },
-    {
-      name: "hinge",
-      type: DOOR_ENUMS.hinge.join("|"),
-      optional: true,
-      doc: "Hinge side relative to wall direction.",
-    },
-    {
-      name: "swing",
-      type: DOOR_ENUMS.swing.join("|"),
-      optional: true,
-      doc: "Hinged: which side the leaf sweeps to. Barn/bifold: which face the panel hangs on or folds toward.",
-    },
-    {
-      name: "slide",
-      type: DOOR_ENUMS.slide.join("|"),
-      optional: true,
-      doc: "Which way the panel travels to open (sliding family only), along the wall's direction.",
-    },
-    { name: "open", type: "number", optional: true, doc: "How far the panel is drawn open, 0–1 (default 0.5)." },
-  ],
 
   parse(ctx: ParseCtx): DoorNode {
     const kw = ctx.eatKeyword("door");
@@ -437,6 +427,7 @@ export const door: ElementDef = {
     const swing: Pick<DoorNode, "swingInto" | "swingBuilding" | "swingBuildingSpan" | "swing"> = {};
     const slide: Pick<DoorNode, "slide" | "slideSpan"> = {};
     const open: Pick<DoorNode, "open"> = {};
+    const landing: Pick<DoorNode, "landing"> = {};
     const heights: OpeningHeightClauses = {};
     // `slide left|right` — which way the panel travels. Its byte span (or the zero-width point
     // where one could be inserted: the end of the placement or of `width`, `wall`, `hinge` or
@@ -470,7 +461,11 @@ export const door: ElementDef = {
               before();
             }),
           ]
-        : []),
+        : [strayWallClause(ctx, "door", placedBy(attach, between), [...DOOR_KINDS, "on"])]),
+      landingClause(ctx, 2, (on) => {
+        landing.landing = on;
+        before();
+      }),
       {
         word: "hinge",
         rank: 3,
@@ -500,7 +495,9 @@ export const door: ElementDef = {
           const s: typeof swing = {};
           if (ctx.isKeyword("into")) {
             ctx.next();
-            s.swingInto = ctx.eatIdent().value;
+            const into = ctx.eatIdent();
+            pendRefSpan("swingInto", into);
+            s.swingInto = into.value;
           } else {
             // One read and one message for every bare word, so the refusal names all four.
             const word = ctx.peek();
@@ -555,7 +552,7 @@ export const door: ElementDef = {
       ...(attach ? { attach } : {}),
       ...(between ? { between } : {}),
     };
-    Object.assign(node, wall, hinge, swing);
+    Object.assign(node, wall, landing, hinge, swing);
     if (slide.slideSpan) Object.assign(node, slide);
     // A `double` door slides nothing, so it records no insertion point for one.
     else if (doorKind !== undefined && doorKind !== "double") node.slideSpan = { start: slideAt, end: slideAt };
@@ -567,6 +564,8 @@ export const door: ElementDef = {
 
   resolve(node, ctx: ResolveCtx): RDoor {
     const n = node as DoorNode;
+    noteIdUse("wall", n.wall, n, "wall");
+    noteIdUse("room", n.swingInto, n, "swingInto");
     const id = ctx.id;
     const wv = evaluateIn(ctx, n.width);
     noteSquare(ctx, `Door "${id}"`, "a door's width", n.width, wv, n.span);
@@ -602,8 +601,11 @@ export const door: ElementDef = {
           span: n.span,
           relatedSpans: note ? [note] : undefined,
           ...fixesFrom(
-            reprint(ctx, n, "off", `${at.x},${at.y}`, () => offWallFix("door", n, at, ctx.walls), ctx.walls),
+            canAttach(ctx, n)
+              ? reprint(ctx, n, "off", `${at.x},${at.y}`, () => offWallFix("door", n, at, ctx.walls), ctx.walls)
+              : null,
           ),
+          ...offWallHint("door", ctx, n, at),
         });
       }
     }
@@ -685,7 +687,11 @@ export const door: ElementDef = {
         code: "E_DOOR_OPEN_RANGE",
         span: n.span,
         hints: [`Use a fraction in [0,1] — \`open ${clamped}\` is the nearest legal value.`],
-        ...fixesFrom(reprint(ctx, n, "open", `open:${clamped}`, () => doorOpenRangeFix(n, clamped))),
+        ...fixesFrom(
+          ownStatement(ctx, [n.open])
+            ? reprint(ctx, n, "open", `open:${clamped}`, () => doorOpenRangeFix(n, clamped))
+            : null,
+        ),
       });
     }
     // The drawn fraction after the diagnostic above: an out-of-range value still has to
@@ -697,15 +703,17 @@ export const door: ElementDef = {
     const hinge = n.hinge ?? hingeNear ?? enumDefault(ctx.defaults, "hinge", DOOR_SET_WORDS.hinge) ?? "left";
     // A refused placement (`lead.host` null, always after an error) has no wall to read a side
     // of, and that error is the whole story. A door with no host by position still hears this.
+    // The side is read where the door will stand, on its wall's line (`settleOnLine`, `src/ir/groups.ts`).
+    const stands = (host && settledPoint(at, host, lead !== undefined && lead !== null)) ?? at;
     const intoSwing =
-      n.swingInto && lead?.host !== null ? swingInto(n.swingInto, at, host, ctx.rooms, ctx, id, n.span) : undefined;
+      n.swingInto && lead?.host !== null ? swingInto(n.swingInto, stands, host, ctx.rooms, ctx, id, n.span) : undefined;
     // `swing inward|outward` sits at the same derived tier as `swing into`: a measurement of where
     // the floor is, resolved to the wall-relative word it means. Not on a kind that takes no
     // `swing` (that is `E_DOOR_KIND_CLAUSE` above, and a second error would only repeat it), nor
     // on a refused placement, for the same reason `swing into` is not.
     const buildingSwing =
       n.swingBuilding && allowed.swing && lead?.host !== null
-        ? swingBuilding(n.swingBuilding, at, host, ctx.rooms, ctx, id, n.swingBuildingSpan ?? n.span)
+        ? swingBuilding(n.swingBuilding, stands, host, ctx.rooms, ctx, id, n.swingBuildingSpan ?? n.span)
         : undefined;
     // A `garage` panel projects overhead into the BUILDING, so its face is derived from the
     // plan rather than written: the author has no `swing` clause for this kind (it would be a
@@ -714,7 +722,7 @@ export const door: ElementDef = {
     // `set door(swing …)` cannot override a measurement of where the floor is. When neither
     // side is a room — a garage door in a garden wall — the chain falls through as it always
     // did and the panel projects to the wall's `+normal` side.
-    const garageSide = named === "garage" ? roomSideOf(at, host, ctx.rooms) : undefined;
+    const garageSide = named === "garage" ? roomSideOf(stands, host, ctx.rooms) : undefined;
     const swing =
       n.swing ??
       intoSwing ??
@@ -730,8 +738,8 @@ export const door: ElementDef = {
       n.span && named !== "double"
         ? reprint(ctx, n, undefined, `flip:${flipHinge}`, () => emitOpening("door", n, { hinge: flipHinge }))
         : undefined;
-    // The vertical datum. A door's sill is the floor by definition, so only the
-    // head is authorable and the `sill: 0` below is the fact, not a default.
+    // The vertical datum. Only the head is authorable: a door's sill is the floor, or the
+    // landing it stands on, which `settle` reads off the stair.
     const { sill: _, ...heads } = resolveOpeningHeights(
       ctx,
       `Door "${id}"`,
@@ -739,8 +747,9 @@ export const door: ElementDef = {
       { sill: 0, head: DOOR_HEAD },
       host,
       n.span,
+      n.landing !== undefined,
     );
-    return {
+    const door: RDoor = {
       kind: "door",
       id,
       at,
@@ -768,8 +777,13 @@ export const door: ElementDef = {
               ...(n.slideSpan ? { _slideSpan: n.slideSpan } : {}),
             }
           : {}),
+      // A refused placement has said why; the door then stands nowhere.
+      ...(n.landing && lead?.host !== null ? { _landing: landingNote(n.landing, host, ctx) } : {}),
     };
+    return door;
   },
+
+  settle: settleLanding,
 
   bounds: () => [],
   /**
@@ -824,6 +838,18 @@ export const door: ElementDef = {
       at: t.point(el.at),
       host: el.host ? t.segment(el.host) : null,
       swing: reflected ? (el.swing === "in" ? "out" : "in") : el.swing,
+      ...(el.on ? { on: { ...el.on, stair: t.nsId(el.on.stair) } } : {}),
+      ...(el._foot
+        ? {
+            _foot: {
+              ...t.rect(el._foot.at, el._foot.size),
+              edge: t.side(el._foot.edge),
+              width: el._foot.width,
+              landing: t.point(el._foot.landing),
+              ...(el._foot.walled !== undefined ? { walled: el._foot.walled } : {}),
+            },
+          }
+        : {}),
     };
     if (reflected !== (el._mirror === true)) out._mirror = true;
     else delete out._mirror;

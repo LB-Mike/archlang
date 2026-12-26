@@ -16,15 +16,16 @@
  *  1. on a straight segment `wallFaceProbes` equals the old chord probe exactly;
  *  2. on a major-arc host, the side `swing into` chooses is the side the leaf is drawn on;
  *  3. the three call sites that already used the tangent (`site.ts` `windowFacingPage`,
- *     `analyze.ts` `doorFacesBalcony`, `facade.ts` `unchainedOpenings`) compute what they
+ *     `analyze.ts` `doorFacesBalcony`, `unchained-openings.ts` `unchainedOpenings`) compute what they
  *     computed before, bit for bit, on straight AND arc hosts. The corpus-level half of
  *     that claim is the examples' byte-identity pin (`test/byte-identity-baseline.ts`),
  *     which every example reaching these sites is in.
  */
 
+import { resolvePlan } from "../src/resolve-full.js";
 import { describe as suite, expect, it } from "vitest";
 import type { Point } from "../src/ast.js";
-import { type RoomBox, pointInRoomBox, resolvePlan } from "../src/analyze.js";
+import { type RoomBox, pointInRoomBox } from "../src/analyze.js";
 import { doorSwing, normal, segmentDirAt, sub, unit, type WallSegment, wallFaceProbes } from "../src/geometry.js";
 import { arcFromChord, arcPointAt } from "../src/geometry/arc.js";
 import { pointInPolygon } from "../src/geometry/polygon.js";
@@ -177,7 +178,7 @@ suite.each(TANGENT_SITE_FAMILIES)(TANGENT_SITES_TITLE, ({ cases, roomSeed }) => 
     }
   });
 
-  it("`unchainedOpenings` (facade.ts): d = the bare thickness, zero included", () => {
+  it("`unchainedOpenings` (unchained-openings.ts): d = the bare thickness, zero included", () => {
     for (const { seg, at } of cases) {
       // Verbatim from the pre-migration `unchainedOpenings`.
       const n = normal(segmentDirAt(seg, at));

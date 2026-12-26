@@ -15,7 +15,7 @@ const outFile = process.argv[3];
 // A file URL, not a bare path: `import("D:\…")` reads the drive letter as a URL scheme on Windows
 // (the spike's original fails there; `archlang-lab/plans/archlang-3d/spike/src/planjson_gap.mts` is kept as run).
 const src = (p: string) => import(pathToFileURL(path.join(root, "src", p)).href);
-const { resolvePlan } = await src("analyze.ts");
+const { resolvePlan } = await src("resolve-full.ts");
 const { planToJson } = await src("plan-json.ts");
 const { makeVirtualWorld } = await src("world.ts");
 
@@ -35,8 +35,9 @@ exampleNames.forEach((f) => {
 });
 const world = makeVirtualWorld(files);
 
-// Element kinds that Plan JSON has no member for (schema description: vertical circulation is not projected;
-// the roof ring, void, outdoor surfaces and fences are not members either).
+// Element kinds the count below treats as missing from Plan JSON. The list is this script's own and is
+// older than the format: the document now carries `outdoor` and `fences`, and lists `verticals` and
+// `voids` output-only with their footprints (RM9.12); only the roof ring has no member.
 const vertical = ["stair", "elevator", "escalator", "void", "roof", "outdoor", "fence"];
 
 type Row = Record<string, unknown>;

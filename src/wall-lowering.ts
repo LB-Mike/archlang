@@ -26,39 +26,54 @@
  * `emitRegion` produced.
  */
 
+import { chargeDraw } from "./draw-meter.js";
 import type { Point } from "./ast.js";
 import type { CompileWork } from "./compile-work.js";
 import type { Opening, RWall } from "./ir.js";
 import type { RenderCtx } from "./registry.js";
 import type { LineType, PathLoop, Scene, SceneNode, ScenePrim, SceneWall } from "./scene.js";
-import { MITER_LIMIT } from "./scene.js";
+import { hasClosingSegment } from "./geometry.js";
+import { AREA_BASIS_NOTE, MITER_LIMIT } from "./scene.js";
 import type { HatchSpec } from "./hatches.js";
-import { hatchedWalls, hatchesUsed, hatchKey, hatchOf, isNewWork, NEW_WORK_FILL, patternId } from "./hatches.js";
-import { PointInterner, SNAP_MM, loopBBox, loopWinding, openingCut, wallBand } from "./geometry/band.js";
-import { overlapIndex } from "./geometry/grid-index.js";
-import type { EdgeLoop } from "./geometry/band.js";
+import { hatchKey, hatchOf, isNewWork, NEW_WORK_FILL, patternId } from "./hatches.js";
+import { PointInterner, SNAP_MM, blockCut, loopBBox, loopWinding, openingCut, wallBand } from "./geometry/band.js";
+import { costedOverlapIndex, overlapIndex } from "./geometry/grid-index.js";
+import type { EdgeLoop, WallEndFace, WallEnds } from "./geometry/band.js";
+import { firstOfEach, wallEndFaces } from "./geometry/free-ends.js";
 import { wallEndCuts } from "./geometry/wall-ends.js";
-import { wallCorners } from "./geometry/corners.js";
 import { carryWallEnds, wallEndsOf } from "./ir/side-tables.js";
 import type { GridBox } from "./geometry/grid-index.js";
 import type { JoineryCut, JoineryResult, JoineryWall } from "./geometry/joinery.js";
-import { bandBBox, emitLoops, joinWalls, loopsToPolygons, toPathLoop } from "./geometry/joinery.js";
+import { type Around, type KeptJoin, keeping } from "./geometry/joinery-keep.js";
+import { RETRACE_PRECISION, bandBBox, emitLoops, joinWalls, loopsToPolygons } from "./geometry/joinery.js";
+import { maxOf } from "./many.js";
 
 /** What the joinery reads of a wall: its band, its hatch and the openings cut through it.
  *  `id` is optional because the joinery only ever prints it in a diagnostic. */
 export type JoinableWall = Pick<
   RWall,
   "thickness" | "points" | "arcs" | "closed" | "material" | "hatchScale" | "hatchAngle" | "openings" | "_derived"
-> & { id?: string };
+> & { id?: string; _capped?: SceneWall["_capped"] };
 
 /** A resolved wall as {@link Scene.walls} carries it: the joinery's inputs plus `category`;
- *  an opening is only the `at`/`width` it cuts. Arrays are shared with the wall, not copied. */
+ *  an opening is only the `at`/`width` it cuts (and its `seg`, where it has one). Arrays are shared with the wall, not copied. */
 function sceneWall(w: RWall): SceneWall {
+  const capped = wallEndsOf(w)?.kept;
   return {
     category: w.category,
     ...(w.status !== undefined ? { status: w.status } : {}),
+    ...(w.loadBearing ? { loadBearing: true as const } : {}),
     // The derived facts the joinery reads, with none of the names (`freeCrossingCuts`).
-    ...(w._derived ? { _derived: { from: w._derived.from, ...(w._derived.open ? { open: {} } : {}) } } : {}),
+    ...(w._derived
+      ? {
+          _derived: {
+            from: w._derived.from,
+            ...(w._derived.open ? { open: w._derived.open.freed ? { freed: true } : {} } : {}),
+          },
+        }
+      : {}),
+    // The ends capped for a wall no re-join of this list can see (`geometry/free-ends.ts`).
+    ...(capped ? { _capped: { ...capped } } : {}),
     thickness: w.thickness,
     points: w.points,
     ...(w.arcs ? { arcs: w.arcs } : {}),
@@ -66,7 +81,7 @@ function sceneWall(w: RWall): SceneWall {
     material: w.material,
     hatchScale: w.hatchScale,
     hatchAngle: w.hatchAngle,
-    openings: w.openings.map((o) => ({ at: o.at, width: o.width })),
+    openings: w.openings.map((o) => ({ at: o.at, width: o.width, ...(o.seg !== undefined ? { seg: o.seg } : {}) })),
   };
 }
 
@@ -85,13 +100,26 @@ function sceneWall(w: RWall): SceneWall {
  * data property holding the new value. `delete scene.walls` works too.
  */
 export function attachSceneWalls(scene: Scene, walls: readonly RWall[]): void {
-  if (walls.length === 0) return;
+  // Structured cloning drops symbols. A named array property survives node
+  // edits and is absent from JSON. A wall-free page can still need the note
+  // when lower levels used up the stamp allowance. Its hatch list is page-local.
+  const keepNote = (projection: unknown[]): void => {
+    const note = scene[AREA_BASIS_NOTE];
+    if (note !== undefined) Object.assign(projection, { areaBasisNote: note });
+  };
+  if (walls.length === 0) {
+    keepNote(scene.hatches);
+    return;
+  }
   let projected: SceneWall[] | undefined;
   Object.defineProperty(scene, "walls", {
     enumerable: true,
     configurable: true,
     get: (): SceneWall[] => {
-      projected ??= walls.map(sceneWall);
+      if (!projected) {
+        projected = walls.map(sceneWall);
+        keepNote(projected);
+      }
       return projected;
     },
     set: (value: readonly SceneWall[] | undefined): void => {
@@ -102,7 +130,7 @@ export function attachSceneWalls(scene: Scene, walls: readonly RWall[]): void {
 
 /** One opening's cut volume, joined back to the wall it was cut from. */
 export interface JoinedCut {
-  /** Index into the `walls` array {@link joinWallSet} was given. */
+  /** Index into the `walls` array `joinWallSet` was given. */
   wall: number;
   /** The resolved opening, so a consumer can read its `kind`/`sill`/`head`. */
   opening: Opening;
@@ -110,7 +138,7 @@ export interface JoinedCut {
   loop: EdgeLoop;
 }
 
-/** What {@link joinWallSet} produces: the joinery result, plus the cuts that made it. */
+/** What `joinWallSet` produces: the joinery result, plus the cuts that made it. */
 export interface JoinedWallSet {
   result: JoineryResult;
   /** Every opening's cut, in the order they were cut (the `JoineryCut.index` order). */
@@ -143,6 +171,8 @@ interface CrossingArm {
  *    the block's sides beside it go too. A run stands when it has any other opening to carry, or a
  *    `width` that stops short of the crossing: that run is the wall the clause left.
  *  - **Two or more stand**: they meet as walls do, so nothing is cut.
+ *  - **One open run ends there alone**, where the wall that met it comes out (`status demolish`,
+ *    `_derived.open.freed`, RM9.571): the block goes, which here is the run's square cap.
  *
  * An open run reaches the crossing when its jamb is on the face of the thickest run across its
  * end, which is where `faceAt` (`src/room-tiling.ts`) put it.
@@ -183,14 +213,15 @@ function freeCrossingCuts(
   for (const [at, arms] of armsAt) {
     // The thickest run across each arm's end: the face its jamb stops at.
     const face = (a: CrossingArm): number =>
-      Math.max(0, ...arms.filter((b) => Math.abs(b.away.x * a.away.x + b.away.y * a.away.y) < 0.5).map(half));
+      Math.max(0, maxOf(arms.filter((b) => Math.abs(b.away.x * a.away.x + b.away.y * a.away.y) < 0.5).map(half)));
     const open = arms.filter((a) => a.jamb !== null && a.jamb <= face(a) + SNAP_MM);
     const standing = arms.filter((a) => !open.includes(a));
-    if (open.length < 2 || standing.length > 1) continue;
-    const reach = Math.max(...arms.map(half));
+    if (standing.length > 1 || (open.length < 2 && (standing.length || !walls[open[0]!.wall]!._derived!.open!.freed)))
+      continue;
+    const reach = maxOf(arms.map(half));
     const stood = standing[0];
     const host = walls[(stood ?? open[0]!).wall]!;
-    const block = openingCut({ ...host, thickness: 2 * reach }, { at, width: 2 * reach }, intern);
+    const block = blockCut({ ...host, thickness: 2 * reach }, { at, width: 2 * reach }, intern);
     if (!block) continue;
     const box = loopBBox(block);
     if (bands.some((w) => !arms.some((a) => a.wall === w.index) && bandTouches(w, box, at))) continue;
@@ -202,7 +233,7 @@ function freeCrossingCuts(
     const piece = (along: number, across: number, length: number, breadth: number): EdgeLoop | null => {
       const { x: ux, y: uy } = stood.away;
       const centre = { x: at.x + ux * along - uy * across, y: at.y + uy * along + ux * across };
-      return openingCut({ ...host, thickness: breadth }, { at: centre, width: length }, intern);
+      return blockCut({ ...host, thickness: breadth }, { at: centre, width: length }, intern);
     };
     const own = half(stood);
     const beside = reach - own;
@@ -230,52 +261,6 @@ function bandTouches(w: JoineryWall, box: GridBox, p: Point): boolean {
 }
 
 /**
- * **Wall set → joined geometry.** `wallBand` → `openingCut` → `joinWalls`, and nothing
- * else: no theme, no paint, no Scene.
- *
- * Split out of {@link lowerWallSet} so the axonometric view (`src/view/`) can
- * consume {@link JoineryResult.outline} — the exact `EdgeLoop[]` the plan view lowers —
- * *before* `emitLoops` narrows it to a `region`/`path`. A 3D extrusion needs the edges,
- * not the primitive: it lifts each one to a side quad and caps the whole loop set at the
- * wall's height, so the third dimension computes no new footprint. Re-deriving the
- * footprint in the view would be a second joinery, and two of those is exactly how a
- * drawing and its own extrusion come to disagree.
- *
- * `groupKeys` fixes which fills are produced and in what order; pass `[]` when only the
- * outline is wanted. Returns `null` for a set with no bandable wall, which is what
- * `lowerWallSet` has always treated as "draw nothing".
- *
- * Pure and deterministic: one {@link PointInterner} for the whole call (see `joinWalls`
- * for why that matters), no clock, no randomness, no Map-order dependence.
- *
- * Public from the package root (ADR 0031), with the `split` argument that yields one
- * ownership polygon per wall; its numeric tolerances are not part of the promise.
- *
- * A resolved wall has the corners of its own plan (`geometry/corners.ts`), so a subset joins with
- * the solid the whole plan draws. Of walls built by hand, or cloned, nothing is known: their corners
- * are read off the set given here.
- */
-export function joinWallSet<W extends JoinableWall>(
-  walls: readonly W[],
-  groupKeys: readonly string[],
-  split?: { faceOf: (w: W) => string; faces: readonly string[] },
-): JoinedWallSet | null {
-  return joinCounted(walls, groupKeys, split, undefined, materialGroupOf);
-}
-
-/**
- * {@link joinWallSet}'s outline with every free end square-capped, so ends that stop short of each
- * other by less than their caps are joined across the gap. For measuring a shell only
- * (`src/analyze/gross-area.ts`): the drawing stops free ends flush.
- */
-export function joinWallSetAcrossGaps<W extends JoinableWall>(walls: readonly W[]): JoinedWallSet | null {
-  return joinCounted(walls, [], undefined, undefined, materialGroupOf, true);
-}
-
-/** The joinery group a wall's fill joins by its hatch alone: {@link joinWallSet}'s, the public one. */
-const materialGroupOf = (w: JoinableWall): string => hatchKey(hatchOf(w));
-
-/**
  * The joinery group of every `status new` wall's fill. Not a {@link hatchKey} (those are
  * `material|scale|angle`), so no hatched wall can join it.
  */
@@ -283,7 +268,7 @@ export const NEW_WORK_GROUP = "status:new";
 
 /** The joinery group of a wall's fill as the drawing draws it: {@link NEW_WORK_GROUP} for a
  *  `status new` wall, its hatch's key for every other one. */
-const drawnGroupOf = (w: JoinableWall & { status?: string }): string =>
+export const drawnGroupOf = (w: JoinableWall & { status?: string }): string =>
   isNewWork(w) ? NEW_WORK_GROUP : hatchKey(hatchOf(w));
 
 /**
@@ -294,15 +279,16 @@ const drawnGroupOf = (w: JoinableWall & { status?: string }): string =>
  * - **A square T: the wall that runs THROUGH the junction owns it, whatever its status.** A wall of
  *   the other status and the same thickness that ENDS on the through wall's centreline, at right
  *   angles to it, has that end cut
- *   back to the through wall's near face, half a thickness, where it stops flush (`./geometry/wall-ends.ts`)
- *   as every free end does, so the through wall draws whole across the junction. "Through" is read
+ *   back to the through wall's near face (its square cap and the overlap removed, both inside the
+ *   through wall's band), so the through wall draws whole across the junction. "Through" is read
  *   off the walls that run on along one line past the end, by at least the ending wall's half
  *   thickness each way: a run that `walls from rooms` split at the junction still runs through.
- * - **An in-line joint needs no cut.** Two collinear walls that end on one point already stop flush there
- *   (`wallEndCuts`), so each draws exactly its own length.
+ * - **An in-line joint: each wall draws exactly its own length.** Two collinear walls of different
+ *   status and the same thickness that end on one point both lose their square cap, so their fills
+ *   meet on that point.
  *
  * Every cut lies inside another wall's band, so the union (the outline) is the same solid; only
- * which fill owns it changes. Any other joint (an L, a T at any angle but a right angle, a
+ * which fill owns it changes. A joint that is neither (an L, a T at any angle but a right angle, a
  * curved end, an end too short to cut, an end with an opening within the cut) keeps the joinery's
  * tie-break. Walls of one status
  * are never cut against each other, and a set with no new wall is returned as it is, so every other
@@ -311,16 +297,18 @@ const drawnGroupOf = (w: JoinableWall & { status?: string }): string =>
  */
 export function remodelJoints<W extends JoinableWall & { status?: string }>(walls: readonly W[]): readonly W[] {
   if (!walls.some(isNewWork) || walls.every(isNewWork)) return walls;
-  // Every straight segment of every open or closed wall, as a candidate run for a T.
+  // Every straight segment of every open or closed wall, as a candidate run for a T or an in-line end.
   interface Seg {
     wall: number;
     a: Point;
     b: Point;
   }
   const segs: Seg[] = [];
+  let extraEnds = false;
   walls.forEach((w, i) => {
     const n = w.points.length;
-    const count = w.closed && n > 2 ? n : n - 1;
+    extraEnds ||= w.closed && n === 2;
+    const count = hasClosingSegment(w) ? n : n - 1;
     for (let k = 0; k < count; k++) {
       if (w.arcs?.[k]) continue;
       const a = w.points[k]!;
@@ -328,17 +316,17 @@ export function remodelJoints<W extends JoinableWall & { status?: string }>(wall
       if (a.x !== b.x || a.y !== b.y) segs.push({ wall: i, a, b });
     }
   });
-  const near = overlapIndex(
-    segs.map((s) => ({
-      minX: Math.min(s.a.x, s.b.x),
-      minY: Math.min(s.a.y, s.b.y),
-      maxX: Math.max(s.a.x, s.b.x),
-      maxY: Math.max(s.a.y, s.b.y),
-    })),
-  );
+  const boxes = segs.map((s) => ({
+    minX: Math.min(s.a.x, s.b.x),
+    minY: Math.min(s.a.y, s.b.y),
+    maxX: Math.max(s.a.x, s.b.x),
+    maxY: Math.max(s.a.y, s.b.y),
+  }));
+  const near = extraEnds ? costedOverlapIndex(boxes, (reads) => chargeDraw(0, reads)) : overlapIndex(boxes);
   const out = [...walls];
   walls.forEach((w, i) => {
-    if (w.closed || w.points.length < 2 || w._derived?.open) return;
+    if (hasClosingSegment(w) || w.points.length < 2 || w._derived?.open) return;
+    if (w.closed) chargeDraw(0, 2 * (1 + w.openings.length));
     const h = w.thickness / 2;
     if (!(h > 0)) return;
     const last = w.points.length - 1;
@@ -352,21 +340,25 @@ export function remodelJoints<W extends JoinableWall & { status?: string }>(wall
       if (!(len > 0)) continue;
       // `d`: the unit direction of the run arriving at the end.
       const d = { x: (e.x - from.x) / len, y: (e.y - from.y) / len };
-      const others = near({ minX: e.x - SNAP_MM, minY: e.y - SNAP_MM, maxX: e.x + SNAP_MM, maxY: e.y + SNAP_MM })
+      const hits = near({ minX: e.x - SNAP_MM, minY: e.y - SNAP_MM, maxX: e.x + SNAP_MM, maxY: e.y + SNAP_MM });
+      // At both newly visited ends pay for filtering, testing and sorting the runs.
+      if (w.closed) chargeDraw(0, hits.length * (6 + Math.ceil(Math.log2(hits.length + 1))));
+      const others = hits
         .map((j) => segs[j]!)
         .filter((s) => {
           const v = walls[s.wall]!;
           return s.wall !== i && isNewWork(v) !== isNewWork(w) && v.thickness === w.thickness;
         });
-      if (!throughAt(e, d, h, others) || !(len - h > SNAP_MM)) continue;
+      const cut = throughAt(e, d, h, others) ? 2 * h : inLineAt(e, d, others, walls) ? h : 0;
+      if (cut === 0 || !(len - cut > SNAP_MM)) continue;
       // An opening within the cut (its centre and half its width, measured back from the end) keeps the end.
-      if (w.openings.some((o) => (e.x - o.at.x) * d.x + (e.y - o.at.y) * d.y - o.width / 2 < h + SNAP_MM)) continue;
+      if (w.openings.some((o) => (e.x - o.at.x) * d.x + (e.y - o.at.y) * d.y - o.width / 2 < cut + SNAP_MM)) continue;
       pts ??= [...w.points];
-      pts[end] = { x: e.x - d.x * h, y: e.y - d.y * h };
+      pts[end] = { x: e.x - d.x * cut, y: e.y - d.y * cut };
     }
     if (!pts) return;
-    // An end cut here meets a run going through it, never a two-end corner, so the other end's
-    // corner, if it has one, still stands.
+    // An end cut here meets a run going through it or on in line, never a two-end corner, so the
+    // other end's corner, if it has one, still stands.
     carryWallEnds(w.points, pts);
     out[i] = { ...w, points: pts };
   });
@@ -374,7 +366,7 @@ export function remodelJoints<W extends JoinableWall & { status?: string }>(wall
 }
 
 /** |cos| of the angle between two walls under which {@link throughAt} reads them as perpendicular:
- *  the cut then strays from the through wall's face by at most h·1e-9, far below `SNAP_MM`. */
+ *  the cut then strays from the through wall's band by at most 2h·1e-9, far below `SNAP_MM`. */
 const PERPENDICULAR_COS = 1e-9;
 
 /** Does a run of `others` pass through `e` square to the direction `d`, by at least `h` each way? */
@@ -385,7 +377,7 @@ function throughAt(e: Point, d: Point, h: number, others: readonly { a: Point; b
   for (const s of others) {
     const len = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
     let u = { x: (s.b.x - s.a.x) / len, y: (s.b.y - s.a.y) / len };
-    // A SQUARE T only: the cut (h back from the centreline) ends on the through wall's face
+    // A SQUARE T only: the cut (2h back from the centreline) lies inside the through wall's band
     // only when the two are perpendicular. At any other angle the cut would leave the band and
     // notch the outline, so such a joint keeps the joinery's tie-break (review round 2, M1).
     if (Math.abs(u.x * d.x + u.y * d.y) > PERPENDICULAR_COS) continue;
@@ -411,28 +403,185 @@ function throughAt(e: Point, d: Point, h: number, others: readonly { a: Point; b
   return false;
 }
 
-/** {@link joinWallSet}, counting the joinery's work into `work` when given (`src/compile-work.ts`). */
-function joinCounted<W extends JoinableWall>(
+/** Does a wall of `others` end on `e`, running on along `d` (an in-line joint)? */
+function inLineAt(
+  e: Point,
+  d: Point,
+  others: readonly { wall: number; a: Point; b: Point }[],
+  walls: readonly { points: Point[]; closed: boolean }[],
+): boolean {
+  return others.some((s) => {
+    const v = walls[s.wall]!;
+    if (hasClosingSegment(v)) return false;
+    const first = v.points[0]!;
+    const last = v.points[v.points.length - 1]!;
+    // The segment must be the wall's end segment, ending on `e`, and point away from it along `d`.
+    const at = (p: Point) => Math.abs(p.x - e.x) <= SNAP_MM && Math.abs(p.y - e.y) <= SNAP_MM;
+    const startHere = at(s.a) && s.a === first;
+    const endHere = at(s.b) && s.b === last;
+    if (!startHere && !endHere) return false;
+    const away = startHere ? { x: s.b.x - s.a.x, y: s.b.y - s.a.y } : { x: s.a.x - s.b.x, y: s.a.y - s.b.y };
+    const len = Math.hypot(away.x, away.y);
+    return Math.abs(away.x * d.y - away.y * d.x) / len < 1e-9 && (away.x * d.x + away.y * d.y) / len > 0;
+  });
+}
+
+/**
+ * A second trace can give two closed outlines, which repairing open chains
+ * cannot fix. Recognise a circuit of repeated straight sides, whether written
+ * as rings or as individual walls. Keep both bands and every opening.
+ *
+ * Pair endpoints within a probe's reach (four snaps), irrespective of
+ * direction. Join paired edges by component size. A second path between
+ * connected ends closes a circuit. Exact copies alone need no finer split.
+ */
+function retracedRing(walls: readonly JoinableWall[]): boolean {
+  interface Vertex {
+    id: number;
+    parent?: Vertex;
+    size: number;
+    distinct: boolean;
+    closed: boolean;
+  }
+  const points = new PointInterner(1 / 4);
+  const vertices = new Map<Point, Vertex>();
+  const vertex = (p: Point): Vertex => {
+    const at = points.get(p);
+    const held = vertices.get(at);
+    if (held) return held;
+    const v = { id: vertices.size, size: 1, distinct: false, closed: false };
+    vertices.set(at, v);
+    return v;
+  };
+  const root = (v: Vertex): Vertex => {
+    while (v.parent) {
+      chargeDraw(0, 1);
+      v = v.parent;
+    }
+    return v;
+  };
+  // Compare the span of *all* copies in each coordinate. A last-bit difference
+  // below even the finer snap must not switch an unrelated arc to finer keys.
+  const fineSnap = SNAP_MM / RETRACE_PRECISION;
+  const range = (p: Point) => ({ minX: p.x, maxX: p.x, minY: p.y, maxY: p.y });
+  type Range = ReturnType<typeof range>;
+  const displaced = (r: Range, p: Point): boolean => {
+    r.minX = Math.min(r.minX, p.x);
+    r.maxX = Math.max(r.maxX, p.x);
+    r.minY = Math.min(r.minY, p.y);
+    r.maxY = Math.max(r.maxY, p.y);
+    return r.maxX - r.minX > fineSnap || r.maxY - r.minY > fineSnap;
+  };
+  const edges = new Map<string, { a: Range; b: Range }>();
+  const paired = new Map<string, { x: Vertex; y: Vertex; distinct: boolean }>();
+  chargeDraw(0, walls.length);
+  for (const w of walls) {
+    const ps = w.points;
+    const n = hasClosingSegment(w) ? ps.length : ps.length - 1;
+    chargeDraw(0, n);
+    let u = vertex(ps[0]!);
+    for (let i = 0; i < n; i++) {
+      let a = ps[i]!;
+      let b = ps[(i + 1) % ps.length]!;
+      let x = u;
+      let y = vertex(b);
+      u = y;
+      if (x === y) continue;
+      if (x.id > y.id) {
+        [x, y] = [y, x];
+        [a, b] = [b, a];
+      }
+      // Match thickness within a pair. Several such pairs on the same
+      // segment still contribute only one edge to the circuit.
+      const side = `${x.id}|${y.id}`;
+      const key = `${side}|${w.thickness}`;
+      const prev = edges.get(key);
+      if (!prev) {
+        edges.set(key, { a: range(a), b: range(b) });
+        continue;
+      }
+      const pair = paired.get(side) ?? { x, y, distinct: false };
+      pair.distinct ||= displaced(prev.a, a) || displaced(prev.b, b);
+      paired.set(side, pair);
+    }
+  }
+
+  // The displaced copy may arrive after two identical rings have closed.
+  // Join each repeated side once, carrying both facts across component joins.
+  chargeDraw(0, paired.size);
+  for (const pair of paired.values()) {
+    let x = root(pair.x);
+    let y = root(pair.y);
+    if (x.size < y.size) [x, y] = [y, x];
+    x.distinct ||= y.distinct || pair.distinct;
+    x.closed ||= y.closed || x === y;
+    if (x.closed && x.distinct) return true;
+    if (x !== y) {
+      y.parent = x;
+      x.size += y.size;
+    }
+  }
+  return false;
+}
+
+/**
+ * `joinWallSet`, counting the joinery's work into `work` when given (`src/compile-work.ts`).
+ *
+ * `band`, when given, draws a narrower band in place of each wall's own (RM9.63's core band): the
+ * walls it gives a width above 0, joined to each other at that width, cut by every cut of the whole
+ * set exactly as the walls themselves are. The result is then one group, `""`. `around` is `joinWalls`'s.
+ */
+export function joinCounted<W extends JoinableWall>(
   walls: readonly W[],
   groupKeys: readonly string[],
   split: { faceOf: (w: W) => string; faces: readonly string[] } | undefined,
   work: CompileWork | undefined,
   groupOf: (w: W) => string,
-  capFreeEnds = false,
+  band?: (w: W) => number,
+  around?: Around,
 ): JoinedWallSet | null {
   if (walls.length === 0) return null;
   const intern = new PointInterner();
-  const corners = walls.some((w) => wallEndsOf(w) !== undefined) ? null : wallCorners(walls);
+  const faces = walls.some((w) => wallEndsOf(w) !== undefined) ? null : wallEndFaces(walls);
   const jwalls: JoineryWall[] = [];
   const cuts: JoineryCut[] = [];
   const joined: JoinedCut[] = [];
   // Where separate walls' ends meet (corners, T-joins), each end is cut along its neighbours'
   // faces rather than square-capped: `./geometry/wall-ends.ts`.
-  const endCuts = wallEndCuts(walls, capFreeEnds);
+  // A wall written again takes no part, and is cut as the first one is.
+  const first = firstOfEach(walls);
+  const cutOfFirst = wallEndCuts(walls.map((w, i) => (first[i]!.wall === i ? w : { ...w, thickness: 0 })));
+  const endCuts = first.map(({ wall, back }) => {
+    const cut = cutOfFirst[wall];
+    return cut && back ? { start: cut.end, end: cut.start } : cut;
+  });
+  /** Each wall's end faces as its band was laid with, for `band`. */
+  const ends: Array<WallEnds | null | undefined> = [];
+  const straight: W[] = [];
+  let heading: Point | undefined;
+  let turns = false;
   for (let i = 0; i < walls.length; i++) {
     const w = walls[i]!;
-    const loops = wallBand(w, intern, undefined, corners ? corners[i] : wallEndsOf(w), endCuts[i]);
+    const face = faces ? faces[i] : wallEndsOf(w);
+    ends[i] = face;
+    const loops = wallBand(w, intern, undefined, face, endCuts[i]);
     if (loops.length > 0) {
+      // Parallel runs cannot enclose anything. Check the first two
+      // directions here and leave longer polylines to the metered scan.
+      if (!w.arcs && w.points.length >= 2) {
+        straight.push(w);
+        if (!turns) {
+          const [a, b, c] = w.points as [Point, Point, Point?];
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          heading ??= { x: dx, y: dy };
+          turns =
+            w.points.length > 3 ||
+            (dx === 0 && dy === 0) ||
+            dx * heading.y !== dy * heading.x ||
+            (!!c && dx * (c.y - a.y) !== dy * (c.x - a.x));
+        }
+      }
       jwalls.push({
         index: i,
         id: w.id ?? "",
@@ -459,7 +608,33 @@ function joinCounted<W extends JoinableWall>(
   for (const loop of freeCrossingCuts(walls, jwalls, intern)) {
     cuts.push({ index: cuts.length, loop, bbox: loopBBox(loop) });
   }
-  return { result: joinWalls(jwalls, cuts, groupKeys, split?.faces, work), cuts: joined };
+  let retraced = turns && straight.length > 1 && retracedRing(straight);
+  if (band) {
+    // The cuts stay the walls' own. Each band is laid again at its narrower width, and where the
+    // wall's end has a face (a corner with any wall of the set, annotated or not) the band's end is
+    // that face drawn in toward the end's point by the same share: the wall's own end, narrower, so
+    // it stays inside the wall whatever the wall meets. An end the wall caps square, the band does.
+    jwalls.length = 0;
+    const thin: W[] = [];
+    walls.forEach((w, i) => {
+      const thickness = band(w);
+      if (!(thickness > 0)) return;
+      const k = thickness / w.thickness;
+      const toward = (p: Point, f: WallEndFace | undefined): WallEndFace | undefined => {
+        const at = (q: Point): Point => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k });
+        return f && { plus: at(f.plus), minus: at(f.minus), ...(f.via ? { via: f.via.map(at) } : {}) };
+      };
+      const start = toward(w.points[0]!, ends[i]?.start);
+      const end = toward(w.points[w.points.length - 1]!, ends[i]?.end);
+      const t = { ...w, thickness };
+      thin.push(t);
+      const loops = wallBand(t, intern, undefined, { ...(start ? { start } : {}), ...(end ? { end } : {}) });
+      if (loops.length > 0) jwalls.push({ index: i, id: "", thickness, group: "", loops, bbox: bandBBox(loops) });
+    });
+    if (jwalls.length === 0) return null;
+    retraced = thin.length > 1 && retracedRing(thin.filter((w) => !w.arcs && w.points.length >= 2));
+  }
+  return { result: joinWalls(jwalls, cuts, groupKeys, split?.faces, work, retraced, around), cuts: joined };
 }
 
 /**
@@ -497,71 +672,6 @@ export interface ClassedWallSet {
   faces: Array<{ cls: string; runs: PathLoop[] }>;
 }
 
-export function classifyWallSet(
-  walls: readonly SceneWall[],
-  classOf: (w: SceneWall) => string,
-  classes: readonly string[],
-): ClassedWallSet | null {
-  // A class `classes` does not list would have nowhere to go: its faces and fills would
-  // vanish from the split. That is a caller's bug, not a plan's, so it is thrown.
-  for (const w of walls) {
-    const cls = classOf(w);
-    if (!classes.includes(cls))
-      throw new RangeError(`classifyWallSet: class "${cls}" is not in [${classes.join(", ")}]`);
-  }
-  // Grouped as {@link lowerWallSet} draws them: a `status new` wall's fill is the solid
-  // NEW_WORK_FILL, after the hatched walls' (card SR7.32). With no new wall, exactly the hatches.
-  const hatches = hatchesUsed(hatchedWalls(walls));
-  const groups: Array<{ hatch: HatchSpec; key: string }> = hatches.map((hatch) => ({ hatch, key: hatchKey(hatch) }));
-  const fresh = walls.some(isNewWork);
-  if (fresh) groups.push({ hatch: NEW_WORK_FILL, key: NEW_WORK_GROUP });
-  const jointed = fresh ? remodelJoints(walls) : walls;
-  const faces = { faceOf: classOf, faces: classes };
-  const joined = joinCounted(
-    jointed,
-    groups.map((g) => g.key),
-    faces,
-    undefined,
-    drawnGroupOf,
-  );
-  const split = joined?.result.split;
-  if (!joined || !split) return null;
-  const result = joined.result;
-  const byClassOf = (s: NonNullable<JoineryResult["split"]>, k: string) =>
-    classes.map((cls) => ({
-      cls,
-      region: loopsToPolygons(s.fills.find((f) => f.group === k && f.face === cls)?.loops ?? []),
-    }));
-  // The new walls' region again, by their own hatches: the same bands in the same order, so the
-  // same ownership, grouped finer (DXF only; the drawing paints the one solid region).
-  let materials: NonNullable<ClassedWallSet["fills"][number]["materials"]> | undefined;
-  if (fresh) {
-    const newHatches = hatchesUsed(walls.filter(isNewWork));
-    const newKey = (h: HatchSpec) => `${NEW_WORK_GROUP}|${hatchKey(h)}`;
-    const byMaterial = joinCounted(
-      jointed,
-      [...groups.slice(0, -1).map((g) => g.key), ...newHatches.map(newKey)],
-      faces,
-      undefined,
-      (w) => (isNewWork(w) ? newKey(hatchOf(w)) : hatchKey(hatchOf(w))),
-    )?.result.split;
-    if (byMaterial) materials = newHatches.map((hatch) => ({ hatch, byClass: byClassOf(byMaterial, newKey(hatch)) }));
-  }
-  return {
-    outline: result.outline.length > 0 ? emitLoops(result.outline) : null,
-    fills: groups.map(({ hatch, key: k }) => {
-      const fill = result.fills.find((f) => f.group === k);
-      return {
-        hatch,
-        region: loopsToPolygons(fill?.loops ?? []),
-        byClass: byClassOf(split, k),
-        ...(k === NEW_WORK_GROUP && materials ? { materials } : {}),
-      };
-    }),
-    faces: split.faces.map((f) => ({ cls: f.face, runs: f.runs.map(toPathLoop) })),
-  };
-}
-
 /**
  * Wall fill + outline for a whole set of walls, joined.
  *
@@ -581,7 +691,8 @@ export function classifyWallSet(
  *
  * Pure and deterministic: one {@link PointInterner} for the whole call (see `joinWalls`
  * for why that matters), no clock, no randomness, no Map-order dependence. `work`, when given,
- * counts the joinery's work (`src/compile-work.ts`); an out-parameter only.
+ * counts the joinery's work (`src/compile-work.ts`); an out-parameter only. So is `kept`, the join
+ * kept for an export (`src/geometry/joinery-keep.ts`).
  */
 export function lowerWallSet(
   walls: readonly RWall[],
@@ -589,6 +700,7 @@ export function lowerWallSet(
   ctx: RenderCtx,
   lineType?: LineType,
   work?: CompileWork,
+  kept?: KeptJoin[],
 ): SceneNode[] {
   // A `status new` wall's fill is its own group, drawn solid in the wall pen after the hatched
   // walls' fills (card SR7.32): a group of the joinery, so where a new wall meets an existing one
@@ -603,6 +715,8 @@ export function lowerWallSet(
     undefined,
     work,
     drawnGroupOf,
+    undefined,
+    kept && keeping(kept),
   );
   if (!joined) return [];
   const result = joined.result;

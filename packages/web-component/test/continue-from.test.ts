@@ -1,6 +1,8 @@
 import { webcrypto } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { describe as group, expect, it } from "vitest";
 import { compile, describe as facts, lint } from "@chanmeng666/archlang";
+import { renderPlan } from "../src/arch-plan.js";
 import {
   type EditRequest,
   Handoff,
@@ -70,6 +72,24 @@ group("choosing the plan the next edit starts from", () => {
     expect(r.parent.message).toBe("reply-1");
     expect(r.by).toEqual({ kind: "person" });
     expect(r.brief).toEqual(BRIEF);
+  });
+
+  it("a reply that now needs imported files cannot stand in for the chosen plan", async () => {
+    const h = chat([REPLY_A, REPLY_B]);
+    await pick(h, REPLY_A);
+    expect((await renderPlan(PLAN_A)).ok).toBe(true);
+    // A reply carries only its own source. Even a valid plan loses its libraries here.
+    const source = readFileSync(new URL("../../../examples/imports.arch", import.meta.url), "utf8");
+    const changed = asReply(REPLY_A.id, source, REPLY_A.revision);
+    const [block] = archBlocks(changed.text);
+    expect(block).toBe(source);
+    expect(await renderPlan(block!)).toMatchObject({
+      ok: false,
+      problems: expect.arrayContaining([expect.stringMatching(/^E_IMPORT_NOT_FOUND /)]),
+    });
+    const reopened = reload(h, [changed, REPLY_B]);
+    expect(await reopened.recallChosen()).toEqual({ ask: "source-changed" });
+    expect(await reopened.prepare(INSTRUCTION)).toEqual({ ok: false, ask: "source-changed" });
   });
 
   it("cancel: nothing is chosen afterwards, and no other version takes the place", async () => {
@@ -215,6 +235,22 @@ group("a policy that may choose", () => {
     rule: "take the plan with the wider study",
     scope: { conversation: "c1", round: 1, messages: ["reply-1", "reply-2"], ...more },
     accepts,
+  });
+
+  it("a saved policy choice that lost its id, grantor, rule or scope chooses nothing", async () => {
+    const h = chat([REPLY_A, REPLY_B]);
+    await h.applyPolicy(policy());
+    const { choice } = h.saved;
+    const reopened = (by: unknown) => chat([REPLY_A, REPLY_B], { saved: { ...h.saved, choice: { ...choice, by } } });
+    expect(chosen(reopened(choice?.by))).toBe("reply-2");
+    for (const lost of ["id", "grantedBy", "rule", "scope"])
+      for (const value of [undefined, 7, ""]) {
+        const again = reopened({ ...choice?.by, [lost]: value });
+        expect(chosen(again), `${lost} ${value}`).toBeNull();
+        expect(await again.prepare(INSTRUCTION)).toEqual({ ok: false, ask: "nothing-chosen" });
+      }
+    for (const scope of [{}, { ...policy().scope, round: "1" }, { ...policy().scope, messages: [7] }])
+      expect(chosen(reopened({ ...choice?.by, scope }))).toBeNull();
   });
 
   it("chooses inside its scope and records who allowed it, the rule and the scope, across a reload", async () => {

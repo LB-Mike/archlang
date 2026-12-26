@@ -1,0 +1,198 @@
+/**
+ * No first drawing waits for `describe()`: its chunk loads once a plan is drawn, and the facts follow
+ * (main.ts `factsLanded`, compile-worker.ts `runFactsJob`). The job and its client are held to the
+ * same in `playground/test/compile-worker.test.ts`; that no path to a first drawing carries the
+ * chunk, in preview3d.spec.ts ("startup chunks"); a refused chunk, in embed.spec.ts.
+ */
+import { expect, type Page, test } from "@playwright/test";
+import { JOINT_ON_BOTH, openMore, pickPlan, SIMPLE_PLAN, shareHash, waitForPlan } from "./fixtures.js";
+
+const CHUNK = /\/assets\/describe-[\w-]+\.js(?:\?.*)?$/;
+
+/** Hold the describe chunk until `release()`. */
+async function hold(page: Page): Promise<() => void> {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(CHUNK, async (route) => {
+    await held;
+    await route.continue();
+  });
+  return release;
+}
+const pending = (page: Page) => page.locator('html[data-facts="pending"]');
+const box = (page: Page) =>
+  page.locator("#factsRow").evaluate((el) => {
+    const { y, height } = el.getBoundingClientRect();
+    return { y, height };
+  });
+
+test.describe("the first drawing does not wait for describe()", () => {
+  test("a link draws while the chunk is held; the facts line keeps its place until they come", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    const release = await hold(page);
+    await page.goto(`/${await shareHash(SIMPLE_PLAN)}`);
+    await expect(pending(page)).toHaveCount(1, { timeout: 15_000 });
+    await expect(page.locator(".pz-stage svg")).toContainText("Main");
+    await expect(page.locator("html[data-booting]")).toHaveCount(0);
+    await expect(page.locator("#copyLink")).toBeEnabled();
+    await expect(page.locator("#facts")).not.toContainText("room");
+    await expect(page.locator("#facts")).not.toContainText("fix the errors");
+    const before = await box(page);
+    release();
+    await waitForPlan(page);
+    await expect(page.locator("#facts")).toContainText("1 room ·");
+    expect(await box(page), "the facts row did not move").toEqual(before);
+    expect(errors).toEqual([]);
+  });
+
+  test("the storey picked while the facts are owed stays, and the facts are of it", async ({ page }) => {
+    const release = await hold(page);
+    await page.goto(`/${await shareHash(JOINT_ON_BOTH)}`);
+    await expect(pending(page)).toHaveCount(1, { timeout: 15_000 });
+    const second = page
+      .locator("#storeys button")
+      .filter({ hasText: /2|First/ })
+      .first();
+    await second.click();
+    await expect(second).toHaveAttribute("aria-pressed", "true");
+    release();
+    await waitForPlan(page);
+    await expect(second).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#facts")).toContainText("level 2");
+  });
+
+  test("another plan opened meanwhile: only its own facts are said", async ({ page }) => {
+    const release = await hold(page);
+    await page.goto(`/${await shareHash(SIMPLE_PLAN)}`);
+    await expect(pending(page)).toHaveCount(1, { timeout: 15_000 });
+    const stage = page.locator(".pz-stage svg");
+    await expect(stage).toContainText("Main");
+    // Every text the facts line holds from here on, so facts that came and went are seen too.
+    await page.locator("#facts").evaluate((el) => {
+      const said: string[] = [el.textContent ?? ""];
+      (window as unknown as { __said: string[] }).__said = said;
+      new MutationObserver(() => said.push(el.textContent ?? "")).observe(el, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+    });
+    await pickPlan(page, "Studio (1BR)");
+    // The other plan is drawn and its facts are owed in their turn, before any facts can come.
+    await expect(stage).toContainText("Bath");
+    await expect(stage).not.toContainText("Main");
+    await expect(pending(page)).toHaveCount(1);
+    release();
+    await waitForPlan(page);
+    await expect(page.locator("#facts")).toContainText("4 rooms ·");
+    const said = await page.evaluate(() => (window as unknown as { __said: string[] }).__said);
+    expect(said.at(-1), "the log saw the facts come").toContain("4 rooms ·");
+    expect(
+      said.filter((t) => /\b1 room\b/.test(t)),
+      "the first plan's facts were never said",
+    ).toEqual([]);
+  });
+
+  test("the Paths layer pressed first draws its walks when they come, with no refit", async ({ page }) => {
+    const release = await hold(page);
+    await page.goto(`/${await shareHash(SIMPLE_PLAN)}`);
+    await expect(pending(page)).toHaveCount(1, { timeout: 15_000 });
+    await page.locator('[data-pz="paths"]').click();
+    await expect(page.locator("html[data-rendering]")).toHaveCount(0);
+    const stage = page.locator(".pz-stage");
+    const view = await stage.getAttribute("style");
+    const drawn = await stage.locator("svg").innerHTML();
+    release();
+    await waitForPlan(page);
+    await expect.poll(() => stage.locator("svg").innerHTML()).not.toBe(drawn);
+    expect(await stage.getAttribute("style")).toBe(view);
+  });
+});
+
+/** More's a11y switch: the `<desc>` it writes is `describe()`'s caption, in the same chunk (RM9.510). */
+test.describe("an accessible drawing asked for before describe() is in", () => {
+  const desc = (page: Page) => page.locator(".pz-stage svg desc");
+  const says = (page: Page) => page.locator("#statusText");
+  /** Refuse the requests for the chunk that `refuse` picks, by their number, from 1. */
+  async function refusing(page: Page, refuse: (n: number) => boolean): Promise<() => number> {
+    let n = 0;
+    await page.route(CHUNK, (route) => (refuse(++n) ? route.abort() : route.continue()));
+    return () => n;
+  }
+  const speak = async (page: Page) => {
+    await openMore(page);
+    await page.locator("#accessible").check();
+  };
+  /** What Copy SVG gives. */
+  const copied = async (page: Page) => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.evaluate(() => (document.getElementById("copySvg") as HTMLButtonElement).click());
+    await expect(says(page)).toContainText("SVG copied");
+    return page.evaluate(() => navigator.clipboard.readText());
+  };
+
+  test("while the chunk is held it is said to be coming, drawn without at the limit, and drawn again when it is in", async ({
+    page,
+  }) => {
+    const release = await hold(page);
+    await page.goto(`/${await shareHash(SIMPLE_PLAN)}`);
+    await expect(pending(page)).toHaveCount(1, { timeout: 15_000 });
+    await speak(page);
+    await expect(says(page)).toContainText("description");
+    // Nobody is kept waiting for a chunk that does not come.
+    await expect(desc(page)).toHaveCount(1, { timeout: 10_000 });
+    await expect(desc(page)).toBeEmpty();
+    await expect(page.locator("html[data-rendering]")).toHaveCount(0);
+    await expect(says(page)).toContainText("still loading");
+    release();
+    await expect(desc(page)).toContainText("1-room");
+    await waitForPlan(page);
+    await expect(page.locator("#facts")).toContainText("1 room ·");
+    await expect(says(page)).not.toContainText("description");
+    expect(await copied(page)).toMatch(/<desc[^>]*>[^<]*1-room/);
+  });
+
+  test("the page's load fails when the switch asks, and succeeds after", async ({ page }) => {
+    // The first drawing's, then the switch's; the one its drawing makes is let through.
+    const asked = await refusing(page, (n) => n <= 2);
+    await page.goto(`/${await shareHash(SIMPLE_PLAN)}`);
+    await expect(page.locator('html[data-facts="failed"]')).toHaveCount(1, { timeout: 15_000 });
+    expect(asked()).toBe(1);
+    await speak(page);
+    await expect(desc(page)).toContainText("1-room", { timeout: 15_000 });
+    await expect(page.locator("#facts")).toContainText("1 room ·");
+    expect(asked()).toBeGreaterThan(2);
+    expect(await copied(page)).toMatch(/<desc[^>]*>[^<]*1-room/);
+  });
+
+  test("only the worker's load fails, and succeeds after", async ({ page }) => {
+    // The page always has the chunk. The worker is refused it for the first drawing's facts, and again for
+    // the accessible drawing, which it then makes without: the next time it asks, it gets it.
+    let asked = 0;
+    await page.route(CHUNK, (route) => {
+      const worker = /\/compile-worker-/.test(route.request().headers()["referer"] ?? "");
+      return worker && ++asked <= 2 ? route.abort() : route.continue();
+    });
+    await page.goto(`/${await shareHash(SIMPLE_PLAN)}`);
+    await expect(page.locator('html[data-facts="failed"]')).toHaveCount(1, { timeout: 15_000 });
+    expect(asked).toBe(1);
+    await speak(page);
+    await expect(desc(page)).toContainText("1-room", { timeout: 15_000 });
+    await expect(page.locator("#facts")).toContainText("1 room ·");
+    expect(asked).toBeGreaterThan(2);
+    expect(await copied(page)).toMatch(/<desc[^>]*>[^<]*1-room/);
+  });
+
+  test("it never loads: the drawing is there, and the page says it has no description", async ({ page }) => {
+    await refusing(page, () => true);
+    await page.goto(`/${await shareHash(SIMPLE_PLAN)}`);
+    await expect(page.locator('html[data-facts="failed"]')).toHaveCount(1, { timeout: 15_000 });
+    await speak(page);
+    await expect(desc(page)).toHaveCount(1, { timeout: 15_000 });
+    await expect(desc(page)).toBeEmpty();
+    await expect(says(page)).toContainText("The description did not load");
+  });
+});

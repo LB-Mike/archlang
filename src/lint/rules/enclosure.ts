@@ -34,7 +34,7 @@
  * and no room bordering its empty floor is a sealed pocket (a duct, a spandrel behind a curved
  * wall), not floor anyone forgot: it is not reported. Floor under an `outdoor` surface, a `void`
  * or a stair, lift or escalator is assigned, though it is no room; so is the floor past the line where the
- * roof of a storey below meets this one, which has no headroom (`floorPastRoofs`,
+ * roof of a storey below meets this one, a wing's that runs into it included, which has no headroom (`floorPastRoofs`,
  * `src/analyze/carried-roof.ts`). `W_ROOM_OUTSIDE_SHELL` judges
  * only a room most of whose floor (an exact area) lies inside walled faces: anything else (no
  * closed face at all, a column ring or a closed WC box beside the room, a shell left open at its
@@ -50,26 +50,25 @@
 
 import type { Point } from "../../ast.js";
 import { wallEndsOf } from "../../ir/side-tables.js";
-import { buildingOutlines, MAX_GROSS_AREA_TESTS } from "../../analyze/gross-area.js";
-import { arcCurve, curvesOfLoop, lineBox, shellCrossings } from "../../analyze/net-area.js";
-import {
-  type AccessConnector,
-  edgeWallCover,
-  type RoomBox,
-  pointInRoomBox,
-  rectOf,
-  roomRing,
-  roomUses,
-} from "../../analyze.js";
+import { MAX_GROSS_AREA_TESTS } from "../../analyze/gross-area.js";
+import { buildingOutlines } from "../../analyze/building-outlines.js";
+import { arcCurve, curvesOfLoop, lineBox } from "../../analyze/net-area.js";
+import { shellCrossings } from "../../analyze/shell-crossings.js";
+import { type AccessConnector, type RoomBox, pointInRoomBox, roomRing } from "../../analyze.js";
+import { edgeWallCover } from "../../analyze/edge-cover.js";
+import { rectOf } from "../../analyze/size-rect.js";
+import { roomUses } from "../../analyze/room-uses.js";
 import {
   END_STATIONS,
   endsOfWall,
   inDrawnWall,
   isFreeWallEnd,
   drawnEnds,
+  inDrawnOutline,
   isStraightRun,
   openShells,
   type OpenShellsRefused,
+  outlineOf,
   type ShellEnd,
   WALL_BODY_SLACK_MM,
 } from "../../analyze/open-shell.js";
@@ -79,13 +78,12 @@ import {
   type FacePiece,
   type FaceRoom,
   type FaceWork,
-  faceCover,
-  roomInFace,
   roomOutside,
   type WallFaces,
   type WallFacesRefused,
   wallFaces,
 } from "../../analyze/wall-faces.js";
+import { faceCover, roomInFace } from "../../analyze/face-cover.js";
 import { boxesMeet } from "../../analyze/net-area.js";
 import type { Diagnostic } from "../../diagnostics.js";
 import { chargeSteps } from "../../expr.js";
@@ -98,7 +96,7 @@ import {
   type WallSegment,
   wallFaceProbes,
 } from "../../geometry.js";
-import { arcContainsRay, arcSteps, distPointToArc } from "../../geometry/arc.js";
+import { arcContainsRay, arcExtremes, arcSteps, distPointToArc } from "../../geometry/arc.js";
 import { type EdgeLoop, edgeMid, edgeTangentAt, loopsContain, loopWinding, SNAP_MM } from "../../geometry/band.js";
 import { roomEdges, roomExtent } from "../../geometry/room-ring.js";
 import { costedOverlapIndex, type GridBox } from "../../geometry/grid-index.js";
@@ -107,12 +105,15 @@ import type { RDoor, ROpening, ResolvedPlan, RRoom, RWall } from "../../ir.js";
 import { fmt2 } from "../../num-format.js";
 import { piecesOf } from "../../vertical.js";
 import type { LintContext, LintRule } from "../context.js";
-import { meterStorey, storeyAllowance } from "../plan-steps.js";
+import type { StepStop } from "../plan-steps.js";
+import { FREE_PAIR_STEPS, pairAllowance, storeyAllowance } from "../storey-allowance.js";
+import { meterStorey, payReads } from "../storey-steps.js";
 import { capFirst } from "../../naming.js";
 import type { EnclosureBudgetCap } from "../coverage.js";
 import { mm } from "../measure.js";
 import { endKey, MEETS_ROOF_MM, type RingByRoof, ringByRoof } from "../ring-by-roof.js";
 import { cite } from "../rule-ref.js";
+import { maxOf, minOf } from "../../many.js";
 
 /** Uses that make an open-plan pair: two rooms each with one of these need no wall between them. */
 const OPEN_PLAN: ReadonlySet<string> = new Set(["kitchen", "dining", "living"]);
@@ -185,6 +186,9 @@ export interface OpenStretch {
   bare: boolean;
   /** A door or cased opening stands somewhere on the run. */
   connector: boolean;
+  /** What {@link openStretches} read against the run: the walls near it, and its connectors. */
+  segs: readonly WallSegment[];
+  links: RunCandidates["links"];
 }
 
 /**
@@ -265,6 +269,9 @@ export interface RunCandidates {
  *  for the superset test, which shows a pad 2 mm smaller drops a wall or connector that counts. */
 export const RUN_BOX_PAD_MM = 1;
 
+/** This file's indexes pay for the columns they build as well as the cells (card RM9.183, RM-D438). */
+const COLUMNS_TOO = { columns: true };
+
 /** {@link RunCandidates} for one storey; `pad` is {@link RUN_BOX_PAD_MM} in the rule. */
 export function runCandidates(ctx: LintContext, pad: number = RUN_BOX_PAD_MM): RunCandidates {
   // The storey's wall segments, connectors, open runs and furniture, each read once below; each
@@ -296,8 +303,8 @@ export function runCandidates(ctx: LintContext, pad: number = RUN_BOX_PAD_MM): R
       Math.abs(c.width) / 2 + (c.host?.thickness ?? 0) / 2 + WALL_BODY_SLACK_MM + pad,
     ),
   );
-  const segsNear = costedOverlapIndex(segBoxes, chargeBoundaryReads);
-  const linksNear = costedOverlapIndex(linkBoxes, chargeBoundaryReads);
+  const segsNear = costedOverlapIndex(segBoxes, chargeBoundaryReads, COLUMNS_TOO);
+  const linksNear = costedOverlapIndex(linkBoxes, chargeBoundaryReads, COLUMNS_TOO);
   return {
     straight,
     links,
@@ -460,12 +467,12 @@ export function openStretches(ctx: LintContext, run: SharedRun, near: RunCandida
     ];
     const acr = quad.map(across);
     const half = sep / 2;
-    if (!(Math.min(...acr) < -half - EPS && Math.max(...acr) > half + EPS)) continue;
+    if (!(minOf(acr) < -half - EPS && maxOf(acr) > half + EPS)) continue;
     const clipped = clipStrip(quad, across, half);
     if (clipped.length === 0) continue;
     const al = clipped.map(along);
-    const lo = Math.min(...al);
-    const hi = Math.max(...al);
+    const lo = minOf(al);
+    const hi = maxOf(al);
     // A wall across an END of the run is the wall the two rooms are drawn to, ending it: it
     // splits nothing, and the run is still measured centreline to centreline.
     if (lo <= EPS || hi >= len - EPS) continue;
@@ -484,9 +491,9 @@ export function openStretches(ctx: LintContext, run: SharedRun, near: RunCandida
   const counters: Array<[number, number]> = [];
   for (const corners of near.counters) {
     const ns = corners.map(across);
-    if (!(Math.min(...ns) < 0 && Math.max(...ns) > 0)) continue;
+    if (!(minOf(ns) < 0 && maxOf(ns) > 0)) continue;
     const ss = corners.map(along);
-    counters.push([Math.min(...ss), Math.max(...ss)]);
+    counters.push([minOf(ss), maxOf(ss)]);
   }
   const bareRun = covered.length === 0 && counters.length === 0;
   const out: OpenStretch[] = [];
@@ -499,7 +506,7 @@ export function openStretches(ctx: LintContext, run: SharedRun, near: RunCandida
       const leftOpen = gapsOf(inGap, hi - lo).reduce((t, [a, b]) => t + (b - a), 0);
       if (leftOpen <= ctx.rules.maxBoundaryGapMm + EPS) continue;
     }
-    out.push({ run, lo, hi, bare: bareRun, connector });
+    out.push({ run, lo, hi, bare: bareRun, connector, segs: straight, links });
   }
   return out;
 }
@@ -546,6 +553,52 @@ const sortReads = (c: number): number => (c > 1 ? Math.ceil((c * Math.ceil(Math.
 /** The edges of the ring `sharedRuns` reads for a room. */
 const ringLength = (b: RoomBox): number => (b.poly ? b.poly.length : 4);
 
+/**
+ * How to close stretch `s` (RM9.551). Where a wall on the line ends at the gap, that wall is extended: a second
+ * wall drawn on from it would leave a door placed `between` the two rooms with two walls to stand in
+ * (`E_OPENING_HOST_AMBIGUOUS`). Only an authored wall's own first or last point can be moved so: a closed ring,
+ * a wall that turns a corner there and one `walls from rooms` derives have none, and then the new statement
+ * `stmt` is quoted, with what such a door needs. It reads the walls near the run once, which the stretch's own
+ * measure was charged for.
+ */
+function closingHint(s: OpenStretch, walls: ReadonlyMap<string, RWall>, stmt: string): string {
+  const { p, q, len } = s.run;
+  const u = { x: (q.x - p.x) / len, y: (q.y - p.y) / len };
+  const along = (x: Point): number => (x.x - p.x) * u.x + (x.y - p.y) * u.y;
+  const across = (x: Point): number => (x.y - p.y) * u.x - (x.x - p.x) * u.y;
+  let onLine = false;
+  for (const seg of s.segs) {
+    const [a, b] = [along(seg.a), along(seg.b)];
+    const sl = Math.hypot(seg.b.x - seg.a.x, seg.b.y - seg.a.y);
+    // Parallel to the run, and reaching some of it.
+    if (Math.abs(Math.abs(b - a) - sl) > EPS || Math.max(a, b) <= EPS || Math.min(a, b) >= len - EPS) continue;
+    // Its body meets the gap between the two rooms, as what it covers was read: one beside it closes nothing.
+    if (Math.abs(across(seg.a)) - seg.thickness / 2 - WALL_BODY_SLACK_MM > s.run.sep / 2) continue;
+    onLine = true;
+    const w = walls.get(seg.wallId);
+    if (!w || w.closed || w._derived || w._relation) continue;
+    for (const first of [true, false]) {
+      if (seg.index !== (first ? 0 : w.points.length - 2)) continue;
+      const end = first ? seg.a : seg.b;
+      const at = first ? a : b;
+      const out = at - (first ? b : a) > 0 ? 1 : -1;
+      if (Math.abs(at - (out > 0 ? s.lo : s.hi)) > EPS) continue;
+      const by = s.hi - s.lo;
+      const to = { x: end.x + u.x * out * by, y: end.y + u.y * out * by };
+      const name = w._idAuthored ? `wall \`${w.id}\`` : `the ${w.category} wall`;
+      const move =
+        w._instance === undefined
+          ? `from \`(${mm(end.x)},${mm(end.y)})\` to \`(${mm(to.x)},${mm(to.y)})\``
+          : `by ${mm(by)} mm, in the component placed as \`${w._instance}\``;
+      const moves =
+        w.openings.length > 0 ? " A door or window placed by `center`, a percentage or that end moves with it." : "";
+      return `Extend ${name} to close the gap: move its ${first ? "first" : "last"} point ${move}. Put a \`door\` in it if the two rooms should connect.${moves}`;
+    }
+  }
+  const between = onLine && s.links.some((c) => "_relation" in c && c._relation !== undefined);
+  return `Draw the missing partition, e.g. \`${stmt}\`, and put a \`door\` in it if the two rooms should connect.${between ? " A door placed `between` the two rooms then has two walls to stand in: name its own (`on <wall> at <pos>`)." : ""}`;
+}
+
 /** Could two room boxes share an edge within `tol`? A filter only: the shapes decide. */
 const boxesNear = (a: RoomBox, b: RoomBox, tol: number): boolean =>
   a.x <= b.x + b.w + tol && b.x <= a.x + a.w + tol && a.y <= b.y + b.h + tol && b.y <= a.y + a.h + tol;
@@ -578,6 +631,7 @@ export const boundaryNoWall: LintRule = {
   name: "boundary-no-wall",
   family: "enclosure",
   layer: "validity",
+  category: "suspicious",
   stage: "walls",
   codes: ["W_BOUNDARY_NO_WALL"],
   check(ctx: LintContext): Diagnostic[] {
@@ -626,6 +680,8 @@ export function boundaryNoWallPairs(
   const max = ctx.rules.maxBoundaryGapMm;
   const tol = ctx.rules.tolMm;
   const rooms = ctx.rooms;
+  let byId: ReadonlyMap<string, RWall> | undefined;
+  const wallsById = () => (byId ??= new Map(ctx.ir.walls.map((w) => [w.id, w])));
   const thinnest = ctx.ir.walls.reduce(
     (t, w) => (w.category === "partition" ? Math.min(t, w.thickness) : t),
     Number.POSITIVE_INFINITY,
@@ -717,7 +773,7 @@ export function boundaryNoWallPairs(
           ...ctx.at(b),
           message,
           hints: [
-            `Draw the missing partition, e.g. \`${stmt}\`, and put a \`door\` in it if the two rooms should connect.`,
+            closingHint(worst, wallsById(), stmt),
             `If they are one space by design, draw that wall with a cased \`opening\` across the gap, so the plan says how they join.`,
             `Accept it if the boundary is closed by something the plan does not draw (a fixed screen, a balustrade, a level change).`,
             `The rooms are "${a.id}" and "${b.id}".`,
@@ -748,7 +804,9 @@ const CAP_OF: Readonly<Record<WallFacesRefused["refused"], EnclosureBudgetCap>> 
 const FACES = new WeakMap<ResolvedPlan | LintContext, WallFaces | WallFacesRefused | null>();
 const readFaces = (ctx: LintContext): WallFaces | WallFacesRefused | null => {
   const { ir } = ctx;
-  const key = ctx.building.roofs?.() === "plan-budget" ? ctx : ir;
+  // The base reading may fit even when the wing pass in nonRoomCover does not.
+  const roofs = ctx.building.roofs?.();
+  const key = typeof roofs === "string" || roofs?.floor().stop ? ctx : ir;
   // The budget is charged against everything the two rules will measure: the cover each face is
   // measured against (rooms, surfaces, voids, runs) and the rooms measured against the faces.
   if (!FACES.has(key)) FACES.set(key, wallFaces(ir.walls, [...ctx.rooms, ...nonRoomCover(ctx)], ctx.rooms));
@@ -782,25 +840,100 @@ const facesOf = (ctx: LintContext, requireFloor = false): WallFaces | null => {
   return wf;
 };
 
+/** The faces of a storey some opening opens into, read once: `wf` belongs to one storey, and so to its openings. */
+const OPEN_FACES = new WeakMap<WallFaces, ReadonlySet<number>>();
+
 /**
  * Does a door, cased opening or window open into face `fi` (one host thickness off either of
- * its host's faces)? A face with none of them and no room on its empty floor is sealed.
+ * its host's faces)? A face with none of them and no room on its empty floor is sealed. Every
+ * opening is probed once for all the storey's faces, not once a face, and `pay` is told of it then.
  */
-function faceHasOpening(ctx: LintContext, wf: WallFaces, fi: number): boolean {
-  return [...ctx.connectors, ...ctx.windows].some((c) => {
-    if (!c.host) return false;
-    const probes = wallFaceProbes(c.host, c.at, Math.max(c.host.thickness, 1));
-    return wf.faceAt(probes.plus) === fi || wf.faceAt(probes.minus) === fi;
-  });
+function faceHasOpening(ctx: LintContext, wf: WallFaces, fi: number, pay?: (reads: number) => void): boolean {
+  let open = OPEN_FACES.get(wf);
+  if (!open) {
+    pay?.(2 * (ctx.connectors.length + ctx.windows.length) * wf.budget.loopsPerCell);
+    const found = new Set<number>();
+    for (const c of [...ctx.connectors, ...ctx.windows]) {
+      if (!c.host) continue;
+      const probes = wallFaceProbes(c.host, c.at, Math.max(c.host.thickness, 1));
+      found.add(wf.faceAt(probes.plus)).add(wf.faceAt(probes.minus));
+    }
+    open = found;
+    OPEN_FACES.set(wf, open);
+  }
+  return open.has(fi);
 }
 
-/** The walls along a face's boundary (a wall face within 1 mm of an edge's middle), in wall order. */
-function wallsRound(ctx: LintContext, wf: WallFaces, fi: number): RWall[] {
-  const mids = wf.faces[fi]!.loop.map(edgeMid);
-  const ids = new Set<string>();
-  for (const s of ctx.wallSegs) {
-    if (mids.some((m) => distPointToWallSegment(m, s) <= s.thickness / 2 + 1)) ids.add(s.wallId);
+/** Reads one point's test against a wall segment, or against a rectangle room, is paid as (a polygon room: one per vertex too). */
+const NEAR_TEST_READS = 8;
+
+/** What stands round a point of one storey: the wall segments and the rooms, each in the storey's order. */
+export interface Around {
+  /** The segments whose body, or 1 mm past it, holds `m`. */
+  walls(m: Point): WallSegment[];
+  /** The rooms whose floor holds `p`. */
+  rooms(p: Point): RRoom[];
+}
+
+/** {@link Around}, each index built when it is first asked. `pay` is told every read before it is made.
+ *
+ *  @internal Exported for the test that holds it against a scan of the storey. */
+export function around(ctx: LintContext, pay: (reads: number) => void): Around {
+  const at = (p: Point): GridBox => ({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y });
+  let segsAt: ((q: GridBox) => number[]) | undefined;
+  let roomsAt: ((q: GridBox) => number[]) | undefined;
+  return {
+    walls(m) {
+      // A box is only a filter, so it stands clear of the test's own 1 mm.
+      segsAt ??= costedOverlapIndex(
+        ctx.wallSegs.map((s) => segmentBox(s, s.thickness / 2 + 2)),
+        pay,
+        COLUMNS_TOO,
+      );
+      const near = segsAt(at(m));
+      pay(near.length * NEAR_TEST_READS);
+      return near.map((i) => ctx.wallSegs[i]!).filter((s) => distPointToWallSegment(m, s) <= s.thickness / 2 + 1);
+    },
+    rooms(p) {
+      roomsAt ??= costedOverlapIndex(
+        ctx.rooms.map((r) => grown(pointsBox(roomRing(ctx.roomRects.get(r.id)!)), 1)),
+        pay,
+        COLUMNS_TOO,
+      );
+      const near = roomsAt(at(p)).map((i) => ctx.rooms[i]!);
+      pay(near.reduce((n, r) => n + NEAR_TEST_READS + (r.poly?.length ?? 0), 0));
+      return near.filter((r) => pointInRoomBox(p, ctx.roomRects.get(r.id)!));
+    },
+  };
+}
+
+/** The box round some points. */
+function pointsBox(pts: readonly Point[]): GridBox {
+  const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  for (const p of pts) {
+    box.minX = Math.min(box.minX, p.x);
+    box.minY = Math.min(box.minY, p.y);
+    box.maxX = Math.max(box.maxX, p.x);
+    box.maxY = Math.max(box.maxY, p.y);
   }
+  return box;
+}
+
+const grown = (b: GridBox, by: number): GridBox => ({
+  minX: b.minX - by,
+  minY: b.minY - by,
+  maxX: b.maxX + by,
+  maxY: b.maxY + by,
+});
+
+/** The box of a segment's centreline (an arc's by its own extremes), grown by `by`. */
+const segmentBox = (s: WallSegment, by: number): GridBox =>
+  grown(pointsBox(s.arc ? arcExtremes(s.arc) : [s.a, s.b]), by);
+
+/** The walls along some points of a boundary (a wall face within 1 mm of one), in wall order. */
+function wallsAlong(ctx: LintContext, near: Around, mids: readonly Point[]): RWall[] {
+  const ids = new Set<string>();
+  for (const m of mids) for (const s of near.walls(m)) ids.add(s.wallId);
   return ctx.ir.walls.filter((w) => ids.has(w.id));
 }
 
@@ -808,7 +941,7 @@ function wallsRound(ctx: LintContext, wf: WallFaces, fi: number): RWall[] {
  * The rooms just beyond a face's walls: from the middle of each edge of its boundary, the
  * room whose floor holds the point one wall thickness (and {@link RUN_PROBE_MM}) outward.
  */
-function roomsBeyond(ctx: LintContext, wf: WallFaces, fi: number): RRoom[] {
+function roomsBeyond(ctx: LintContext, wf: WallFaces, fi: number, near: Around): RRoom[] {
   const found = new Set<string>();
   for (const e of wf.faces[fi]!.loop) {
     const m = edgeMid(e);
@@ -816,11 +949,10 @@ function roomsBeyond(ctx: LintContext, wf: WallFaces, fi: number): RRoom[] {
     const n = { x: -t.y, y: t.x };
     const inward = wf.faceAt({ x: m.x + n.x, y: m.y + n.y }) === fi ? 1 : -1;
     let thick = 0;
-    for (const s of ctx.wallSegs)
-      if (distPointToWallSegment(m, s) <= s.thickness / 2 + 1) thick = Math.max(thick, s.thickness);
+    for (const s of near.walls(m)) thick = Math.max(thick, s.thickness);
     const d = -inward * (thick + RUN_PROBE_MM);
     const probe = { x: m.x + n.x * d, y: m.y + n.y * d };
-    for (const r of ctx.rooms) if (pointInRoomBox(probe, ctx.roomRects.get(r.id)!)) found.add(r.id);
+    for (const r of near.rooms(probe)) found.add(r.id);
   }
   return ctx.rooms.filter((r) => found.has(r.id));
 }
@@ -841,21 +973,30 @@ function nonRoomCover(ctx: LintContext): FaceRoom[] {
     else if (e.kind === "void") out.push({ id: e.id, at: e.at, size: e.size, ...(e.poly ? { poly: e.poly } : {}) });
   }
   for (const v of ctx.verticals) {
-    for (const r of piecesOf(v)) out.push({ id: v.id, at: { x: r.x, y: r.y }, size: { w: r.w, h: r.h } });
+    for (const r of piecesOf(v)) {
+      const lift = v.kind === "elevator" ? { lift: true as const } : {};
+      out.push({ id: v.id, at: { x: r.x, y: r.y }, size: { w: r.w, h: r.h }, ...lift });
+    }
   }
   // Floor past the line where the roof of a storey below meets this one: no headroom, so no room's to claim.
   const roofs = ctx.building.roofs?.();
-  if (roofs && typeof roofs !== "string")
+  if (roofs && typeof roofs !== "string") {
+    const { past, low } = roofs.floor();
     // Another roof over all of it: a room's to claim, like any floor.
-    for (const [[x0, y0, x1, y1], except] of [...roofs.past, ...roofs.low])
+    for (const [[x0, y0, x1, y1], except] of [...past, ...low])
       if (except !== "covered") out.push({ id: "", at: { x: x0, y: y0 }, size: { w: x1 - x0, h: y1 - y0 }, except });
+  }
   return out;
 }
 
 /**
  * What {@link floorUnassigned} reports a face for: `"share"` when too little of it is covered, else the pieces of
  * its empty floor a person could stand in; `"unread"` when the pieces did not chain, and `null` for nothing.
- * `rooms` is how many of the elements `c` was measured against, the first ones, are rooms. The one reading of the
+ * `cover` is what `c` was measured against, its first `rooms` elements the rooms.
+ *
+ * A face with no room in it and a lift beside its empty floor is that lift's shaft, and the gap round a car is no floor
+ * (RM9.568): it is reported, by its share, only where the gap has room to stand in, so a lift alone in a forgotten
+ * room still is. The one reading of the
  * three thresholds: a fix that takes floor out of a room asks it too ({@link cutsLeavingUnassigned}).
  */
 function emptyFloor(
@@ -863,14 +1004,19 @@ function emptyFloor(
   wf: WallFaces,
   fi: number,
   c: FaceCover,
+  cover: readonly FaceRoom[],
   rooms: number,
   pieces: readonly FacePiece[],
   admit: (units: number) => boolean,
+  pay?: (reads: number) => void,
 ): "share" | "unread" | UnassignedPiece[] | null {
   const { rules } = ctx;
   if (c.unassigned / 1_000_000 < rules.minUnassignedM2 - EPS) return null;
-  if (!c.bordering.some((k) => k < rooms) && !faceHasOpening(ctx, wf, fi)) return null;
-  if (1 - c.unassigned / c.area < rules.minFaceCoverRatio - EPS) return "share";
+  const noRoom = !c.bordering.some((k) => k < rooms);
+  if (noRoom && !faceHasOpening(ctx, wf, fi, pay)) return null;
+  const share = 1 - c.unassigned / c.area < rules.minFaceCoverRatio - EPS;
+  const shaft = share && noRoom && c.bordering.some((k) => cover[k]!.lift);
+  if (share && !shaft) return "share";
   const all = unassignedPieces(pieces, admit);
   if (all === "unread") return "unread";
   if (all === "unafforded") return null;
@@ -879,7 +1025,18 @@ function emptyFloor(
     if (p.area / 1_000_000 < rules.minUnassignedM2 - EPS) continue;
     if (holdsCircle(p, rules.minStandableMm, admit) === true) standable.push(p);
   }
-  return standable.length > 0 ? standable : null;
+  if (standable.length === 0) return null;
+  return shaft ? "share" : standable;
+}
+
+/** What to do with empty floor that is a shaft's: draw what runs in it or, where a lift stands beside it already,
+ *  draw that lift as wide as its shaft. */
+function shaftHint(c: FaceCover, cover: readonly FaceRoom[]): string {
+  const lift = c.bordering.map((k) => cover[k]!).find((r) => r.lift);
+  const shaft = lift
+    ? `if it is the shaft of the lift \`${lift.id}\`, make the lift fill it (its \`at\` and \`size\`), on every storey that draws the lift`
+    : "if it is a shaft, draw its stair or lift";
+  return `If it is open ground (a courtyard, a light well), draw it as an \`outdoor\` surface; ${shaft}.`;
 }
 
 /**
@@ -934,8 +1091,9 @@ export function cutsLeavingUnassigned(
         return next ? { id: r.id, at: r.at, size: r.size, poly: [...next] } : r;
       });
       const pieces: FacePiece[] = [];
-      const c = faceCover(wf, fi, [...drawn, ...others.filter(near)], pieces, admit);
-      return c && c !== "unafforded" ? emptyFloor(ctx, wf, fi, c, rooms.length, pieces, admit) : null;
+      const on = [...drawn, ...others.filter(near)];
+      const c = faceCover(wf, fi, on, pieces, admit);
+      return c && c !== "unafforded" ? emptyFloor(ctx, wf, fi, c, on, rooms.length, pieces, admit) : null;
     };
     if (fits) {
       const after = said(true);
@@ -967,6 +1125,7 @@ export const floorUnassigned: LintRule = {
   name: "floor-unassigned",
   family: "enclosure",
   layer: "validity",
+  category: "suspicious",
   stage: "openings",
   codes: ["W_FLOOR_UNASSIGNED"],
   check(ctx: LintContext): Diagnostic[] {
@@ -979,6 +1138,8 @@ export const floorUnassigned: LintRule = {
       ctx.skip(roofs === "budget" ? "roof-line-budget" : roofs);
       return [];
     }
+    const stop = roofs?.floor().stop;
+    if (stop) ctx.skip(stop === "budget" ? "roof-line-budget" : stop);
     // Reported in SOURCE order of the element each warning sits on (a bordering room, else a
     // wall round the face), never the outline's order, which follows coordinates and so moves
     // under a turn or a mirror of the plan. Ties keep the measured areas' order.
@@ -987,25 +1148,26 @@ export const floorUnassigned: LintRule = {
     const cover = [...ctx.rooms, ...extra];
     // Lint runs after the resolution, where the step meter is off, so the standing-room test
     // spends the evaluator's budget itself, counted before each step of work (as `outdoor.ts`
-    // does); a face it cannot afford is judged by its cover share alone, and the skip says so.
-    // A plan of several storeys holds them to its own total too.
+    // does); a face it cannot afford is judged by its cover share alone, and the skip says so. Finding
+    // what stands near a face draws on the same steps (`search`, below): past them the faces left are
+    // not judged at all. A plan of several storeys holds both to its own total too.
     const allowance = storeyAllowance(ctx.building.planSteps);
     let unread = false;
-    for (let fi = 0; fi < wf.faces.length; fi++) {
+    const judge = (fi: number, near: Around, pay: (reads: number) => void): void => {
       const pieces: FacePiece[] = [];
       const c = faceCover(wf, fi, cover, pieces);
-      if (!c) continue;
-      const empty = emptyFloor(ctx, wf, fi, c, ctx.rooms.length, pieces, allowance.take);
-      if (empty === null) continue;
+      if (!c) return;
+      const empty = emptyFloor(ctx, wf, fi, c, cover, ctx.rooms.length, pieces, allowance.take, pay);
+      if (empty === null) return;
       if (empty !== "share") {
         if (empty === "unread") unread = true;
-        else found.push(standingRoom(ctx, wf, fi, c, empty));
-        continue;
+        else found.push(standingRoom(ctx, wf, fi, c, cover, empty, near));
+        return;
       }
       const covered = 1 - c.unassigned / c.area;
       const bordering = c.bordering.filter((k) => k < ctx.rooms.length).map((k) => ctx.rooms[k]!);
-      const walls = wallsRound(ctx, wf, fi);
-      const beyond = bordering.length === 0 ? roomsBeyond(ctx, wf, fi) : [];
+      const walls = wallsAlong(ctx, near, wf.faces[fi]!.loop.map(edgeMid));
+      const beyond = bordering.length === 0 ? roomsBeyond(ctx, wf, fi, near) : [];
       const names = (rs: readonly RRoom[]): string => listOf(rs.map((r) => ctx.nameOf(r)));
       const where =
         bordering.length > 0
@@ -1040,13 +1202,24 @@ export const floorUnassigned: LintRule = {
             bordering.length > 0
               ? `Extend ${listOf(bordering.map((r) => `"${ctx.labelOf(r)}"`))} over it, draw a room on it, or move the walls in to the rooms' edges.`
               : "Draw a room on it, or move the walls so they enclose only rooms.",
-            "If it is open ground (a courtyard, a light well), draw it as an `outdoor` surface; if it is a shaft, draw its stair or lift.",
+            shaftHint(c, cover),
             "Accept it if the floor is a sealed void: then draw it as a `void`, so the plan says so.",
             ...(idHint ? [`${idHint}.`] : []),
           ],
         },
       });
-    }
+    };
+    // Holding every face against the storey's cover, and finding what stands round a face that is reported, are
+    // paid off the same allowance, past a free part an ordinary storey stays within: past it the faces left are
+    // not judged. What each measurement reads is counted before any of them (`FACE_BUDGET_CAPS`).
+    const search = pairAllowance(ctx.building.planSteps, FREE_PAIR_STEPS, allowance);
+    payReads(search, (pay) => {
+      const near = around(ctx, pay);
+      for (let fi = 0; fi < wf.faces.length; fi++) {
+        pay(cover.length);
+        judge(fi, near, pay);
+      }
+    });
     if (allowance.refused.has("budget")) ctx.skip("enclosure-budget", undefined, "point-tests");
     if (allowance.refused.has("plan-budget")) ctx.skip("plan-budget");
     if (unread) ctx.skip("enclosure-pieces");
@@ -1070,7 +1243,9 @@ function standingRoom(
   wf: WallFaces,
   fi: number,
   c: FaceCover,
+  cover: readonly FaceRoom[],
   standable: readonly UnassignedPiece[],
+  near: Around,
 ): { key: [number, number, number]; d: Diagnostic } {
   const printed = (p: UnassignedPiece): number => Math.round(p.area / 10_000);
   // Owners are ascending source indices: the list that comes first in source order wins a tie.
@@ -1082,11 +1257,8 @@ function standingRoom(
     printed(p) > printed(best) || (printed(p) === printed(best) && earlier(p.owners, best.owners)) ? p : best,
   );
   const rooms = piece.owners.filter((k) => k < ctx.rooms.length).map((k) => ctx.rooms[k]!);
-  const ids = new Set<string>();
-  for (const s of ctx.wallSegs)
-    if (piece.wallMids.some((m) => distPointToWallSegment(m, s) <= s.thickness / 2 + 1)) ids.add(s.wallId);
-  const walls = ctx.ir.walls.filter((w) => ids.has(w.id));
-  const beyond = rooms.length === 0 ? roomsBeyond(ctx, wf, fi) : [];
+  const walls = wallsAlong(ctx, near, piece.wallMids);
+  const beyond = rooms.length === 0 ? roomsBeyond(ctx, wf, fi, near) : [];
   const names = (rs: readonly RRoom[]): string => listOf(rs.map((r) => ctx.nameOf(r)));
   const along = piece.curvedWall ? "along a curved wall" : "";
   const where =
@@ -1126,7 +1298,7 @@ function standingRoom(
         rooms.length > 0
           ? `Extend ${listOf(rooms.map((r) => `"${ctx.labelOf(r)}"`))} over it, draw a room on it, or move the walls in to the rooms' edges.`
           : "Draw a room on it, or move the walls so they enclose only rooms.",
-        "If it is open ground (a courtyard, a light well), draw it as an `outdoor` surface; if it is a shaft, draw its stair or lift.",
+        shaftHint(c, cover),
         "Accept it if the floor is a sealed void: then draw it as a `void`, so the plan says so.",
         ...(idHint ? [`${idHint}.`] : []),
       ],
@@ -1143,6 +1315,7 @@ export const roomOutsideShell: LintRule = {
   name: "room-outside-shell",
   family: "enclosure",
   layer: "validity",
+  category: "suspicious",
   stage: "walls",
   codes: ["W_ROOM_OUTSIDE_SHELL"],
   check(ctx: LintContext): Diagnostic[] {
@@ -1222,6 +1395,7 @@ export const wallOutsideShell: LintRule = {
   name: "wall-outside-shell",
   family: "enclosure",
   layer: "validity",
+  category: "suspicious",
   stage: "walls",
   codes: ["W_WALL_OUTSIDE_SHELL"],
   check(ctx) {
@@ -1252,7 +1426,7 @@ export const wallOutsideShell: LintRule = {
     }
     if (!loops.length) return [];
     const edges = loops.flatMap(curvesOfLoop);
-    const gap = (p: Point) => (loopsContain(loops, p) ? 0 : Math.min(...loops.map((l) => distanceToLoop(p, l))));
+    const gap = (p: Point) => (loopsContain(loops, p) ? 0 : minOf(loops.map((l) => distanceToLoop(p, l))));
     // A storey whose partitions all stand inside the shell never needs the floor reading.
     let floors: EdgeLoop[] = [];
     let floorEdges: ReturnType<typeof curvesOfLoop> | undefined;
@@ -1349,73 +1523,204 @@ export const MAX_WALL_GAP_SCAN_MM = 500;
 interface ShortEnd {
   wall: RWall;
   which: 0 | 1;
-  seg: number;
+  /** The wall's own segment at that end. */
+  mine: WallSegment;
   gap: number;
   target: WallSegment;
   other: RWall;
 }
 
+/** What {@link shortEnds} read: the ends found, and which count stopped it before the last wall, if one did. */
+interface ShortEnds {
+  ends: readonly ShortEnd[];
+  stop?: StepStop;
+  /** Every end it settled, a slit or not ({@link wallEndKey}): all of them unless it stopped. */
+  read: ReadonlySet<string>;
+}
+
+const wallEndKey = (w: RWall, which: 0 | 1): string => `${w.id}|${which}`;
+
 /** {@link shortEnds} per context: its two readers share one scan. */
-const SHORT_ENDS = new WeakMap<LintContext, readonly ShortEnd[]>();
+const SHORT_ENDS = new WeakMap<LintContext, ShortEnds>();
+
+/** The steps a wall segment is indexed and looked up for before {@link shortEnds} asks the storey or the plan for
+ *  any: the scan of an ordinary storey grows with its walls alone, and only walls crowded together cost more. */
+const FREE_STEPS_PER_SEGMENT = 20;
+
+/** Reads one point's test against a segment's drawn outline is paid as; a corner's outline costs one a vertex more. */
+const OUTLINE_TEST_READS = 6;
+
+/** Reads the clip of an end's line against one segment is paid as. */
+const CLIP_READS = 6;
 
 /**
  * Every free end {@link wallEndShort} measures, in wall order: one wall end stopping a slit of
  * `gap` mm short of another wall. Two walls ending toward each other on one line give one entry
  * each. {@link exteriorRingOpen} reads this too, so a slit is reported by exactly one rule.
  */
-function shortEnds(ctx: LintContext): readonly ShortEnd[] {
+function shortEnds(ctx: LintContext): ShortEnds {
   const known = SHORT_ENDS.get(ctx);
   if (known) return known;
-  const found = scanShortEnds(ctx);
-  SHORT_ENDS.set(ctx, found);
-  return found;
+  const ends: ShortEnd[] = [];
+  const free = FREE_PAIR_STEPS + FREE_STEPS_PER_SEGMENT * ctx.wallSegs.length;
+  const read = new Set<string>();
+  const stop = payReads(pairAllowance(ctx.building.planSteps, free), (pay) => {
+    scanShortEnds(ctx, ends, pay, (w, which) => read.add(wallEndKey(w, which)));
+  });
+  const out = stop ? { ends, read, stop } : { ends, read };
+  SHORT_ENDS.set(ctx, out);
+  return out;
 }
 
-function scanShortEnds(ctx: LintContext): ShortEnd[] {
+/** File why {@link shortEnds} stopped, for the rule asking. */
+function skipShortEnds(ctx: LintContext, stop: StepStop | undefined): void {
+  if (stop === "budget") ctx.skip("enclosure-budget", undefined, "point-tests");
+  else if (stop) ctx.skip(stop);
+}
+
+/** Slack (mm) round the clip in {@link stepsInside}: it only narrows the steps tested, each of which is tested. */
+const CLIP_SLACK_MM = 1e-3;
+
+/**
+ * The steps from `tip` along the unit direction `d` that may stand in the drawn outline of `s`, as a range: every
+ * step outside it is outside the outline. A capped segment is clipped in its own frame; a corner's outline is
+ * bounded by its vertices along the line, and gives nothing when they all stand to one side of it.
+ */
+function stepsInside(
+  tip: Point,
+  d: Point,
+  s: WallSegment,
+  outline: readonly Point[] | undefined,
+): readonly [number, number] {
+  let lo = -Infinity;
+  let hi = Infinity;
+  /** Keep the steps `g` where `at + g · per` lies in `[min, max]`, or a slack past it. */
+  const clip = (at: number, per: number, min: number, max: number): void => {
+    const p = min - CLIP_SLACK_MM - at;
+    const q = max + CLIP_SLACK_MM - at;
+    if (per === 0) {
+      if (p > 0 || q < 0) hi = -Infinity;
+    } else {
+      lo = Math.max(lo, Math.min(p / per, q / per));
+      hi = Math.min(hi, Math.max(p / per, q / per));
+    }
+  };
+  if (outline) {
+    const along = outline.map((v) => (v.x - tip.x) * d.x + (v.y - tip.y) * d.y);
+    const across = outline.map((v) => (v.x - tip.x) * d.y - (v.y - tip.y) * d.x);
+    clip(0, 0, minOf(across), maxOf(across));
+    clip(0, 1, minOf(along), maxOf(along));
+    return [lo, hi];
+  }
+  const h = s.thickness / 2;
+  const dx = s.b.x - s.a.x;
+  const dy = s.b.y - s.a.y;
+  const len = Math.hypot(dx, dy);
+  const u = len < EPS ? { x: 1, y: 0 } : { x: dx / len, y: dy / len };
+  const rx = tip.x - s.a.x;
+  const ry = tip.y - s.a.y;
+  clip(rx * u.x + ry * u.y, d.x * u.x + d.y * u.y, -h, len + h);
+  clip(rx * u.y - ry * u.x, d.x * u.y - d.y * u.x, -h, h);
+  return [lo, hi];
+}
+
+/**
+ * {@link shortEnds}' scan, each end pushed onto `out` as it is found. An index gives the segments whose drawn
+ * outline can meet the line an end is carried on along, and each is tested only at the steps its outline can
+ * hold ({@link stepsInside}), so an end costs the walls in front of it, not the storey. `pay` is told every
+ * read before it is made, and `settled` each end once what it is is known.
+ */
+function scanShortEnds(
+  ctx: LintContext,
+  out: ShortEnd[],
+  pay: (reads: number) => void,
+  settled: (w: RWall, which: 0 | 1) => void,
+): void {
   const configured = ctx.rules.wallGapMm;
-  if (configured === null || !(configured > 0)) return [];
+  if (configured === null || !(configured > 0)) return;
   const limit = Math.min(configured, MAX_WALL_GAP_SCAN_MM);
   const drawn = drawnEnds(ctx.ir.walls);
-  const out: ShortEnd[] = [];
-  for (const w of ctx.ir.walls) {
-    for (const { e, from, seg, which } of endsOfWall(w)) {
-      if (w.arcs?.[seg]) continue;
-      const len = Math.hypot(e.x - from.x, e.y - from.y);
-      if (len < EPS) continue;
-      const d = { x: (e.x - from.x) / len, y: (e.y - from.y) / len };
-      // The drawn end: the square cap's face, half a thickness past the last point, or the middle of
-      // the face a corner gives it.
-      const face = wallEndsOf(w)?.[which === 0 ? "start" : "end"];
-      const tip = face
+  const segs = ctx.wallSegs;
+  const outlines = segs.map((s) => outlineOf(s, drawn));
+  // The first wall of each id, and its segments, as a scan of the storey finds them.
+  const wallById = new Map<string, RWall>();
+  for (const w of ctx.ir.walls) if (!wallById.has(w.id)) wallById.set(w.id, w);
+  const ownSegs = new Map<string, WallSegment[]>();
+  for (const s of segs) {
+    const own = ownSegs.get(s.wallId);
+    if (own) own.push(s);
+    else ownSegs.set(s.wallId, [s]);
+  }
+  // A curved wall is no target. A cap's corner stands less than a thickness off its centreline.
+  const ahead = costedOverlapIndex(
+    segs.map((s, i) => {
+      if (s.arc) return null;
+      const outline = outlines[i];
+      return outline ? grown(pointsBox(outline), 1) : segmentBox(s, s.thickness + 1);
+    }),
+    pay,
+    COLUMNS_TOO,
+  );
+  /** The slit in front of one end of `w`, if there is one. */
+  const slitAt = (w: RWall, { e, from, seg, which }: ReturnType<typeof endsOfWall>[number]): ShortEnd | undefined => {
+    if (w.arcs?.[seg]) return;
+    const len = Math.hypot(e.x - from.x, e.y - from.y);
+    if (len < EPS) return;
+    const d = { x: (e.x - from.x) / len, y: (e.y - from.y) / len };
+    // Where the slit is measured from: the square cap's face, half a thickness past the last point, or the
+    // middle of the face a corner gives it. A free end is drawn on its last point and still measured
+    // from where its cap would stand (RM-D430), so the figure does not depend on the end being free.
+    const face = wallEndsOf(w)?.[which === 0 ? "start" : "end"];
+    const tip =
+      face && !face.free
         ? { x: (face.plus.x + face.minus.x) / 2, y: (face.plus.y + face.minus.y) / 2 }
         : { x: e.x + (d.x * w.thickness) / 2, y: e.y + (d.y * w.thickness) / 2 };
-      const near = ctx.wallSegs.filter(
-        (s) => s.wallId !== w.id && !s.arc && distPointToWallSegment(tip, s) <= limit + s.thickness + 1,
-      );
-      if (near.length === 0) continue;
-      if (near.some((s) => inDrawnWall(tip, s, drawn))) continue;
-      let hit: { gap: number; s: WallSegment } | undefined;
-      for (let g = END_SCAN_STEP_MM; g <= limit && !hit; g += END_SCAN_STEP_MM) {
-        const p = { x: tip.x + d.x * g, y: tip.y + d.y * g };
-        const s = near.find((o) => inDrawnWall(p, o, drawn));
-        if (s) hit = { gap: g, s };
+    const near = ahead(pointsBox([tip, { x: tip.x + d.x * limit, y: tip.y + d.y * limit }])).filter(
+      (i) => segs[i]!.wallId !== w.id,
+    );
+    if (near.length === 0) return;
+    const inReach = (s: WallSegment): boolean => distPointToWallSegment(tip, s) <= limit + s.thickness + 1;
+    const inside = (p: Point, i: number): boolean => {
+      pay(OUTLINE_TEST_READS + (outlines[i]?.length ?? 0));
+      return inDrawnOutline(p, segs[i]!, outlines[i]);
+    };
+    if (near.some((i) => inside(tip, i) && inReach(segs[i]!))) return;
+    // The nearest step inside any of them; the first of the storey's walls where two are entered at one step.
+    let hit: { gap: number; s: WallSegment } | undefined;
+    for (const i of near) {
+      const s = segs[i]!;
+      pay(CLIP_READS + (outlines[i]?.length ?? 0));
+      const [lo, hi] = stepsInside(tip, d, s, outlines[i]);
+      const last = Math.min(limit, hi, hit ? hit.gap - END_SCAN_STEP_MM : limit);
+      for (let g = Math.max(END_SCAN_STEP_MM, Math.ceil(lo)); g <= last; g += END_SCAN_STEP_MM) {
+        if (!inside({ x: tip.x + d.x * g, y: tip.y + d.y * g }, i)) continue;
+        if (inReach(s)) hit = { gap: g, s };
+        break;
       }
-      if (!hit) continue;
-      const other = ctx.ir.walls.find((x) => x.id === hit.s.wallId);
-      if (!other) continue;
-      out.push({ wall: w, which, seg, gap: hit.gap, target: hit.s, other });
+    }
+    if (!hit) return;
+    const other = wallById.get(hit.s.wallId);
+    const mine = ownSegs.get(w.id)?.find((s) => s.index === seg);
+    if (!other || !mine) return;
+    return { wall: w, which, mine, gap: hit.gap, target: hit.s, other };
+  };
+  for (const w of ctx.ir.walls) {
+    for (const end of endsOfWall(w)) {
+      const slit = slitAt(w, end);
+      if (slit) out.push(slit);
+      settled(w, end.which);
     }
   }
-  return out;
 }
 
 /**
  * `W_WALL_END_SHORT`: a wall whose free end stops a sliver short of another wall it runs toward,
- * measured on the DRAWING. The renderer caps every free end square, half the wall's thickness
- * beyond its last point, so the drawn end is that cap's face; the rule starts there and walks the
- * wall's own line on, one millimetre at a time (at most {@link MAX_WALL_GAP_SCAN_MM}), to the
- * first point inside another wall's drawn outline ({@link inDrawnWall}). The step count is the
- * drawn slit, in whole millimetres, reported only when it is above 0 and at most `wallGapMm`: a
+ * measured from the face of a square cap, half the wall's thickness beyond its last point: a wall that
+ * comes nearer is closed by that cap. A free end is drawn without one and measured the same way
+ * (RM-D430). The rule walks the wall's own line on from there, one millimetre at a time (at most
+ * {@link MAX_WALL_GAP_SCAN_MM}), to the first point inside another wall's outline, its free ends read
+ * with their caps too ({@link inDrawnWall}). The step count is the
+ * slit, in whole millimetres, reported only when it is above 0 and at most `wallGapMm`: a
  * cap already in or against another wall's outline is a join, not a slit. A wall that ends in the
  * open further off is a stub, a peninsula or a doorway's jamb, never judged.
  *
@@ -1423,32 +1728,36 @@ function scanShortEnds(ctx: LintContext): ShortEnd[] {
  * wall's STRAIGHT segments (a curved wall is not a target: its drawn cap and band are not worth
  * approximating, and `examples/hexagon-pavilion`'s spokes, 50 mm from its drum as drawn, stay unjudged).
  * Two walls ending toward each other on one line are one finding. A curved end
- * segment is not judged (no straight line to carry on). Walls are named by kind and the line they
+ * segment is not judged (no straight line to carry on). The walls ahead of each end are found through an
+ * index and counted before they are read ({@link shortEnds}): past the storey's steps or the plan's total the
+ * slits found stand and the walls after them are not judged, which the coverage report says. Walls are named by kind and the line they
  * run on, and the storey on a plan of several; ids are in the hints only.
  */
 export const wallEndShort: LintRule = {
   name: "wall-end-short",
   family: "enclosure",
   layer: "validity",
+  category: "suspicious",
   stage: "walls",
   codes: ["W_WALL_END_SHORT"],
   check(ctx: LintContext): Diagnostic[] {
     const level = levelWords(ctx);
     const out: Diagnostic[] = [];
     const seen = new Set<string>();
-    for (const { wall: w, seg, gap, target, other } of shortEnds(ctx)) {
+    const { ends, stop } = shortEnds(ctx);
+    // The ends found before the count ran out stand; the walls after them are not judged.
+    skipShortEnds(ctx, stop);
+    for (const { wall: w, mine, gap, target, other } of ends) {
       const key = `${[w.id, other.id].sort().join("|")}|${gap}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const mine = ctx.wallSegs.find((s) => s.wallId === w.id && s.index === seg);
-      if (!mine) continue;
       const ids = [w, other].filter((x) => x._idAuthored === true).map((x) => `"${x.id}"`);
       out.push(
         cite(ctx.rules, "wallGapMm", {
           severity: "warning",
           code: "W_WALL_END_SHORT",
           ...ctx.at(w),
-          message: `${capFirst(aKind(w.category))} ${wallLineWords(mine)} ends ${mm(gap)} mm short of ${aKind(other.category)} ${wallLineWords(target)}${level}, as drawn. The two do not meet, so the plan shows a slit of ${mm(gap)} mm between them and the walls do not close.`,
+          message: `${capFirst(aKind(w.category))} ${wallLineWords(mine)} ends ${mm(gap)} mm short of ${aKind(other.category)} ${wallLineWords(target)}${level}, counting each loose wall end as running on half its own thickness past its last point. The two do not meet, so the walls do not close.`,
           hints: [
             `Extend the end of the ${wallKindWords(w.category)} to the face of the ${wallKindWords(other.category)}, or into it so they join; if the slit is a real opening, draw a door or an \`opening\` there instead.`,
             ...(ids.length > 0 ? [`The walls are ${ids.join(" and ")}.`] : []),
@@ -1574,7 +1883,7 @@ function roofWords(
   return {
     said: ` The roof of level ${level} meets this floor on ${theLine}, and ${listOf(stops)}.`,
     hints: [
-      `Carry the wall on to ${theLine}, where the roof comes down to the floor and closes the storey. A wall whose drawn end is within ${mm(MEETS_ROOF_MM)} mm of the line, or past it, counts as meeting the roof.`,
+      `Carry the wall on to ${theLine}, where the roof comes down to the floor and closes the storey. A wall that ends within ${mm(MEETS_ROOF_MM)} mm plus half its own thickness of the line, or past it, counts as meeting the roof.`,
     ],
   };
 }
@@ -1595,9 +1904,8 @@ function roofWords(
  *
  * **Where a roof closes the ring.** On a storey under the roof of a storey below, a gap whose ends both reach
  * the line where that roof meets this floor is no gap, when the walls and the line leave no room out.
- * An end between two such enclosed rooms, with no open-air ground on its wall's line, is then internal and
- * needs no roof contact
- * ({@link ringByRoof}); else every warning stays, and says how far an end stops inside the line. Where the roofs
+ * An end between two such enclosed rooms, with no open-air ground on its wall's line (or none on the gap, where the
+ * two rooms cover it whole), is then internal and needs no roof contact ({@link ringByRoof}); else every warning stays, and says how far an end stops inside the line. Where the roofs
  * or the second reading of the walls pass the storey's budget nothing is dropped; where the plan's total stopped them
  * no gap of the storey is reported. The coverage report says so.
  *
@@ -1606,12 +1914,14 @@ function roofWords(
  * the source writes; the drawing shows it narrower by the walls' caps and bodies. Work is counted
  * before it runs (`openShells`, `MAX_GROSS_AREA_TESTS`); past the count the storey is filed as an
  * `enclosure-budget` skip. The slit scan is not in that count: it is `W_WALL_END_SHORT`'s own
- * work, done once per context and only read here. No machine fix: which wall moves is a design decision.
+ * work, on its own count, done once per context and only read here; where that count stopped it before
+ * every end of the shell was read, no gap of the storey is reported, since one may be a slit. No machine fix: which wall moves is a design decision.
  */
 export const exteriorRingOpen: LintRule = {
   name: "exterior-ring-open",
   family: "enclosure",
   layer: "validity",
+  category: "suspicious",
   stage: "walls",
   codes: ["W_EXTERIOR_RING_OPEN"],
   check(ctx: LintContext): Diagnostic[] {
@@ -1632,9 +1942,16 @@ export const exteriorRingOpen: LintRule = {
     if (shells.length === 0) return [];
 
     const inOrder = new Map(ctx.ir.walls.map((w, i) => [w.id, i] as const));
-    const slits = new Set(shortEnds(ctx).map((s) => `${s.wall.id}|${s.which}`));
+    const short = shortEnds(ctx);
+    // Whether an end of the shell the count did not reach is a slit is not known, and ends are paired with one
+    // another, so no gap is called open then. The storey's other walls left unread say nothing of the shell.
+    if (short.stop && read.ends.some((e) => !short.read.has(wallEndKey(e.wall, e.which)))) {
+      skipShortEnds(ctx, short.stop);
+      return [];
+    }
+    const slits = new Set(short.ends.map((s) => wallEndKey(s.wall, s.which)));
     const ends = read.ends
-      .filter((e) => !slits.has(`${e.wall.id}|${e.which}`))
+      .filter((e) => !slits.has(wallEndKey(e.wall, e.which)))
       .map((e) => ({ ...e, order: 2 * inOrder.get(e.wall.id)! + e.which }))
       .sort((p, q) => p.order - q.order);
 

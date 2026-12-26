@@ -65,7 +65,7 @@ one, not by sampling and not by a tolerance chosen after the fact.
   tolerance that already existed. Pinned by `test/swing-exact.test.ts` (the counterexample, a
   superset law against the frozen old predicate, an independent clipping oracle).
 - **Circle rooms**: enclosure is the angular coverage of concentric `arc` walls
-  (`largestPerimeterGapCircle`, `src/analyze.ts`), so the answer does not depend on the
+  (`largestPerimeterGapCircle`, `src/analyze/perimeter-gap.ts`), so the answer does not depend on the
   tessellation step. It is not an integer predicate: two `atan2` calls per arc are made and
   documented, and the result is compared with a whole-millimetre threshold. Pinned by
   `test/circle-enclosure.test.ts`.
@@ -256,7 +256,7 @@ equivalence oracle holding the old implementation verbatim (`test/reroll-findrun
 
 - **Egress facts** (opt-in `describe --facts egress`): room dominators, a door-disjoint second
   route, integer max-flow door capacity (which would also settle backlog 6.11's double door),
-  the capacity left when any single exit fails (a minimum cut), exit separation. Fits ADR 0005 as facts, but has no consumer and is nearly constant on houses.
+  the capacity left when any single exit fails (a minimum cut), exit separation. Fits ADR 0005 as facts, but has no consumer and is nearly constant on houses. (Since built, opt-in: the dominators and the door-disjoint second route. The capacities, the minimum cut and exit separation stay deferred.)
 - **A daylight-ratio fact** from the height datum (glazing over floor area); no consumer, and
   the default for an unauthored height is undecided.
 - **Roof ridges from the straight skeleton.** For an integer rectilinear outline the skeleton
@@ -425,7 +425,7 @@ decisions above.
      its sums read is paid before it is done.
 
    Each storey counts afresh, in the plan view and in the `--view` drawing. Each count is also summed
-   over every storey a compile draws and held to a whole-compile cap, at most 34,913,000 units of
+   over every storey a compile draws and held to a whole-compile cap, at most 34,942,000 units of
    joinery classification, 3,374,000 of the split phase and 2,960,000 tag tests per plan and 742,112,000 reads of label relocation per run, charged
    before the work like the storey's. A storey or plan past any cap but the label relocation's is reported with the existing
    `E_DRAWING_LIMIT` at the plan header, naming the storey being drawn when it ran out (and, for a
@@ -444,7 +444,7 @@ decisions above.
    with 200 bedrooms under it, reads 14,700,184; its largest whole plan, the 24-storey tower,
    74,211,188). That largest storey counts 2,458,404 units of joinery and 295,996
    tag tests, and 337,396 units of the split phase. The whole-compile caps follow the same rule over
-   the whole plan: the largest counts 3,491,280 units of joinery (a 24-storey tower of 200 flats a
+   the whole plan: the largest counts 3,494,160 units of joinery (a 24-storey tower of 200 flats a
    floor); no plan's storeys sum past the corpus's largest single storey of tag tests or of the split
    phase, so those two whole-compile caps are set equal to the storey caps (a whole-compile cap is
    never lower than its storey cap). The one input left out of the joinery maximum is a hostile plan

@@ -71,10 +71,14 @@ listed in the stage report (`docs/plans/plan-soundness/README.md` D18).
   `archlang-docs`/`archlang-playground` are not URLs — never rename them. The DNS records are
   proxied (a Workers custom domain must be). Bot Fight Mode, Email Obfuscation, Rocket Loader and
   Browser Integrity Check stay OFF, or the smoke test and the nightly byte-equality probe break.
-  *Ratified by the owner in words:* the docs Worker has no `main` script. The playground's has one
+  *Ratified by the owner in words:* the docs Worker may have a script only to prevent caching
+  missing scripts (RM-D413). The playground has a script
   that runs only for the paths its `assets.run_worker_first` array lists (`/s/*`, `/api/*`: short
   links, ADR 0034); every static path behaves byte for byte as it did with no script, except that a
   missing `/assets/` file's 404 is `no-store` (RM-D403).
+  For docs, the coordinator chose asset-first routing with navigations left to the asset layer
+  (#2287). The fallback sets `Cache-Control: no-store` only on GET/HEAD 404s under `/assets/`
+  ending in `.js`.
 - **`archlang-mcp` (`packages/mcp-worker`, ADR 0026) is the third Worker and the only ArchLang one
   that is all script** (an unrelated scripted Worker on the account shares the Workers Paid caps): its
   own deploy job, served at `mcp.archlang.uk`; DNS and the Workers plan are owner-only. A site never
@@ -193,8 +197,9 @@ listed in the stage report (`docs/plans/plan-soundness/README.md` D18).
   `eval:fidelity-live` and `dataset:model-authoring -- submit`, the npmjs account, anything that
   spends money. An executor never merges its own PR.
 - **Merging a PR**: the agent merges by risk tier without asking (`docs/agents/commands.md` § Merging a
-  PR), never a red gate or an unread diff. Dependabot patch/minor bumps merge the same way after
-  `@dependabot rebase` and green CI; a major bump waits for the owner.
+  PR), never a red gate or an unread diff. Dependabot patch/minor bumps merge the same way on
+  green CI, with no `@dependabot rebase`: Dependabot's rebasing is off, and the train or a sync brings in
+  the newest `main`. A major bump waits for the owner.
 - **The release chain** (version-bump PR, tag, `release.yml`, proofs, hand publishes, listings) runs
   end to end by the agent once the owner has decided that release: no decision, no tag, and neither a
   schedule nor an earlier release's decision is one. The owner pauses it only for OTP/2FA, logins,

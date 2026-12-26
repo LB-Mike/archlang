@@ -56,6 +56,17 @@ export function outOfRangeDiagnostic(message: string, span: Span | undefined, fi
 }
 
 /**
+ * Round to an integer, a half going AWAY from zero: `roundAway(-x) === -roundAway(x)` for every x,
+ * which `Math.round` (a half toward +∞: 0.5 → 1, −0.5 → −0) does not give. The rounding of the
+ * grid snap and of every printed number (backlog M.9, RM-D135), so a plan and its mirror image snap
+ * and print as mirror images. Away from a half it is `Math.round` bit for bit, `-0` included.
+ */
+export const roundAway = (v: number): number => (v < 0 ? -Math.round(-v) : Math.round(v));
+
+/** `v` on the plan's `grid` (mm), a half-step going away from zero; `grid 0` snaps nothing. */
+export const snapToGrid = (v: number, grid: number): number => (grid > 0 ? roundAway(v / grid) * grid : v);
+
+/**
  * Build a formatter that rounds via `scale` (100 → 2 dp, 1000 → 3 dp, …) and never
  * emits `-0`. `zeroNonFinite` maps NaN/±Infinity to `"0"` — the expression-evaluator
  * and source-formatter behaviour (geometry backends never see non-finite input).
@@ -63,7 +74,7 @@ export function outOfRangeDiagnostic(message: string, span: Span | undefined, fi
 export function makeNumFmt(scale: number, zeroNonFinite = false): (n: number) => string {
   return (n: number): string => {
     if (zeroNonFinite && !Number.isFinite(n)) return "0";
-    let r = Math.round(n * scale) / scale;
+    let r = roundAway(n * scale) / scale;
     // A FINITE n whose scaled value overflows (|n| above ~1e305) is already an integer — every
     // double past 2^52 is — so rounding is a no-op: keep n rather than print `Infinity`.
     if (!Number.isFinite(r) && Number.isFinite(n)) r = n;
@@ -125,21 +136,6 @@ export const fmt3 = makeNumFmt(1000, true);
 export const fmt4 = makeNumFmt(1e4);
 
 /**
- * An integer PERMYRIAD `p` (a score in [0, 1] times 10,000, decided in integers by the taste
- * layer, ADR 0032) as its exact decimal: built from the integer's digits, no division, so no
- * float sits upstream of the bytes. `6125 → "0.6125"`, `5000 → "0.5"`, `10000 → "1"`,
- * `5 → "0.0005"`, `0 → "0"`. The JSON number is the parse of this string, which ECMA-262 makes
- * the nearest double and `JSON.stringify` prints back byte for byte. A non-integer or a value
- * outside [0, 10000] is a caller bug and throws (it never comes from user source).
- */
-export function fmtPermyriad(p: number): string {
-  if (!Number.isInteger(p) || p < 0 || p > 10000) throw new RangeError(`fmtPermyriad: ${p} is not a permyriad`);
-  if (p === 10000) return "1";
-  const frac = String(p).padStart(4, "0").replace(/0+$/, "");
-  return frac === "" ? "0" : `0.${frac}`;
-}
-
-/**
  * {@link fmt3} for SOURCE text that a tool computes — the shared statement and expression
  * printers as a fix producer, `repair`, `finish` or an importer uses them. What it prints is
  * lexable, and a value on the 0.001 mm lattice reads back as the same double; a value off the
@@ -152,24 +148,11 @@ export function fmtPermyriad(p: number): string {
  *   decimal that reads back as `n` — with an exponent (1e21 and above) expanded into zeros,
  *   because the lexer has no exponent form and `1e+24` would not re-parse.
  *
- * A literal the author WROTE is printed by {@link fmtLiteral} instead (`arch fmt`).
+ * A literal the author WROTE is printed by `fmtLiteral` (`./num-format-literal.ts`) instead (`arch fmt`).
  */
 export function fmtSource(n: number): string {
   if (!Number.isFinite(n) || Math.abs(n) * 1000 <= 2 ** 53) return fmt3(n);
   return plainDigits(n);
-}
-
-/**
- * A number literal as `arch fmt` writes it back: LOSSLESS, so the printed text always reads back
- * as exactly `n` (M.8). {@link fmtSource} whenever that already reads back as `n` — so every value
- * on the 0.001 mm lattice keeps the historical bytes — else the shortest decimal that does
- * ({@link plainDigits}): `0.0004` stays `0.0004` and `1.0005` stays `1.0005`, where `fmtSource`
- * wrote `0` and `1.001`. It differs from `fmtSource` exactly where `fmtSource` would have moved
- * the value. Non-finite → `"0"`, the `fmt3` backstop (the lexer never yields one).
- */
-export function fmtLiteral(n: number): string {
-  const s = fmtSource(n);
-  return !Number.isFinite(n) || Number(s) === n ? s : plainDigits(n);
 }
 
 /**
@@ -294,3 +277,6 @@ export function fmtHalfLattice(h: number): string {
   const body = frac === "" ? String(whole) : `${whole}.${frac}`;
   return h < 0 ? `-${body}` : body;
 }
+
+/** Six decimals: a ratio's own lattice (`keep site coverage`, `keep site far`, ADR 0038). */
+export const fmt6 = makeNumFmt(1e6);

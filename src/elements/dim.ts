@@ -7,6 +7,7 @@
  *  plus the lengths of its target ID, instance path and text, before key construction.
  *  Fitting a `paper` sheet runs under the meter; the drawing passes make the same keys outside it. */
 
+import { noteIdUse, pendRefSpan } from "../id-spans.js";
 import type { DimNode, DimRef, ExprPoint, Point, SegmentSelect, SheetTextNode } from "../ast.js";
 import { DIM_REFS } from "../ast.js";
 import type { Expr } from "../expr.js";
@@ -18,8 +19,7 @@ import { DIM_TICK } from "../scene.js";
 import type { RDim, ResolvedElement, RRoom, RWall } from "../ir.js";
 import { add, length, mul, normal, projectToWallFace, segmentsOfWall, sub, unit } from "../geometry.js";
 import { type Arc, arcPointAt, diameterText, radiusText } from "../geometry/arc.js";
-import { printDoc } from "../doc.js";
-import { statementText } from "../statement-print.js";
+import { dimText } from "../statement-print-placed.js";
 import { reprint } from "./reprint.js";
 import { fmt2 } from "../num-format.js";
 import { type SheetText, sheetText } from "../sheet-text.js";
@@ -79,16 +79,11 @@ function outsideStations(dm: RDim, label: string, dimFont: number): number {
 /** Re-emit a dim statement with its two endpoints SWAPPED — the machine-applicable
  *  fix for `W_DIM_INSIDE` (endpoint order is what chooses the offset side, so
  *  swapping flips the dimension line to the outside). Delegates to the one shared
- *  leaf-statement printer (`statement-print.ts`) rather than re-enumerating `dim`'s
+ *  leaf-statement printer (`statement-print-placed.ts`) rather than re-enumerating `dim`'s
  *  clauses a second time, so a rebuild can never silently drop one that `arch fmt`
  *  still prints. */
 function emitSwapped(n: DimNode): string {
-  const swapped = statementText({ ...n, from: n.to, to: n.from });
-  // Every leaf kind except `wall`/`strip` prints flat text (no `group`/`line` — `dim`
-  // has no point list to wrap), and `dim` is the one this call site actually uses, so
-  // this never takes the `printDoc` branch; it exists only so the TYPE admits what is
-  // already true at runtime, without an unsound cast.
-  return typeof swapped === "string" ? swapped : printDoc(swapped, 80);
+  return dimText({ ...n, from: n.to, to: n.from });
 }
 
 /**
@@ -96,7 +91,7 @@ function emitSwapped(n: DimNode): string {
  * the authored run, or the **zero-width** point where one can be inserted, which is
  * HERE (the grammar puts the optional trailing `text "…"` last). Shared by both parse
  * branches so the curve call-out records it identically. The span exists only so
- * {@link import("../fix-producers.js").dimBumpFix} can re-tier a colliding dimension
+ * {@link import("../lint-fix-producers.js").dimBumpFix} can re-tier a colliding dimension
  * with correct original-source offsets; see {@link DimNode.offsetSpan}.
  */
 function eatOffset(node: DimNode, ctx: ParseCtx): void {
@@ -237,37 +232,6 @@ export const dim: ElementDef = {
   keyword: "dim",
   // `set` applies no bare word to this kind: its resolver reads nothing from `ctx.defaults`.
   setWords: {},
-  doc: "A dimension: a measured line with ticks; text defaults to the length.",
-  params: [
-    {
-      name: "ref",
-      type: "faces|clear",
-      optional: true,
-      doc: "Reference each endpoint to the wall it touches: `faces` = outer faces (outside-to-outside), `clear` = inner faces (clear width).",
-    },
-    { name: "from", type: "point", doc: "Start point (x, y); written before ->." },
-    { name: "to", type: "point", doc: "End point (x, y); written after ->." },
-    {
-      name: "offset",
-      type: "number",
-      optional: true,
-      default: "300",
-      doc: "Perpendicular offset of the dimension line, mm.",
-    },
-    { name: "text", type: "string", optional: true, doc: "Override text; defaults to the measured length." },
-    {
-      name: "radius|diameter",
-      type: "ref",
-      optional: true,
-      doc: "Curve call-out: `radius <wallId>` (R<r> leader on an arc edge) or `diameter <roomId>` (φ<d> across a circular room), instead of two points.",
-    },
-    {
-      name: "segment",
-      type: "number",
-      optional: true,
-      doc: "Which arc edge of a multi-segment wall `dim radius` measures (required when it has more than one).",
-    },
-  ],
 
   parse(ctx: ParseCtx): DimNode {
     const kw = ctx.eatKeyword("dim");
@@ -282,7 +246,9 @@ export const dim: ElementDef = {
     if (!ref && (ctx.isKeyword("radius") || ctx.isKeyword("diameter"))) {
       const whatTok = ctx.next();
       const what = whatTok.value as "radius" | "diameter";
-      const target = ctx.eatIdent().value;
+      const targetTok = ctx.eatIdent();
+      pendRefSpan("curve", targetTok);
+      const target = targetTok.value;
       let segment: Expr | undefined;
       let segmentSelect: SegmentSelect | undefined;
       if (what === "radius" && ctx.isKeyword("segment")) {
@@ -469,6 +435,7 @@ export const dim: ElementDef = {
  */
 function measureCurve(n: DimNode, ctx: ResolveCtx): RDim | null {
   const c = n.curve!;
+  noteIdUse(c.what === "diameter" ? "room" : "wall", c.ref, n, "curve");
   const err = (message: string): null => {
     ctx.diag({
       severity: "error",

@@ -36,6 +36,18 @@ const ONE_LINE: Array<[Exclude<PlanJsonDroppedClause, "keep" | "level" | "datum"
   ["poche hatch", "wall id=h exterior thickness 200 material poche scale 2 { (0,4000) (4000,4000) }"],
   // BW15.4: an annotation the document has no field for.
   ["wall retaining", "wall id=k garden thickness 250 retaining left { (0,4000) (4000,4000) }"],
+  // RM9.63: the same, for the `load_bearing` annotation.
+  ["wall load_bearing", "wall id=k garden thickness 250 load_bearing { (0,4000) (4000,4000) }"],
+  // RM3.1c: two walls of one category pass the point; the document's `wall garden` finds the first.
+  [
+    "opening host",
+    "wall id=k garden thickness 200 { (6000,0) (9000,0) }\n  wall id=k2 garden thickness 200 { (6000,40) (9000,40) }\n  opening id=o at (7000,20) width 900 wall k2",
+  ],
+  // RM3.1c: with `dims auto` the arc's own leader is shared with the call-out; the way back draws both.
+  [
+    "dim radius",
+    "dims auto all\n  wall id=k garden thickness 200 { (6000,0) (9000,0) arc (9000,3000) radius 1500 cw }\n  dim radius k",
+  ],
   ["circle", "room id=c circle at (9000,1500) radius 1000"],
   ["label at", 'room id=l at (5000,0) size 2000x2000 label "L" at (5500,500)'],
   ["column order", "column id=k at (5000,0) size 300x300\n  furniture id=b bed at (5500,0) size 1000x2000"],
@@ -47,7 +59,26 @@ const ONE_LINE: Array<[Exclude<PlanJsonDroppedClause, "keep" | "level" | "datum"
   // `outdoor` and `fence` travel since RM3.1; what does not is their order against a room, a piece.
   ["outdoor order", "outdoor id=o lawn at (5000,0) size 2000x2000\n  room id=r2 at (9000,0) size 1000x1000"],
   ["fence order", "fence id=f picket { (5000,0) (7000,0) }\n  furniture id=b bed at (5500,0) size 1000x2000"],
-  ["place", "component bay() { column id=k at (0,0) size 300x300 }\n  place bay() as a at (5000,0)"],
+  // RM3.1 second half: a `place` is carried (`components`/`instances`), so what is left to report is
+  // the nested one the record cannot hold, an order no position restates, and the parameters.
+  [
+    "place",
+    "component bay() { column id=k at (0,0) size 300x300 }\n  component row() { place bay() as i at (0,0) }\n  place row() as a at (5000,0)",
+  ],
+  [
+    "place order",
+    "furniture id=b bed at (500,500) size 1000x2000\n  component bay() {\n    room id=x at (0,0) size 1000x1000\n    furniture id=c bed at (100,100) size 400x400\n  }\n  place bay() as a at (5000,0)\n  room id=r2 at (9000,0) size 1000x1000",
+  ],
+  [
+    "component arguments",
+    "component bay(w) { column id=k at (0,0) size w x 300 }\n  place bay(300) as a at (5000,0)\n  place bay(400) as b at (6000,0)",
+  ],
+  // RM3.1, review round 2: the way back writes `walls from rooms` before the openings, so an
+  // opening written before a statement that derives one comes back after the derived one.
+  [
+    "opening order",
+    "room id=p at (4000,0) size 3000x3000\n  room id=q at (7000,0) size 3000x3000\n  opening id=ro on q.bottom at center width 900\n  walls from rooms exterior 200 partition 100 { open id=o between p and q }",
+  ],
   ["auto id", "furniture bed at (5500,0) size 1000x2000"],
   ["zone", 'zone west "West" { room id=z at (5000,0) size 2000x2000 }'],
   ["axes", "axes { x at 0, 4000 y at 0 }"],
@@ -111,11 +142,27 @@ describe("every clause is reported on the plan that has it, and alone", () => {
     const rendered = await renderArtifact(source, "json", ARGS, ".", "all");
     expect(rendered.notes).toHaveLength(1);
     // `auto id` has words of its own: the document carries the ids, not that they were unwritten.
-    expect(rendered.notes?.[0]).toMatch(
-      clause === "auto id"
-        ? /^note: Plan JSON writes every id, so ids the plan did not write come back as written ids; this export writes 1 auto id: .+ \(the \.arch source still leaves it unwritten\)$/
-        : /^note: Plan JSON carries no .+; this export .+ \(the \.arch source still holds (it|them)\)$/,
-    );
+    // So have the four kinds the document lists and cannot write back (RM9.12).
+    // Each under the key that lists it, by name.
+    const listedUnder: Record<string, string> = {
+      stair: "verticals",
+      elevator: "verticals",
+      escalator: "verticals",
+      void: "voids",
+    };
+    const key = listedUnder[clause];
+    if (key !== undefined)
+      expect(rendered.notes?.[0]).toMatch(
+        new RegExp(
+          `^note: Plan JSON lists ${clause}s for reading only \\(\`${key}\`\\); a plan made from this export leaves out 1 ${clause}: .+ \\(the \\.arch source still holds it\\)$`,
+        ),
+      );
+    else
+      expect(rendered.notes?.[0]).toMatch(
+        clause === "auto id"
+          ? /^note: Plan JSON writes every id, so ids the plan did not write come back as written ids; this export writes 1 auto id: .+ \(the \.arch source still leaves it unwritten\)$/
+          : /^note: Plan JSON carries no .+; this export .+ \(the \.arch source still holds (it|them)\)$/,
+      );
   });
 
   it("an `opening` with no `id=` is an auto id, a written one is not (card RM9.450)", () => {
@@ -216,11 +263,15 @@ describe("every clause is reported on the plan that has it, and alone", () => {
   place bay() as b at (2000,0)
 }
 `;
-    // And the `place`s themselves (RM3.1): the document holds their rows, flattened, not them.
-    expect(planToJson(source).dropped).toEqual([
-      { clause: "stair", count: 2, ids: ["a.s", "b.s"] },
-      { clause: "place", count: 2, ids: ["a", "b"] },
-    ]);
+    // The `place`s themselves are carried (RM3.1, `components`/`instances`), so they are not reported;
+    // a component's body has no member for a stair, so the stair still is.
+    expect(planToJson(source).dropped).toEqual([{ clause: "stair", count: 2, ids: ["a.s", "b.s"] }]);
+    expect(planToJson(source).json?.instances?.map((p) => p.name)).toEqual(["a", "b"]);
+    // A carried `place` on a plan that drops nothing else has no report at all.
+    expect(
+      planToJson(planWith("component bay() { column id=k at (0,0) size 300x300 }\n  place bay() as a at (5000,0)"))
+        .dropped,
+    ).toBeUndefined();
   });
 });
 
@@ -279,7 +330,9 @@ describe("a multi-storey plan answers for the export in hand", () => {
   it("--level reports that storey and the plan-wide rows, never another storey's", async () => {
     const r = await renderArtifact(TWO_STOREYS, "json", ARGS, ".", { level: 2 });
     expect(clauses(r.dropped)).toEqual(["level", "stair", "legend"]);
-    expect(r.notes?.join("\n")).not.toContain("carries no voids");
+    // The note's words for a void (RM9.12: the document lists it, and cannot write it back).
+    expect(r.notes?.join("\n")).toContain("lists stairs for reading only (`verticals`)");
+    expect(r.notes?.join("\n")).not.toContain("voids");
   });
 
   it("and the other storey the other way round", async () => {
@@ -417,8 +470,8 @@ describe("the report over the corpus", () => {
    */
   const GAPS = Object.keys(CANNOT_ROUND_TRIP).filter((n) => n !== "imports.arch");
 
-  // Something other than `auto id`, which most plans report: a gap that stops reporting its real
-  // loss must fail here.
+  // Something other than `auto id`, which most plans report. Which clause, and that it accounts for
+  // what differs, is the law's own (`plan-json-roundtrip-law.test.ts`, "every gap is accounted for").
   it("every example that does not come back the same reports something besides `auto id`", () => {
     const real = (name: string) => (report(name).dropped ?? []).filter((r) => r.clause !== "auto id");
     expect(GAPS.filter((name) => real(name).length === 0)).toEqual([]);

@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { carriedRoofs, describe as describePlan } from "@chanmeng666/archlang";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { sha256 } from "../../../test/helpers/digest.js";
 import {
   adaptPlan,
@@ -31,6 +31,21 @@ import { EXAMPLES_LIST, REPO, STRESS_PLANS, WORLD } from "./corpus.js";
 import { orientations } from "./attic-plans.js";
 import { boundaries, boundaryPlans, outlined, outlinedAttic, outlines, wrapped } from "./outline-plans.js";
 import { PIN_GENERATOR, PIN_TOOL } from "./pins.js";
+
+/** The path of a view with too many sloping parts to draw its pitched roofs (card RM9.452), taken where `on`. */
+const fallback = vi.hoisted(() => ({ on: false, plain: false }));
+vi.mock("../src/section/view.js", async (original) => {
+  const real = await original<typeof import("../src/section/view.js")>();
+  return {
+    ...real,
+    withRoofs: (...a: Parameters<typeof real.withRoofs>) => (fallback.on ? undefined : real.withRoofs(...a)),
+    withDetails: (...a: Parameters<typeof real.withDetails>) => (fallback.plain ? undefined : real.withDetails(...a)),
+  };
+});
+afterEach(() => {
+  fallback.on = false;
+  fallback.plain = false;
+});
 
 const DIR = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "roofs");
 const roofed = (name: string): string => readFileSync(join(DIR, `${name}.arch`), "utf8");
@@ -189,14 +204,14 @@ describe("issue #1731: a gable on the upper floor is the attic's roof too", () =
   });
 
   it("cuts the attic's slab and finish where the roof's top is below them, and says how much (RM9.380)", () => {
-    // The slab is laid on the attic's whole footprint, y 1552…5448 at the gables' flush ends, where the roof's
-    // top is level with the attic floor: 1250 + (1552 + 200) tan 37° − 2570 = 0.23 mm. The slab ends where the roof
+    // The slab is laid on the attic's whole footprint, y 1352…5648 at the gables' outer ends, where the roof's
+    // top is below the attic floor: 1250 + (1352 + 200) tan 37° − 2570 = −150.48 mm. The slab ends where the roof
     // is 75 mm over it, in the middle of its thickness, at y 1651.23; the finish, 5 mm higher, at y 1657.86.
-    expect(1250 + (1552 + 200) * PITCH - DROP).toBeCloseTo(0.23, 2);
+    expect(1250 + (1352 + 200) * PITCH - DROP).toBeCloseTo(-150.48, 2);
     const [slabEnd, floorEnd] = [1395 / PITCH - 200, 1400 / PITCH - 200];
     expect([slabEnd, floorEnd].map((v) => v.toFixed(2))).toEqual(["1651.23", "1657.86"]);
-    // The four wall ends, 400 wide, and the room between them, 8600 wide, all from y 1552.
-    const area = (4 * 400 + 2 * 8600) * (slabEnd - 1552);
+    // The four wall ends, 400 wide from y 1352, and the room between them, 8600 wide from y 1552.
+    const area = 4 * 400 * (slabEnd - 1352) + 2 * 8600 * (slabEnd - 1552);
     const finish = 2 * 9000 * (floorEnd - 1552);
     const [slab, ...more] = rules(mesh, "slab-cut-under-carried-roof");
     expect(more).toEqual([]);
@@ -337,23 +352,23 @@ describe("an outline settles whole rooms", () => {
           const pts = pointsOf(wall, 2400);
           const x = kind === "offset" ? 4005 : 4000;
           const change = kind.startsWith("change");
-          // The wall stops flush at y 1000 and 5000. At 45°, the ridge rises
-          // 3100 above the eaves, and the far end is 2000 from the ridge.
+          // The wall runs from y 900 to 5100. At 45°, the ridge rises 3100
+          // above the eaves, and the far end is 2100 from the ridge.
           const ridge = 3100 - 150;
-          const end = ridge - 2000;
+          const end = ridge - 2100;
           const opening = kind === "door" ? 800 * 1900 : 0;
           // At the faces the change lies 400 mm before the ridge. The
           // wall must step there even without a bend in the roof.
           const divide = kind === "change at faces" ? 2600 : 3000;
           const rise = 3000 - divide;
-          const slope = rise * (ridge - rise / 2) + (2000 * (ridge + end)) / 2;
-          const profile = change ? (divide - 1000) * 2000 + slope : 4000 * 2000 - opening;
+          const slope = rise * (ridge - rise / 2) + (2100 * (ridge + end)) / 2;
+          const profile = change ? (divide - 900) * 2000 + slope : 4200 * 2000 - opening;
           expect(Math.round(volume)).toBe(200 * profile);
           expect(wall.shells).toHaveLength(change ? 2 : kind === "door" ? 3 : 1);
           expect(rules(mesh, "wall-through-roof").filter((r) => r.id === "slit")).toEqual([]);
           for (const face of [x - 100, x + 100]) {
-            expect(pts).toContainEqual([...transform(face, 1000), 2000]);
-            expect(pts).toContainEqual([...transform(face, 5000), change ? end : 2000]);
+            expect(pts).toContainEqual([...transform(face, 900), 2000]);
+            expect(pts).toContainEqual([...transform(face, 5100), change ? end : 2000]);
             if (change) {
               for (const z of [2000, ridge - rise]) expect(pts).toContainEqual([...transform(face, divide), z]);
             }
@@ -367,9 +382,9 @@ describe("an outline settles whole rooms", () => {
       const roof = nodeOf(mesh, "L3/roof:roof");
       expect(span(roof, 4800)).toEqual([2000, 2150]);
       expect(Math.max(...pointsOf(roof, 4800).map(along))).toBe(4000);
-      // Room A plus the 200 × 5000 gable, less the 100 × 5000 shared strip, in mm².
+      // Room A plus the 200 × 5200 gable, less the 100 × 5000 shared strip, in mm².
       const area = roof.shells.reduce((v, shell) => v + signedVolume(shell), 0) / 1e9 / 150;
-      expect(area).toBeCloseTo(4000 * 5000 + 200 * 5000 - 100 * 5000);
+      expect(area).toBeCloseTo(4000 * 5000 + 200 * 5200 - 100 * 5000);
       expect(roof.shells).toHaveLength(2);
       for (const shell of roof.shells) expect(openEdges(shell)).toBe(0);
       const view = drawView(middle, { kind: "section" });
@@ -405,14 +420,14 @@ describe("an outline settles whole rooms", () => {
 
     it(`${orientation}, the partition on the common edge has one flat top in either order`, () => {
       for (const reverse of [false, true]) {
-        const run = reverse ? "(4000,5000) (4000,1000)" : "(4000,1000) (4000,5000)";
+        const run = reverse ? "(4000,5100) (4000,900)" : "(4000,900) (4000,5100)";
         const src = one.replace(/wall id=slit .*/, coords("wall id=slit partition thickness 200 { " + run + " }"));
         const { mesh } = built(reverse ? src.replace(/(room id=a .*)\s+(room id=b .*)/, "$2\n      $1") : src);
         const wall = nodeOf(mesh, "L2/wall:slit");
         expect(wall.shells).toHaveLength(1);
         expect([...new Set(pointsOf(wall, 2400).map((p) => p[2]))].sort()).toEqual([0, 2000]);
         for (const x of [3900, 4100])
-          for (const y of [1000, 5000]) expect(pointsOf(wall, 2400)).toContainEqual([...transform(x, y), 2000]);
+          for (const y of [900, 5100]) expect(pointsOf(wall, 2400)).toContainEqual([...transform(x, y), 2000]);
       }
     }, 60_000);
 
@@ -451,6 +466,75 @@ describe("an outline settles whole rooms", () => {
           expect(signedVolume(shell), n.key).toBeGreaterThan(0);
         }
     });
+
+    for (const faces of [false, true]) {
+      const outline = faces
+        ? wrapped(transform)
+            .replace(
+              /room id=a .* label/,
+              coords("room id=a polygon (100,600) (4000,600) (4000,5400) (100,5400) label"),
+            )
+            .replace(
+              /room id=b .* label/,
+              coords("room id=b polygon (4000,600) (7900,600) (7900,5400) (4000,5400) label"),
+            )
+        : wrapped(transform);
+      const at = faces ? "inner faces" : "centrelines";
+      it(`${orientation}, a sill above the carried roof stays on the protected wall at the ${at}`, () => {
+        // Even past the high jamb, the 45° roof's top reaches only 500 + 400 + 150 + 40 + 100 = 1190.
+        const { mesh } = built(
+          outline.replace(/window id=west .*/, "window id=west on tw at 400 width 300 sill 1300 head 1900"),
+        );
+        expect(span(nodeOf(mesh, "L2/window:west:sill"), 2400)).toEqual([1300, 1330]);
+        expect(nodeOf(mesh, "L2/window:west:board").shells).toHaveLength(1);
+        expect(mesh.assumptions.filter((a) => a.id === "west" && a.rule.endsWith("-omitted"))).toEqual([]);
+      });
+      it(`${orientation}, the protected door keeps both casing faces at the ${at}`, () => {
+        const { mesh } = built(outline.replace(/window id=west .*/, "door id=west on tw at 600 width 800 head 1900"));
+        const casing = nodeOf(mesh, "L2/door:west:casing");
+        expect(casing.shells.map((s) => Math.max(...s.positions.filter((_, k) => k % 3 === 1)) / 1000 - 2400)).toEqual([
+          1900, 1900, 1970, 1900, 1900, 1970,
+        ]);
+      });
+      if (!faces) continue;
+
+      it(`${orientation}, the outside sill horn survives at a flush inside corner`, () => {
+        const { mesh } = built(
+          outline.replace(/window id=west .*/, "window id=west on tw at 250 width 300 sill 1300 head 1900"),
+        );
+        const sill = nodeOf(mesh, "L2/window:west:sill");
+        expect(pointsOf(sill, 2400)).toContainEqual([...transform(-140, 560), 1330]);
+        expect(pointsOf(sill, 2400)).toContainEqual([...transform(-140, 940), 1330]);
+        expect(rules(mesh, "window-sill-horn-omitted").filter((a) => a.id === "west")).toEqual([]);
+      });
+
+      for (const partition of [false, true]) {
+        const start = partition ? 1000 : 600;
+        const wall = partition
+          ? outline.replace(
+              /room id=a .* label/,
+              coords(
+                "wall id=return partition thickness 200 { (100,900) (4000,900) }\n" +
+                  "      room id=a polygon (100,1000) (4000,1000) (4000,5400) (100,5400) label",
+              ),
+            )
+          : outline;
+        it(`${orientation}, casing flush with ${partition ? "a partition" : "an inside corner"} keeps the outside leg and both heads`, () => {
+          const { mesh } = built(
+            wall.replace(/window id=west .*/, `door id=west on tw at ${start - 100} width 800 head 1900`),
+          );
+          const casing = nodeOf(mesh, "L2/door:west:casing");
+          // The return physically blocks the inside start leg only. The outside leg and both bars stand.
+          const tops = casing.shells.map((s) => Math.max(...s.positions.filter((_, k) => k % 3 === 1)) / 1000 - 2400);
+          expect(tops.sort((a, b) => a - b)).toEqual([1900, 1900, 1900, 1970, 1970]);
+          const points = pointsOf(casing, 2400);
+          expect(points).toContainEqual([...transform(-120, start - 70), 1900]);
+          expect(points).toContainEqual([...transform(-120, start - 70), 1970]);
+          expect(points).toContainEqual([...transform(120, start), 1970]);
+          expect(points).not.toContainEqual([...transform(120, start - 70), 1900]);
+        });
+      }
+    }
 
     it(`${orientation}, a wrapped wall keeps the outline room's gable and window in elevation`, () => {
       const src = wrapped(transform)
@@ -645,18 +729,18 @@ describe("a roof the core carries two storeys up", () => {
   it("level 2's gables follow the roof up to level 3's slab; level 3's to the ridge", () => {
     const { scene, mesh } = built(PLAN);
     // Level 2: the underside over its floor, (y + 100) tan 60° − 150, until it reaches the bottom of level 3's
-    // 200 mm default slab at 2200, at y = 2350 / tan 60° − 100; at the wall's end, y 500, 889.23.
+    // 200 mm default slab at 2200, at y = 2350 / tan 60° − 100; at the wall's outer end, y 400, 716.03.
     const two = underOver(2400);
     const reach = 2350 / T60 - 100;
-    expect(two(500)).toBeCloseTo(889.23, 2);
+    expect(two(400)).toBeCloseTo(716.03, 2);
     expect(reach).toBeCloseTo(1256.77, 2);
     const fw = topsOn(nodeOf(mesh, "L2/wall:fw"), elevationOf(scene, 2), -100);
     const fwWant: Array<[number, number]> = [
-      [500, two(500)],
+      [400, two(400)],
       [reach, 2200],
       [3000, 2200],
       [6000 - reach, 2200],
-      [5500, two(500)],
+      [5600, two(400)],
     ];
     expect(fw.length).toBe(fwWant.length);
     fwWant.forEach(([y, z], i) => {
@@ -706,6 +790,31 @@ describe("byte identity: a plan with no carried roof reads exactly what it read 
 /** How many plans the sweep compared when it was written: all it held (38 examples, 11 stress plans, 3 roof fixtures). */
 const AT_LEAST = 52;
 
+describe("with its roof drawn the attic's section and elevation leave out nothing, or the slab's wedge alone", () => {
+  it.each([
+    { kind: "elevation", side: "left" },
+    { kind: "section", at: "A" },
+  ] as const)("$kind", (ask) => {
+    const src = ATTIC.replace("  north up\n", "  north up\n  section A (4500,-1000)->(4500,8000) look east\n");
+    const notes = (): string[] => {
+      const d = drawView(src, ask, { world: WORLD });
+      if (!d.ok) throw new Error(`refused: ${d.refusal.code}`);
+      return d.notes.map((n) => n.en);
+    };
+    const WEDGE = "Not drawn: the sloping edge of the floor slab where it ends under a pitched roof (storeys: 1).";
+    const want = [
+      "Pitched roofs are drawn solid at an assumed thickness of 150 mm, measured upright.",
+      "Doors, windows and openings cut short or left out under a pitched roof or the slab above: 1.",
+      WEDGE,
+      "The plan gives no ground level; it is taken as ±0.000.",
+    ];
+    // The slab's edge is drawn (card RM9.453), but where that is too much for the view.
+    expect(notes()).toEqual(want.filter((n) => n !== WEDGE));
+    fallback.plain = true;
+    expect(notes()).toEqual(want);
+  });
+});
+
 describe("the attic plan's section and elevation say what they leave out of the attic", () => {
   // The rows a sheet gives about the attic (a field naming L3), as [rule, id, field]: the mesh's, then the view's.
   const ATTIC_ROWS = [
@@ -739,6 +848,7 @@ describe("the attic plan's section and elevation say what they leave out of the 
   ] as const)(
     "%s",
     (_, src, ask) => {
+      fallback.on = true;
       expect(src).toContain(ask.kind === "section" ? "section A" : "north up");
       const d = drawView(src, ask, { world: WORLD });
       if (!d.ok) throw new Error(`refused: ${d.refusal.code}`);
@@ -799,14 +909,15 @@ describe("the attic plan's section and elevation say what they leave out of the 
  * views. The walls below stop at the slab that is laid, so `main` is split where it now ends, y 1458.806 and
  * 5541.194, not at the attic wall's ends, y 1352 and 5648; its volume is the same. `scene` did not move.
  *
- * Free wall ends flush at their end points: `scene` was ba03b664…, `mesh` aaeef2ed…, `glb` 4e0f2aae… and `views`
- * 77ef77cc…. The two attic gable walls end at y 1552 and 5448 as written, not 200 past them.
+ * RM9.291 (#2344): the 20 mm casing projection at 37° lowers the outer legs by 15.071 mm.
+ * Only the four casing tops and their ledger entry change the mesh, GLB and views. Restoring
+ * them recovers the original scene + mesh digest in roof-polygon-identity.test.ts.
  */
 const PINS: ReadonlyArray<readonly [what: string, sha256: string]> = [
-  ["scene", "c9843018892251856373c7195b0d6919b342136ad7abd5c57d8e6686c32cf2d7"],
-  ["mesh", "56a5ad8bac800a5ed1b5c6e45f4facea9c8720239cf5049b989dd25930cd6677"],
-  ["glb", "2d58c06beb708c9d0ddc0f71cc82eaeeddab75dc071b5e5ac892f572f8f804eb"],
-  ["views", "e75e2426f243075ed92f327ef0b957b711194c21aea4a805f7d7395e3e340442"],
+  ["scene", "ba03b66454b821bda062afc3b968bf98a4eaeb22550b8169dc837386b5688c3d"],
+  ["mesh", "7ccca3993ac12d6f1592c845221418951fd38799724ffbae98d2a3b2bee6ec40"],
+  ["glb", "81eeb1b10906b7ddd8bb1d89f47084b2d56dc371db1d19e9e4ecc57a94e986c0"],
+  ["views", "5e1e44829711966af3627a823c4dc1fb4840a7f89ca7ec690a29c33c266e94e4"],
 ];
 describe("the attic plan: one digest per output on every machine, whatever the versions", () => {
   const { scene } = built(ATTIC);

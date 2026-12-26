@@ -8,6 +8,8 @@
  * branch is based on) with that tree extracted by `git archive` and this suite's own digest body
  * (`test/helpers/byte-identity-digest.ts`) run against it: all 57 digests identical with the branch. The 58th,
  * `measured-living-room`, and the two inline plans were measured the same way at `c53a24b53`.
+ * RM9.276 re-pinned one inline plan, `refused: under two roofs, under none`: only the sentence of its
+ * `E_ROOF_WINDOW_HOST` changed, and the old sentence put back gives the old digest.
  * A digest here moving is a finding to explain before it is a diff to re-measure.
  */
 
@@ -18,92 +20,72 @@ import { describe as suite, expect, it } from "vitest";
 import { compile, describe as describePlan, lint } from "../src/index.js";
 import { type CompilerApi, allStoreysDigestWithDiagnostics, sha256 } from "./helpers/byte-identity-digest.js";
 import { headroomLawRows } from "./helpers/headroom-law.js";
+import { WHOLE } from "./corpus-digests/whole.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const API: CompilerApi = { compile, describe: describePlan, lint };
 
 /** Measured at `92b416c47` (see the header). */
-const BASELINE: [string, string][] = [
-  ["examples/accessible.arch", "90db6dadceeb4c8ebda69435201a449aedb02e64e060f3a18b7c80b3b4cd9789"],
-  ["examples/aquarium.arch", "356c4ad28367325ffb287da2209eba2a7215846c43f40cb9128ad5298a2aade4"], // a wall end stops flush, or is cut to the wall it meets (was 8e8dd808)
-  ["examples/attached.arch", "d337c30863b6fa49153709bd8040af20ae9c909454d99f27a3466440d57c505d"],
-  // RM9.299: fridge redrawn (was 53c2ffed)
-  ["examples/bungalow.arch", "c83dd3aea8038ce0123b32b3c8636ca5d793b426e7d944375b810524881d0643"],
-  ["examples/classroom-block.arch", "61c9d2de898408cf2c1e34ac4013d2dba6751be932d16ca7444b26b61aa48ec3"], // a wall end stops flush, or is cut to the wall it meets (was 99d88f74)
-  ["examples/clinic.arch", "f1544fcb815d57b85c8f9d3152404b636cf60bc0787e703d5b4eb1b2f724496e"],
-  // RM9.299: fridge redrawn (was d740f0f9)
-  ["examples/corner-cafe.arch", "c13be8a595eb01189d90b109d6886256e77087972108b02c8de367f5fe0139ae"],
-  ["examples/courtyard-family.arch", "b296d002716fce1849ff8f73980ae532f79a06d31f877255e5b4a81a5cee63b8"], // RM9.299: fridge redrawn (was 651f25bc). RM9.299: bunk_bed and crib redrawn (was 0710ea72)
-  // RM9.299: fridge redrawn (was 889ec701)
-  ["examples/courtyard-house.arch", "b9ef5206f792cf84fac58334e3cb8ec22309318c809ee5b07bf60e5509671442"],
-  ["examples/furnished-flat.arch", "35fe5e2deee006d09d928ba461ee89ae8d5360b9f2b5c5aabf11b8b7f75be8de"], // RM9.299: dishwasher, dryer, fridge, laundry_sink redrawn (was a6c9de10). RM9.299: vanity redrawn (was 22ab6bd0); RM9.299: the bidet redrawn (was 18632c5a)
-  ["examples/gallery-l.arch", "18a96064fb9da89162e146ddd18b316cb6db1b548a6eff89f186ba4ae1037bfa"],
-  ["examples/garden-house.arch", "d2e64d738d6b768b9ffe27dd4ae6546ee1753bc4d97cac71137541683c00f68c"], // RM9.299: dryer, fridge redrawn (was 0a246a2e). RM9.299: the bicycle redrawn (was b23e8fb4)
-  // RM9.299: fridge redrawn (was 0e156cc7)
-  ["examples/garden-loft.arch", "c3ad3303c3e595f613cc868cfb076628a6511b636c2255375db7ce16deb85965"], // RM9.438: example source edited (was 30e7c6fd)
-  ["examples/hexagon-pavilion.arch", "eb5c1e96d31304f27a1f06e5b5aa15c08d76e213e32d3501db70398a25a3a2c7"], // RM9.367: remove duplicate φ6000 (was 5e14cae9); a wall end stops flush, or is cut to the wall it meets (was 4e8e51f9)
-  // RM9.299: dishwasher, dryer, fridge redrawn (was bc081e81)
-  ["examples/hillside-villa.arch", "760ef6d1b8d39808a685a901f8cb864b513a81dc16d5a1deab69c2ca53c94dad"], // a wall end stops flush, or is cut to the wall it meets (was 96602d89); a shell an exterior wall divides has its gross area (was 4a5710a7); a wall between two enclosures is not in the gross area (was 2aac3220)
-  ["examples/imports.arch", "bd045b4503d79af0349bec0876a4daba760c16995ae7cb24008f4381079c3fa9"],
-  ["examples/knob-flat.arch", "78121ce7f68f9a8fff844f0c369160855971c9e9dec82f60d8195f6ccac71658"],
-  // RM9.299: fridge redrawn (was 559e9ffd)
-  ["examples/laneway-house.arch", "280a574d745a0740d87b2510e3238504aea87d8ecc750981ceed3d44eca70b44"],
-  // RM9.299: fridge redrawn (was 9814b7cb)
-  ["examples/library.arch", "d14896a61e680552837bd3f818930faf57fbe462dd8eef32cb6c68cad0e2e5e4"], // RM9.367: remove duplicate R8000 and φ16000 (was 505c9984)
-  ["examples/materials.arch", "5afdefe5e527a4ef6fca45361497b43fab4545d9af4757a8a5d9b94770849cd8"], // RM9.424: the corner of two walls is mitred (was 576019fb); a wall end stops flush, or is cut to the wall it meets (was 84ed2b03)
-  ["examples/museum-wing.arch", "4533ff6cff3dab15d558c785314f3b72bccc72a9f49e37b5dcaab815ce5ce6b6"],
-  ["examples/museum-wings.arch", "c6dbf64c3a35e4021c173e5a10e875cb9abdc6319bb2d1cd297bdde36a6a3794"],
-  ["examples/museum.arch", "65efe54e8fc184e91b697802cfcb2e493e8af25f78002ee8449dcc2eb3af16b3"],
-  ["examples/one-room.arch", "3cb63c1c69dace44f28f1ebe13d7e334743be2234ef787cf2e831a1469cd67a5"],
-  ["examples/parametric.arch", "5b07d8092c3f7fd4f7c354db8d04d95ac725556642db220d4caf37f6883768b5"], // a shell an exterior wall divides has its gross area (was 1d1e292f); a wall between two enclosures is not in the gross area (was fc1f7387)
-  // RM9.299: fridge redrawn (was 1d151495)
-  ["examples/practice-office.arch", "7af5a92058c6539631c4968a130dcffdb2e868f6ed6b715232d6016729ed4b1f"],
-  // RM9.299: fridge redrawn (was 10e13b28)
-  ["examples/relational.arch", "f6dc90078ef71c8d069b5730bd012e18ea23f5f7ba09e368c7fe5557e28dbf19"],
-  // RM9.299: fridge redrawn (was 793b3090)
-  ["examples/remodel.arch", "2556cbb3f02f0f3a522457e8c6d3fac603c2320d4d28f883ed805758d0049aa2"], // a wall end stops flush, or is cut to the wall it meets (was c040566d)
-  ["examples/sheet-notes.arch", "4b57206ddc28314545753b20e4a1b560f48de9d4d613d29a90de924b66b34f7f"],
-  // RM9.299: fridge redrawn (was 596c87df)
-  ["examples/studio.arch", "a9b58bb664be21438d87ceebcd84aef9ff13ff1cee874ce0353ee6184ee8dfef"],
-  // RM9.299: fridge redrawn (was 84613296)
-  ["examples/terrace-row.arch", "34aec58ce98d87b5128df49b6242072d76d6b22273e2bc392cdd22c09908b0d4"], // a shell an exterior wall divides has its gross area (was 590c3bbd); a wall between two enclosures is not in the gross area (was 03d5cbfa)
-  ["examples/themed.arch", "b560bb35c21655923abdad5a3425836533c0341919ed3a1939bc538f9ebb60d1"],
-  // RM9.299: fridge redrawn (was e3b75eb1)
-  ["examples/tiny-house.arch", "cf0acbf812c70f2f540f822a962968d2aeca4aaac4aab3a4ff7c6e98f73f495b"], // RM9.438: example source edited (was 2007cec1)
-  // RM9.299: fridge redrawn (was a8048bf0)
-  ["examples/townhouse.arch", "cf47a396ff06064810fc03d831915667066f0c98b36b4af95f2ad6fd3ceb1f4b"], // a wall end stops flush, or is cut to the wall it meets (was ce645eaa)
-  ["examples/transit-hall.arch", "c806b489447742f5b23c275f574cb3517bf03f9e19a81cedd53f554e50c786de"],
-  ["examples/turning-stair.arch", "96bc8c1a796d342ba4815ffec3efe494ac9bef300ccfa4f80a2815d994ebe4af"],
-  // RM9.299: fridge redrawn (was faa904f4)
-  ["examples/two-bed.arch", "ba94c20998ccb7d7ffc2218b8b1f718b72aa5651a0a4649c17038feb9bf7d473"],
-  // RM9.299: fridge redrawn (was b021c696)
-  ["examples/two-storey.arch", "e40b0696d564fc6aa1fc48b53487922cd635cabcebdb1fd1e40b6c59edf50644"], // RM9.438: example source edited (was 626ffd42)
-  ["test/fixtures/axes-grid.arch", "a5707603286515132e9d1bdc2fd68d8e371a79cc3886324c4eb08fbb107bd0d3"],
-  ["test/fixtures/chain30.arch", "1fcb35a67ad17035f6b2f02b2fe4508af217fde6dcc08bc04a9d5bfd69bc94f5"],
-  ["test/fixtures/dense-bays.arch", "a4a7b007c232ef42667a781ebf313e013320275a4757a757b45c1bc520afa173"],
-  // RM9.299: fridge redrawn (was 25edd3ce)
-  ["test/fixtures/dense-office.arch", "e13a79fe567db37046aeb1459bf6a10d463573e0e4e5e9a903c857c1480765a4"],
-  ["test/fixtures/diff-a.arch", "4fe9279ce5da8a45169e71793bfb6c14068dafca84e41bed7d95321cb2f6f702"],
-  ["test/fixtures/diff-b.arch", "8b352d9814ec1434d329b6d8c5dc1a5882c3bef22180bbca9975c8a44fc049e6"],
-  ["test/fixtures/diff-circ-a.arch", "bc43392433c02b2d05e3b50f423a493071bd0f8c1788bd19ca10d8d897bc2ef3"],
-  ["test/fixtures/diff-circ-b.arch", "18c3cf510f585a3ad7a8187ad0510f3c98b87410b14e98d9d4dd35b04924eeb9"],
-  ["test/fixtures/lock-before.arch", "d79c1bbb7cfba5015694247f6792edb60d2482538d410e45f15f17cb1218761f"],
-  ["test/fixtures/lock-partition-moved.arch", "6470c8ca56441c5fe55f7b0bc4fdce4ce2da48d8cffe23ed66b38dc0b2f44930"],
-  ["test/fixtures/lock-window-moved.arch", "4a3b7f0a004e6ab484ee669708f2a64c3f6e07a8bd4928ef472243987684b9a8"],
-  ["test/fixtures/off-path-bypass.arch", "41d4ddad4fe7fe876d929bf4404a8df49ab143439137ad4c342300dc8b4e4e50"], // a shell an exterior wall divides has its gross area (was f934032f); a wall between two enclosures is not in the gross area (was 5cf33d2d)
-  ["test/fixtures/schedule-sheet.arch", "821338154783c54020a76c14e5379bf272ea9083ae1c4bdb461421879595a899"],
-  ["test/fixtures/star30.arch", "e7e9ea55219ba15cfdf493c37e53ad1020ca1cfb24e390be276d7b4b18c39447"],
-  // RM9.299: fridge redrawn (was 770d2088)
-  ["test/fixtures/storeys-eaves-overflow.arch", "3302ed7123b0bd6d87fbc8b4bafe2c75f84bc0a0483dbd7bb9514141fa6d5cac"], // RM9.438: lint gains W_FURN_CLEARANCE (was 9cf9db2b)
-  ["test/fixtures/zones-levels.arch", "21c4b504af358718519aea5578a13c3a441ea218c01732f688c8cafff5059d1c"],
-  ["test/fixtures/zones-wings.arch", "765e742eb1654f83f553e480944b676eca5a4ca9e758d683bdeb68deb125a2ed"],
-  ["test/fixtures/roof-planes/entry-canopy.arch", "7e02a0b4300c5317c2d5c71cc98f2517190ede7692dba9d206997e8b6504f810"],
-  ["test/fixtures/roof-planes/gable-room.arch", "4bc73e0e392d3bf36fb76d4455a40d9db85197c9af46c30cba60948d29315675"],
-  [
-    "test/fixtures/roof-planes/measured-living-room.arch",
-    "5fda283e4179dae1a69a3d5322bf2f66d73368cb44d3ad70e4386d4476471b9b", // measured at c53a24b53
-  ],
-];
+const BASELINE: [string, string][] = WHOLE.rows([
+  "examples/accessible.arch",
+  "examples/aquarium.arch",
+  "examples/attached.arch",
+  "examples/bungalow.arch",
+  "examples/classroom-block.arch",
+  "examples/clinic.arch",
+  "examples/corner-cafe.arch",
+  "examples/courtyard-family.arch",
+  "examples/courtyard-house.arch",
+  "examples/furnished-flat.arch",
+  "examples/gallery-l.arch",
+  "examples/garden-house.arch",
+  "examples/garden-loft.arch",
+  "examples/hexagon-pavilion.arch",
+  "examples/hillside-villa.arch",
+  ["examples/imports.arch", WHOLE.of("examples/imports.arch (no world)")],
+  "examples/knob-flat.arch",
+  "examples/laneway-house.arch",
+  "examples/library.arch",
+  "examples/materials.arch",
+  "examples/museum-wing.arch",
+  ["examples/museum-wings.arch", WHOLE.of("examples/museum-wings.arch (no world)")],
+  "examples/museum.arch",
+  "examples/one-room.arch",
+  "examples/parametric.arch",
+  "examples/practice-office.arch",
+  "examples/relational.arch",
+  "examples/remodel.arch",
+  "examples/sheet-notes.arch",
+  "examples/studio.arch",
+  "examples/terrace-row.arch",
+  "examples/themed.arch",
+  "examples/tiny-house.arch",
+  "examples/townhouse.arch",
+  "examples/transit-hall.arch",
+  "examples/turning-stair.arch",
+  "examples/two-bed.arch",
+  "examples/two-storey.arch",
+  "test/fixtures/axes-grid.arch",
+  "test/fixtures/chain30.arch",
+  "test/fixtures/dense-bays.arch",
+  "test/fixtures/dense-office.arch",
+  "test/fixtures/diff-a.arch",
+  "test/fixtures/diff-b.arch",
+  "test/fixtures/diff-circ-a.arch",
+  "test/fixtures/diff-circ-b.arch",
+  "test/fixtures/lock-before.arch",
+  "test/fixtures/lock-partition-moved.arch",
+  "test/fixtures/lock-window-moved.arch",
+  "test/fixtures/off-path-bypass.arch",
+  "test/fixtures/schedule-sheet.arch",
+  "test/fixtures/star30.arch",
+  "test/fixtures/storeys-eaves-overflow.arch",
+  "test/fixtures/zones-levels.arch",
+  "test/fixtures/zones-wings.arch",
+  "test/fixtures/roof-planes/entry-canopy.arch",
+  "test/fixtures/roof-planes/gable-room.arch",
+  "test/fixtures/roof-planes/measured-living-room.arch",
+]);
 
 /** Two roofs and roof windows: no file of the corpus writes one. A refused window empties `describe()`, so it is a plan of its own. */
 const windowsPlan = (windows: string) => `plan "Windows" {
@@ -120,12 +102,12 @@ ${windows}
 const WINDOWS: [string, string, string][] = [
   [
     "hosted by point and by name",
-    "a56a6975c5935d18c081f307b3b2424f95d99b0e488550e72e9258155b171dd8",
+    "b1e5d5fe5fe3ce4cc71164b1820fac15128b1123a716df1810a5c8253ae5e724", // RM9.528: what lights a room, stair arrivals and slides that fit (was a56a6975).
     "  roof_window at (2000,1200) width 780 length 1180\n  roof_window at (10000,1200) width 680 length 980 roof roof_2",
   ],
   [
     "refused: under two roofs, under none",
-    "c56333a5c5fc1e5f523c5afb7c2ac45a1ad6369a2dc583093b516f612f0cdd33",
+    "e590a93a44715fd82f1395481e4c011bcce4773cb43686e291ce3cbafa344dea",
     "  roof_window at (7000,1200) width 680 length 980\n  roof_window at (2000,9000) width 680 length 980",
   ],
 ];

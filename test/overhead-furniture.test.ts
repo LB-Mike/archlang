@@ -42,14 +42,10 @@
 
 import { describe, expect, it } from "vitest";
 import { describe as describeSource, lint } from "../src/index.js";
-import {
-  CATALOG_CATEGORIES,
-  cutPlaneLayer,
-  isOverhead,
-  isUnderlay,
-  requiresWall,
-  solidFurniture,
-} from "../src/fixtures-catalog.js";
+import { CATALOG_CATEGORIES, isUnderlay } from "../src/fixtures-catalog.js";
+import { isOverhead } from "../src/fixtures-catalog-facts.js";
+import { solidFurniture } from "../src/fixture-layers.js";
+import { cutPlaneLayer, requiresWall } from "../src/fixtures-catalog-facts.js";
 
 /** The codes `arch lint` raises for a plan body, in order. */
 const codesFor = (src: string): string[] => lint(src).map((d) => d.code ?? "");

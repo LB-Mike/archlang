@@ -17,14 +17,15 @@
  * - **Blind summaries.** `describe()` and `lint()` take no such option, and a compile with it
  *   leaves them as they were (the Scene memo never keeps a Scene drawn with it).
  */
+import { resolvePlan } from "../src/resolve-full.js";
 import { readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { describe as suite, expect, it } from "vitest";
 import { northBearingDeg } from "../src/algebra/d4.js";
 import { historicalNorth, northArrowInk } from "../src/chrome-layout.js";
-import { resolvePlan } from "../src/analyze.js";
 import { clearCache, compile, describe as describePlan, lint } from "../src/index.js";
-import { memoScene, sceneMemoStats } from "../src/scene-memo.js";
+import { sceneMemoStats } from "../src/scene-memo.js";
+import { memoScene } from "../src/scene-memo-read.js";
 import { REPO_ROOT, walkFiles } from "./helpers/corpus.js";
 import { worldFor as worldIn } from "./helpers/world.js";
 

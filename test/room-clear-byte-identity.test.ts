@@ -1,0 +1,136 @@
+/**
+ * `clear <W>x<D>` (RM9.87, ADR 0039): the byte-identity law.
+ *
+ * A plan that writes no `clear <W>x<D>` and no `faces <edge> …` room clause parses, resolves,
+ * draws, describes and lints exactly as before the form existed, and spends the same steps. The
+ * form forks from a rectangle room's size (the absolute and the relational path now share one
+ * helper), from the room's clause reader (two new clause words), from the group resolver (a
+ * hook only a `clear` room calls) and from `walls from rooms` (a check that runs only where a
+ * room of the group was sized from `clear`). The rows are every top-level example and
+ * `test/tables/room-clear-plans.ts`: card RM9.65's two rooms on the centrelines, a pair thickness
+ * with a `keep`, a placed component (plain, `rotate 90`, `mirror x`) on one of two storeys, and
+ * the two words as what they have always been (`clear` on a piece of furniture and a `dim`,
+ * `faces` on a `dim`, each as a binding, `clear` as a component called on the line after a room).
+ *
+ * Each digest is {@link lawDigest} (every storey's SVG, `describe()`, `lint()`,
+ * `compile().diagnostics`, every page's Scene and the evaluation steps), **measured against `src/`
+ * at `192bbca6c`** (the tree this form was written on), that tree's compiler handed this suite's
+ * own digest body and these very rows (`test/helpers/room-clear-law.ts`). Measured again at
+ * `4494bda9a`, where the row `inline:the-words-on-a-room-line` was added: every digest the same.
+ *
+ * Proved able to fail: with the `clear` clause read wherever the word stands (the same-line
+ * condition removed), `inline:the-words-as-they-were` went red and the other rows stayed green.
+ * And again: with `clear` read after a `size` whenever no `=` follows, and the two words taken as
+ * the room's clauses after `floor boards` whatever follows them, `inline:the-words-on-a-room-line`
+ * is `E_PARSE` (a call and two board widths on a room's own line).
+ *
+ * A digest here moving is a finding to explain before it is a diff to re-measure.
+ */
+
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe as suite, expect, it } from "vitest";
+import { compile, describe as describePlan, lint } from "../src/index.js";
+import { makeNodeWorld } from "../src/cli/io.js";
+import { resolveAll } from "../src/resolve-full.js";
+import { clearResolveCache } from "../src/ir.js";
+import { evaluationSteps } from "../src/ir/side-table-reads.js";
+import { link } from "../src/import.js";
+import { parse } from "../src/parser.js";
+import { BUILTIN_REGISTRY } from "../src/registry.js";
+import { NULL_WORLD, type World } from "../src/world.js";
+import { type LawApi, lawDigest } from "./helpers/law-digest.js";
+import { roomClearLawRows } from "./helpers/room-clear-law.js";
+import { SCENE_AND_STEPS } from "./corpus-digests/scene-and-steps.js";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+const stepsOf = (src: string, world: World | undefined): number => {
+  clearResolveCache();
+  const { plan: ast } = parse(src, BUILTIN_REGISTRY);
+  if (!ast) return 0;
+  const w = world ?? NULL_WORLD;
+  return evaluationSteps(resolveAll(link(ast, w, BUILTIN_REGISTRY).plan, BUILTIN_REGISTRY, w));
+};
+
+const API: LawApi = { compile, describe: describePlan, lint, stepsOf };
+
+/** Measured at `192bbca6c` and again at `4494bda9a` (see the header): `[digest, row]`. */
+const BASELINE: [string, string][] = SCENE_AND_STEPS.digestFirst([
+  "examples/accessible.arch",
+  "examples/aquarium.arch",
+  "examples/attached.arch",
+  "examples/bungalow.arch",
+  "examples/classroom-block.arch",
+  "examples/clinic.arch",
+  "examples/corner-cafe.arch",
+  ["examples/courtyard-family.arch", "4491d9019a06e9ffcf42022543a7edfaf44350da122c4661932a0bd42ec151a7"],
+  "examples/courtyard-house.arch",
+  "examples/furnished-flat.arch",
+  "examples/gallery-l.arch",
+  "examples/garden-house.arch",
+  "examples/garden-loft.arch",
+  "examples/hexagon-pavilion.arch",
+  "examples/hillside-villa.arch",
+  "examples/imports.arch",
+  "examples/knob-flat.arch",
+  "examples/laneway-house.arch",
+  "examples/library.arch",
+  "examples/materials.arch",
+  "examples/museum-wing.arch",
+  "examples/museum-wings.arch",
+  "examples/museum.arch",
+  "examples/one-room.arch",
+  "examples/parametric.arch",
+  "examples/practice-office.arch",
+  "examples/relational.arch",
+  "examples/remodel.arch",
+  "examples/sheet-notes.arch",
+  "examples/studio.arch",
+  "examples/terrace-row.arch",
+  "examples/themed.arch",
+  "examples/tiny-house.arch",
+  "examples/townhouse.arch",
+  "examples/transit-hall.arch",
+  "examples/turning-stair.arch",
+  "examples/two-bed.arch",
+  "examples/two-storey.arch",
+  ["inline:two-rooms-by-size", "7240cab839b2d2c8a7e6fff0207a351437a4df74047ee57da76d65129854ea76"],
+  // RM1.5b: a printed negative half rounds away from zero (was d970a356)
+  ["inline:pair-thickness-and-keep", "40d23d5a34ae96cd262897c5465bdff4e6ac4b80d8268706ff2c9abdb58cf289"],
+  // RM1.5b: a printed negative half rounds away from zero (was 6e0bab74)
+  ["inline:the-words-as-they-were", "02acbfc87c25e1bac3d3a9ac6bbd2365b01457e8ee0e70a5d67ca7c1e795d933"],
+  ["inline:the-words-on-a-room-line", "4aa3564cce6d5ced1e1b1e1d9832f464257f4a9abb0cc22dcdfab73af4414562"],
+  // RM1.5b: a printed negative half rounds away from zero (was fc46b95c)
+  ["inline:component-and-storeys", "fcd55f03540507a62798aa4e4fe41926bbcf9a9d9e289afbe094bd0458a95d84"],
+]);
+
+/** Does any room of the plan, at any depth, write `clear <W>x<D>` or a `faces` clause? */
+function writesClear(src: string): boolean {
+  const seen = (x: unknown): boolean => {
+    if (Array.isArray(x)) return x.some(seen);
+    if (typeof x !== "object" || x === null) return false;
+    const o = x as Record<string, unknown>;
+    if (o.kind === "room" && (o.clear !== undefined || o.faces !== undefined)) return true;
+    return Object.values(o).some(seen);
+  };
+  return seen(parse(src, BUILTIN_REGISTRY).plan?.body);
+}
+
+const ROWS = new Map(roomClearLawRows(ROOT).map((r) => [r.name, r]));
+
+suite("`clear <W>x<D>` — the byte-identity law", () => {
+  it("the table and the rows are the same set", () => {
+    expect(BASELINE.map(([, name]) => name)).toEqual([...ROWS.keys()]);
+  });
+
+  it.each(BASELINE.map(([digest, name]) => [name, digest]))(
+    "%s: the payload measured before the form existed",
+    (name, digest) => {
+      const row = ROWS.get(name)!;
+      expect(writesClear(row.src)).toBe(false);
+      expect(lawDigest(API, row.src, row.dir ? makeNodeWorld(row.dir) : undefined)).toBe(digest);
+    },
+    30_000,
+  );
+});

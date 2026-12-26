@@ -5,7 +5,9 @@
 
 import { describe, expect, it } from "vitest";
 import { applyFixes, describe as describePlan, lint } from "../src/index.js";
-import { classifyLabelUses, matchVocabulary, matchesLivingDining, USE_VOCABULARY } from "../src/vocabulary.js";
+import { classifyLabelUses, USE_VOCABULARY } from "../src/vocabulary.js";
+import { matchesLivingDining } from "../src/analyze/room-uses.js";
+import { matchVocabulary } from "../src/vocabulary-words.js";
 
 /** A minimal, resolvable one-room plan with the given label and no authored `uses`. */
 const planWith = (label: string, uses = ""): string => `plan "t" {

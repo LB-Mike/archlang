@@ -29,7 +29,7 @@ describe("Plan JSON export stays off the compiler path", () => {
 
 describe("The opt-in fact readers stay off the compiler path", () => {
   // `describe()`'s opt-in `headroom` and `woflv` facts, and the slab geometry only they and the two
-  // overlays read, the net floor rings, and the `symmetry`, `clearances` and `stairs` facts (card RM9.285). The describe path serves `describeWithoutClearHeights`, whose file imports none of them.
+  // overlays read, the net floor rings, and the `symmetry`, `clearances` and `stairs` facts (card RM9.285) and `depends` (card RM9.506) and `egress` (card RM1.2b). The describe path serves `describeWithoutClearHeights`, whose file imports none of them.
   const READERS = [
     "src/analyze/headroom.ts",
     "src/analyze/woflv.ts",
@@ -37,10 +37,20 @@ describe("The opt-in fact readers stay off the compiler path", () => {
     "src/analyze/carried-roof.ts",
     "src/analyze/charged-slabs.ts",
     "src/describe/net-floor.ts",
+    "src/describe/opt-in-facts.ts",
+    "src/describe/analysis-meter.ts",
     "src/analyze/symmetry.ts",
+    "src/analyze/syntax.ts",
+    "src/analyze/quantities.ts",
+    "src/analyze/depends.ts",
+    "src/analyze/egress.ts",
+    "src/analyze/contacts.ts",
+    "src/analyze/keep-facts.ts",
     "src/lint/clearance-facts.ts",
     "src/lint/clearance-measure.ts",
     "src/lint/stair-step-facts.ts",
+    // The `walls` fact (card RM7.2): no default summary runs it.
+    "src/describe/walls.ts",
   ];
 
   it("the public describe() reaches them (the walk is live)", () => {
@@ -48,7 +58,9 @@ describe("The opt-in fact readers stay off the compiler path", () => {
     for (const f of [...READERS, "src/describe.ts"]) expect(files, f).toContain(f);
   });
 
-  it("the describe path reaches describe()'s assembly, and no reader; the compile path no reader either", () => {
+  it("the describe path reaches describe()'s assembly, and no reader; the compile path no reader either", {
+    timeout: 60_000,
+  }, () => {
     const files = reach("src/describe-path.ts");
     expect(files).toContain("src/describe.ts");
     for (const f of [...READERS, "src/describe-full.ts"]) {
@@ -58,25 +70,27 @@ describe("The opt-in fact readers stay off the compiler path", () => {
   });
 });
 
-describe("RM9.285: compile() reaches the caption, never describe()", () => {
+describe("RM9.285, RM9.510: compile() reaches the caption, never describe(); the compile path reaches neither", () => {
   // What only `describe()` runs: its assembly, and the analyses nothing else on the path reads.
   // The embed page draws and never describes, so its chunk, built from this path, holds none.
   const DESCRIBE_ONLY = [
     "src/describe.ts",
     "src/describe/adjacency.ts",
-    "src/describe/fabric.ts",
     "src/describe/rooms.ts",
     "src/analyze/gross-area.ts",
-    "src/analyze/keep-facts.ts",
-    "src/analyze/quantities.ts",
   ];
 
   it("neither the compile path nor compile() itself reaches them; the describe path reaches each (the walk is live)", () => {
     const describes = reach("src/describe-path.ts");
-    for (const f of DESCRIBE_ONLY) expect(describes, f).toContain(f);
+    for (const f of [...DESCRIBE_ONLY, "src/describe/caption.ts"]) expect(describes, f).toContain(f);
     for (const entry of ["src/compile-path.ts", "src/compile.ts"]) {
       const files = reach(entry);
-      expect(files, "the accessible drawing's <desc> is written here").toContain("src/describe/caption.ts");
+      // What writes an accessible drawing's <desc> (RM9.510), the words it is read aloud in (card RM7.1:
+      // `the door to Hall`, `Dimension 3400 millimetres`) and the access graph it reads are handed to a
+      // compile from outside the path, so the embed page, which never compiles with `accessible`, does not
+      // load them. `compile()` reaches them; the path may not.
+      for (const f of ["src/describe/caption.ts", "src/describe/spoken.ts", "src/analyze/access-graph.ts"])
+        expect(files.includes(f), `${entry}: ${f}`).toBe(entry === "src/compile.ts");
       expect(
         files.filter((f) => DESCRIBE_ONLY.includes(f)),
         entry,

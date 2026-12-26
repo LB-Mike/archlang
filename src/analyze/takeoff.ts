@@ -3,8 +3,9 @@
  * The CLI and the Playground's Takeoff tab share the same long-form CSV, one row per figure.
  */
 
-import { resolvePlan } from "../analyze.js";
+import { resolvePlan } from "../resolve-full.js";
 import { type DescribeOptions, MAX_WASTE_PCT, type SceneSummary, summarizeResolved } from "../describe.js";
+import { optInFacts } from "../describe/opt-in-facts.js";
 import { fmt2 } from "../num-format.js";
 import { WALL_STATUSES, type WallStatus } from "../grammar/tokens.js";
 import type { ResolvedPlan, RWall } from "../ir.js";
@@ -28,9 +29,8 @@ export function takeoffSummary(
     diagnostics,
     levels,
     { facts: ["quantities"], wastePct },
-    undefined,
     plan,
-    split ? takeoffQuantities : undefined,
+    optInFacts(split ? { quantities: takeoffQuantities } : {}),
   );
 }
 

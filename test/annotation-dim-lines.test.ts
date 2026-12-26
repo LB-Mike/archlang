@@ -22,17 +22,17 @@
  * It also pins a report an end tick alone causes, and the lines' own work count (cards SR7.74f, SR7.74g).
  */
 
+import { resolvePlan } from "../src/resolve-full.js";
 import { readFileSync } from "node:fs";
 import { describe as suite, expect, it } from "vitest";
 import type { Point } from "../src/ast.js";
-import { resolvePlan } from "../src/analyze.js";
 import { dimStrokes, dimTextPrim } from "../src/elements/dim.js";
 import { type DiagnosticOverprintJson, describe, diagnosticOverprint, lint, lintWithCoverage } from "../src/index.js";
 import type { ResolvedElement } from "../src/ir.js";
 import { segmentEntersRing, segmentRunsInto, shapesOf } from "../src/label-fit.js";
 import { readChainLines } from "../src/lint/rules/annotations.js";
-import { drawnAutoDims } from "../src/scene-build.js";
-import { memoScene } from "../src/scene-memo.js";
+import { drawnAutoDims } from "../src/scene-drawn.js";
+import { memoScene } from "../src/scene-memo-read.js";
 import { inkExtent, textBox } from "../src/text-layout.js";
 import { fmt2 } from "../src/num-format.js";
 

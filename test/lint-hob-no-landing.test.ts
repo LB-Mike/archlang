@@ -7,6 +7,7 @@
  * Each finding is shown beside the same plan with its cause removed, so a test cannot pass because
  * the rule never ran; the hint's quoted counters are pasted and must clear the hob and raise nothing.
  */
+import { snapToGrid } from "../src/num-format.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe as suite, expect, it } from "vitest";
@@ -16,7 +17,7 @@ import { ruleRefOf } from "../src/lint/rule-ref.js";
 import type { LintContext } from "../src/lint/context.js";
 import { pasteFailureWhy } from "../src/lint/rules/per-room.js";
 import { EXAMPLE_FILES, EXAMPLES_WORLD } from "./helpers/d4-oracle.js";
-import { settleWorkerRpc } from "./helpers/event-loop.js";
+import { settleWorkerRpc, yieldToEventLoop } from "./helpers/event-loop.js";
 
 const CODE = "W_HOB_NO_LANDING";
 const ROOT = join(__dirname, "..");
@@ -108,13 +109,31 @@ suite("W_HOB_NO_LANDING", () => {
     expect(of(src)).toEqual([]);
   });
 
-  it("a hob W_HOB_FRIDGE_GAP reports is that rule's, not this one's", () => {
+  it("a hob W_HOB_FRIDGE_GAP reports is judged here too, so both come at once (RM9.572)", () => {
     const src = edit(
       "  furniture fridge against r_kitchen.top offset 4100 size 600x650\n",
       "  furniture fridge against r_kitchen.top offset 3100 size 600x650\n",
     );
     expect(lint(src).map((d) => d.code)).toContain("W_HOB_FRIDGE_GAP");
-    expect(of(src)).toEqual([]);
+    expect(of(src)).toHaveLength(1);
+    // Its other side has 600 mm already, so the fridge's side needs the lesser figure alone.
+    const gap = (s: string) => lint(s).filter((d) => d.code === "W_HOB_FRIDGE_GAP");
+    expect(gap(src)[0]!.hints![0]).toContain("205 mm further along the run and put a worktop in the gap");
+    // With no worktop at all, one move answers both: 100 mm off, 281 mm more leaves the 381 mm.
+    const bare = src.replace(/^ {2}furniture counter .*\n/gm, "").replace(/grid \d+/, "grid 1");
+    expect(bare).not.toContain("furniture counter");
+    expect(gap(bare)[0]!.hints![0]).toContain(
+      "205 mm further along the run (281 mm leaves the 381 mm of worktop `W_HOB_NO_LANDING` asks for on one side)",
+    );
+    // Moved so (1 mm more, for a middle on a whole millimetre), and both counters stood.
+    const stand = (at: number, w: number) => `  furniture counter against r_kitchen.top offset ${at} size ${w}x600\n`;
+    const both = bare
+      .replace("offset 3100 size 600x650", "offset 3382 size 600x650")
+      .replace(STOVE, `${STOVE}${stand(2891, 382)}${stand(1947, 306)}`);
+    expect([gap(both), of(both)]).toEqual([[], []]);
+    // Moving the fridge away answers its own warning and leaves the worktop's as it was.
+    expect(of(CASE)).toHaveLength(1);
+    expect(lint(CASE).map((d) => d.code)).not.toContain("W_HOB_FRIDGE_GAP");
   });
 
   it("a plan that reads as non-residential is not judged and is declared; residential-basic judges it", () => {
@@ -177,6 +196,7 @@ suite("W_HOB_NO_LANDING", () => {
         const n = of(src, { world: EXAMPLES_WORLD, ...(p === "default" ? {} : { profile: p }) }).length;
         expect(n, `${f} ${p}`).toBeLessThanOrEqual(1);
         if (n) got[f] = [...(got[f] ?? []), p];
+        await yieldToEventLoop();
       }
     expect(got).toEqual(KITCHENS_SHORT_OF_A_LANDING);
   }, 120_000);
@@ -216,7 +236,7 @@ function* kitchens(seed0: number, n: number): Generator<string> {
   const pick = <T>(a: readonly T[]): T => a[Math.floor(rnd() * a.length)]!;
   for (let k = 0; k < n; k++) {
     const grid = pick([50, 100]);
-    const g = (v: number) => grid * Math.round(v / grid);
+    const g = (v: number) => snapToGrid(v, grid);
     const W = g(3000 + rnd() * 3000);
     const H = g(2400 + rnd() * 1600);
     let x = g(rnd() * 600);

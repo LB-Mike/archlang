@@ -7,6 +7,7 @@ import earcut from "earcut";
 import type { Polygon, Pt } from "../scene3d/types.js";
 import { prism, splitTJunctions } from "./extrude.js";
 import { planArea } from "./slab.js";
+import { pushAll } from "../many.js";
 
 /** Three plan points, counter-clockwise seen from above in the exporters' axes, as `prism` turns its top. */
 export type Cap = [Pt, Pt, Pt];
@@ -38,10 +39,11 @@ function covering(rings: readonly Pt[][], area: number): Cap[] | undefined {
   const pts: Pt[] = [];
   rings.forEach((r, i) => {
     if (i > 0) holes.push(pts.length);
-    pts.push(...r);
+    pushAll(pts, r);
   });
   const flat = pts.flat();
   const tris = splitTJunctions(earcut(flat, holes, 2), flat);
+  if (!tris) return undefined;
   const out: Cap[] = [];
   let sum = 0;
   for (let i = 0; i < tris.length; i += 3) {

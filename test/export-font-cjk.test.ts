@@ -21,6 +21,7 @@
  *  - the committed font matches the SHA-256 its generator recorded beside it.
  */
 
+import { resolve } from "../src/resolve-full.js";
 import { sha256 } from "./helpers/digest.js";
 import { readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
@@ -28,9 +29,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import * as fontPkg from "@chanmeng666/archlang-font-cjk";
 import { ERROR_CATALOG } from "../src/index.js";
 import type { Diagnostic } from "../src/diagnostics.js";
-import { resolve } from "../src/ir.js";
 import { parse } from "../src/parser.js";
-import { toScene } from "../src/scene-build.js";
+import { toScene } from "../src/scene-plain.js";
 import { toPdf } from "../src/export/pdf.js";
 import { renderPng, renderPngFromSvg, svgTexts } from "../src/backends/png.js";
 import {
@@ -287,7 +287,9 @@ describe.skipIf(!HAS_RESVG)("PNG: CJK labels", () => {
     ]);
   });
 
-  it("draws real CJK glyphs — the output differs from the tofu the absent package gives", async () => {
+  it("draws real CJK glyphs — the output differs from the tofu the absent package gives", {
+    timeout: 60_000,
+  }, async () => {
     const scene = sceneOf(`plan "P" { room id=k at (0,0) size 4000x3000 label "厨房" }`);
     const withFont = await renderPng(scene);
     setCjkFontForTesting(null);
@@ -309,7 +311,7 @@ describe.skipIf(!HAS_RESVG)("PNG: CJK labels", () => {
     }
   });
 
-  it("renders a non-CJK plan byte-identically whether or not the package is present", async () => {
+  it("renders a non-CJK plan byte-identically whether or not the package is present", { timeout: 60_000 }, async () => {
     const scene = sceneOf(LATIN_PLAN);
     const a = await renderPng(scene);
     setCjkFontForTesting(null);

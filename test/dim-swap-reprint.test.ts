@@ -6,19 +6,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /** How many times the leaf printer re-prints a `dim` statement, counted at the module boundary. */
 const calls = { dim: 0 };
-vi.mock("../src/statement-print.js", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../src/statement-print.js")>();
+vi.mock("../src/statement-print-placed.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/statement-print-placed.js")>();
   return {
     ...real,
-    statementText: (...args: Parameters<typeof real.statementText>) => {
-      if (args[0].kind === "dim") calls.dim++;
-      return real.statementText(...args);
+    dimText: (...args: Parameters<typeof real.dimText>) => {
+      calls.dim++;
+      return real.dimText(...args);
     },
   };
 });
 
 const { compile, lint, makeVirtualWorld } = await import("../src/index.js");
-const { evaluationSteps, resolveAll } = await import("../src/ir.js");
+const { evaluationSteps } = await import("../src/ir/side-table-reads.js");
+const { resolveAll } = await import("../src/resolve-full.js");
 const { link } = await import("../src/import.js");
 const { parse } = await import("../src/parser.js");
 const { BUILTIN_REGISTRY } = await import("../src/registry.js");

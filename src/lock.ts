@@ -14,8 +14,8 @@
  * A new label alone is harmless on a room, a furniture piece, an outdoor surface and a route,
  * and it hides nothing: every other resolved field is still compared, so a lock's verdict is
  * the one the same edit gets with the label left as it was. A plugin's element is compared by
- * all its fields. With no actionable row, impact checks the locked geometry itself: a wall can
- * move within diff's tolerance or change height, and an opening or a placed element can turn in
+ * all its fields. With no actionable row, impact checks the locked element itself: a wall can
+ * move within diff's tolerance, change height, or change its material or hatch, and an opening or a placed element can turn in
  * place. Hosted openings are separate from their wall. Each violation carries the spans on the
  * sides that exist.
  *
@@ -26,8 +26,9 @@
 
 import { chargeSteps, withStepMeter } from "./expr.js";
 import { keyOf, reservePluginValue } from "./id-deltas.js";
-import { geometryChange } from "./impact-geometry.js";
-import type { ResolvedElement } from "./ir.js";
+import { asideDetail, geometryChange, pieceDetail } from "./impact-geometry.js";
+import type { ResolvedElement, RRoom } from "./ir.js";
+import { roomAsRewritten } from "./room-rewriting.js";
 import type { Span } from "./diagnostics.js";
 
 /** Where an element's statement stands on one side: its byte span, in `file` when imported. */
@@ -43,7 +44,7 @@ export interface LockViolation {
   /** The locked id. */
   id: string;
   kind: string;
-  change: "moved" | "resized" | "rehosted" | "rethickened" | "swing" | "changed" | "vanished" | "appeared";
+  change: "moved" | "resized" | "rehosted" | "rethickened" | "swing" | "changed" | "vanished" | "appeared" | "reshaped";
   /** How it changed, as `impact` phrases it (`moved 100 mm right`, `swing in → out`). */
   detail: string;
   message: string;
@@ -139,9 +140,19 @@ function sameButLabel(a: ResolvedLockElement, b: ResolvedLockElement): boolean {
     const e = side.resolved as ResolvedElement & { poly?: unknown[]; edges?: unknown[]; points?: unknown[] };
     if (side.plugin) reservePluginValue(e);
     else chargeSteps(1 + (e.poly?.length ?? 0) + (e.edges?.length ?? 0) + (e.points?.length ?? 0));
-    return keyOf({ ...e, label: undefined }, side.plugin === true);
+    // A room's ring as every rewriting reads it (PS0.22): written another way is no change of the room.
+    const read = e.kind === "room" && !side.plugin ? roomAsRewritten(e as RRoom) : e;
+    return keyOf({ ...read, label: undefined }, side.plugin === true);
   });
   return p === q;
+}
+
+/** A piece's written `clear` and `facing` and whether a route is shown, which a new label's row hides. */
+function asideChange(a: ResolvedLockElement, b: ResolvedLockElement): string | undefined {
+  const [p, q] = [a.resolved, b.resolved];
+  if (a.plugin || b.plugin || !p || !q) return undefined;
+  if (p.kind === "furniture" && q.kind === "furniture") return pieceDetail(p, q) || undefined;
+  return p.kind === "route" ? asideDetail(p, q) || undefined : undefined;
 }
 
 /** The change of an id on both sides: its row, or what the row leaves out or a new label hides. */
@@ -203,7 +214,7 @@ function compareLocks(
         code: "E_LOCK_UNNAMED",
         id,
         message: upper
-          ? `The lock "${id}" names an element above the lowest storey, which impact does not compare yet.`
+          ? `The lock "${id}" names an element above the lowest storey, which a lock does not check.`
           : `The lock "${id}" names no element in either version of the plan.`,
         hint: upper
           ? "Lock elements of the lowest storey."
@@ -230,7 +241,10 @@ function compareLocks(
     // A change row can follow a renamed room by label. A lock follows only its written id.
     const oneSided = !a ? "added" : !b ? "removed" : undefined;
     const row = byId.get(id);
-    const c = oneSided ? { kind: (a ?? b)!.kind, change: oneSided, detail: oneSided } : changeOf(row, a!, b!);
+    const aside = oneSided ? undefined : asideChange(a!, b!);
+    const c = oneSided
+      ? { kind: (a ?? b)!.kind, change: oneSided, detail: oneSided }
+      : (changeOf(row, a!, b!) ?? (aside ? { kind: b!.kind, change: "changed", detail: aside } : undefined));
     if (!c) continue;
     const kind = word((b ?? a)!.kind);
     const swung = a?.swing !== undefined && b?.swing !== undefined && a.swing !== b.swing;
@@ -252,7 +266,9 @@ function compareLocks(
             ? swingPhrase
             : swung
               ? `${c.detail}; ${swingPhrase}`
-              : c.detail;
+              : aside && !c.detail.endsWith(aside)
+                ? `${c.detail}; ${aside}`
+                : c.detail;
     out.violations.push({
       code: "E_LOCKED_ELEMENT_CHANGED",
       id,

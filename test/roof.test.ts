@@ -11,17 +11,17 @@
  *     a ring with a redundant collinear vertex (which must not survive as a corner).
  *  2. **Every refusal is a refusal.** All seven catalogued codes, each reproduced.
  *  3. **The node carries BOTH halves of the dash convention** (`lineType` and `paint.dash`),
- *     which is the cross-backend divergence `glyph-lib.ts` documents: the SVG serializer
- *     follows the name, the PDF serializer follows the number.
+ *     as `glyph-lib.ts` documents: the backends follow the name, and the number says the same
+ *     to a reader of `paint` alone.
  *  4. **`fmt` round-trips both spellings.** A formatter that drops a
  *     clause has changed the drawing, not the layout.
  */
 
+import { resolve as resolvePlan } from "../src/resolve-full.js";
 import { describe, expect, it } from "vitest";
 import { compile, format, renderAscii, toDxf } from "../src/index.js";
-import { resolve as resolvePlan } from "../src/ir.js";
 import { parse } from "../src/parser.js";
-import { toScene } from "../src/scene-build.js";
+import { toScene } from "../src/scene-plain.js";
 import { offsetRingOutward, ROOF_LAYER } from "../src/elements/roof.js";
 import type { RRoof } from "../src/ir.js";
 import type { Point } from "../src/ast.js";
@@ -79,6 +79,14 @@ describe("roof overhang — the derived ring", () => {
       { x: 8700, y: 5700 },
       { x: -700, y: 5700 },
     ]);
+  });
+
+  it("never follows a two-point wall even when it says close", () => {
+    const run = "  wall id=run exterior thickness 200 { (0,0) (4000,0) close }";
+    const body = `${run}\n${BOX}\n  roof overhang 400`;
+    expect(codesOf(plan(body + " wall run"))).toEqual(["E_ROOF_WALL"]);
+    expect(codesOf(plan(body))).toEqual([]);
+    expect(ringOf(plan(body))).toEqual(ringOf(plan(body + " wall w1")));
   });
 
   it("gives the same ring whether the wall is named or inferred", () => {

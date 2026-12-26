@@ -72,8 +72,14 @@ export const COMPILE_WARNING_STAGES: Readonly<Record<string, AuthoringStage>> = 
   // The language itself.
   W_EMPTY_PLAN: "brief",
   W_IMPORT_EMPTY_FILE: "brief",
+  W_IMPORT_SECTION: "brief",
   // `arch import`'s report of what a foreign plan held that ArchLang has no form for.
   W_IMPORT_DROPPED: "brief",
+  // A key of a Plan JSON document nothing reads, raised before there is a plan.
+  W_JSON_UNKNOWN_KEY: "brief",
+  // What reading a Plan JSON document settled for it: a repeated id, a `swing` that is not read.
+  W_JSON_RENAMED_ID: "brief",
+  W_JSON_SWING_CONFLICT: "brief",
   W_WHILE_DEPRECATED: "brief",
   W_REASSIGN_DEPRECATED: "brief",
   // The plan's own `axes`, which belong to the brief.
@@ -84,10 +90,16 @@ export const COMPILE_WARNING_STAGES: Readonly<Record<string, AuthoringStage>> = 
   // AF10 step 2 (first slice, RM-D81): a length written as a name times itself, read as
   // millimetres; how the plan writes its numbers is the brief's, as its units are.
   W_AREA_AS_LENGTH: "brief",
+  // AF10 step 2: a value proven to be no length (a ratio, a mixed sum) read as one, a
+  // length read as an angle or counted by a range; the brief's, as its units are.
+  W_DIMENSION_MISMATCH: "brief",
   W_SET_VALUE_WORD: "brief",
+  // A roof's clause word read as a call (RM9.136): a roof stands on the walls, as `roof`'s errors are staged.
+  W_ROOF_WORD_PLACED: "walls",
   // A storey's written clear height against its height less the slab above (RM6.1): the storey
   // heights are the brief's, as the plan's `height` is.
   W_CLEAR_HEIGHT_MISMATCH: "brief",
+  W_STOREY_TOO_LOW: "brief",
   // A terrain or datum measured from a basement's floor for want of `datum level` (RM9.125): the
   // storeys and the datum are the brief's.
   W_DATUM_LOWEST_STOREY: "brief",
@@ -269,6 +281,8 @@ export function keepStage(node: KeepNode, kindOf: KindOf): AuthoringStage {
     const k = kindOf(r.id);
     return k === undefined ? "rooms" : ELEMENT_KIND_STAGES[k];
   };
+  // A keep that reads the lot measures the exterior walls' outer faces (ADR 0038).
+  if (node.form === "site-setback" || node.form === "site-coverage" || node.form === "site-far") return "walls";
   const refs: KeepRef[] =
     node.form === "align" || node.form === "equal"
       ? node.refs

@@ -7,13 +7,12 @@
  * millimetre of run is a millimetre of rise: over x the lining stands at 1000 + min(x, 6000 - x), and the
  * roof at 1200 at the outer faces, 1400 + min(x, 6000 - x) in all.
  */
+import { resolvePlan, resolveAll } from "../src/resolve-full.js";
 import { describe, expect, it } from "vitest";
-import { resolvePlan } from "../src/analyze.js";
 import { countAnalysisSteps } from "../src/analysis-steps.js";
 import { MAX_EVAL_STEPS } from "../src/expr.js";
 import { makeFrame, tp } from "../src/frame.js";
 import { applyFixes, compile, type Diagnostic, lint, lintWithCoverage } from "../src/index.js";
-import { resolveAll } from "../src/ir.js";
 import { buildLintContext } from "../src/lint/context.js";
 import type { LintSkipReason } from "../src/lint/coverage.js";
 import { LINT_RULES } from "../src/lint/rules/index.js";
@@ -466,6 +465,17 @@ ${GABLE}`);
       );
     const WINDOW = "  window id=v1 at (6800,1000) width 1000 sill 300 head 2100";
     const DOOR = "  door id=d1 at (6100,2000) width 900 head 2100";
+
+    it("a two-point run does not assign the polygon roof to another block", () => {
+      const base = blocks("polygon", "polygon", WINDOW, false);
+      const run = "  wall id=a exterior thickness 200 { (0,0) (3000,0) close }";
+      // Keep the window's source span identical so the entire diagnostic can be compared.
+      const open = run.replace("close", " ".repeat("close".length));
+      const expected = read(base.replace(ring("a", 0), open));
+      expect(expected.found.map((d) => d.code)).toEqual([ROOF]);
+      expect(read(base.replace(ring("a", 0), run))).toEqual(expected);
+      expect(read(base).found).toHaveLength(0);
+    });
 
     for (const [a, b] of [
       ["polygon", "polygon"],

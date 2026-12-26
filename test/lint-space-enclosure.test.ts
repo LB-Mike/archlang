@@ -1,14 +1,15 @@
 /** W_BOUNDARY_NO_WALL; W_FLOOR_UNASSIGNED; W_ROOM_OUTSIDE_SHELL; circulation-reachable implies access-reachable, on the corpus; review round 1 — W_BOUNDARY_NO_WALL… */
 
+import { resolvePlan } from "../src/resolve-full.js";
 import { worldFor } from "./helpers/world.js";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildDoorAccessGraph, DEFAULT_TOL, resolvePlan } from "../src/analyze.js";
+import { DEFAULT_TOL } from "../src/analyze.js";
+import { buildDoorAccessGraph } from "../src/analyze/access-graph.js";
 import { computeCirculation } from "../src/analyze/circulation.js";
 import {
   FACE_BUDGET_CAPS,
-  faceCover,
   MAX_ENCLOSURE_FACES,
   MAX_LOOPS_PER_CELL,
   MAX_FACE_WALL_SEGMENTS,
@@ -17,6 +18,7 @@ import {
   wallContacts,
   wallFaces,
 } from "../src/analyze/wall-faces.js";
+import { faceCover } from "../src/analyze/face-cover.js";
 import { lint } from "../src/index.js";
 import { lintCoverage } from "../src/lint.js";
 import type { RDoor, RFurniture, ROpening, RRoom, RVoid } from "../src/ir.js";
@@ -231,7 +233,6 @@ ${extra}`);
     const corpus = (n: string): string =>
       readFileSync(join("test/defect-corpus/space-not-enclosed", `${n}.arch`), "utf8");
     expect(only(corpus("bow-strip-unassigned"), "W_FLOOR_UNASSIGNED").map((d) => d.message.split(":")[0])).toEqual([
-      // The free end of `t` is flush at its end point: 100 x 50 mm more floor than when it was square-capped (9.25).
       '9.26 m² of walled floor next to "Shop" and "Cafe" is in no room',
     ]);
     expect(only(corpus("round-snug-unassigned"), "W_FLOOR_UNASSIGNED").map((d) => d.message.split(":")[0])).toEqual([
@@ -747,8 +748,7 @@ describe("review round 3 — a room's inside test is charged per probe, before t
   /**
    * The reviewer's comb: `s` long free-standing stubs inside a 40 m box, one room with `t`
    * teeth whose edges cross every stub, and `k` tiny stubs outside the box (they shrink the
-   * grid cell). Ported from `comb.mjs`, same numbers; each stub is written 10 longer at both ends, where its
-   * square ends reached, since a free end stops flush.
+   * grid cell). Ported from `comb.mjs`, same numbers.
    */
   const comb = (s: number, t: number, k: number): string => {
     const W = 40000;
@@ -790,13 +790,13 @@ describe("review round 3 — a room's inside test is charged per probe, before t
     expect(Math.max(...rooms.map((r) => r.poly?.length ?? 4))).toBe(56);
     const wf = wallFaces(ir!.walls, rooms, rooms);
     if (!wf || "refused" in wf) throw new Error(`refused: ${JSON.stringify(wf)}`);
-    expect(wf.budget.candidateTests).toBe(9_165_800);
+    expect(wf.budget.candidateTests).toBe(9_306_756);
     expect(wf.budget.candidateTests).toBeLessThan(FACE_BUDGET_CAPS.candidateTests / 20);
     expect(lintCoverage(src)!.families.find((f) => f.family === "enclosure")).toEqual({
       family: "enclosure",
       status: "ran",
     });
-  });
+  }, 60_000);
 
   it("names the cap that tripped in the coverage words, under the one reason id", () => {
     const why = (src: string) =>

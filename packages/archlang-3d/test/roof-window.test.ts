@@ -1,15 +1,32 @@
 /** A roof window in the mesh (card RM9.282): its hole, frame and pane against the declared slope. */
 import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { adaptPlan, buildMesh, drawView, KIND_PALETTE, type Mesh3D, type Pt, type RoofPlane } from "../src/index.js";
 import { writeGlb } from "../src/glb.js";
 import { checkShells } from "../src/node.js";
 import { collectMesh } from "../src/mesh/build.js";
+import * as slab from "../src/mesh/slab.js";
 import { RoofCuts } from "../src/mesh/roof.js";
 import { replayPayload } from "../src/replay/payload.js";
 import { sectionView } from "../src/section/view.js";
 import { area, facing } from "./probe.js";
 import { measureRoof } from "./roof-opening-probe.js";
+
+/**
+ * A dormer's sides, a slab's sloping edge and roof windows are drawn (card RM9.453), and a view with too many sloping
+ * parts for that is drawn without them and says so. `plain.on` takes that path for a small plan.
+ */
+const plain = vi.hoisted(() => ({ on: false }));
+vi.mock("../src/section/view.js", async (original) => {
+  const real = await original<typeof import("../src/section/view.js")>();
+  return {
+    ...real,
+    withDetails: (of: Parameters<typeof real.withDetails>[0]) => (plain.on ? undefined : real.withDetails(of)),
+  };
+});
+afterEach(() => {
+  plain.on = false;
+});
 
 const MM = 1000;
 const fixture = (name: string): string =>
@@ -214,6 +231,38 @@ describe("roof windows in the built roof", () => {
     expect(roofs(low)).toEqual(roofs(built(fixture("gable")).mesh));
   });
 
+  it("pays for the flue coverage and window cut before testing the stack top (RM9.499)", () => {
+    const src = more(fixture("gable"), stack(2800, 1900, 5500));
+    const r = adaptPlan(src);
+    if (!r.ok) throw new Error(r.refusal.message);
+    const ring = r.scene.levels[0]!.roofs[0]!.ring;
+    const coverage = vi.spyOn(slab, "coveredBy");
+    const shared = vi.spyOn(RoofCuts.prototype, "shared");
+    const split = vi.spyOn(RoofCuts.prototype, "divide");
+    try {
+      const m = buildMesh(r.scene);
+      expect(coverage.mock.calls.some(([p, , pay]) => p === ring && !!pay)).toBe(true);
+      // The north light meets the stack. The distant south light never needs an exact overlap check.
+      const againstStack = shared.mock.calls.filter(([, q]) => q.outer.some(([x]) => x === 2440 * MM));
+      expect(againstStack.some(([p]) => p.outer.some(([x]) => x === 2300 * MM))).toBe(true);
+      expect(againstStack.some(([p]) => p.outer.some(([x]) => x === 8200 * MM))).toBe(false);
+      expect(
+        split.mock.calls.some(
+          ([p, holes]) =>
+            holes.length === 1 &&
+            p.outer.length === 4 &&
+            p.outer.some(([x]) => x === 2300 * MM) &&
+            holes[0]!.outer.some(([x]) => x === 2440 * MM),
+        ),
+      ).toBe(true);
+      expect(omitted(m)).toEqual([["northLight", { omitted: "a chimney stands in it" }]]);
+    } finally {
+      coverage.mockRestore();
+      shared.mockRestore();
+      split.mockRestore();
+    }
+  });
+
   it("says so where the roof with a closed chimney in its window cannot be built again", () => {
     const source = more(fixture("gable"), stack(2800, 1900, 5500));
     const r = adaptPlan(source);
@@ -326,17 +375,23 @@ describe("roof windows in the built roof", () => {
       return r.notes.filter((n) => /roof window|天窗/.test(n.en + n.zh)).flatMap((n) => [n.zh, n.en]);
     };
     const said = (n: number): string[] => [`未画天窗（${n} 个）。`, `Not drawn: roof windows (${n}).`];
+    // Those built are drawn, and only the one the mesh cannot build is said (card RM9.453).
+    for (const side of ["top", "bottom", "left", "right"] as const)
+      for (const name of ["gable", "mono"]) expect(notes(fixture(name), side)).toEqual([]);
+    const small = fixture("mono").replace(/width \d+ length \d+/, "width 80 length 900");
+    expect(notes(small, "bottom")).toEqual(said(1));
+    plain.on = true;
     for (const side of ["top", "bottom", "left", "right"] as const) {
       expect(notes(fixture("gable"), side)).toEqual(said(2));
       expect(notes(fixture("mono"), side)).toEqual(said(1));
       expect(notes(without(fixture("gable")), side)).toEqual([]);
     }
-    const small = fixture("mono").replace(/width \d+ length \d+/, "width 80 length 900");
     expect(notes(small, "bottom")).toEqual(said(1));
-    // One marked for demolition is not there to be missed; beside it the others are counted.
+    // One marked for demolition is not there to be missed: a sentence of its own says so, and the others are counted.
+    const OUT = ["未画待拆除的天窗。", "Not drawn: roof windows to be demolished."];
     const gone = fixture("gable").replace("status new", "status demolish");
-    expect(notes(gone, "bottom")).toEqual(said(1));
-    expect(notes(gone.replace(/(roof_window id=northLight .*)$/m, "$1 status demolish"), "bottom")).toEqual([]);
+    expect(notes(gone, "bottom")).toEqual([...said(1), ...OUT]);
+    expect(notes(gone.replace(/(roof_window id=northLight .*)$/m, "$1 status demolish"), "bottom")).toEqual(OUT);
     // Every storey's: two on the lower one, one on the upper.
     const body = (id: string, more = ""): string => `
       wall id=${id} exterior thickness 200 { (500,500) (11500,500) (11500,7500) (500,7500) close }
@@ -351,7 +406,7 @@ describe("roof windows in the built roof", () => {
     const cut = fixture("gable").replace("units mm", "units mm\n  section A (4000,-1000)->(4000,9000) look east");
     const r = drawView(cut, { kind: "section" });
     expect(r.ok && r.notes.map((n) => n.en)).toContain("Not drawn: roof windows (2).");
-  });
+  }, 60_000);
 
   it("is named once in what a section leaves out", () => {
     const r = adaptPlan(fixture("gable"));

@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 import { approachGapMm, deficitMm, distPointToRect, frontGapMm, mm, shortfall } from "../src/lint/measure.js";
-import { frontClearanceRect } from "../src/analyze.js";
+import { frontClearanceRect } from "../src/analyze/fixture-clearance.js";
 import type { BBox } from "../src/geometry/rect.js";
 import { runs } from "./setup/fast-check.js";
 
@@ -50,21 +50,26 @@ describe("mm — millimetre rounding into diagnostic prose", () => {
     expect(mm(0.4)).toBe("0");
   });
 
-  it("rounds halves toward +infinity, on both signs (JS Math.round, not half-even)", () => {
+  // Was "rounds halves toward +infinity, on both signs": mm(-1.5) printed "-1" beside mm(1.5)
+  // printing "2", so a length and its mirror image read differently in a message. RM-D135 rules a
+  // half away from zero for every printed coordinate and length (card RM1.5b, backlog M.9); the
+  // owner approved moving these expectations with it.
+  it("rounds a half away from zero, on both signs (not half-even, not toward +infinity)", () => {
     expect(mm(0.5)).toBe("1");
     expect(mm(1.5)).toBe("2");
     expect(mm(2.5)).toBe("3"); // half-even would say "2"
-    expect(mm(-1.5)).toBe("-1"); // toward +inf, so -1 and not -2
-    expect(mm(-2.5)).toBe("-2");
+    expect(mm(-1.5)).toBe("-2"); // the mirror image of 1.5 → "2"
+    expect(mm(-2.5)).toBe("-3");
   });
 
   it("never prints a negative zero", () => {
-    // Math.round(-0.4) and Math.round(-0.5) are both -0; fmt2 maps that to "0", which
-    // is why a rule can subtract two near-equal measurements without printing "-0 mm".
+    // roundAway(-0.4) is -0; fmt2 maps that to "0", which is why a rule can subtract two
+    // near-equal measurements without printing "-0 mm". -0.5 is half a millimetre below zero and
+    // now rounds to -1, as 0.5 rounds to 1.
     expect(mm(-0)).toBe("0");
     expect(mm(-0.4)).toBe("0");
-    expect(mm(-0.5)).toBe("0");
-    expect(Object.is(Math.round(-0.5), -0)).toBe(true); // the input that makes it matter
+    expect(mm(-0.5)).toBe("-1");
+    expect(mm(0.5)).toBe("1");
   });
 
   it("emits a bare integer literal — never a decimal point or an exponent", () => {

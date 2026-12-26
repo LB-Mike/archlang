@@ -1,10 +1,11 @@
 /** A workbench beside the settled preview. Keep all edits local to this view. */
 import type { NodeKind, Warning3D } from "@chanmeng666/archlang-3d";
 import type { Inspection, Sample, Section, ViewControl } from "@chanmeng666/archlang-3d/browser";
-import { atSource, bounds, type Catalogue, distance, type Element3d, kinds, mm, type Span } from "./inspect-data.js";
+import { atSource, bounds, type Catalogue, distance, type Element3d, mm, type Span } from "./inspect-data.js";
 import type { Finding } from "./inspect-checks.js";
 import { inspectOverlay } from "./inspect-overlay.js";
 import { closePanel, openPanel, shutPanel, swapPanelBody } from "./panel-motion.js";
+import { proseHtml } from "./prose.js";
 import { icon, iconButton } from "./stage3d.js";
 import "./styles/inspect.css";
 
@@ -288,7 +289,7 @@ export function inspectionDock(
       return;
     }
     const e = selected[0];
-    content.append(el("h3", e.title), el("code", "L" + e.level + " / " + kinds[e.kind] + " / " + e.id));
+    content.append(el("h3", e.title), el("code", "L" + e.level + " / " + e.kindLabel + " / " + e.id));
     const actions = group(
       button("Focus", () => focus([e])),
       button("Plan", () => links.plan(e.level)),
@@ -547,7 +548,9 @@ export function inspectionDock(
     );
     for (const [i, f] of findings.entries()) {
       const b = button("", () => focusFinding(f), "inspect-item");
-      b.append(el("code", i + 1 + " · L" + f.level + " · " + f.code), el("span", f.message));
+      const message = el("span");
+      message.innerHTML = proseHtml(f.message);
+      b.append(el("code", i + 1 + " · L" + f.level + " · " + f.code), message);
       b.disabled = !f.items.length;
       pressed(b, chosen === f);
       content.append(b);

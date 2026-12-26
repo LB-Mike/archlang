@@ -33,6 +33,34 @@ const reexported = (text: string, side: "exported" | "imported" = "exported") =>
       .filter((n) => n && !n.startsWith("type ")),
   );
 
+describe("the embed page's own modules (RM9.598)", () => {
+  /** The files of `playground/src` that `entry` imports statically, itself included. */
+  const reachSrc = (entry: string): Set<string> => {
+    const seen = new Set<string>();
+    const todo = [entry];
+    for (let f = todo.pop(); f !== undefined; f = todo.pop()) {
+      if (seen.has(f)) continue;
+      seen.add(f);
+      const text = readFileSync(join(REPO, "playground/src", f), "utf8");
+      for (const m of text.matchAll(/^(?:import|export)\s+(?!type\s)(?:[^;]*?\sfrom\s*)?"\.\/([^"]+)\.js";/gm)) {
+        const js = `${m[1]}.js`;
+        todo.push(existsSync(join(REPO, "playground/src", js)) ? js : `${m[1]}.ts`);
+      }
+    }
+    return seen;
+  };
+
+  it("hold what reads a link and shows a drawing, not what writes a link, words a notice or frames a sheet", () => {
+    const embed = reachSrc("embed.ts");
+    const page = reachSrc("main.ts");
+    for (const f of ["share.ts", "stage-size.js", "error-status.ts"]) expect(embed, f).toContain(f);
+    for (const f of ["share-write.ts", "stage-frame.js", "notice-core.ts"]) {
+      expect(page, `${f}: the page reads it, so the name is not stale`).toContain(f);
+      expect(embed.has(f), `embed.ts statically reaches ${f}`).toBe(false);
+    }
+  });
+});
+
 describe("coreFiles (vite.config.js's compiler chunk)", () => {
   it("is index.js, compile-path.js and compile-path.js's imports, transitively, and nothing else", () => {
     const files = {
@@ -192,7 +220,11 @@ describe("coreFiles (vite.config.js's compiler chunk)", () => {
     const text = (rel: string) => readFileSync(join(SRC, rel), "utf8");
     const door = reexported(text("describe-core.ts"), "imported");
     expect(door).toContain("describeWithoutClearHeights");
-    expect(reexported(readFileSync(join(REPO, "src/describe-path.ts"), "utf8")).sort()).toEqual([...door].sort());
+    // `captionsIn` is called here and published as `captions` (RM9.510), not re-exported.
+    expect(text("describe-core.ts")).toMatch(/^export const captions = captionsIn\(\);$/m);
+    expect(reexported(readFileSync(join(REPO, "src/describe-path.ts"), "utf8")).sort()).toEqual(
+      ["captionsIn", ...door].sort(),
+    );
     expect(text("describe-core.ts")).toMatch(/^export\s*\{[^}]*\}\s*from\s*"archlang\/describe-path";$/m);
     /** The playground modules `entry` imports or re-exports statically, transitively. */
     const reached = (entry: string) => {
@@ -208,9 +240,19 @@ describe("coreFiles (vite.config.js's compiler chunk)", () => {
       visit(entry);
       return seen;
     };
-    // The page's compile job reaches the door (the walk is live); the embed page does not, nor does it
+    // The 3D preview reaches the door (the walk is live). No first drawing waits for it: the compile job, which
+    // loads it by URL, and the header actions do not, and the page names it only as `import()`.
+    expect(reached("preview3d.ts")).toContain("describe-core.ts");
+    for (const f of ["compile-worker.ts", "actions.ts", "main.ts"])
+      expect(reached(f), `${f} imports describe-core.ts statically`).not.toContain("describe-core.ts");
+    expect(text("main.ts")).toContain('import("./describe-core.js")');
+    expect(text("compile-worker.ts")).not.toMatch(/(?<!typeof )\bimport\s*\(\s*"\.\/describe-core\.js"/);
+    // The key it publishes under is the one the job reads.
+    const key = (rel: string) => /\bDESCRIBE_KEY = "(\w+)"/.exec(text(rel))?.[1];
+    expect(key("describe-core.ts")).toBeDefined();
+    expect(key("compile-worker.ts")).toBe(key("describe-core.ts"));
+    // The embed page does not reach it, nor does it
     // take `describe` or `describeLevel` from the package, whose import would load the same chunk.
-    expect(reached("compile-worker.ts")).toContain("describe-core.ts");
     const embed = reached("embed.ts");
     expect(embed).toContain("compiler.ts");
     expect(embed).not.toContain("describe-core.ts");
@@ -287,9 +329,18 @@ describe("coreFiles (vite.config.js's compiler chunk)", () => {
     const SRC = join(REPO, "playground/src");
     const DESCRIBES = /^(?:import|export)\s*\{[^}]*\bdescribe\b[^}]*\}\s*from\s*"([^"]+)";?$/gm;
     const from = (text: string) => [...text.matchAll(DESCRIBES)].map((m) => m[1]);
+    // The actions and the compile job import none: they are handed the door's (main.ts `loadCore`, the
+    // job's `loadDescribe`).
     for (const f of ["actions.ts", "compile-worker.ts"])
-      expect(from(readFileSync(join(SRC, f), "utf8")), f).toEqual(["./describe-core.js"]);
+      expect(from(readFileSync(join(SRC, f), "utf8")), f).toEqual([]);
+    expect(readFileSync(join(SRC, "preview3d.ts"), "utf8")).toMatch(
+      /^import\s*\{[^}]*\bdescribe\b[^}]*\}\s*from\s*"\.\/describe-core\.js";?$/m,
+    );
     expect(from(readFileSync(join(SRC, "describe-core.ts"), "utf8"))).toEqual(["archlang/describe-path"]);
+    // …and the one it publishes for the job is the one it re-exports.
+    expect(readFileSync(join(SRC, "describe-core.ts"), "utf8")).toMatch(
+      /\bdescribe: describeWithoutClearHeights,?\s*\}/,
+    );
     // The probe is live.
     expect(from('import { describe, diagnosticToJson } from "archlang";')).toEqual(["archlang"]);
   });

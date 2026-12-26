@@ -405,7 +405,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   // RM9.21 (was d4a2e590)
   ["6e6656b4270723c9e58244e94febf10e2959888f66b9993b89baf761d3221952", "generic", "examples/garden-loft.arch"], // RM9.41 (was 11e119d3): the plan declares scale without paper (W_SCALE_WITHOUT_PAPER; its SCALE row reads NOT TO SCALE)
   // RM9.21 (was c5be8c8f)
-  ["11e16cdb7f4d85079013653615f7feb67201ff5157b69fc071735766550b0fa1", "generic", "examples/hexagon-pavilion.arch"], // RM9.41 (was 4177b958): the plan declares scale without paper (W_SCALE_WITHOUT_PAPER; its SCALE row reads NOT TO SCALE)
+  ["cad9d8caeb6f47fd6eaf20e3dae67074aac328b14bd9923bf241c6f5d2dcbe00", "generic", "examples/hexagon-pavilion.arch"], // RM9.510: a free wall end stops on its last point (was 11e16cdb). RM9.41 (was 4177b958): the plan declares scale without paper (W_SCALE_WITHOUT_PAPER; its SCALE row reads NOT TO SCALE)
   // RM9.21 (was bf52c1d6)
   ["fb3170cbf65deb2993e819f2ddf5c8d99188dc08631c650e661c20e4cdc2cea8", "generic", "examples/hillside-villa.arch"],
   // RM9.21 (was c3ef0fdc)
@@ -421,7 +421,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   // RM9.21 (was 1213255e)
   ["57ec7655f094d6b6229d3ebd3ff81421e3f77949a6dee7443343f1ffa5f8d59b", "generic", "examples/museum-wing.arch"],
   // RM9.21 (was 58b3149e)
-  ["9025c50b5667efb6b0bd9f9182cac17a9bb8fd53108eecdcef339756e6595a07", "generic", "examples/museum-wings.arch"],
+  ["0e15831ec55cc89f9d6a335c4f5508489dca409460d645342c81d94f50f1dd31", "generic", "examples/museum-wings.arch"], // RM1.3c: museum-wings' two main leaves are one doorway (was 9025c50b)
   // RM9.21 (was 74039a4c)
   ["de5b6bf3102db3c4c4f740ece375f9d6adca27b247f7a21a4a3db3472040758b", "generic", "examples/museum.arch"],
   // RM9.21 (was 40d6ca43)
@@ -862,9 +862,9 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
     "generic",
     "test/defect-corpus/clearances/garage-too-shallow.clean.arch",
   ],
-  // RM9.21 (was 6570f670)
+  // RM9.21 (was 6570f670); RM9.572: a hob next to a fridge has no landing, so lint gains W_HOB_NO_LANDING and W_HOB_FRIDGE_GAP's hint names the move that clears both (was 748fa2bc)
   [
-    "748fa2bc0d1ec54261bc323cd791b3e586b34f5f452c7ff8611ed7fde6d835b4",
+    "ecce4fa26920245355204e88ffe5d3d45de47eb4943e093d205325fcc9d62eda",
     "generic",
     "test/defect-corpus/clearances/hob-against-fridge.arch",
   ],
@@ -1424,7 +1424,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ],
   // RM9.21 (was 1b49a8ad)
   [
-    "c00b0e68ab11fd6db39398a6d3bc4d3b26f8f097a915409b133483dc0800add2",
+    "dac88341c46db53d0af7677e582faa5c6b4fe5cf61825435586ac48a349c9887", // RM9.510: a free wall end stops on its last point (was c00b0e68).
     "generic",
     "test/defect-corpus/space-not-enclosed/exterior-ring-open.arch",
   ],
@@ -1472,7 +1472,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ],
   // RM9.21 (was 9cd1a55c)
   [
-    "143379e48b0499d2b8feb907fe4c52e898c88ceb1bd235f10f03a3e43f483a1e",
+    "6bef1f84936755879ca8bf801343af8e6904d537d52f725642f15d580d152911", // RM9.510: a free wall end stops on its last point (was 143379e4).
     "generic",
     "test/defect-corpus/space-not-enclosed/wall-end-short-derived.arch",
   ],
@@ -1484,7 +1484,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ],
   // RM9.21 (was ffb6de62)
   [
-    "fac529b9f9be03fee622ad97c4e9f307c9741785da865bf85ff7393703d4af99",
+    "f43f4d45578537294c65ba338d1dae902b15a3c3b7d7c45bce1a32bb2f6bde33", // RM9.510: a free wall end stops on its last point (was fac529b9).
     "generic",
     "test/defect-corpus/space-not-enclosed/wall-end-short.arch",
   ],
@@ -1926,7 +1926,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ],
   // RM9.21 (was 15bef8cf)
   [
-    "b98bfd2267af1af16d3f103f609cda212d014ddb8a81faf9d5b27abaccb9f194", // RM9.41 (was 780145f6): the plan declares scale without paper (W_SCALE_WITHOUT_PAPER; its SCALE row reads NOT TO SCALE)
+    "8515dd7ab7d2e9ff974bff8eb4e7418351ab5899db5438c1ffb30aee9ab034ae", // RM9.510: a free wall end stops on its last point (was b98bfd22). RM9.41 (was 780145f6): the plan declares scale without paper (W_SCALE_WITHOUT_PAPER; its SCALE row reads NOT TO SCALE)
     "cn-residential-advisory",
     "examples/hexagon-pavilion.arch",
   ],
@@ -1974,7 +1974,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ],
   // RM9.21 (was d34b3e83)
   [
-    "c993ef579cdcb29fea7eec016af265ee84b78ff56e49e4fc8995f047a4484b89",
+    "fb10565a99eb1b4f1fe76141cde3daf7a5295e9155b77ae45cc26a7087c9b7dc", // RM1.3c: museum-wings' two main leaves are one doorway (was c993ef57)
     "cn-residential-advisory",
     "examples/museum-wings.arch",
   ],
@@ -2482,9 +2482,9 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
     "cn-residential-advisory",
     "test/defect-corpus/clearances/garage-too-shallow.clean.arch",
   ],
-  // RM9.21 (was 24dfa761)
+  // RM9.21 (was 24dfa761); RM9.572: a hob next to a fridge has no landing, so lint gains W_HOB_NO_LANDING and W_HOB_FRIDGE_GAP's hint names the move that clears both (was 057324cc)
   [
-    "057324cc93bd60975911fcee41c10f2e223e65d82a021e93a179fad6bda1975f",
+    "f1b631a30db843a21901f4b7beeed5ddf19bffa56b1a256f13643fb75c4d8d86",
     "cn-residential-advisory",
     "test/defect-corpus/clearances/hob-against-fridge.arch",
   ],
@@ -3044,7 +3044,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ],
   // RM9.21 (was 59dd1b1f)
   [
-    "004f2d1524aaa83e85caa901e8a903900f8117c11d65ec90b93f10dec3deae95",
+    "248d43691672ce107adc8287e0b5dd1821f350f2e1d5030c3c553f1516ae9bd9", // RM9.510: a free wall end stops on its last point (was 004f2d15).
     "cn-residential-advisory",
     "test/defect-corpus/space-not-enclosed/exterior-ring-open.arch",
   ],
@@ -3092,7 +3092,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ],
   // RM9.21 (was 64dfc962)
   [
-    "0f50633582592412fc808a36ed6d2de6661803c684cca678130831e7114ec689",
+    "4d4979f8997f034efab55ee36ecdb121aa80cc8e35eedaa33939be9f3cc4820c", // RM9.510: a free wall end stops on its last point (was 0f506335).
     "cn-residential-advisory",
     "test/defect-corpus/space-not-enclosed/wall-end-short-derived.arch",
   ],
@@ -3104,7 +3104,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ],
   // RM9.21 (was 300411a3)
   [
-    "63f5f8d0627820dc12e7e7c79786d23d218348bbe018cbea5670c4c4bb5f95de",
+    "2fe6806a549f387743c10c34e40a9b988d61973e4fc035a11a7bf1286716091f", // RM9.510: a free wall end stops on its last point (was 63f5f8d0).
     "cn-residential-advisory",
     "test/defect-corpus/space-not-enclosed/wall-end-short.arch",
   ],
@@ -3546,7 +3546,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ],
   // RM9.21 (was 79092026)
   [
-    "941474d242be1c77cf31525ff208e06206eb97b40e071b4c0989c5c8d41ea196", // RM9.41 (was 530a830d): the plan declares scale without paper (W_SCALE_WITHOUT_PAPER; its SCALE row reads NOT TO SCALE)
+    "027db35de70448517e84bb358f8fda67f690ac541a9ab0675447264f9d86fa7d", // RM9.510: a free wall end stops on its last point (was 941474d2). RM9.41 (was 530a830d): the plan declares scale without paper (W_SCALE_WITHOUT_PAPER; its SCALE row reads NOT TO SCALE)
     "us-residential-advisory",
     "examples/hexagon-pavilion.arch",
   ],
@@ -3594,7 +3594,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ],
   // RM9.21 (was 978a87af)
   [
-    "ab5c601ee825c8eb68ab55034c1ceb7d91296e7d303776990883705a6f2debe4",
+    "2992bcb542bc1a1b88a6cfb164da82378ceada41e2ab2d3e13828619e6e8fc26", // RM1.3c: museum-wings' two main leaves are one doorway (was ab5c601e)
     "us-residential-advisory",
     "examples/museum-wings.arch",
   ],
@@ -4102,9 +4102,9 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
     "us-residential-advisory",
     "test/defect-corpus/clearances/garage-too-shallow.clean.arch",
   ],
-  // RM9.21 (was 5b5d1d04)
+  // RM9.21 (was 5b5d1d04); RM9.572: a hob next to a fridge has no landing, so lint gains W_HOB_NO_LANDING and W_HOB_FRIDGE_GAP's hint names the move that clears both (was 79d63fc8)
   [
-    "79d63fc8b499454d00fb2253778d3fede1471964a9b4ee0c2dba92dd23944cd2",
+    "2c94f34db449985ef709adc3309e1db6b807c04d15927d6ce0c4201c8a5343a5",
     "us-residential-advisory",
     "test/defect-corpus/clearances/hob-against-fridge.arch",
   ],
@@ -4664,7 +4664,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ],
   // RM9.21 (was 38c8390b)
   [
-    "3d9af4700b6b06318f6f3b286c5383d158214f3e2fbd1a828ce0a4180d48f3cf",
+    "c62868696ce5a91f4e9a4923edd39208910967668e2cf88d8cecedfbc6d744cd", // RM9.510: a free wall end stops on its last point (was 3d9af470).
     "us-residential-advisory",
     "test/defect-corpus/space-not-enclosed/exterior-ring-open.arch",
   ],
@@ -4712,7 +4712,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ],
   // RM9.21 (was c9934a89)
   [
-    "a167c80fe0ca6a8a0ef3968e24e26eebb36f2ed537c5ad76e5483ae819f975b9",
+    "2cee211c47604e304465ca34a9fd455d9ea4485b4f413e251971728609879642", // RM9.510: a free wall end stops on its last point (was a167c80f).
     "us-residential-advisory",
     "test/defect-corpus/space-not-enclosed/wall-end-short-derived.arch",
   ],
@@ -4724,7 +4724,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ],
   // RM9.21 (was 5b88cd74)
   [
-    "d84864c76e815f1c62bbf0673b23408ab2f05b4fa05be7a81df000323e2ec144",
+    "d61dab24b35f23c4dbd7d7dcd6c222b1cb9270c5526701c3dd5d8bf368ead594", // RM9.510: a free wall end stops on its last point (was d84864c7).
     "us-residential-advisory",
     "test/defect-corpus/space-not-enclosed/wall-end-short.arch",
   ],

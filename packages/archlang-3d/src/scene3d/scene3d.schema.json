@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.invalid/archlang-3d/scene3d.schema.json",
+  "$id": "https://archlang.uk/schemas/scene3d/v0.schema.json",
+  "$comment": "The v0 in $id marks this schema as a draft whose shape may still change (GOVERNANCE.md, Compatibility and deprecation). It is not the `version` field, which every scene file carries and which is 1.",
   "title": "Scene3D (v1)",
   "description": "Renderer-independent 2.5D building scene read off a resolved ArchLang plan. Plan-aligned: footprints use plan axes (x right, y DOWN); z is height, UP. Every length is integer micrometres (mm x 1000). Handedness is resolved only by exporters.",
   "type": "object",
@@ -255,6 +256,20 @@
             "$ref": "#/$defs/ring"
           }
         },
+        "house": {
+          "type": "array",
+          "description": "The footprint without the walls that run round no room; only on a storey that has such a wall, of a plan that writes a ground off its floor or a terrain.",
+          "items": {
+            "$ref": "#/$defs/ring"
+          }
+        },
+        "wallArcPoints": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/pt"
+          }
+        },
         "floors": {
           "type": "array",
           "items": {
@@ -337,7 +352,7 @@
         "carried": {
           "type": "array",
           "minItems": 1,
-          "description": "The pitched roofs of storeys below that rise past this storey's floor and cover it, as the core carries them, or a roof polygon over a whole room of it: the storey that writes each (level), its index in that storey's roofs, how far its heights are lowered (drop) and the centreline box of the wall ring it covers, or the polygon's own box. Absent when there is none.",
+          "description": "The pitched roofs carried by the core from below and the roof polygons that cover a whole room here alone or with other polygons on the same source storey. Each record gives the storey that writes the roof (level), its index in that storey's roofs, how far its heights are lowered (drop) and the centreline box of the wall ring it covers, or the polygon's own box. Absent when there is none.",
           "items": {
             "$ref": "#/$defs/carriedRoof"
           }
@@ -385,6 +400,12 @@
           "items": {
             "$ref": "#/$defs/id"
           }
+        },
+        "higherWith": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Indices of roofs on the source level that share a wall with this polygon. Where both act the wall meets the higher underside.",
+          "items": { "type": "integer", "minimum": 0 }
         },
         "outlinedAreas": {
           "type": "array",
@@ -534,6 +555,19 @@
         },
         "kind": {
           "enum": ["door", "window", "opening"]
+        },
+        "on": {
+          "type": "object",
+          "required": ["stair", "landing"],
+          "additionalProperties": false,
+          "properties": {
+            "stair": { "$ref": "#/$defs/id" },
+            "landing": { "type": "integer" },
+            "top": { "$ref": "#/$defs/um" },
+            "slab": { "const": true },
+            "from": { "type": "integer", "minimum": 1 },
+            "unbuilt": { "const": true }
+          }
         },
         "doorKind": {
           "enum": ["hinged", "sliding", "barn", "bifold", "pocket", "garage", "double", "glazed_sliding"]
@@ -723,7 +757,7 @@
               "treads": {
                 "type": "integer",
                 "minimum": 1,
-                "description": "The tread divisions the plan draws on the flight (the core's treadCount of its run)."
+                "description": "The tread divisions the plan draws on the flight (the core's treadCount: its written risers less one, else from its run)."
               }
             }
           }
@@ -733,6 +767,20 @@
           "description": "The sides of the page the plan lets carry a balustrade, empty for none; absent when the plan does not say (every open side carries one).",
           "items": {
             "enum": ["top", "bottom", "left", "right"]
+          }
+        },
+        "climb": {
+          "type": "object",
+          "description": "How far a dir up stair that passes a storey climbs, as the core reads it: the number of the storey it arrives on and the height to that storey's floor. Absent: it climbs to the next storey.",
+          "required": ["to", "rise"],
+          "additionalProperties": false,
+          "properties": {
+            "to": {
+              "type": "integer"
+            },
+            "rise": {
+              "$ref": "#/$defs/um"
+            }
           }
         },
         "landings": {
@@ -895,6 +943,11 @@
         },
         "provenance": {
           "$ref": "#/$defs/provenance"
+        },
+        "top": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The written height of a flat roof's top above its storey's floor (roof ... eaves <mm> with no pitch). Absent on a flat roof without one, which lies on what carries it, and on every pitched roof."
         },
         "planes": {
           "type": "array",

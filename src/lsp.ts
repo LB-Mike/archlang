@@ -7,23 +7,39 @@
  * adapter that converts byte offsets ↔ LSP ranges and these results ↔ LSP types.
  *
  * It is built on `parse()` + `lex()` (both memoized), the AST cursor
- * ({@link import("./cursor.js")}), the registry's parameter schemas, and a
- * lexical-scope walk that mirrors `ir.ts`. Hover, completion, go-to-definition,
- * rename, and signature help are all derived from the same symbol model.
+ * ({@link import("./cursor.js")}), the registry's parameter schemas (`src/element-docs.ts`), and the
+ * scope walk of `src/lsp-scope.ts`, which binds names as `src/ir/expand.ts` does. Hover, completion,
+ * go-to-definition, rename, and signature help are all derived from the same symbol model. A room's
+ * or a wall's id is the exception (RM9.53): its definition and rename come from the resolver's
+ * reference index (`src/lsp-ids.ts`), so those two requests resolve the plan when the word could be
+ * an id.
  */
 
+import { resolvePlan } from "./resolve-full.js";
 import type { PlanNode, Statement } from "./ast.js";
-import type { FixEdit, Span } from "./diagnostics.js";
+import type { Diagnostic, FixEdit, Span } from "./diagnostics.js";
 import { type Expr, exprSpan } from "./expr.js";
 import type { ParamDoc, Registry } from "./registry.js";
-import { BUILTIN_REGISTRY, pluginDefOf } from "./registry.js";
+import { BUILTIN_REGISTRY } from "./element-docs.js";
+import { pluginDefOf } from "./registry.js";
 import { lex, type Token } from "./lexer.js";
 import { parse } from "./parser.js";
-import { eachExpr, eachStatement, exprChildren, statementBodies, statementExprs, statementReads } from "./cursor.js";
-import { resolvePlan } from "./analyze.js";
+import { exprChildren, statementReads } from "./cursor.js";
+import { eachStatement, statementExprs } from "./cursor-walk.js";
+import {
+  type Binding,
+  fnSig,
+  type Names,
+  type Occurrence,
+  resolveNames,
+  rootOf,
+  tokenFrom,
+  unread,
+} from "./lsp-scope.js";
 import { diagnosticToJson, type DiagnosticJson } from "./diagnostic-json.js";
 import { rankFixes } from "./fix-apply.js";
-import { canonicalFixture, FIXTURE_CATEGORIES, hasFixtureGlyph } from "./elements/fixtures-glyphs.js";
+import { FIXTURE_CATEGORIES, hasFixtureGlyph } from "./elements/fixtures-glyphs.js";
+import { canonicalFixture } from "./elements/fixture-families.js";
 import { defaultFootprint, fixtureSpec } from "./fixtures-catalog.js";
 // `rerollInRange`, not the public `reroll`: it filters candidate runs to those
 // touching the request's range BEFORE proving any of them — see its own doc
@@ -32,6 +48,7 @@ import { defaultFootprint, fixtureSpec } from "./fixtures-catalog.js";
 // on a large plan (library.arch, museum.arch).
 import { rerollInRange, type RerollOptions } from "./reroll.js";
 import { SCHEDULE_MODIFIERS, TITLE_FIELDS } from "./grammar/tokens.js";
+import { eachIdName, idDefinition, renameId, type RenameOutcome } from "./lsp-ids.js";
 
 // ---- keyword catalog (one place; T5.4 will source this from grammar/tokens) ----
 
@@ -114,144 +131,24 @@ function identAt(tokens: Token[], offset: number): Token | undefined {
   return tokens.find((t) => t.type === "ident" && inTok(t, offset));
 }
 
-/** First identifier token named `name` at or after `from` (a binding's name). */
-function findNameSpan(tokens: Token[], from: number, name: string): Span | undefined {
-  const t = tokens.find((tk) => tk.start >= from && tk.type === "ident" && tk.value === name);
-  return t ? { start: t.start, end: t.end } : undefined;
-}
-
-// ---- symbol model ----
-
-type BindKind = "let" | "fn" | "component" | "param" | "loopvar";
-interface Binding {
-  name: string;
-  nameSpan: Span;
-  kind: BindKind;
-  detail: string;
-  /** Block this binding is visible in; undefined = plan-wide (global). */
-  scope?: Span;
-}
-
-const fnSig = (name: string, params: string[]): string => `${name}(${params.join(", ")})`;
-
-/** Collect every binding (lets, functions, components, params, loop vars). */
-function collectBindings(plan: PlanNode, tokens: Token[]): Binding[] {
-  const out: Binding[] = [];
-  const letDetail = (s: Extract<Statement, { kind: "let" }>): string =>
-    s.value.t === "fnlit" ? `let ${fnSig(s.name, s.value.params)} = …` : `let ${s.name} = …`;
-
-  const visit = (stmts: Statement[], scope?: Span): void => {
-    for (const s of stmts) {
-      if (s.kind === "let") {
-        const nameSpan = findNameSpan(tokens, s.span!.start, s.name);
-        if (nameSpan)
-          out.push({ name: s.name, nameSpan, kind: s.value.t === "fnlit" ? "fn" : "let", detail: letDetail(s), scope });
-      } else if (s.kind === "for") {
-        const nameSpan = findNameSpan(tokens, s.span!.start, s.varName);
-        if (nameSpan)
-          out.push({ name: s.varName, nameSpan, kind: "loopvar", detail: `for ${s.varName} in …`, scope: s.span });
-      }
-      // Every block kind recurses through the one shared `statementBodies` (`cursor.ts`):
-      // `if`'s `then`/`else` and `for`/`while`/`level`'s single body all inherit THIS
-      // statement's span as their scope — except `zone`, which is NOT a scope (see
-      // `expandScope`): a `let` inside one is visible after the closing brace exactly as
-      // if it were not written, so its bindings are collected with no `scope` narrowing.
-      const childScope = s.kind === "zone" ? undefined : s.span;
-      for (const body of statementBodies(s)) visit(body, childScope);
-    }
-  };
-  visit(plan.body, undefined);
-
-  for (const comp of plan.components.values()) {
-    const cstart = comp.span?.start ?? 0;
-    const nameSpan = findNameSpan(tokens, cstart, comp.name);
-    if (nameSpan)
-      out.push({
-        name: comp.name,
-        nameSpan,
-        kind: "component",
-        detail: `component ${fnSig(comp.name, comp.params)}`,
-        scope: undefined,
-      });
-    for (const p of comp.params) {
-      const ps = findNameSpan(tokens, nameSpan ? nameSpan.end : cstart, p);
-      if (ps)
-        out.push({ name: p, nameSpan: ps, kind: "param", detail: `parameter ${p} of ${comp.name}`, scope: comp.span });
-    }
-    visit(comp.body, comp.span);
-  }
-  return out;
-}
-
 const inSpan = (s: Span | undefined, off: number): boolean => s !== undefined && off >= s.start && off <= s.end;
 
-/** The binding a name resolves to at `offset` (innermost enclosing scope wins). */
-function resolveBinding(bindings: Binding[], name: string, offset: number): Binding | undefined {
-  let best: Binding | undefined;
-  for (const b of bindings) {
-    if (b.name !== name) continue;
-    if (b.scope === undefined) {
-      if (!best) best = b; // global — a fallback if no local matches
-    } else if (inSpan(b.scope, offset)) {
-      // Prefer the innermost (smallest) enclosing local scope.
-      if (!best || best.scope === undefined || spanLen(b.scope) < spanLen(best.scope!)) best = b;
-    }
-  }
-  // A local binding always shadows a global of the same name at this offset.
-  const local = bindings.find((b) => b.name === name && b.scope !== undefined && inSpan(b.scope, offset));
-  return local ?? best;
-}
-const spanLen = (s: Span): number => s.end - s.start;
+const isBuiltin = (name: string): boolean => Object.hasOwn(BUILTIN_SIGS, name);
 
-// ---- reference occurrences (for rename / definition) ----
-
-interface Ref {
-  name: string;
-  span: Span;
-}
-
-/** Every name *use* in the plan: variable refs, component calls, function calls; a plugin
- *  statement's through its declared `reads` (`exprsOf`, AF27). */
-function collectRefs(plan: PlanNode, tokens: Token[], exprsOf: (s: Statement) => readonly Expr[]): Ref[] {
-  const refs: Ref[] = [];
-  eachExpr(
-    plan,
-    (e: Expr) => {
-      if (e.t === "ref" && e.span) refs.push({ name: e.name, span: e.span });
-      if (e.t === "call" && e.span) {
-        const s = findNameSpan(tokens, e.span.start, e.callee);
-        if (s) refs.push({ name: e.callee, span: s });
-      }
-    },
-    exprsOf,
-  );
-  eachStatement(plan, (s) => {
-    if (s.kind === "instance") {
-      const sp = findNameSpan(tokens, s.span!.start, s.name);
-      if (sp) refs.push({ name: s.name, span: sp });
-    } else if (s.kind === "assign" && s.span) {
-      // `NAME = expr` writes the binding it names, so the target is a use for rename.
-      const sp = findNameSpan(tokens, s.span.start, s.name);
-      if (sp) refs.push({ name: s.name, span: sp });
-    }
-  });
-  return refs;
-}
-
-interface Analysis {
+interface Analysis extends Names {
   plan: PlanNode;
   tokens: Token[];
-  bindings: Binding[];
-  refs: Ref[];
-  /** The spans of the plugin statements whose expressions are unknown (no `reads`, a malformed
-   *  one, one naming an id no statement of the plan writes, or one with a span outside its
-   *  statement, which an edit must never reach): a rename whose name is written in one is
-   *  refused (AF27). */
+  /** The text whose names are not all known: what the parser refused or read past ({@link dropped}),
+   *  and the plugin statements whose expressions are unknown (no `reads`, a malformed one, one
+   *  naming an id no statement of the plan writes, or one with a span outside its statement, which
+   *  an edit must never reach). A rename whose name is written in it, beyond the uses found there,
+   *  is refused (AF27). */
   opaque: Span[];
 }
 
 /** Whether every span in `e`, a checked plugin expression (`statementReads`), lies in `sp`,
- *  and a `ref`'s span holds its name as written in `source` (an edit replaces exactly that). */
+ *  and a `ref`'s span holds its name as written in `source`, and a `call`'s begins with its
+ *  callee (an edit replaces exactly that). */
 const within = (e: Expr, sp: Span, source: string): boolean => {
   const x = exprSpan(e);
   return (
@@ -261,13 +158,47 @@ const within = (e: Expr, sp: Span, source: string): boolean => {
         sp.start <= x.start &&
         x.start <= x.end &&
         x.end <= sp.end &&
-        (e.t !== "ref" || source.slice(x.start, x.end) === e.name))) &&
+        (e.t !== "ref" || source.slice(x.start, x.end) === e.name) &&
+        (e.t !== "call" || source.startsWith(e.callee, x.start)))) &&
     exprChildren(e).every((c) => within(c, sp, source))
   );
 };
 
-function analyze(source: string, registry: Registry): Analysis | undefined {
-  const { plan } = parse(source, registry);
+/** The errors that leave their statement in the tree, so every name of it is read. */
+const KEPT_WITH_ERROR = new Set(["E_LEVEL_MIX", "E_LEVEL_DUP", "E_CLEAR_SCOPE"]);
+
+/** The text of `source` that is in no statement of the plan, or may not be: what the parser's
+ *  errors stand on, and each setting a later one overrides. */
+function dropped(source: string, tokens: Token[], diagnostics: readonly Diagnostic[]): Span[] {
+  const out: Span[] = [];
+  for (const d of diagnostics) {
+    // Past the cap the rest is not named: nothing is known of the whole text.
+    if (d.code === "E_DIAGNOSTIC_LIMIT") return [{ start: 0, end: source.length }];
+    const [near] = d.relatedSpans ?? [];
+    if (d.code === "W_SETTING_REPEATED" && near) out.push(near.span);
+    if (d.severity !== "error" || !d.span || KEPT_WITH_ERROR.has(d.code ?? "")) continue;
+    let { end } = d.span;
+    // Nothing after the plan's own `}` is read (`expected` names the end of the file alone), and
+    // none of a block nested too deep, whose error stands on its `{`.
+    if (near && source[near.span.start] === "}") end = source.length;
+    else if (source.slice(d.span.start, end) === "{") {
+      let depth = 0;
+      let i = tokenFrom(tokens, d.span.start);
+      do {
+        if (tokens[i]!.type === "lcurly") depth++;
+        else if (tokens[i]!.type === "rcurly") depth--;
+        end = tokens[i++]!.end;
+      } while (depth > 0 && i < tokens.length);
+    }
+    out.push({ start: d.span.start, end });
+  }
+  return out;
+}
+
+function analyze(source: string, registry: Registry, cursor?: Span): Analysis | undefined {
+  // The parse memo is keyed by registry, and `compile()` uses the core's own built-in one: passing the
+  // documented copy would parse every version of the text twice.
+  const { plan, diagnostics } = registry === BUILTIN_REGISTRY ? parse(source) : parse(source, registry);
   if (!plan) return undefined;
   const tokens = lex(source).tokens;
   const ids = new Set<unknown>();
@@ -275,8 +206,9 @@ function analyze(source: string, registry: Registry): Analysis | undefined {
   // A plugin statement's expressions are read through its `reads` (`pluginDefOf`), and none of
   // an opaque one's are: its span is refused instead (`rename`).
   const plugged = new Map<Statement, readonly Expr[]>();
-  const opaque: Span[] = [];
+  const opaque = dropped(source, tokens, diagnostics);
   eachStatement(plan, (s) => {
+    if (s.kind === "error" && s.span) opaque.push(s.span);
     const p = pluginDefOf(registry, s.kind);
     if (!p) return;
     const r = statementReads(s, p);
@@ -286,7 +218,38 @@ function analyze(source: string, registry: Registry): Analysis | undefined {
     if (!ok && sp) opaque.push(sp);
   });
   const exprsOf = (s: Statement): readonly Expr[] => plugged.get(s) ?? statementExprs(s);
-  return { plan, tokens, bindings: collectBindings(plan, tokens), refs: collectRefs(plan, tokens, exprsOf), opaque };
+  return { plan, tokens, opaque, ...resolveNames(plan, tokens, exprsOf, isBuiltin, cursor) };
+}
+
+/** The name written at `offset` and what it means: an id, a label or a keyword spelt like a
+ *  binding is none. The cursor just after a name is on it. */
+const occurrenceAt = (a: Analysis, offset: number): Occurrence | undefined => {
+  const near = a.occurrences.filter((o) => inSpan(o.span, offset));
+  return near.find((o) => offset < o.span.end) ?? near[0];
+};
+
+/** The word around `offset` in a string, whose names are no tokens. */
+function wordAt(source: string, offset: number): { value: string; start: number; end: number } | undefined {
+  let [start, end] = [offset, offset];
+  while (/\w/.test(source[start - 1] ?? "")) start--;
+  while (/\w/.test(source[end] ?? "")) end++;
+  return start < end ? { value: source.slice(start, end), start, end } : undefined;
+}
+
+/** What the word at `offset` means, to show it. In text that was not read (a statement being typed),
+ *  the binding of its name in the innermost block around it; an id is still none. */
+function bindingAt(a: Analysis, source: string, offset: number): Occurrence | undefined {
+  const found = occurrenceAt(a, offset);
+  if (found || !a.opaque.some((sp) => inSpan(sp, offset))) return found;
+  const tok = identAt(a.tokens, offset) ?? (textAt(a.tokens, offset) === "expr" && wordAt(source, offset));
+  if (!tok) return undefined;
+  const i = tokenFrom(a.tokens, tok.start);
+  if (a.tokens[i - 1]?.type === "equals" && isIdentTok(a.tokens[i - 2], "id")) return undefined;
+  const size = (b: Binding): number => (b.scope ? b.scope.end - b.scope.start : Infinity);
+  let to: Binding | undefined;
+  for (const b of a.bindings)
+    if (b.name === tok.value && (!b.scope || inSpan(b.scope, offset)) && (!to || size(b) < size(to))) to = b;
+  return to && { span: { start: tok.start, end: tok.end }, to };
 }
 
 // ---- element signature synthesis (from the param schema) ----
@@ -306,6 +269,8 @@ function elementSignature(keyword: string, params: readonly ParamDoc[] | undefin
 export function hover(source: string, offset: number, registry: Registry = BUILTIN_REGISTRY): HoverResult | null {
   const a = analyze(source, registry);
   if (!a) return null;
+  const named = bindingAt(a, source, offset);
+  if (named) return { contents: `\`\`\`arch\n${named.to.detail}\n\`\`\``, span: named.span };
   const tok = identAt(a.tokens, offset);
   if (!tok) return null;
   const span = { start: tok.start, end: tok.end };
@@ -319,13 +284,9 @@ export function hover(source: string, offset: number, registry: Registry = BUILT
       lines.push(`- \`${p.name}\` — ${p.doc}${p.default ? ` (default ${p.default})` : ""}`);
     return { contents: lines.join("\n\n"), span };
   }
-  if (word in SETTING_KW) return { contents: `**${word}** — ${SETTING_KW[word]}`, span };
-  if (word in CONTROL_KW) return { contents: `**${word}** — ${CONTROL_KW[word]}`, span };
-  if (word in BUILTIN_SIGS)
-    return { contents: `\`\`\`arch\n${BUILTIN_SIGS[word]}\n\`\`\`\n\nBuilt-in function.`, span };
-
-  const b = resolveBinding(a.bindings, word, offset);
-  if (b) return { contents: `\`\`\`arch\n${b.detail}\n\`\`\``, span };
+  if (Object.hasOwn(SETTING_KW, word)) return { contents: `**${word}** — ${SETTING_KW[word]}`, span };
+  if (Object.hasOwn(CONTROL_KW, word)) return { contents: `**${word}** — ${CONTROL_KW[word]}`, span };
+  if (isBuiltin(word)) return { contents: `\`\`\`arch\n${BUILTIN_SIGS[word]}\n\`\`\`\n\nBuilt-in function.`, span };
 
   if (ENUM_KW.has(word)) return { contents: `**${word}** — a keyword value.`, span };
   return null;
@@ -441,8 +402,8 @@ const STAIR_PIECE_ITEMS: readonly CompletionItem[] = [
   {
     label: "flight",
     kind: "keyword",
-    detail: "flight at (x, y) size WxH",
-    doc: "A flight of a block stair: treads along its run. The first piece of the block is a flight, and so is the last unless the stair ends on winders.",
+    detail: "flight at (x, y) size WxH [risers n]",
+    doc: "A flight of a block stair: treads along its run. The first piece of the block is a flight, and so is the last unless the stair ends on winders. `risers n` counts its steps, the one onto the landing or floor at its head included, so it draws n - 1 treads; without it the treads come from the run.",
   },
   {
     label: "landing",
@@ -506,14 +467,15 @@ function stairBlockPlace(tokens: Token[], offset: number): "piece" | "clause" | 
 
 // ---- reference slots: the room and wall ids a position names (RM9.53) ----
 
-/** An authored room or wall id, or a wall category word, read off the tokens. */
+/** An authored room or wall id, a wall category word, or the id of a stair a door can stand on a
+ *  landing of (a turning one, not `dir down` here), read off the tokens. */
 interface Declared {
   name: string;
-  what: "room" | "wall" | "category";
+  what: "room" | "wall" | "category" | "stair";
   line: number;
   /** Index of the `{` opening the `component` or `level` body it is declared in; -1 at plan level. */
   scope: number;
-  /** Index of its statement's `room`/`wall`/`walls` token. */
+  /** Index of its statement's `room`/`wall`/`walls`/`landing` token. */
   at: number;
 }
 
@@ -539,6 +501,7 @@ function declaredNames(tokens: Token[], offset: number): { names: Declared[]; sc
   const names: Declared[] = [];
   const stack: number[] = []; // per open `{`: the body it belongs to, or -1
   const heads: number[] = []; // per token: the first token of its line
+  let stair = -1; // the id of the last stair statement a door may name a landing of, until one is seen
   const parens: number[] = []; // open `(`
   const opener = new Map<number, number>(); // `)` → its `(`
   let scope = -1;
@@ -558,7 +521,14 @@ function declaredNames(tokens: Token[], offset: number): { names: Declared[]; sc
       const opens = owner >= 0 && (isIdentTok(tokens[owner], "component") || isIdentTok(tokens[owner], "level"));
       stack.push(opens ? i : current);
     } else if (t.type === "rcurly") stack.pop();
-    else if (
+    else if (heads[i] === i && isIdentTok(t, "stair")) {
+      stair = idAt(tokens, i + 1);
+    } else if (isIdentTok(t, "down") && isIdentTok(prev, "dir")) stair = -1;
+    else if (stair >= 0 && isIdentTok(t, "landing") && tokens[i + 1]?.type === "ident") {
+      const { value: name, line } = tokens[stair]!;
+      names.push({ name, what: "stair", line, scope: current, at: i });
+      stair = -1;
+    } else if (
       (isIdentTok(t, "room") || isIdentTok(t, "wall")) &&
       !isIdentTok(prev, "set") &&
       !isIdentTok(prev, "against")
@@ -590,10 +560,13 @@ function lineHead(tokens: Token[], i: number): number {
   return j;
 }
 
+/** The words of an opening's statement that a room's, a wall's or a category's name follows. */
+const NAMING = ["wall", "on", "into", "between", "and"];
+
 /**
  * What the word at `offset` names when it is a reference to a room or a wall of this file, or null:
  * `rooms`; `walls` (a wall id or a category, the `wall <id|category>` clause); `on` (a wall, or a
- * room for `<room>.<edge>`); or `against` (the `wall` keyword, then the rooms). `anchor` is the last
+ * room for `<room>.<edge>`); `landings` (a door's `on <stair>.landing`); or `against` (the `wall` keyword, then the rooms). `anchor` is the last
  * token closed before the cursor, which must stand on the cursor's line: a word that ended the
  * line before is a finished statement, not a slot.
  */
@@ -602,7 +575,7 @@ function referenceSlot(
   tokens: Token[],
   anchor: number,
   offset: number,
-): "rooms" | "walls" | "on" | "against" | null {
+): "rooms" | "walls" | "on" | "landings" | "against" | null {
   const t = tokens[anchor];
   if (!t || t.type !== "ident" || source.slice(t.end, offset).includes("\n")) return null;
   const head = tokens[lineHead(tokens, anchor)]!;
@@ -618,6 +591,17 @@ function referenceSlot(
     case "into":
       return isIdentTok(tokens[anchor - 1], "swing") ? "rooms" : null;
     case "on":
+      // A door's `on` after its placement names a stair landing, not the wall it is in. The walk back
+      // ends at the statement's own word: a line may hold several.
+      if (opening)
+        for (let i = anchor - 1, placed = false; i >= 0 && tokens[i]!.line === t.line; i--) {
+          const before = tokens[i - 1];
+          // A room, wall or category of such a name is a value, not a clause or a statement.
+          if (before?.type === "equals" || NAMING.some((w) => isIdentTok(before, w))) continue;
+          if (["door", "window", "opening"].some((w) => isIdentTok(tokens[i], w)))
+            return placed && isIdentTok(tokens[i], "door") ? "landings" : "on";
+          placed ||= ["on", "at", "between", "width"].some((w) => isIdentTok(tokens[i], w));
+        }
       return opening ? "on" : null;
     case "wall":
       return isIdentTok(tokens[anchor - 1], "against") || (opening && head !== t) ? "walls" : null;
@@ -665,18 +649,37 @@ function referenceItems(source: string, tokens: Token[], anchor: number, offset:
       ? of("room")
       : slot === "walls"
         ? [...of("wall"), ...of("category")]
-        : slot === "on"
-          ? [...of("wall"), ...of("room")]
-          : [
-              { label: "wall", kind: "keyword" as const, doc: "`against wall <id|category>`: back onto a wall." },
-              ...of("room"),
-            ];
+        : slot === "landings"
+          ? of("stair").map((i) => ({ ...i, label: `${i.label}.landing` }))
+          : slot === "on"
+            ? [...of("wall"), ...of("room")]
+            : [
+                { label: "wall", kind: "keyword" as const, doc: "`against wall <id|category>`: back onto a wall." },
+                ...of("room"),
+              ];
   const seen = new Set<string>();
   return items.filter((i) => !seen.has(i.label) && seen.add(i.label));
 }
 
+/** Where `offset` stands in a string: `text`, its own words; `expr`, inside a `{…}` of it; null
+ *  outside one. `\\{` and `\\}` are the characters themselves. */
+function textAt(tokens: Token[], offset: number): "text" | "expr" | null {
+  // Inside an unterminated string is everywhere after its quote.
+  const t = tokens.find((t) => t.type === "string" && offset > t.start && offset <= t.start + 1 + (t.raw?.length ?? 0));
+  if (!t) return null;
+  let depth = 0;
+  const raw = t.raw!.slice(0, offset - t.start - 1);
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === "\\" && depth === 0) i++;
+    else if (raw[i] === "{") depth++;
+    else if (raw[i] === "}" && depth > 0) depth--;
+  }
+  return depth > 0 ? "expr" : "text";
+}
+
 /**
- * Completion items in scope at `offset`.
+ * Completion items in scope at `offset`: none in a comment or a string's own text, and in its
+ * `{…}` the words of an expression alone.
  *
  * Where a reference to a room or a wall goes (`door between ▸`, `window on ▸`, `swing into ▸`,
  * `furniture … in ▸`, `against wall ▸`, …) it returns this file's ids and nothing else (see
@@ -688,17 +691,36 @@ function referenceItems(source: string, tokens: Token[], anchor: number, offset:
  * (see {@link stairBlockPlace}). The full set is returned mid-word too — both shipped clients
  * filter by the typed prefix themselves (VS Code's handler maps items 1:1 with no `filterText`,
  * and the playground's CodeMirror source anchors the popup at the matched word's start with a
- * `validFor` pattern), so narrowing here would only fight them.
+ * `validFor` pattern), so narrowing here would only fight them. An editor can request the
+ * identifier span with `onWord`, reusing this same tokenization for its replacement range.
  */
-export function completion(source: string, offset: number, registry: Registry = BUILTIN_REGISTRY): CompletionItem[] {
+export function completion(
+  source: string,
+  offset: number,
+  registry: Registry = BUILTIN_REGISTRY,
+  onWord?: (start: number, end: number) => void,
+): CompletionItem[] {
+  const { tokens, comments } = lex(source);
+  if (comments.some((c) => offset > c.span.start && offset <= c.span.end)) return [];
+  const text = textAt(tokens, offset);
+  if (text === "text") return [];
+  const caret = offset;
+  // `s1.` with nothing after its dot is still the word `s1.landing` begins.
+  if (source[offset - 1] === "." && tokens.some((t) => t.type === "ident" && t.end === offset - 1)) offset--;
   // Fixture and stair slots replace the general list. A schedule modifier is optional, so it adds one item.
-  const { tokens } = lex(source);
   const anchor = completionAnchor(tokens, offset);
-  if (closesFurniturePrefix(tokens, anchor)) return fixtureCategoryItems();
-  const place = stairBlockPlace(tokens, offset);
-  if (place === "piece") return [...STAIR_PIECE_ITEMS];
-  const refs = referenceItems(source, tokens, anchor, offset);
-  if (refs !== null) return refs;
+  if (onWord) {
+    const token = tokens[anchor + 1];
+    const word = text ? wordAt(source, caret) : token?.type === "ident" && inTok(token, offset) ? token : undefined;
+    if (word) onWord(word.start, Math.max(word.end, caret));
+  }
+  const place = text ? "clause" : stairBlockPlace(tokens, offset);
+  if (!text) {
+    if (closesFurniturePrefix(tokens, anchor)) return fixtureCategoryItems();
+    if (place === "piece") return [...STAIR_PIECE_ITEMS];
+    const refs = referenceItems(source, tokens, anchor, offset);
+    if (refs !== null) return refs;
+  }
 
   const items: CompletionItem[] = [];
   if (isIdentTok(tokens[anchor - 1], "schedule")) {
@@ -716,69 +738,196 @@ export function completion(source: string, offset: number, registry: Registry = 
     });
   for (const [name, sig] of Object.entries(BUILTIN_SIGS)) items.push({ label: name, kind: "function", detail: sig });
 
-  const a = analyze(source, registry);
+  // A recovered statement ends at its last token. Keep the gap to the caret on this line.
+  let start = caret;
+  while (source[start - 1] === " " || source[start - 1] === "\t") start--;
+  const a = analyze(source, registry, { start, end: caret });
   if (a) {
-    for (const b of a.bindings) {
+    for (let i = 0; i < a.bindings.length; i++) {
+      const b = a.bindings[i]!;
+      // Source order matters within this pass. Earlier passes may be written below the cursor.
+      if (i >= a.orderedFrom && (b.kind === "let" || b.kind === "fn") && b.nameSpan.end >= caret) continue;
+      if (b === a.initializing) continue;
       if (b.scope === undefined || inSpan(b.scope, offset)) {
         const kind: CompletionKind = b.kind === "component" ? "component" : b.kind === "fn" ? "function" : "variable";
         items.push({ label: b.name, kind, detail: b.detail });
       }
     }
   }
-  // De-dup by label (in-scope bindings can repeat keyword names harmlessly).
+  // De-dup by label (in-scope bindings can repeat keyword names harmlessly), among what may stand
+  // here: a parameter `title` is no keyword where only an expression goes.
   const seen = new Set<string>();
-  return items.filter((i) => {
-    if (seen.has(i.label)) return false;
-    seen.add(i.label);
-    return place !== "clause" || i.kind === "variable" || i.kind === "function";
-  });
+  return items.filter(
+    (i) =>
+      (place !== "clause" || i.kind === "variable" || i.kind === "function") && !seen.has(i.label) && seen.add(i.label),
+  );
 }
 
 /** The defining occurrence's span for the symbol at `offset`, or null. */
 export function definition(source: string, offset: number, registry: Registry = BUILTIN_REGISTRY): Span | null {
   const a = analyze(source, registry);
   if (!a) return null;
+  // A room's or a wall's id, on its declaration or a reference that resolved to it (RM9.53).
   const tok = identAt(a.tokens, offset);
-  if (!tok) return null;
-  const b = resolveBinding(a.bindings, tok.value, offset);
-  return b ? b.nameSpan : null;
+  const id = tok && mayNameId(a.plan, tok) ? idDefinition(source, offset, registry) : undefined;
+  if (id) return id;
+  return bindingAt(a, source, offset)?.to.nameSpan ?? null;
 }
 
-/** All edit sites to rename the symbol at `offset` to `newName`, or null. */
+/**
+ * Could `tok` hold an authored element id: is one of its dotted segments (`west.main.left`) a
+ * name some statement declares with `id=`? Only then is the plan resolved for the reference
+ * index, so a request on any other word costs what it did.
+ */
+function mayNameId(plan: PlanNode, tok: Token): boolean {
+  const parts = new Set(tok.value.split("."));
+  let found = false;
+  eachIdName(plan, (n) => {
+    if (parts.has(n.node.id ?? "")) found = true;
+  });
+  return found;
+}
+
+/**
+ * All edit sites to rename the symbol at `offset` to `newName`, or null: nothing that can be
+ * renamed is named there, `newName` cannot be a name in every place it would be written (`if`,
+ * `my width`, a word a clause reads there), or a use may stand where it cannot be seen. For a
+ * `let`, a function, a parameter, a loop variable or a component a `newName` already in use is the
+ * author's call; for a room's or a wall's id it is refused (RM9.53, {@link renameOutcome}).
+ */
 export function rename(
   source: string,
   offset: number,
   newName: string,
   registry: Registry = BUILTIN_REGISTRY,
 ): TextEdit[] | null {
+  const out = renameOutcome(source, offset, newName, registry);
+  return out && "edits" in out ? out.edits : null;
+}
+
+export type { RenameOutcome };
+
+/**
+ * {@link rename} with its reason: the edits, why a rename of the id at `offset` is refused, or
+ * null where `offset` is on nothing that can be renamed. A room's or a wall's id (RM9.53) is
+ * renamed through the resolver's reference index (`src/lsp-ids.ts`) and refused rather than
+ * guessed; a `let`, function, parameter, loop variable or component is renamed by the scope walk
+ * ({@link renameBinding}), whose refusals are null.
+ */
+export function renameOutcome(
+  source: string,
+  offset: number,
+  newName: string,
+  registry: Registry = BUILTIN_REGISTRY,
+): RenameOutcome | null {
   const a = analyze(source, registry);
   if (!a) return null;
   const tok = identAt(a.tokens, offset);
-  if (!tok) return null;
-  const target = resolveBinding(a.bindings, tok.value, offset);
-  if (!target) return null;
-  // The name written anywhere in a plugin statement whose expressions are unknown (a string's
-  // `{…}` included) may be a use that cannot be edited: refuse the whole rename rather than
-  // leave one bound to nothing (AF27). An identifier is word characters, so `\b` bounds it.
-  const word = new RegExp(`\\b${target.name}\\b`);
-  if (a.opaque.some((sp) => word.test(source.slice(sp.start, sp.end)))) return null;
+  if (tok && mayNameId(a.plan, tok)) {
+    const id = renameId(source, offset, newName, registry);
+    if (id && "edits" in id) {
+      const old = source.slice(id.edits[0]!.span.start, id.edits[0]!.span.end);
+      const why = pluginHolds(a, source, registry, old) ?? pluginHolds(a, source, registry, newName);
+      if (why !== undefined) return { refused: why };
+    }
+    if (id) return id;
+  }
+  const edits = renameBinding(a, source, offset, newName, registry);
+  if (edits) return { edits };
+  // In a string's `{…}` on a word that names an id: no lookup is recorded there, so say so.
+  if (textAt(a.tokens, offset) === "expr") {
+    let [start, end] = [offset, offset];
+    while (/[\w.]/.test(source[start - 1] ?? "")) start--;
+    while (/[\w.]/.test(source[end] ?? "")) end++;
+    const parts = new Set(source.slice(start, end).split("."));
+    let id: string | undefined;
+    eachIdName(a.plan, (n) => {
+      if (n.node.id !== undefined && parts.has(n.node.id)) id = n.node.id;
+    });
+    if (id !== undefined)
+      return {
+        refused: `"${id}" inside a string's \`{…}\` is not followed to the element it names; rename the id at its \`id=\` or at a reference outside a string`,
+      };
+  }
+  return null;
+}
 
-  const spans: Span[] = [target.nameSpan];
-  for (const r of a.refs) {
-    if (r.name !== target.name) continue;
-    const b = resolveBinding(a.bindings, r.name, r.span.start);
-    if (b && b.nameSpan.start === target.nameSpan.start && b.nameSpan.end === target.nameSpan.end) spans.push(r.span);
+/**
+ * Why an element id `name` cannot be renamed for the plan's plugin statements: one declares it
+ * among the ids it reads (`reads().ids`, which carry no position to edit), or it is written in
+ * text whose names are not all known ({@link Analysis.opaque}: a plugin statement whose references
+ * are unknown, AF27, and what the parser refused or read past).
+ */
+function pluginHolds(a: Analysis, source: string, registry: Registry, name: string): string | undefined {
+  let declared: string | undefined;
+  eachStatement(a.plan, (s) => {
+    const p = pluginDefOf(registry, s.kind);
+    if (p && declared === undefined && statementReads(s, p)?.ids.includes(name)) declared = s.kind;
+  });
+  if (declared !== undefined)
+    return `the plugin statement \`${declared}\` reads the id "${name}", and where it writes it is not known`;
+  const word = new RegExp(`(?<![\\p{L}\\p{N}_])${name}(?![\\p{L}\\p{N}_])`, "u");
+  return a.opaque.some((sp) => word.test(source.slice(sp.start, sp.end)))
+    ? `"${name}" is written in text that is not read: a statement that does not parse, a setting a later one overrides, or a plugin statement whose references are unknown`
+    : undefined;
+}
+
+/** The rename of a binding: a `let`, function, parameter, loop variable or component (RM9.560). */
+function renameBinding(
+  a: Analysis,
+  source: string,
+  offset: number,
+  newName: string,
+  registry: Registry,
+): TextEdit[] | null {
+  const target = occurrenceAt(a, offset)?.to;
+  if (!target || !/^[A-Za-z_]\w*$/.test(newName) || /^(if|true|false)$/.test(newName)) return null;
+  const root = rootOf(target);
+  if (root.mixed) return null;
+  // The name written in text that was not read, or in a plugin statement whose expressions are
+  // unknown (a string's `{…}` included), and no use found there, may be a use that cannot be
+  // edited: refuse the whole rename rather than leave one bound to nothing (AF27). An identifier is
+  // word characters, so `\b` bounds it.
+  if (a.opaque.length > 0) {
+    const read = new Set(a.occurrences.map((o) => o.span.start));
+    for (const m of source.matchAll(new RegExp(`\\b${target.name}\\b`, "g")))
+      if (!read.has(m.index) && a.opaque.some((sp) => sp.start <= m.index && m.index < sp.end)) return null;
   }
-  // De-dup spans (a def site may also be collected as a ref).
-  const seen = new Set<string>();
-  const edits: TextEdit[] = [];
-  for (const s of spans) {
-    const key = `${s.start}:${s.end}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    edits.push({ span: s, newText: newName });
+
+  const starts = new Set<number>();
+  for (const o of a.occurrences) if (rootOf(o.to) === root) starts.add(o.span.start);
+  const edits = [...starts].map((start) => ({ span: { start, end: start + target.name.length }, newText: newName }));
+
+  // Read the renamed statements back: each site must still be a name there. Only the grammar knows
+  // which words an expression, a call or a clause takes for its own at each place. (A second
+  // component of one name is not read at all, and is a name in use.)
+  if (target.kind === "component" && a.plan.components.has(newName)) return edits;
+  const sites = [...starts].sort((x, y) => x - y);
+  let out = "";
+  let from = 0;
+  const wanted: number[] = [];
+  let k = 0;
+  // An `if` in place of each run left out: it begins a statement everywhere, so the one before
+  // never reads on into the one after.
+  let apart = false;
+  for (const cut of [...unread(a.plan, source, a.tokens, sites), { start: source.length, end: source.length }]) {
+    for (; k < sites.length && sites[k]! < cut.start; k++) {
+      out += source.slice(from, sites[k]);
+      wanted.push(out.length);
+      out += newName;
+      apart = false;
+      from = sites[k]! + target.name.length;
+    }
+    while (k < sites.length && sites[k]! < cut.end) k++;
+    const between = source.slice(from, cut.start);
+    out += between;
+    if (between.trim() !== "") apart = false;
+    if (cut.end > cut.start && !apart) out += "if 0 {}";
+    apart = true;
+    from = cut.end;
   }
-  return edits;
+  const named = new Set(analyze(out, registry)?.occurrences.map((o) => o.span.start));
+  return wanted.every((at) => named.has(at)) ? edits : null;
 }
 
 // ---- code actions (quickfix) ----
@@ -883,13 +1032,18 @@ export function signatureHelp(
   const a = analyze(source, registry);
   if (!a) return null;
   // Walk tokens before the cursor, tracking open calls and the active argument.
-  const stack: { callee?: string; commas: number }[] = [];
+  // A comma inside an array (`lists` open) parts its items, not the arguments.
+  const stack: { callee?: string; commas: number; lists: number }[] = [];
   let prev: Token | undefined;
   for (const t of a.tokens) {
     if (t.start >= offset) break;
-    if (t.type === "lparen") stack.push({ callee: prev && prev.type === "ident" ? prev.value : undefined, commas: 0 });
+    const top = stack[stack.length - 1];
+    if (t.type === "lparen")
+      stack.push({ callee: prev && prev.type === "ident" ? prev.value : undefined, commas: 0, lists: 0 });
     else if (t.type === "rparen") stack.pop();
-    else if (t.type === "comma" && stack.length) stack[stack.length - 1]!.commas++;
+    else if (top && t.type === "lbracket") top.lists++;
+    else if (top && t.type === "rbracket" && top.lists > 0) top.lists--;
+    else if (top && t.type === "comma" && top.lists === 0) top.commas++;
     if (t.type !== "eof") prev = t;
   }
   const top = stack[stack.length - 1];
@@ -904,7 +1058,7 @@ export function signatureHelp(
     const params = m?.[1] ? m[1].split(",").map((s) => s.trim()) : [];
     return { label: fn.detail.replace(/ = …$/, ""), params, activeParameter: top.commas };
   }
-  if (top.callee in BUILTIN_SIGS) {
+  if (isBuiltin(top.callee)) {
     const sig = BUILTIN_SIGS[top.callee]!;
     const m = /\(([^)]*)\)/.exec(sig);
     const params = m?.[1] ? m[1].split(",").map((s) => s.trim()) : [];

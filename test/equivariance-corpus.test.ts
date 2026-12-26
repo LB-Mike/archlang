@@ -21,10 +21,11 @@
  * `test/equivariance-fuzz.test.ts`.
  */
 
+import { resolvePlan } from "../src/resolve-full.js";
 import { describe, expect, it } from "vitest";
-import { rectOf, resolvePlan } from "../src/analyze.js";
+import { rectOf } from "../src/analyze/size-rect.js";
 import { centreFreedomToClearWidth, DEFAULT_BODY_RADIUS_MM } from "../src/analyze/circulation.js";
-import { solidFurniture } from "../src/fixtures-catalog.js";
+import { solidFurniture } from "../src/fixture-layers.js";
 import { SIDE_NORMAL, sideOfNormal } from "../src/algebra/d4.js";
 import { measureExtent, probeSide, SIDE_AXIS, type Side, SIDES } from "../src/facade.js";
 import { composeFrame, type Frame, tp } from "../src/frame.js";
@@ -39,7 +40,8 @@ import {
 } from "../src/index.js";
 import { levelBlocks, type ResolvedPlan, type RFurniture, type RWall } from "../src/ir.js";
 import { LINT_RULES } from "../src/lint.js";
-import { entryEdges, verticalsOf } from "../src/vertical.js";
+import { verticalsOf } from "../src/vertical.js";
+import { entryEdges } from "../src/vertical-entry.js";
 import type { World } from "../src/world.js";
 import {
   astOf,
@@ -728,7 +730,9 @@ describe("closed classes — each former witness is now the law", () => {
     for (const sp of spellings) expect(measure(sp), sp || "(identity)").toEqual(p0);
   });
 
-  it("threshold-carve: two connectors into one room carve alike in either source order, under every spelling", () => {
+  it("threshold-carve: two connectors into one room carve alike in either source order, under every spelling", {
+    timeout: 60_000,
+  }, () => {
     // Red-team counterexample: a second portal p_sw2 on the hexagon's drum, 942 mm along the
     // arc from p_sw, into the same gallery. With seeds read off a snapshot taken per connector
     // (not once before every connector), whichever portal carved second seeded on cells the

@@ -1,7 +1,7 @@
 /**
  * The stair facts `describe()` and the stair rules share: each stair's landings and what cuts them
- * short ({@link storeyStairs}), the run a climb needs ({@link minimumRun}, {@link leastRun}) and the
- * treads and risers a stair draws ({@link drawnTreads}, {@link drawnRisers}).
+ * short ({@link storeyStairs}) and the run a climb needs ({@link minimumRun}, {@link leastRun}). The
+ * treads and risers a stair draws are `../stair-rise.ts`, re-exported here.
  *
  * Kept apart from the rules (`./rules/stairs.ts`): `describe()` reaches these through
  * `./clearance-facts.ts` and `./stair-step-facts.ts`, so they are on the compile path, and a bundle
@@ -12,10 +12,10 @@
  */
 
 import type { Point } from "../ast.js";
-import { outdoorsOf, pointInRoomBox } from "../analyze.js";
+import { pointInRoomBox } from "../analyze.js";
+import { outdoorsOf } from "../analyze/access-graph.js";
 import { oppositeSide, type Side } from "../algebra/d4.js";
 import { groundWalkable, outdoorRing } from "../elements/outdoor.js";
-import { treadCount } from "../elements/vertical-glyphs.js";
 import { normal, rectCorners, sub, unit, type WallSegment } from "../geometry.js";
 import { VERTEX_EPS, rectRing } from "../geometry/polygon.js";
 import type { BBox } from "../geometry/rect.js";
@@ -23,20 +23,25 @@ import type { ROpening, ROutdoor, RStair, RStairPiece, RVoid } from "../ir.js";
 import {
   boardedFlight,
   flightEnd,
-  flightRun,
   flightsOf,
   isBlockStair,
-  pastLanding,
   piecesOf,
   type RBlockStair,
   runAxis,
   tailEdge,
-  winderTreads,
+  verticalRect as rectOf,
 } from "../vertical.js";
+import { flightRun } from "../vertical-reach.js";
+import { writesRisers } from "./run-standing.js";
 import { rectToArc } from "./clearance-measure.js";
 import { type BuildingContext, judgesAsDwelling, type LintContext } from "./context.js";
 import { MODEL_RANGE_MM } from "../num-format.js";
+import { drawnRisers, drawnTreads, landingRise, landingRisers, risersBelow, winderRisers } from "../stair-rise.js";
 import { sameBlock } from "./block-stair-match.js";
+import { climbRise } from "./shaft-neighbours.js";
+import { maxOf, minOf } from "../many.js";
+
+export { drawnRisers, drawnTreads, landingRisers, rectOf, winderRisers };
 
 /** The least landing length in a building other than a dwelling: Approved Document K (2013)
  *  1.23a, "an unobstructed length a minimum of 1200mm on each landing" [V]. */
@@ -58,7 +63,7 @@ export interface TurnLeg {
   flight: "arrives" | "leaves";
   /** How far the landing runs along that flight, from the flight's step to its far edge. */
   runs: number;
-  /** How high the landing stands over this stop's floor, the rise spread over the flights. On a stop
+  /** How high the landing stands over this stop's floor, the rise shared by the drawn risers. On a stop
    *  that comes down it stands below that floor and every wall above it, so past any wall's height. */
   level: number;
 }
@@ -76,14 +81,6 @@ export interface Landing {
   /** On a `turn`, the leg read ({@link turnLegs}). */
   turn?: TurnLeg;
 }
-
-/** A stair's footprint rectangle. */
-export const rectOf = (v: { at: Point; size: { w: number; h: number } }): BBox => ({
-  x: v.at.x,
-  y: v.at.y,
-  w: v.size.w,
-  h: v.size.h,
-});
 
 /** The run's length along its flight axis; on a block stair, the sum of its flights. */
 export const runLength = (v: RStair): number => flightsOf(v).reduce((n, f) => n + flightRun(f), 0);
@@ -185,16 +182,18 @@ function readsTurns(v: RBlockStair, ctx: LintContext): boolean {
 function turnLegs(v: RStair, ctx: LintContext): Array<[Landing, Landing]> {
   if (!isBlockStair(v) || !readsTurns(v, ctx)) return [];
   const flights = flightsOf(v);
-  const total = climbLength(v);
   const up = v.dir === "up";
+  const below = up ? risersBelow(v) : undefined;
+  const total = up ? drawnRisers(v) : 0;
   const along = (f: RStair, l: RStairPiece): number => (runAxis(f) === "y" ? l.size.h : l.size.w);
-  let walked = 0;
   return v.landings.flatMap((piece, i): Array<[Landing, Landing]> => {
     const [a, b] = [flights[i]!, flights[i + 1]!];
-    walked += flightRun(a);
     // Winders are steps, not floor to stand on: there is no landing to measure.
     if (piece.winders !== undefined) return [];
-    const level = up ? (ctx.ir.storeyHeight * walked) / total : Number.POSITIVE_INFINITY;
+    // Compare the wall and the landing above the same floor, before rounding for display.
+    const level = below
+      ? landingRise(below[i]!, climbRise(v, ctx.ir, ctx.building.shaftNeighbours?.get(v.id)), total)
+      : Number.POSITIVE_INFINITY;
     const leg = (f: RStair, edge: Side, flight: TurnLeg["flight"]): Landing => ({
       end: "turn",
       edge,
@@ -280,15 +279,15 @@ function spend(m: GroundMeter, n: number): boolean {
   return true;
 }
 
-const FACTS = new WeakMap<LintContext, StoreyStairs | null>();
+const FACTS = new WeakMap<LintContext["verticals"], StoreyStairs | null>();
 
 /**
  * The stair facts of `ctx`'s storey, measured once and shared by the five rules (memoised on the
- * context). `null` when there is no stair, or when measuring the landings would pass
+ * context's runs, which a context spread for a hint keeps, unless it redraws one). `null` when there is no stair, or when measuring the landings would pass
  * {@link MAX_STAIR_WORK} (the caller files `stair-budget`).
  */
 export function storeyStairs(ctx: LintContext): StoreyStairs | null {
-  if (FACTS.has(ctx)) return FACTS.get(ctx)!;
+  if (FACTS.has(ctx.verticals)) return FACTS.get(ctx.verticals)!;
   const stairs = ctx.verticals.filter((v): v is RStair => v.kind === "stair");
   let result: StoreyStairs | null = null;
   if (stairs.length > 0) {
@@ -351,7 +350,7 @@ export function storeyStairs(ctx: LintContext): StoreyStairs | null {
       if (!meter.over) result = measured;
     }
   }
-  FACTS.set(ctx, result);
+  FACTS.set(ctx.verticals, result);
   return result;
 }
 
@@ -396,14 +395,20 @@ function clipToRect(poly: readonly Point[], r: BBox): Point[] {
 function hasArea(ps: readonly Point[]): boolean {
   const xs = ps.map((p) => p.x);
   const ys = ps.map((p) => p.y);
-  return Math.max(...xs) - Math.min(...xs) > VERTEX_EPS && Math.max(...ys) - Math.min(...ys) > VERTEX_EPS;
+  return maxOf(xs) - minOf(xs) > VERTEX_EPS && maxOf(ys) - minOf(ys) > VERTEX_EPS;
 }
+
+/** {@link wallBodies} by the storey's segments: a stair read again as redrawn finds them made. */
+const BODIES = new WeakMap<LintContext["wallSegs"], WallBody[]>();
 
 /** A wall's straight body as quads, with each leaf-less cased opening's span cut out (a doorway
  *  with no leaf is passable; a door's closed leaf stands in the wall, so it stays). A curved wall
  *  is not here: a landing it stands near is not judged (`curved-landing-wall`). */
 function wallBodies(ctx: LintContext): WallBody[] {
+  const made = BODIES.get(ctx.wallSegs);
+  if (made) return made;
   const out: WallBody[] = [];
+  BODIES.set(ctx.wallSegs, out);
   for (const seg of ctx.wallSegs) {
     if (seg.arc) continue;
     const len = Math.hypot(seg.b.x - seg.a.x, seg.b.y - seg.a.y);
@@ -445,6 +450,39 @@ function wallBodies(ctx: LintContext): WallBody[] {
   return out;
 }
 
+/** How far past landing `l`'s step `poly` first stands in `probe`, the middle half of the landing's band:
+ *  `null` when it misses it, or only touches it and `solid` is asked. */
+function standsAt(
+  poly: readonly Point[],
+  l: Pick<Landing, "rect" | "edge">,
+  probe: BBox,
+  solid: boolean,
+): number | null {
+  const clipped = clipToRect(poly, probe);
+  if (clipped.length < 3 || (solid && !hasArea(clipped))) return null;
+  let d = Infinity;
+  for (const p of clipped) d = Math.min(d, pastEdge(l.rect, l.edge, p));
+  return Math.max(0, d);
+}
+
+/**
+ * How deep the floor beyond the foot and beyond the head of `v` stands clear of the stair's own other
+ * pieces, each up to `need`: what {@link landingBlock} reads as `ownPiece`, for a stair a hint is about to
+ * quote, so a redrawing never takes the landing its own stair is stepped off onto.
+ */
+export function ownLandingClear(v: RStair, need: number): [foot: number, head: number] {
+  const clear = (top: boolean): number => {
+    const { flight, edge } = flightEnd(v, top);
+    const l: Landing = { end: top ? "head" : "foot", edge, rect: rectOf(flight), width: v.width };
+    const probe = beyond(l.rect, edge, need, l.width / 2);
+    return ownPieces(v, l).reduce(
+      (n, p) => Math.min(n, standsAt(rectCorners(p.x, p.y, p.w, p.h), l, probe, false) ?? need),
+      need,
+    );
+  };
+  return [clear(false), clear(true)];
+}
+
 /**
  * How deep the floor stands clear beyond landing `l`'s step, up to `need`: the nearest wall body
  * (cased openings cut out), another of the stair's own `pieces` or, at a foot, `void`, met across
@@ -469,14 +507,10 @@ function landingBlock(
   const probe = beyond(r, l.edge, need, l.width / 2);
   let best: LandingBlock | null = null;
   const consider = (poly: readonly Point[], what: LandingBlock["what"]): void => {
-    const clipped = clipToRect(poly, probe);
-    if (clipped.length < 3) return;
     // A touch is not an overlap: a wall whose face is the landing's edge stands beside it, not in it,
     // and so does a void that ends at the step (the stairwell of a flight below, under this one).
-    if ((l.end === "turn" || "void" in what) && !hasArea(clipped)) return;
-    let d = Infinity;
-    for (const p of clipped) d = Math.min(d, pastEdge(r, l.edge, p));
-    d = Math.max(0, d);
+    const d = standsAt(poly, l, probe, l.end === "turn" || "void" in what);
+    if (d === null) return;
     if (d + VERTEX_EPS < need && (best === null || d < best.depth)) best = { depth: d, what };
   };
   for (const b of bodies) consider(b.quad, { wall: b.seg });
@@ -784,51 +818,77 @@ export function flightsShort(
   return "undecided";
 }
 
+/** A flight whose treads are shallower than the ruleset asks. */
+export interface TightFlight {
+  /** Its number, from 1 in climbing order. */
+  flight: number;
+  risers: number;
+  run: number;
+  /** The going each of its treads needs. */
+  going: number;
+  /** The run its treads need at that going. */
+  need: number;
+  /** It writes no `risers`: the two treads any flight draws at least do not fit it. */
+  unwritten?: true;
+}
+
+/**
+ * The flights of `v` that write more `risers` than their run holds treads of `stairMinGoingMm`
+ * (card RM9.501): a count written past that would otherwise clear `W_STAIR_RISER_TOO_HIGH` on treads
+ * no foot fits. Judged under valid limits only ({@link stairLimitsValid}).
+ */
+export function tightFlights(v: RStair, rules: StairLimits): TightFlight[] {
+  if (!writesRisers(v) || !stairLimitsValid(rules)) return [];
+  return flightsOf(v).flatMap((f, i) => {
+    if (f._risers === undefined) return [];
+    const run = flightRun(f);
+    const going = rules.stairMinGoingMm;
+    const need = (f._risers - 1) * going;
+    return run + VERTEX_EPS < need ? [{ flight: i + 1, risers: f._risers, run, going, need }] : [];
+  });
+}
+
+/**
+ * The flights of a turning stair too steep on their own, although the whole climb passes and
+ * {@link tightFlights} finds none (card RM9.503). Two kinds. One writes `risers` whose treads hold the least going,
+ * but under a pitch cap the riser the storey is climbed on asks a longer one ({@link goingFor}): 2 risers on 220 mm
+ * climb 211 mm at 43.8 degrees. The other writes none and is so short that the two treads any flight draws at
+ * least do not fit it; a longer one draws a tread per nominal going, a count nobody wrote, and is judged only as
+ * part of the climb.
+ */
+export function steepFlights(v: RStair, rise: number, rules: StairLimits): TightFlight[] {
+  if (!isBlockStair(v) || !stairLimitsValid(rules) || !(rise > 0)) return [];
+  const capped = goingFor(rise / drawnRisers(v), rules);
+  return flightsOf(v).flatMap((f, i): TightFlight[] => {
+    const run = flightRun(f);
+    const unwritten = f._risers === undefined;
+    if (unwritten && run + VERTEX_EPS >= 2 * rules.stairMinGoingMm) return [];
+    const treads = unwritten ? drawnTreads(v)[i]! : f._risers! - 1;
+    const going = unwritten ? rules.stairMinGoingMm : capped;
+    const need = treads * going;
+    if (run + VERTEX_EPS >= need) return [];
+    return [{ flight: i + 1, risers: treads + 1, run, going, need, ...(unwritten ? { unwritten } : {}) }];
+  });
+}
+
 /**
  * The run `clearances` quotes against `v`: {@link minimumRun}'s, or, where {@link flightsShort}
- * reports, what the flights come to once lengthened, so a run under it is the warning's reading.
+ * reports, what the flights come to once lengthened, so a run under it is the warning's reading. Where
+ * a flight's written `risers` do not fit it ({@link tightFlights}), no less than the flights come to
+ * with room for them.
  */
 export function leastRun(v: RStair, rise: number, rules: StairLimits, need: RunNeed): number {
+  const own = tightFlights(v, rules);
+  const tight = own.length > 0 ? own : steepFlights(v, rise, rules);
+  const roomy = tight.length > 0 ? tight.reduce((n, t) => n + (t.need - t.run), runLength(v)) : 0;
+  return Math.max(roomy, runNeeded(v, rise, rules, need));
+}
+
+function runNeeded(v: RStair, rise: number, rules: StairLimits, need: RunNeed): number {
   const short = flightsShort(v, rise, rules, need);
   if (short === null || short === "undecided") return need.run;
   return short.lengthen.reduce((n, l) => n + (l.to - l.from), runLength(v));
 }
-
-/** The tread divisions each flight of `v` draws, in climbing order: the glyph's own count
- *  ({@link treadCount} of the flight's run), which the 3D preview builds its treads on. */
-export const drawnTreads = (v: RStair): number[] => flightsOf(v).map((f) => treadCount(flightRun(f)));
-
-const rectOfPiece = (p: { at: Point; size: { w: number; h: number } }): BBox => ({
-  x: p.at.x,
-  y: p.at.y,
-  w: p.size.w,
-  h: p.size.h,
-});
-
-/** Per landing of `v` in climbing order, the risers drawn across it beyond the one step a level
- *  landing is: one per line {@link winderTreads} draws across it, as the plan's glyph draws them (a
- *  landing of `winders n` beside both its flights draws n − 1, splitting it into n steps; a level
- *  landing, 0). The winders a stair ends on climb one more, off the last of them onto the floor above,
- *  the riser a last flight has at its head. None on a straight stair. `describe --facts stairs` reports these counts. */
-export function landingRisers(v: RStair): number[] {
-  if (!isBlockStair(v)) return [];
-  const flights = flightsOf(v);
-  return v.landings.map(
-    (l, i) => winderTreads(l, rectOfPiece(flights[i]!), pastLanding(v, i)).length + (l.exit === undefined ? 0 : 1),
-  );
-}
-
-/** The tapered steps a block stair's winder landings draw beyond the one step a level landing is:
- *  the sum of {@link landingRisers}. */
-export function winderRisers(v: RStair): number {
-  return landingRisers(v).reduce((n, r) => n + r, 0);
-}
-
-/** The risers `v`'s drawing climbs on: one per tread, one at each flight's head, where the last
- *  riser lands on the landing or the floor above, and one per winder line ({@link winderRisers}).
- *  This is the 3D preview's `stairRisers`, which builds a winder landing as its tapered steps, one
- *  riser each, cut on these same lines. */
-export const drawnRisers = (v: RStair): number => drawnTreads(v).reduce((n, t) => n + t + 1, 0) + winderRisers(v);
 
 /**
  * The goings a winder landing of `winders` tapered steps earns on a stair `width` wide, against a
@@ -845,7 +905,7 @@ export function winderGoings(winders: number, width: number, going: number): num
 
 /** The walking line across a winder landing of a stair `width` wide: the quarter arc of radius
  *  `width / 2` round its inner corner (mm). The landing's tread lines fan from that corner at
- *  equal angles ({@link winderTreads}), so each of its `n` winders takes `arc / n` of it. */
+ *  equal angles (`winderTreads`), so each of its `n` winders takes `arc / n` of it. */
 export function walkingLineArc(width: number): number {
   return (Math.PI / 2) * (width / 2);
 }

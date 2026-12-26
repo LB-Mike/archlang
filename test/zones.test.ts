@@ -1,10 +1,10 @@
 /** zone — byte identity (a zone draws nothing and moves nothing); zone — declared membership and nesting paths; zone — inside `level` blocks; zone — the grouped RO… */
 
+import { resolve } from "../src/resolve-full.js";
 import { readFileSync } from "node:fs";
 import { describe as suite, expect, it } from "vitest";
 import { compile, describe, format, lint, repair } from "../src/index.js";
 import { parse } from "../src/parser.js";
-import { resolve } from "../src/ir.js";
 import { runArch } from "./helpers/cli.js";
 
 /**
@@ -602,11 +602,12 @@ zone w { room id=a at (0,0) size 3000x3000 } }`;
   });
 
   it("completes inside a zone body (the LSP sees through the wrapper)", async () => {
+    // Preserve the final space in "size ". Without it the failed lookup puts the cursor at offset 4.
     const src = `plan "P" {
   units mm
   let W = 4000
   zone z "Z" {
-    room at (0,0) size
+    room at (0,0) size\x20
   }
 }`;
     const r = await run(["complete", "-", "--at", String(src.indexOf("size ") + 5), "--json"], src);

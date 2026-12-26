@@ -8,6 +8,7 @@
  * in the marks of the window itself.
  */
 
+import { resolve } from "../src/resolve-full.js";
 import { readFileSync } from "node:fs";
 import { describe as suite, expect, it } from "vitest";
 import {
@@ -39,7 +40,6 @@ import { doorLeaves, doorSwing } from "../src/geometry.js";
 import { DOOR_KIND_CLAUSES, DOOR_KINDS, KEYWORDS, WINDOW_KIND_HINGED, WINDOW_KINDS } from "../src/grammar/tokens.js";
 import { openingRows } from "../src/opening-schedule.js";
 import { parse } from "../src/parser.js";
-import { resolve } from "../src/ir.js";
 import type { RDoor, ResolvedElement } from "../src/ir.js";
 import { BUILTIN_REGISTRY } from "../src/registry.js";
 import type { SceneNode } from "../src/scene.js";
@@ -713,14 +713,16 @@ suite("`door glazed_sliding` is a door", () => {
     expect(d.open).toBe(0.5);
   });
 
-  it("the access graph, the entrance and every door rule read it as `sliding`, but for the width", () => {
+  it("the access graph, the entrance and every door rule read it as `sliding`, but for the width and the daylight", () => {
     const facts = (kind: string) => {
       const d = describePlan(TERRACE(kind));
       return { main: d.access.mainEntrance, doors: d.doors.map(({ kind: _k, ...rest }) => rest) };
     };
     expect(facts("glazed_sliding")).toEqual(facts("sliding"));
     const codes = (src: string): string[] => lint(src).map((x) => x.code ?? "");
-    expect(codes(TERRACE("glazed_sliding"))).toEqual(codes(TERRACE("sliding")));
+    // The one difference: the glass lights the living room (RM9.528).
+    expect(codes(TERRACE("sliding"))).toEqual(["W_HABITABLE_NO_WINDOW"]);
+    expect(codes(TERRACE("glazed_sliding"))).toEqual([]);
   });
 
   it("no wide-leaf warning, and it serves a balcony", () => {

@@ -45,6 +45,7 @@
  * precedent): ~50 one-line `.arch` files in a directory would be far worse to review.
  */
 
+import { resolvePlan } from "../src/resolve-full.js";
 import { describe, expect, it } from "vitest";
 import { compile, describe as describePlan, lint, ERROR_CATALOG } from "../src/index.js";
 import {
@@ -61,7 +62,6 @@ import {
 } from "../scripts/gen-llm-spec.js";
 import { AUTO_DIMS_MODES, AXIS_ALIGNS, FURNITURE_ANCHORS, OUTDOOR_KINDS, REL_ALIGNS } from "../src/ast.js";
 import { KEYWORDS } from "../src/grammar/tokens.js";
-import { resolvePlan } from "../src/analyze.js";
 import { travelVector, verticalsOf } from "../src/vertical.js";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -158,6 +158,17 @@ const POSITIVE: Snippet[] = [
   },
   {
     keyword: "wall",
+    // RM9.63: the author's annotation, a bare word anywhere among the head clauses.
+    note: "`load_bearing` after the other head clauses, before them, and on a pairwise wall",
+    src: plan(
+      `  room id=a at (0,0) size 4000x5000\n  room id=b at (4000,0) size 4000x5000\n` +
+        `  wall id=t garden thickness 300 status new retaining right load_bearing { (0,6000) (6000,6000) }\n` +
+        `  wall id=u garden thickness 300 load_bearing material brick { (0,7000) (6000,7000) }\n` +
+        `  wall id=p partition thickness 100 load_bearing between a and b`,
+    ),
+  },
+  {
+    keyword: "wall",
     note: "the pairwise forms (ADR 0028 §4): `between <A> and <B>`, `around [<A> …]`",
     src: plan(
       `  room id=a at (0,0) size 4000x5000\n  room id=b at (4000,0) size 4000x5000\n` +
@@ -191,6 +202,14 @@ const POSITIVE: Snippet[] = [
     src: plan(
       `  room id=a at (0,0) size 4000x3000 floor boards 240x7000 joint 1 along y origin (1845,0)\n` +
         `  room id=b at (4000,0) size 3000x3000 floor boards 180x2000 along 30`,
+    ),
+  },
+  {
+    keyword: "room",
+    note: "by its clear size: both edge classes named, the placement's edge left to the default",
+    src: plan(
+      `  room id=a at (0,0) clear 3000x3000 faces bottom exterior\n` +
+        `  room id=b right-of a clear 2000x3000 faces left partition\n  walls from rooms exterior 200 partition 100`,
     ),
   },
   {
@@ -312,6 +331,13 @@ const POSITIVE: Snippet[] = [
     src: plan(
       `${BOX}\n  door on w1 at 50% width 900 hinge left swing in head 2100\n` +
         `  door sliding on w1 at 20% width 900 slide left open 0.5 head 2400`,
+    ),
+  },
+  {
+    keyword: "door",
+    note: "a door on the one landing of a turning stair",
+    src: plan(
+      `  wall id=n exterior thickness 200 { (0,900) (4000,900) }\n  stair id=s dir up width 1000 {\n    flight at (0,2000) size 1000x1400\n    landing at (0,1000) size 2000x1000\n    flight at (1000,2000) size 1000x1400\n  }\n  door on n at 1000 width 900 on s.landing 1`,
     ),
   },
   {
@@ -883,6 +909,18 @@ const POSITIVE: Snippet[] = [
       keep("on axis <label> <wall|column>, a wall", "keep on axis 2 p"),
       keep("on axis <label> <wall|column>, a column", "column id=c at (3800,2000) size 400x400\n  keep on axis 2 c"),
       keep("fixed <d> at <mm>, the axis datum", "keep fixed axis 2 at 4000"),
+      keep(
+        "site setback, each side once",
+        "site { street south boundary (-5000,-5000) (13000,-5000) (13000,12000) (-5000,12000) }\n  keep site setback front 3000 side 2000 rear 3000",
+      ),
+      keep(
+        "site coverage max <n>%",
+        "site { street south boundary (-5000,-5000) (13000,-5000) (13000,12000) (-5000,12000) }\n  keep site coverage max 40%",
+      ),
+      keep(
+        "site far max <n>, hard spelled",
+        "site { street south boundary (-5000,-5000) (13000,-5000) (13000,12000) (-5000,12000) }\n  keep site far max 1.2 hard",
+      ),
       {
         keyword: "keep",
         note: "stacked at the root of a multi-storey plan, a stair on levels 1 and 2",
@@ -911,6 +949,12 @@ interface Negative {
 }
 
 const NEGATIVE: Negative[] = [
+  {
+    code: "W_SET_VALUE_WORD",
+    channel: "compile",
+    note: "a `set door` key other than `hinge` and `swing`, which nothing reads (RM9.555)",
+    src: plan(`  set door(width: 900)\n  room id=r1 at (0,0) size 4000x3000`),
+  },
   {
     code: "E_DUP_CLAUSE",
     channel: "compile",
@@ -1023,6 +1067,20 @@ const NEGATIVE: Negative[] = [
     src: plan(`  room id=p polygon (0,0) (2000,0) (4000,0)`),
   },
   {
+    code: "E_ROOM_CLEAR",
+    channel: "compile",
+    note: "a clear size needs the thicknesses of a `walls from rooms` beside the room",
+    src: plan(`  room id=a at (0,0) clear 3000x3000`),
+  },
+  {
+    code: "E_ROOM_CLEAR_EDGE",
+    channel: "compile",
+    note: "an edge taken as a partition that carries the exterior wall",
+    src: plan(
+      `  room id=a at (0,0) clear 3000x3000 faces top partition\n  walls from rooms exterior 200 partition 100`,
+    ),
+  },
+  {
     code: "E_ROOM_ALIGN",
     channel: "compile",
     note: "the `align` value set is closed — an out-of-set word USED to draw as `align top` in silence",
@@ -1128,6 +1186,14 @@ const NEGATIVE: Negative[] = [
     note: "`at center` on an L wrapped round a room does not pick one of the edges they share",
     src: plan(
       `  room id=liv polygon (0,0) (6000,0) (6000,3000) (3000,3000) (3000,6000) (0,6000)\n  room id=bed at (3000,3000) size 3000x3000\n  walls from rooms exterior 200 partition 100\n  door between liv and bed at center width 800`,
+    ),
+  },
+  {
+    code: "E_DOOR_LANDING",
+    channel: "compile",
+    note: "`on <stair>.landing` on the storey the stair comes down to: the door is written on the one below",
+    src: plan(
+      `  wall id=n exterior thickness 200 { (0,900) (4000,900) }\n  stair id=s dir down width 1000 {\n    flight at (0,2000) size 1000x1400\n    landing at (0,1000) size 2000x1000\n    flight at (1000,2000) size 1000x1400\n  }\n  door on n at 1000 width 900 on s.landing`,
     ),
   },
   {

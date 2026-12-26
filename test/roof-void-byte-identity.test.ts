@@ -68,6 +68,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compile, describe as describePlan, lint, planToJson } from "../src/index.js";
 import { type CompilerApi, semanticDigestWith } from "./helpers/byte-identity-digest.js";
+import { semanticDigest } from "./byte-identity-baseline.js";
+import { GROUND_STOREY } from "./corpus-digests/ground-storey.js";
 
 /**
  * SHA-256 over the SVG + `describe()` + `lint()` of one example, as measured on main.
@@ -257,23 +259,20 @@ import { type CompilerApi, semanticDigestWith } from "./helpers/byte-identity-di
 // Re-measured 2026-10-26 (PS2.11e/PS2.46): laneway-house and studio (hob and fridge apart, whole payload only), gallery-l and aquarium (their wide leaves now `door double` pairs, so `describe()` names the kind: both tables); why, in `test/byte-identity-baseline.ts`'s header.
 // Re-measured 2026-10-26 (PR #283 red-team round 1): gallery-l and aquarium widen a `double` pair to 2000 and `describe()` reads one leaf's clear width (both tables); why, in `test/byte-identity-baseline.ts`'s header.
 // Re-measured for AL1 (the north arrow keeps off the dimension bands): aquarium, gallery-l and laneway-house, whole payload only. On each exactly one SVG line moved, the arrow's `<g>`; `describe()` and `lint()` are byte-identical, and `main`'s (`a9db286e`) SVG put back reproduces each old digest.
-const BASELINE: [string, string][] = [
-  // PS4.4: every row whose plan resolves re-measured once for the new totals key (gross internal area); see test/byte-identity-baseline.ts.
-  // Both laneway-house rows re-measured 2026-10-20 (PS2.17): its kitchen gained a worktop; the new
-  // compiler on the previous source, the worktop finding removed, reproduces 1e163ea9… and f3afd6b5….
-  ["laneway-house", "eb509b2d79551ce0885434b22c463905c1d78dea0b6080f20816b6bb39aa11be"], // RM9.299: fridge redrawn (was 843da0f2). net room stamps and basis note (was bf4ed552); PS2.11e, see header; CV13 (was 230ec0c6): example source edited (chairs added); CV11-examples (was 5fba9a6c): example source edited (hob landings added)
-  ["studio", "bc4a2c36092f46bad91f7d020082b5b8f9c51a270d97bd8a32efca57c9a041da"], // RM9.299: fridge redrawn (was 0dada0d4). net room stamps and basis note (was 4d32ce0a); PS2.11e, see header; CV11-examples (was 7dac86ce): example source edited (hob landings added)
-  ["gallery-l", "7c7eaab20ff976eb8e837a2ae59082d3f571cc3bc574300709dbacefad33b6dc"], // Net stamp precision (was d8a1bac0). single rounding of room stamps (was 7c7eaab2); net room stamps and basis note (was b523d020); PS2.10 dims fixed (byte-identity-baseline.ts); PS2.11e, see header
-  ["aquarium", "f178614c0862bbcd125476c4e0882b5ac9884f465190a3c8b65380f7177bf308"], // Net stamp precision (was b0938238). net room stamps and basis note (was c943f344); re-measured for PS2.4, see header; PS2.10 dims fixed (byte-identity-baseline.ts); PS2.11e, see header. RM9.45 round 4: half-up net rounding (was 790a74f6); a wall end stops flush, or is cut to the wall it meets (was b0938238)
-];
+const BASELINE: [string, string][] = GROUND_STOREY.rows([
+  ["laneway-house", GROUND_STOREY.of("examples/laneway-house.arch")],
+  ["studio", GROUND_STOREY.of("examples/studio.arch")],
+  ["gallery-l", GROUND_STOREY.of("examples/gallery-l.arch")],
+  ["aquarium", GROUND_STOREY.of("examples/aquarium.arch")],
+]);
 
 /** The SUMMARY half of the same law — see the header. Re-measured for `aquarium` twice, both times because its rooms were wrong (the second: PS2.4). */
 const SEMANTIC_BASELINE: [string, string][] = [
   // PS4.4: every row whose plan resolves re-measured once for the new totals key (gross internal area); see test/byte-identity-baseline.ts.
-  ["laneway-house", "2a39a820248883d090b38472ec9821a0aef85ae7d38c0861dce24f847ddc9b38"], // CV13 (was 55f68cc6): example source edited (chairs added); CV11-examples (was 505ec5dc): example source edited (hob landings added)
-  ["studio", "6509e91238c9700df2f7f66be02dff2a62421390d53f2e28ca77a172c725dcdb"], // CV11-examples (was 8ec08c91): example source edited (hob landings added); RM9.41 (was b37613ed): the plan declares scale without paper (W_SCALE_WITHOUT_PAPER; its SCALE row reads NOT TO SCALE)
-  ["gallery-l", "5dec4904ac00c1d5a20747336ec0acaa4b6682f40b02008aad554ccfa87f0025"], // PS2.11e, see header
-  ["aquarium", "323cc760461ca7f9461d99e3cae6d38943e844b31a4308a7830d47cc7d1ae841"], // re-measured for PS2.4, see header; PS2.11e, see header
+  ["laneway-house", semanticDigest("laneway-house")],
+  ["studio", semanticDigest("studio")],
+  ["gallery-l", semanticDigest("gallery-l")],
+  ["aquarium", semanticDigest("aquarium")],
 ];
 
 /** The compiler surface the summary-half pins are taken over. */
@@ -313,7 +312,7 @@ describe("roof/void byte-identity — a plan that uses neither is unchanged", ()
   }
 });
 
-describe("roof/void are absent from the Plan JSON projection", () => {
+describe("roof/void and the Plan JSON projection", () => {
   const PLAN = (extra: string): string =>
     `plan "J" {\n  units mm\n` +
     `  wall id=w1 exterior thickness 200 { (0,0) (8000,0) (8000,5000) (0,5000) close }\n` +
@@ -321,21 +320,41 @@ describe("roof/void are absent from the Plan JSON projection", () => {
     `  door id=d on w1 at 50% width 900\n` +
     `${extra}}\n`;
 
-  it("adding a roof and a void does not change one byte of `planToJson`", () => {
+  it("adding a roof does not change one byte of `planToJson`; a void adds its `voids` row and nothing else", () => {
     // The strongest available form of "the schemas are byte-unchanged": a projection that
-    // had learned about either element would differ here, and `schemas/plan.schema.json`
+    // had learned about the roof would differ here, and `schemas/plan.schema.json`
     // is generated from the same `PLAN_JSON_SCHEMA` the projection is written against.
+    // Since card RM9.12 the document lists a void, output-only, under one key of its own: every
+    // other byte is the bare plan's.
     const bare = planToJson(PLAN(""));
+    const roofed = planToJson(PLAN(`  roof overhang 600\n`));
     const both = planToJson(PLAN(`  roof overhang 600\n  void id=well at (2000,1500) size 1500x1500\n`));
-    expect(bare.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
-    expect(both.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
-    expect(JSON.stringify(both.json)).toBe(JSON.stringify(bare.json));
+    for (const r of [bare, roofed, both]) expect(r.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    expect(JSON.stringify(roofed.json)).toBe(JSON.stringify(bare.json));
+    const { voids, ...rest } = both.json!;
+    expect(JSON.stringify(rest)).toBe(JSON.stringify(bare.json));
+    expect(voids).toEqual([
+      {
+        id: "well",
+        footprint: [
+          [
+            { x: 2000, y: 1500 },
+            { x: 3500, y: 1500 },
+            { x: 3500, y: 3000 },
+            { x: 2000, y: 3000 },
+          ],
+        ],
+      },
+    ]);
   });
 
-  it("neither keyword appears in either committed schema", () => {
+  it("neither committed schema has a `roof` or a `void` member; the plan's lists voids under `voids`", () => {
     for (const f of ["schemas/plan.schema.json", "schemas/intent.schema.json"]) {
       expect(readFileSync(f, "utf8")).not.toMatch(/"(roof|void)"/);
     }
+    // Card RM9.12: the one member a void has, output-only. The intent schema has none.
+    expect(Object.keys(JSON.parse(readFileSync("schemas/plan.schema.json", "utf8")).properties)).toContain("voids");
+    expect(readFileSync("schemas/intent.schema.json", "utf8")).not.toMatch(/"voids"/);
   });
 });
 

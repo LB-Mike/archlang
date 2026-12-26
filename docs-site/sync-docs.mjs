@@ -13,7 +13,7 @@ import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, w
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 // The README's permalink minter, reused rather than re-implemented: the `#z=` codec has
-// three implementations already (playground/src/share.ts, this one, and ArchLive.vue's
+// three implementations already (playground/src/share-write.ts, this one, and ArchLive.vue's
 // inline copy), welded by test/share-codec.test.ts. The home page's per-example links are
 // a fourth CONSUMER of that encoder, never a fourth copy of it.
 import { encodePlanHash, PLAYGROUND_ORIGIN } from "../scripts/gen-permalink.mjs";
@@ -64,6 +64,7 @@ const PAGES = [
   ["docs/error-codes.md", "errors.md"],
   ["docs/import.md", "import.md"],
   ["docs/from-an-image.md", "from-an-image.md"],
+  ["docs/recognition-to-plan-json.md", "recognition-to-plan-json.md"],
   ["docs/edit-one-room.md", "edit-one-room.md"],
   ["docs/common-mistakes.md", "common-mistakes.md"],
   ["docs/says-no.md", "says-no.md"],
@@ -381,11 +382,7 @@ writeFileSync(
     `export const EXAMPLES = ${JSON.stringify(subset(sources, [factsPlan, ...guidePlans]), null, 2)};\n\n` +
     `export const EXAMPLE_LINKS = ${JSON.stringify(subset(links, [factsPlan, ...galleryPlans, ...sheets]), null, 2)};\n`,
 );
-writeFileSync(
-  join(themeDir, "examples-sources.js"),
-  generated + `export const EXAMPLES = ${JSON.stringify(subset(sources, planRows), null, 2)};\n`,
-);
-console.log(`  ${planCount} example sources for /examples + featured sources and permalinks for the theme`);
+// The page-local examples-sources.js follows the drawings and totals below.
 
 // The 3D preview (public-surfaces card X6): the package's PS-D12 and limits lines and the plans
 // gen:3d-assets wrote into public/3d/, each with its playground link opening on the 3D preview.
@@ -453,6 +450,21 @@ for (const a of assets3d) {
  */
 const levelSvgName = (name, level) => `${name}.L${level}.svg`;
 
+// The gallery shows an external drawing until the editor is in reach. Keep its text in
+// the document, including the spaces between wrapped label lines in separate tspans.
+// Read text nodes of our compiler's SVG and undo xmlText's escaping for Vue interpolation.
+function drawingText(svg) {
+  return Array.from(svg.matchAll(/>([^<>]+)</g), (m) => m[1])
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replaceAll("&quot;", '"')
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+}
+
+const previews = {};
 const failures = [];
 let levelSvgCount = 0;
 let compile = null;
@@ -483,6 +495,19 @@ if (compile) {
         continue;
       }
       writeFileSync(join(exDest, `${name}.svg`), svg);
+      if (!isVariant(name)) {
+        const box = viewBoxOf(svg);
+        if (!box) throw new Error("missing viewBox for the live preview");
+        // Match ArchLive's trimmed editor text exactly, even for the no-script edit link.
+        const source = sources[name].trim();
+        previews[name] = {
+          source,
+          // Exact viewBox ratio even before the lazy image loads. Integer heights move the editor.
+          aspectRatio: `auto ${box[2]} / ${box[3]}`,
+          labels: drawingText(svg),
+          href: `${PLAYGROUND}/#z=${encodePlanHash(source)}`,
+        };
+      }
       // The source beside its drawing, so `<arch-plan src="https://archlang.uk/examples/<name>.arch">`
       // (the /embed page) and any other fetcher can load a gallery plan by URL.
       writeFileSync(join(exDest, `${name}.arch`), sources[name]);
@@ -692,10 +717,10 @@ for (const name of new Set([...galleryPlans, HOME_3D_PLAN, HOME_PROOFS.exact.exa
   console.log(`  ${plans.length} plans' 3D preview + drawings → .vitepress/theme/three-d-data.js, public/home/`);
 }
 /** The `viewBox` of an SVG's root, as its four numbers as printed (strings). */
-const viewBoxOf = (svg) => {
+function viewBoxOf(svg) {
   const m = /<svg\b[^>]*?\sviewBox="([^"]+)"/.exec(svg);
   return m ? m[1].trim().split(/[\s,]+/) : null;
-};
+}
 /** Three decimals at most, so a sum of two printed numbers prints no float noise. */
 const vbNum = (v) => String(Math.round(v * 1000) / 1000);
 /**
@@ -935,7 +960,23 @@ for (const name of published) {
   const t = describe(sources[name]).totals;
   // Net when describe() has it (the playground's rule, playground/src/facts-line.js `areaText`).
   exampleFacts[name] = { rooms: t.rooms, floor_area_m2: t.floor_area_m2, net_floor_area_m2: t.net_floor_area_m2 };
+  if (previews[name]) previews[name].totals = { ...exampleFacts[name], doors: t.doors, windows: t.windows };
 }
+// The static document already carries the drawing text and compressed edit links.
+// Keep them out of both page modules (including the one VitePress prefetches).
+const galleryPreviews = subset(previews, planRows);
+// Only an in-site visit needs the separate text. Use a hashed module so it
+// always describes the same build as the page, even across deployments.
+const labels = Object.fromEntries(planRows.map((name) => [name, galleryPreviews[name].labels]));
+writeFileSync(join(themeDir, "examples-labels.js"), generated + `export default ${JSON.stringify(labels)};\n`);
+const clientPreviews = JSON.stringify(galleryPreviews, (key, value) =>
+  key === "href" || key === "labels" ? undefined : value,
+);
+writeFileSync(
+  join(themeDir, "examples-sources.js"),
+  generated + `export const EXAMPLES = import.meta.env.SSR ? ${JSON.stringify(galleryPreviews)} : ${clientPreviews};\n`,
+);
+console.log(`  ${planCount} example sources and previews for /examples`);
 writeFileSync(
   join(here, ".vitepress", "theme", "home-data.js"),
   "// GENERATED by sync-docs.mjs (HOME_PROOFS) from examples/, examples/showcase/ and docs/gallery/ — do not edit.\n" +

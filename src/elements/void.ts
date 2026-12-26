@@ -8,7 +8,8 @@
  *
  * Step meter (`MAX_EVAL_STEPS`, `src/expr.ts`): a polygon void's grid cells are charged before
  * they are allocated, for the corner sort and per slab cut (`piecesOfRing`). Both forms pay
- * for scanning the rail list, and a polygon pays for sorting its edge numbers.
+ * for scanning the rail list, and a polygon pays for sorting its edge numbers and, per railed
+ * edge, for every edge of the ring it is held against (`railClearOf`).
  *
  * ## Three decisions worth stating, because each one could have gone the other way
  *
@@ -58,6 +59,13 @@
  * edge, so its ink stays inside the ring and {@link voidEl}`.bounds()` stays the ring. It
  * has no height and makes no structural claim.
  *
+ * How far into the hole the inner rail stands is one figure for the void. On a ring it is read
+ * from the ring itself: a quarter of the least clear span behind a railed edge
+ * ({@link railClearOf}), and never more than six pens. It is not read from the grid cells, which a
+ * small jog anywhere in the ring makes thin: a 40 mm step in an edge would leave a railing 10 mm
+ * deep on every other edge. The diagonals are still drawn per cell, so a jogged ring is crossed
+ * once per cell as before.
+ *
  * `voidPieces` is the one path for a reader of a floor hole written on rectangles: a `polygon` void
  * is its ring's grid cells (`parts`, a set a frame carries onto itself), a rectangle void itself. A
  * reader that takes a ring reads `poly` (`roomBox` does); never read `at`/`size` as the hole.
@@ -79,6 +87,7 @@ import { dashedPattern, MAX_RAIL_POSTS, railRun } from "./glyph-lib.js";
 import { railSides } from "./outdoor.js";
 import { TOKEN_TEXT } from "../grammar/tokens.js";
 import { failExpected } from "../clause-order.js";
+import { pushAll } from "../many.js";
 
 /** The CAD layer a floor void lands on — AIA's "overhead/open" floor layer. */
 export const VOID_LAYER = "A-FLOR-OVHD";
@@ -153,12 +162,54 @@ function edgesOf(v: RVoid): Edge[] {
 }
 
 /**
- * How far into the hole the inner rail runs: six pens, or a quarter of the narrowest piece
- * when that is less, one figure for the whole void so two railed edges meet on one line. The
- * pieces are the ring's grid cells, a set the frame carries onto itself, so the depth is the
- * same however the void is turned or mirrored.
+ * The steps {@link railClearOf} takes for `railed` railed edges of a ring of `n`: each is held
+ * against every edge of the ring. At most `n²`, and charged before the walk.
+ */
+export const railClearSteps = (railed: number, n: number): number => railed * n;
+
+/**
+ * The least clear span behind a railed edge of a ring (mm), or undefined when no railed edge has
+ * one. Behind an edge is the way into the hole, square to it. Its clear span is the distance to the
+ * nearest edge of the ring that runs the same way, lies on that side, and overlaps it along its
+ * length by more than a point: the first part of the outline a line pushed in from the edge meets.
+ * Read off the ring's own coordinates by subtraction, so turning, mirroring or moving the ring
+ * gives the same figure. `edges` are {@link edgesOf} of the ring. Charged by the caller
+ * ({@link railClearSteps}).
+ */
+function railClearOf(edges: readonly Edge[]): number | undefined {
+  let least = Infinity;
+  for (const e of edges) {
+    if (!e.railed) continue;
+    const level = e.a.y === e.b.y;
+    const lo = level ? Math.min(e.a.x, e.b.x) : Math.min(e.a.y, e.b.y);
+    const hi = level ? Math.max(e.a.x, e.b.x) : Math.max(e.a.y, e.b.y);
+    // An edge of no length rails nothing (`railRun` draws nothing for it).
+    if (!(hi > lo)) continue;
+    const at = level ? e.a.y : e.a.x;
+    // The way in: against the outward normal.
+    const inward = level ? -e.n.y : -e.n.x;
+    for (const f of edges) {
+      if (f === e || (f.a.y === f.b.y) !== level || (f.a.x === f.b.x && f.a.y === f.b.y)) continue;
+      const flo = level ? Math.min(f.a.x, f.b.x) : Math.min(f.a.y, f.b.y);
+      const fhi = level ? Math.max(f.a.x, f.b.x) : Math.max(f.a.y, f.b.y);
+      if (!(Math.min(hi, fhi) > Math.max(lo, flo))) continue;
+      const d = ((level ? f.a.y : f.a.x) - at) * inward;
+      if (d > 0 && d < least) least = d;
+    }
+  }
+  return Number.isFinite(least) ? least : undefined;
+}
+
+/**
+ * How far into the hole the inner rail runs, one figure for the whole void so two railed edges
+ * meet on one line: six pens, or less where the hole is narrow. A rectangle: a quarter of its
+ * shorter side. A ring: a quarter of the least clear span behind a railed edge
+ * ({@link RVoid._railClear}), a length the frame carries unchanged, so the depth is the same
+ * however the void is turned, mirrored or moved. A ring resolved without that figure (none of its
+ * railed edges has a length) falls back to its narrowest cell.
  */
 function railDepthOf(v: RVoid, thin: number): number {
+  if (v.poly && v._railClear !== undefined) return Math.min(thin * 6, v._railClear / 4);
   let narrowest = Infinity;
   for (const p of voidPieces(v)) narrowest = Math.min(narrowest, p.size.w, p.size.h);
   return Math.min(thin * 6, narrowest / 4);
@@ -201,7 +252,10 @@ function railNodesOf(v: RVoid, ctx: RenderCtx): SceneNode[] {
   const out: SceneNode[] = [];
   edges.forEach((e, i) => {
     if (!e.railed) return;
-    out.push(...railRun(e.a, e.b, e.n, depth, cornerShift(edges, i, -1, depth), cornerShift(edges, i, 1, depth), line));
+    pushAll(
+      out,
+      railRun(e.a, e.b, e.n, depth, cornerShift(edges, i, -1, depth), cornerShift(edges, i, 1, depth), line),
+    );
   });
   return out;
 }
@@ -214,24 +268,6 @@ export const voidEl: ElementDef = {
   keyword: "void",
   // `set` applies no bare word to this kind: its resolver reads nothing from `ctx.defaults`.
   setWords: {},
-  doc: "A hole in this storey's floor: a dashed outline crossed by its diagonals, optionally railed.",
-  params: [
-    { name: "at", type: "point", optional: true, doc: "Top-left corner (x, y) of the opening, in mm, with `size`." },
-    { name: "size", type: "WxH", optional: true, doc: "Width × height of the opening in mm, with `at`." },
-    {
-      name: "polygon",
-      type: "point…",
-      optional: true,
-      doc: "An implicitly-closed ring instead of at+size, every edge horizontal or vertical (an L).",
-    },
-    {
-      name: "rail",
-      type: `${RAIL_EDGES.join("|")}|<n>`,
-      optional: true,
-      default: "no railing",
-      doc: "Which edges carry a railing: sides on the rectangle; `all`, `none` or edge numbers (0-based, point n to n+1) on the ring. A `none` among the words wins, then an `all`, as on a balcony.",
-    },
-  ],
 
   parse(ctx: ParseCtx): VoidNode {
     const kw = ctx.eatKeyword("void");
@@ -340,6 +376,12 @@ export const voidEl: ElementDef = {
           chargeSteps(sortSteps(edges.size));
           out.railEdges = [...edges].sort((x, y) => x - y);
         }
+        if (out.railEdges?.length) {
+          // Charged before the walk: each railed edge against every edge of the ring.
+          chargeSteps(railClearSteps(out.railEdges.length, ring.length));
+          const clear = railClearOf(edgesOf(out));
+          if (clear !== undefined) out._railClear = clear;
+        }
       }
       return out;
     }
@@ -369,7 +411,8 @@ export const voidEl: ElementDef = {
   bounds(resolved): Point[] {
     const v = resolved as RVoid;
     // The railing's ink lies inside the outline (it runs on the hole's side of each edge, at most
-    // a quarter of the narrowest piece in), so the outline bounds everything the void draws.
+    // a quarter of the way to the outline facing that edge), so the outline bounds everything the
+    // void draws.
     if (v.poly) return v.poly.map((p) => ({ ...p }));
     return rectCorners(v.at.x, v.at.y, v.size.w, v.size.h);
   },
@@ -387,9 +430,8 @@ export const voidEl: ElementDef = {
   render(resolved, ctx: RenderCtx): SceneNode[] {
     const v = resolved as RVoid;
     const { theme, sizes } = ctx;
-    // One pattern in BOTH fields — the `glyph-lib.ts` dash convention: the SVG serializer
-    // follows `lineType`, the PDF serializer follows `paint.dash`, and a node that names
-    // one and hands the other a different pattern draws two different dashes.
+    // One pattern in BOTH fields — the `glyph-lib.ts` dash convention: the backends follow
+    // `lineType`, and `paint.dash` says the same to a reader of `paint` alone.
     const paint = {
       fill: "none",
       stroke: theme.annotation,

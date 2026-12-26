@@ -11,20 +11,22 @@
  *
  * Pure, synchronous and isomorphic — see `compile()`'s own doc comment in
  * `index.ts` for the full contract; nothing here differs from what it always was.
- * {@link compileWork} runs the same pipeline with the drawing's work counters
+ * `compileWork` (`test/helpers/compile-work.ts`) runs the same pipeline with the drawing's work counters
  * (`src/compile-work.ts`) handed down; the result is the same with or without them.
  */
 
 import { parse } from "./parser.js";
-import { drawnView, lineWeightOutOfRange, resolveAll } from "./ir.js";
+import { drawnView, lineWeightOutOfRange, resolveAllWith } from "./ir.js";
+import type { SiteKeepReader } from "./keep.js";
+import type { PluginChecks } from "./plugin-shape-check.js";
 import type { PlanResolution, ResolvedPlan } from "./ir.js";
 import { drawScene, planTheme } from "./scene-build.js";
-import { levelCaptions } from "./describe/caption.js";
-import { buildingArrivals } from "./describe/verticals.js";
+import type { Captions } from "./describe/caption.js";
+import type { CirculationWalks } from "./overlays/circulation.js";
 import { DEFAULT_TOL } from "./analyze/rooms.js";
 import { type CompileWork, newCompileWork } from "./compile-work.js";
 import { offerScene } from "./scene-memo.js";
-import { drawBudgetDiagnostic } from "./draw-budget.js";
+import { type DrawRoom, drawBudgetDiagnostic } from "./draw-budget.js";
 import {
   drawStorey,
   labelSteps,
@@ -53,6 +55,7 @@ import { THEMES } from "./theme.js";
 import { closest } from "./expr.js";
 import { noteAnalysisSteps } from "./analysis-steps.js";
 import { withoutTerrainMissOnError } from "./terrain.js";
+import { pushAll } from "./many.js";
 
 /** Project a span-carrying diagnostic onto the legacy `{message, line, col}` shape. */
 function toLegacy(source: string, d: Diagnostic): CompileError {
@@ -116,31 +119,15 @@ function apiLineWeightOutOfRange(
 }
 
 /**
- * The drawing's work counters of one uncached {@link compileUncachedWithoutErrorCard} run over `source`
- * ({@link CompileWork}, summed over every storey drawn): counts of the geometric tests the
- * costliest drawing loops make, never a time. Read by the pinned work-count table
- * (`test/tables/work-counts.json`) only; `compile()` itself never reads them. Pure: a fresh set
- * of counters per call. An error draws nothing and counts nothing; `view` is ignored, as this
- * run is handed no axonometric drawer.
- *
- * @internal Not part of the package surface (`src/index.ts` does not export it).
- */
-export function compileWork(source: string, opts: CompileOptions = {}): CompileWork {
-  const work = newCompileWork();
-  // The card (`onError: "svg"`, compile-uncached.ts) draws after the drawing and counts nothing,
-  // and only `work` is returned, so the pipeline without it counts the same.
-  compileUncachedWithoutErrorCard(source, opts, work);
-  return work;
-}
-
-/**
  * A layer drawn over each storey once it is drawn (RM9.74: the opt-in headroom lines,
  * `src/overlays/headroom.ts`). Handed every storey before any is drawn, it returns the primitives it
  * may draw (`units`, added to the drawing budget's estimate), its own diagnostics, and, unless one is
  * an error, what draws it on storey `i`'s Scene (appended after every node, so the Scene `lint()`
  * reads, offered before it draws, never holds it). `compileUncached` alone hands one, so the
  * playground's compiler chunk (`src/compile-path.ts`) does not carry the layer. A placement
- * error that only the finished Scene reveals is reported by `draw` and blocks the whole drawing.
+ * error that only the finished Scene reveals is reported by `draw` and blocks the whole drawing. `room` is
+ * what the estimate left of the drawing budget: a stroke past `units` is drawn only out of it. `warn` takes a warning that only the finished
+ * Scene reveals (a headroom line drawn without its label).
  */
 export type StoreyLayer = (
   storeys: readonly { ir: ResolvedPlan; level?: number }[],
@@ -148,13 +135,26 @@ export type StoreyLayer = (
 ) => {
   units: number;
   diagnostics: Diagnostic[];
-  draw?: (i: number, scene: Scene, onError?: (error: Diagnostic) => void) => void;
+  draw?: (
+    i: number,
+    scene: Scene,
+    onError?: (error: Diagnostic) => void,
+    room?: DrawRoom,
+    warn?: (warning: Diagnostic) => void,
+  ) => void;
 };
 
 /**
  * One compile, uncached, without the error card; `work`, when given, counts the drawing's work
- * (see {@link compileWork}); `layer`, when given, draws over every storey ({@link StoreyLayer}); `iso`, when
- * given, draws `opts.view`'s axonometric, and without it `opts.view` is ignored (RM9.447). `opts.onError` is not read here: a plan with an error has
+ * (see `compileWork`); `layer`, when given, draws over every storey ({@link StoreyLayer}); `iso`, when
+ * given, draws `opts.view`'s axonometric, and without it `opts.view` is ignored (RM9.447); `walks`, when given,
+ * draws the `circulation` overlay, and without it that overlay is not drawn; `words`, when
+ * given, writes the caption of an accessible drawing and names its `dims auto` figures, and without it an accessible drawing has an
+ * empty `<desc>` (`src/describe/caption.ts`); `site`, when
+ * given, measures the plan's site keeps (`siteKeepReader`, `src/keep-site.ts`), and without it each is
+ * reported as not checked, never as holding (`evaluateSiteKeeps`, `src/keep.ts`); `checks`
+ * (`PLUGIN_CHECKS`, `src/plugin-shape-check.ts`) holds a plugin's results to their shape, and a caller that
+ * hands none drops `opts.plugins` first (`chunkOptions`, `src/compile-memo.ts`). `opts.onError` is not read here: a plan with an error has
  * `svg === ""`, as it has when `onError` is unset. `compileUncached` (`compile-uncached.ts`) is
  * this result with `onError: "svg"`'s card drawn into `svg` (card 3.19: in a module of its own, so
  * a bundle which never asks for the card, the playground's compiler chunk, `src/compile-path.ts`,
@@ -166,6 +166,10 @@ export function compileUncachedWithoutErrorCard(
   work?: CompileWork,
   layer?: StoreyLayer,
   iso?: typeof toIso,
+  walks?: CirculationWalks,
+  words?: Captions,
+  site?: SiteKeepReader,
+  checks?: PluginChecks,
 ): CompileResult {
   // Per-call registry (built-ins + plugins) and runtime — fresh each compile, no
   // global mutation. Absent plugins/backend collapse to the built-in behavior.
@@ -181,7 +185,7 @@ export function compileUncachedWithoutErrorCard(
   // resolve (AST→IR, the single place semantics live) → render. `resolveAll` is the
   // level-aware resolve: one ResolvedPlan per `level` block (none → one plan, as before).
   const linked = plan ? link(plan, world, registry) : null;
-  const resolved = linked ? resolveAll(linked.plan, registry, world) : null;
+  const resolved = linked ? resolveAllWith(site, linked.plan, registry, world, checks) : null;
   // A terrain no wall stands on yields to an error the stages report (parse, import, resolve; RM9.112,
   // RM9.124 (1)): any of them may have dropped the wall that stands on it, and they are the errors
   // `resolvePlan()` sees too. The errors only `compile()` adds below, from its options and budgets (a
@@ -199,15 +203,16 @@ export function compileUncachedWithoutErrorCard(
   if (themeWord) all.push(themeWord);
   const hasError = () => all.some((d) => d.severity === "error");
   let draw: ReturnType<StoreyLayer>["draw"];
+  const room: DrawRoom = { units: 0 };
   // The drawing budget, before anything is drawn: estimated over every storey, and only for a
   // plan that would otherwise be drawn (an error already draws nothing).
   if (plan && resolved && !hasError()) {
     const storeys = resolved.levels.length > 0 ? resolved.levels : [{ ir: resolved.ir }];
     const extra = layer?.(storeys, plan.headerSpan);
-    const over = drawBudgetDiagnostic(storeys, registry, plan.headerSpan, extra?.units);
+    const over = drawBudgetDiagnostic(storeys, registry, plan.headerSpan, extra?.units, room);
     if (over) all.push(over);
     else if (extra) {
-      all.push(...extra.diagnostics);
+      pushAll(all, extra.diagnostics);
       draw = extra.draw;
     }
   }
@@ -222,9 +227,15 @@ export function compileUncachedWithoutErrorCard(
   let layerError: Diagnostic | undefined;
   function renderPage(i: number, page: Scene): string {
     if (layerError) return "";
-    draw?.(i, page, (error) => {
-      layerError ??= error;
-    });
+    draw?.(
+      i,
+      page,
+      (error) => {
+        layerError ??= error;
+      },
+      room,
+      (warning) => all.push(warning),
+    );
     return layerError ? "" : renderSvg(page, opts);
   }
   // The drawing's meter counts each storey against its own caps (`src/draw-meter.ts`).
@@ -245,24 +256,26 @@ export function compileUncachedWithoutErrorCard(
     } else if (resolved.levels.length > 0) {
       // The circulation overlay walks a storey a shaft reaches from the runs that arrive on it, as
       // `describe()` does (M.4): a building fact, read only when that overlay is asked for.
-      const arrivals = opts.overlays?.includes("circulation") ? buildingArrivals(resolved.levels, DEFAULT_TOL) : null;
+      const arrivals = opts.overlays?.includes("circulation")
+        ? walks?.arrivals(resolved.levels, DEFAULT_TOL)
+        : undefined;
       // An accessible page's `<desc>` states the building's figures (RM9.2), so it reads every
       // storey: one storey summary each, as each page's own caption ran. Such a Scene is not a
       // function of its storey alone, so it is never offered to the Scene memo.
-      const captions =
-        opts.accessible && resolved.ir.accDescr === undefined && resolved.levels.length > 1
-          ? levelCaptions(resolved.levels.map((l) => ({ level: l.level, name: l.name, ir: l.ir })))
-          : undefined;
+      const whole = opts.accessible && resolved.ir.accDescr === undefined && resolved.levels.length > 1;
+      const captions = whole
+        ? words?.storeys(resolved.levels.map((l) => ({ level: l.level, name: l.name, ir: l.ir })))
+        : undefined;
       pages = resolved.levels.map((l, i) => {
         drawStorey(l.level);
-        const s = drawScene(l.ir, opts, runtime, work, arrivals?.get(l.level) ?? [], captions?.[i]);
-        if (!captions) offerScene(l.ir, opts, runtime, s);
+        const s = drawScene(l.ir, opts, runtime, work, arrivals?.get(l.level), captions?.[i], walks, words, true);
+        if (!whole) offerScene(l.ir, opts, runtime, s);
         return { level: l.level, ...(l.name !== undefined ? { name: l.name } : {}), svg: renderPage(i, s), scene: s };
       });
       scene = pages[0]!.scene;
       svg = pages[0]!.svg;
     } else {
-      scene = drawScene(resolved.ir, opts, runtime, work);
+      scene = drawScene(resolved.ir, opts, runtime, work, undefined, undefined, walks, words, true);
       // `lint()` reads this storey's annotated Scene; it keeps a copy when it has asked for one.
       offerScene(resolved.ir, opts, runtime, scene);
       svg = renderPage(0, scene);
@@ -283,14 +296,14 @@ export function compileUncachedWithoutErrorCard(
     const cap = [MAX_JOINERY_WORK, MAX_TAG_TESTS, MAX_JOINERY_SPLIT_WORK][count];
     const total = [MAX_JOINERY_WORK_TOTAL, MAX_TAG_TESTS_TOTAL, MAX_JOINERY_SPLIT_WORK_TOTAL][count];
     const fix = [
-      "draw fewer walls over one another, or draw a long curved wall as an `arc` or with fewer points",
+      "draw fewer walls over one another or fewer openings tens of metres wide, or draw a long curved wall as an `arc` or with fewer points",
       "or draw fewer tagged openings over one another",
       "or draw fewer walls over or across one another",
     ][count];
     all.push({
       severity: "error",
       message: whole
-        ? `${what} takes the plan past ${total} ${unit}, the most one plan may take (the storeys before it took ${prior}); draw fewer storeys, or split this one or draw fewer ${tags ? "tagged openings" : "walls"} over one another in it`
+        ? `${what} takes the plan past ${total} ${unit}, the most one plan may take (the storeys before it took ${prior}); draw fewer storeys, or split this one or draw fewer ${tags ? "tagged openings" : "walls"} over one another${count === 0 ? " or fewer openings tens of metres wide" : ""} in it`
         : `${what} takes more than ${cap} ${unit}, the most one storey may take; split the storey, ${fix}`,
       code: "E_DRAWING_LIMIT",
       ...(plan?.headerSpan ? { span: plan.headerSpan } : {}),

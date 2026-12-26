@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import fc from "fast-check";
 import { describe as suite, expect, it } from "vitest";
 import { USE_KINDS, type UseKind } from "../src/ast.js";
-import { CATALOG_CATEGORIES, defaultFootprint, zoneFixtureCategories } from "../src/fixtures-catalog.js";
+import { CATALOG_CATEGORIES, defaultFootprint } from "../src/fixtures-catalog.js";
+import { zoneFixtureCategories } from "../src/fixtures-catalog-facts.js";
 import {
   furnishCheckBound,
   furnishStage,
@@ -20,7 +21,7 @@ import { ADVISORY_CODE_PROFILES } from "../src/lint.js";
 import type { World } from "../src/world.js";
 import { countsByClass, GATED, sweep } from "../scripts/probe-finish-wet-rooms.js";
 import { floorAt, runs } from "./setup/fast-check.js";
-import { settleWorkerRpc } from "./helpers/event-loop.js";
+import { settleWorkerRpc, yieldToEventLoop } from "./helpers/event-loop.js";
 import {
   world,
   NAMES,
@@ -206,8 +207,9 @@ suite("furnish law — generated rows of rooms: fixpoint, never worse, pure inse
     await settleWorkerRpc();
     let furnished = 0;
     let leftEmpty = 0;
-    fc.assert(
-      fc.property(row, (src) => {
+    await fc.assert(
+      fc.asyncProperty(row, async (src) => {
+        await yieldToEventLoop();
         if (compile(src, { noCache: true }).diagnostics.some((d) => d.severity === "error")) return;
         for (const only of ["furnish", undefined] as const) {
           const r = finish(src, only ? { only } : {});

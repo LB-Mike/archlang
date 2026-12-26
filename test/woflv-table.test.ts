@@ -49,7 +49,7 @@ import {
 } from "../src/index.js";
 import { makeNodeWorld } from "../src/cli/io.js";
 import { renderSvg } from "../src/backends/svg.js";
-import { chromeBandBottom } from "../src/chrome-layout.js";
+import { chromeBandBottom } from "../src/chrome-rows.js";
 import { toDxf } from "../src/export/dxf.js";
 import type { ResolvedPlan, RRoof, RRoom } from "../src/ir.js";
 import { roomRing } from "../src/geometry/room-ring.js";
@@ -62,7 +62,7 @@ import {
   woflvTableUnits,
 } from "../src/overlays/woflv-table.js";
 import { primBBox } from "../src/label-placement.js";
-import { memoScene } from "../src/scene-memo.js";
+import { memoScene } from "../src/scene-memo-read.js";
 import { MAX_SHEET_WORD, type SheetText, sheetText } from "../src/sheet-text.js";
 import { charsIn, clip, COL_NAME } from "../src/sheet-tables.js";
 import { dxfDeclaredLayers } from "./helpers/dxf.js";
@@ -449,11 +449,11 @@ suite("placement, rooms left out, and the plan's own words", () => {
   });
 
   it("explains why a curved partition withholds every band, without inventing a counted area", () => {
-    // The open semicircle and its two square caps lie wholly in the 12 m² full-height strip.
-    // Its footprint is π (1.1² − 0.9²) / 2 + 2 × 0.1 × 0.2 m², leaving 23.33 m² net.
+    // The open semicircle, its ends stopped on the radius, lies wholly in the 12 m² full-height strip.
+    // Its footprint is π (1.1² − 0.9²) / 2 m², leaving 23.37 m² net.
     const src = GABLE.replace("  room id=attic", `${BOW}\n  room id=attic`);
     const d = describe(src, { facts: ["woflv"] });
-    expect(d.rooms[0]!.net_area_m2).toBe(23.33);
+    expect(d.rooms[0]!.net_area_m2).toBe(23.37);
     expect(d.woflv!.rooms).toEqual([{ id: "attic", withheld: "coverage", withheld_by: ["curved-wall"] }]);
     expect(d.woflv!.totals).toEqual({});
     expect(svgTexts(compile(src, ON).svg).slice(6)).toEqual([

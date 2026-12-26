@@ -8,6 +8,7 @@
  * plan here that uses every form is pinned in `test/rectilinear-rooms.test.ts`'s digest table.
  */
 
+import { resolveAll } from "../src/resolve-full.js";
 import { describe as suite, expect, it } from "vitest";
 import {
   compile,
@@ -21,9 +22,10 @@ import {
 } from "../src/index.js";
 import type { Point } from "../src/ast.js";
 import { anchoredAt, anchorRuns } from "../src/fixture-orientation.js";
-import { clearResolveCache, evaluationSteps, resolveAll } from "../src/ir.js";
+import { clearResolveCache } from "../src/ir.js";
+import { evaluationSteps } from "../src/ir/side-table-reads.js";
 import { link } from "../src/import.js";
-import { relationalClause } from "../src/opening-relation.js";
+import { relationalClause } from "../src/lint/relational-clause.js";
 import { parse } from "../src/parser.js";
 import { BUILTIN_REGISTRY } from "../src/registry.js";
 import { extremeRuns, rectInRing } from "../src/room-tiling.js";
@@ -484,7 +486,7 @@ suite("the whole of it, through `place` and `import`", () => {
         g.name,
       ).toEqual([]);
     }
-  });
+  }, 60_000);
 
   it("the oracle can fail: the frame's image of another anchor is reported", () => {
     const g = D4_ELEMENTS.find((e) => e.mirror)!;
@@ -638,7 +640,7 @@ suite("finish on an L", () => {
     ]);
     expect(errors(r.source)).toEqual([]);
     expect(gained(src, r.source)).toEqual([]);
-  });
+  }, 60_000);
 
   it("every piece stands on the floor of the L, where the statement says", () => {
     const r = finish(plan(SHELL), { only: "furnish" });

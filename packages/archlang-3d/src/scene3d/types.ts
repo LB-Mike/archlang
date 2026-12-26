@@ -133,6 +133,13 @@ export interface Opening {
   source: Source;
   kind: "door" | "window" | "opening";
   doorKind?: DoorKind;
+  /** The landing the door stands on. For a door continued in the next wall, top is the combined
+   * wall top above this floor. slab means the slab obstructs the landing or the far side of the door.
+   * from: on a stair that climbs past storeys, how many storeys over its own the doorway starts in (its
+   * sill is at or over that storey's floor), 1 or more; the wall there carries the cut (`<id>#above`). Absent:
+   * its own. unbuilt: the landing is over the door's own storey and the doorway could not be opened there, so no
+   * wall is cut, no slab opened, and no leaf or frame built (ledgered `landing-door-stops-at-storey-top`). */
+  on?: { stair: string; landing: number; top?: Um; slab?: true; from?: number; unbuilt?: true };
   /** The host wall's id. */
   host: string;
   /** The plan footprint the opening removes, from the core's `openingCut`. */
@@ -198,7 +205,7 @@ export type Side = "top" | "bottom" | "left" | "right";
 /**
  * One straight flight of a stair, as the core resolves it: its rectangle, the edge a person
  * CLIMBING it starts from (`foot`, the same on every storey whatever `dir` that storey draws), and
- * the tread divisions the plan draws on it (the core's `treadCount` of its run).
+ * the tread divisions the plan draws on it (the core's `treadCount` of its run, or of the `risers` it writes).
  */
 export interface StairFlight {
   at: Pt;
@@ -249,6 +256,12 @@ export interface Stair {
    * empty for `rail none`. Absent when the plan does not say: then every open side carries one.
    */
   rail?: Side[];
+  /**
+   * How far a `dir up` stair that passes a storey climbs, as the core reads it (`stairClimbs`, card RM9.576):
+   * the number of the storey it arrives on and the height to that storey's floor. Absent on every other stair,
+   * from a core without `stairClimbs`, and on a Scene3D written before it: such a stair climbs to the next storey.
+   */
+  climb?: { to: number; rise: Um };
 }
 
 /**
@@ -376,6 +389,11 @@ export interface Roof {
    */
   wall?: string;
   provenance: Provenance;
+  /**
+   * The written height of a flat roof's top above its storey's floor (`roof … eaves <mm>` with no pitch, card
+   * RM9.464). Absent on a flat roof without one, which lies on what carries it, and on every pitched roof.
+   */
+  top?: Um;
   /** The declared planes; present exactly when `form` is not `flat`. */
   planes?: RoofPlane[];
   /**
@@ -388,8 +406,8 @@ export interface Roof {
 /**
  * A pitched roof of a storey below that is this storey's roof too (card RM9.77): the core's
  * record of a roof carried onto the storey above its own (`carriedRoofs`, the clear-height reading's), or a `roof
- * polygon` over a whole room of this storey, which the core does not carry (`polygon`, card RM9.420). The roof's planes are its own storey's (`Level.roofs`), lowered by `drop` to stand over
- * this storey's floor.
+ * polygon` covering a whole room here alone or with others from its storey (`polygon`, cards RM9.420 and RM9.465).
+ * The roof's planes are its own storey's (`Level.roofs`), lowered by `drop` to stand over this storey's floor.
  */
 export interface CarriedRoof {
   /** The storey that writes the roof (its `Level.level`). */
@@ -412,6 +430,9 @@ export interface CarriedRoof {
   outlinedRooms?: string[];
   /** For a `polygon`, the areas of `Level.undrawn` it lies over but does not shape, by index. */
   outlinedAreas?: number[];
+  /** Indices of roofs on the same source level that trade height with this one along a wall.
+   * Where both act, each piece of wall closes to the higher underside. */
+  higherWith?: number[];
   /**
    * The roof's planes as this storey reads them, heights as in its own storey: written when a wing joined to it
    * (`valley`) is not carried onto this storey too. Its own `planes` are open there, under the wing's roof, which
@@ -447,6 +468,14 @@ export interface Level {
   slab?: Um;
   /** The outer rings of the storey's joined wall solid: the building's wall footprint. */
   footprint: Ring3[];
+  /**
+   * The same outline without the walls that run round no room (`freeWalls`, card RM9.557): what the storey's slab is
+   * laid by where its outdoor ground is not its floor. Only on a storey that has such a wall and is at a
+   * ground off that floor or at the terrain.
+   */
+  house?: Ring3[];
+  /** Interior samples of wall arcs, for cuts at a non-default chord tolerance under another storey, of a surface outdoors or beside a roof. */
+  wallArcPoints?: Pt[];
   floors: Floor[];
   walls: Wall[];
   /**

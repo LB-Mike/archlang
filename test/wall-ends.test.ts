@@ -13,7 +13,8 @@ import { type Arc, arcFromChord, arcTangentAt } from "../src/geometry/arc.js";
 import { edgeEnd, edgeStart, loopArea, loopsContain, tessellateLoop } from "../src/geometry/band.js";
 import { reverseArc } from "../src/geometry/intersect.js";
 import { JUNCTION_TOL_MM, wallEndCuts } from "../src/geometry/wall-ends.js";
-import { joinWallSet, type JoinableWall } from "../src/wall-lowering.js";
+import { joinWallSet } from "../src/wall-join.js";
+import type { JoinableWall } from "../src/wall-lowering.js";
 
 const wall = (thickness: number, ...points: Point[]): JoinableWall => ({
   thickness,

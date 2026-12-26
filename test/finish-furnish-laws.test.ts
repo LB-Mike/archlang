@@ -1,7 +1,8 @@
 /** furnish laws — never worse, pure insertion, scope, named (issue #370), several uses, the default run furnishes first, the fixpoint on a room judged again (RM9.234). Split out of `finish-furnish.test.ts` (FT3c). */
 
+import { resolvePlan } from "../src/resolve-full.js";
 import { describe as suite, expect, it } from "vitest";
-import { resolvePlan, roomUses } from "../src/analyze.js";
+import { roomUses } from "../src/analyze/room-uses.js";
 import { USE_KINDS } from "../src/ast.js";
 import { codesOf } from "../src/finish.js";
 import { type FurnishCodes, furnishCheckBound, furnishStage, MAX_PIECES_PER_ROOM } from "../src/furnish.js";
@@ -38,6 +39,27 @@ suite("furnish law — never worse: no error, no new diagnostic code, no new fur
       const was = sourceConflicts(src, { world }).conflicts;
       expect([...sourceConflicts(r.source, { world }).conflicts.keys()].filter((k) => !was.has(k))).toEqual([]);
     }, 120000);
+
+  it("uses the 150 mm swing clearance for the first dining-table position, including at the tip", () => {
+    const table = (height: number, at: number) => {
+      const src = `plan "Dining" {
+  units mm
+  wall id=w exterior thickness 200 { (0,-2000) (4000,-2000) (4000,${height}) (0,${height}) close }
+  wall id=p partition thickness 100 { (0,0) (4000,0) }
+  room id=hall at (0,-2000) size 4000x2000 uses hall
+  room id=r at (0,0) size 4000x${height} uses dining
+  door id=d at (${at},0) width 900 wall p hinge left swing into r
+}`;
+      return finish(src, { only: "furnish" }).changes.find((c) => c.room === "r")?.text;
+    };
+    const centred = "furniture dining_table in r anchor center size 1800x1500 rotate 0";
+    // The centred table starts at y = (3600 − 1500) / 2 = 1050, exactly 150 mm beyond the tip.
+    expect(table(3600, 2000)).toBe(centred);
+    expect(table(3598, 2000)).toContain("anchor bottom");
+    // The tip (2990,900) is 90 mm across and 120 mm above the corner (2900,1020).
+    expect(table(3540, 3440)).toBe(centred);
+    expect(table(3540, 3439)).toContain("rotate 90");
+  });
 
   it("a room whose required piece has no clear position is left empty and reported with its id", () => {
     // 1600 mm square: no wall run holds a 2000 mm bed.

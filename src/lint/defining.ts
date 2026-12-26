@@ -5,7 +5,8 @@
  * `W_ROOM_NO_FIXTURE` (whose hint quotes them, so applying it leaves no defining piece missing).
  */
 
-import { rectOf, roomUses } from "../analyze.js";
+import { rectOf } from "../analyze/size-rect.js";
+import { roomUses } from "../analyze/room-uses.js";
 import { navCellSizeMm, navExtent } from "../analyze/circulation.js";
 import type { UseKind } from "../ast.js";
 import { defaultFootprint } from "../fixtures-catalog.js";
@@ -14,11 +15,21 @@ import { arcExtremes } from "../geometry/arc.js";
 import { distPointToSegment } from "../geometry/polygon.js";
 import type { BBox } from "../geometry/rect.js";
 import type { RFurniture, RRoom } from "../ir.js";
-import { verticalObstacles } from "../vertical.js";
+import { verticalObstacles } from "../vertical-links.js";
 import type { LintContext, LintRule } from "./context.js";
 import { isCookingSurface, isWc } from "./clearance-measure.js";
-import { type PasteFailure, pasteFixture, pasteLandingRun, runRoom } from "./fixture-paste.js";
+import {
+  outlined,
+  type PasteFailure,
+  pasteFixture,
+  pasteLandingRun,
+  placementsSpent,
+  runRoom,
+} from "./fixture-paste.js";
+import { floorColumns } from "./standing-columns.js";
+import { MAX_LINT_PLAN_STEPS, type PlanSteps } from "./plan-steps.js";
 import { distPointToRect } from "./measure.js";
+import { maxOf, minOf, pushAll } from "../many.js";
 
 /**
  * Which pieces define a room of each use, as a reading of {@link FURNISH_TABLE}, so the lint
@@ -142,8 +153,8 @@ export function pasteSet(ctx: LintContext, room: RRoom, items: readonly FurnishI
  * landing (`no-landing`, CV11's `W_HOB_NO_LANDING` reads furniture): the landed set is quoted in its
  * place on the same terms, and when it is not, the failure says why: no run holds it (`no-landing`),
  * the clearance allowance ran out (`landing-unverified`), or it raises another code or changes a word
- * (`landing-refused`). If only the hob is missing, the run can also reach an offset that none
- * of the single-piece anchors can.
+ * (`landing-refused`). Where no anchor tried held the hob, alone or in a set, the run is tried too: it
+ * reaches offsets that none of the single-piece anchors can.
  */
 export function withClearances(
   ctx: LintContext,
@@ -153,10 +164,14 @@ export function withClearances(
 ): PasteSetResult {
   // A run can put the hob outside the sink's front strip when all single anchors fail.
   // The worktops may still enter that strip. Verify the run with the clearance allowance.
-  if (!("stmts" in main) && main.failure === "no-room" && items.length === 1 && isCookingSurface(main.item.category)) {
+  // In a set the run is placed before the other pieces, which are then tried round it (card RM9.529).
+  if (!("stmts" in main) && main.failure === "no-room" && isCookingSurface(main.item.category)) {
     const run = landingRun(ctx, room, items);
     if (!run || run.pieces[1]!.category !== main.item.category) return main;
-    const got = pasteSetOf(ctx, room, items, run, false, true);
+    const zone = items.length > 1 && ctx.furniture.some((f) => isWc(f.category));
+    const got = pasteSetOf(ctx, room, items, run, zone, true);
+    // Another piece has no place beside the run: the hob is still the one the hint is about.
+    if (items.length > 1 && !("stmts" in got) && got.failure === "no-room") return main;
     if (!("stmts" in got) && got.failure === "unverified") return { ...got, failure: "stove-unverified" };
     return "stmts" in got ? { stmts: got.stmts, rects: got.rects } : got;
   }
@@ -165,7 +180,7 @@ export function withClearances(
   // the words `main` places; otherwise the failure says which of the three refused it.
   if (!("stmts" in main) && main.failure === "no-landing") {
     const run = landingRun(ctx, room, items);
-    if (!run) return main;
+    if (!run) return placementsSpent(ctx) ? { ...main, failure: "landing-unverified" } : main;
     const zone = items.some((i) => itemWords(i).some(isWc)) || ctx.furniture.some((f) => isWc(f.category));
     const was = pasteSetOf(ctx, room, items, null, false, true, false);
     const got = pasteSetOf(ctx, room, items, run, zone, true);
@@ -209,10 +224,11 @@ function pasteSetOf(
   const rects: (BBox & { rotate: number })[] = [];
   const words: string[] = [];
   let here = run ? { ...ctx, furniture: [...ctx.furniture, ...run.pieces] } : ctx;
+  let slid = false;
   for (const item of items) {
     if (run && item === run.hob) {
-      stmts.push(...run.stmts);
-      rects.push(...run.rects);
+      pushAll(stmts, run.stmts);
+      pushAll(rects, run.rects);
       words.push(run.pieces[1]!.category);
       continue;
     }
@@ -222,8 +238,10 @@ function pasteSetOf(
     }
     let first: { footprint: { along: number; depth: number } | null; failure: PasteFailure } | null = null;
     let placed = false;
-    for (const [w, fp] of itemWords(item).flatMap((w) => footprintsOf(item, w).map((fp) => [w, fp] as const))) {
-      const paste = pasteFixture(here, room, w, fp.along, fp.depth, zone, own);
+    const tries = itemWords(item).flatMap((w) => footprintsOf(item, w).map((fp) => ({ w, fp, slide: false })));
+    // It grows while it is walked: a word with a place to slide to is asked again after all the others.
+    for (const { w, fp, slide } of tries) {
+      const paste = pasteFixture(here, room, w, fp.along, fp.depth, zone, own, slide);
       if ("stmt" in paste) {
         stmts.push(paste.stmt);
         rects.push({ ...paste.rect, rotate: paste.rotate });
@@ -238,10 +256,14 @@ function pasteSetOf(
         } as RFurniture;
         here = { ...here, furniture: [...here.furniture, phantom] };
         words.push(w);
+        slid ||= slide;
         placed = true;
         break;
       }
-      first ??= { footprint: fp, failure: paste.failure };
+      if (paste.slidable) tries.push({ w, fp, slide: true });
+      // A place left unchecked for a later word outweighs "no room" for an earlier one.
+      if (!first || (first.failure === "no-room" && paste.failure === "unverified"))
+        first = { footprint: fp, failure: paste.failure };
     }
     if (!placed)
       return {
@@ -267,7 +289,7 @@ function pasteSetOf(
   // copies file no coverage notes and keep an attribution budget of their own, so this check
   // changes nothing outside itself.
   if (verify && stmts.length > 0 && !(VERIFYING in ctx)) {
-    const run = runOf(ctx, own);
+    const run = runOf(ctx, room, own);
     const unverified = (): {
       item: FurnishItem;
       footprint: { along: number; depth: number } | null;
@@ -284,7 +306,7 @@ function pasteSetOf(
     // walk, the rooms it walks (the plan's own walk, the first time, and this pass's), which
     // only {@link mayPinch} can say.
     if (run.used + 1 > (own ? MAX_CLEARANCE_VERIFICATIONS : MAX_HINT_VERIFICATIONS)) return unverified();
-    const walk = mayPinch(ctx, room, here.furniture.slice(ctx.furniture.length), here.furniture);
+    const walk = slid || mayPinch(ctx, room, here.furniture.slice(ctx.furniture.length), here.furniture);
     const walkCost = walk ? ctx.rooms.length * ((own ? BASELINE_OWN : BASELINE).get(ctx)?.walked ? 1 : 2) : 0;
     if (run.walked + walkCost > (own ? MAX_CLEARANCE_WALK_ROOMS : MAX_HINT_WALK_ROOMS)) return unverified();
     run.used++;
@@ -292,14 +314,20 @@ function pasteSetOf(
     const wet = nearWetRoom(ctx, room);
     const rules = ctx.lintRules.filter(
       (r) =>
-        r.readsFurniture === true || (walk && r.readsFurniture === "walk") || (wet && r.readsFurniture === "wet-door"),
+        r.readsFurniture === true ||
+        (walk && r.readsFurniture === "walk") ||
+        (wet && r.readsFurniture === "wet-door") ||
+        // A place slid to in a room with an outline of its own is a second choice, and one in ten
+        // of them shut the room at its door (RM9.470).
+        (slid && r.name === "room-no-clear-path"),
     );
-    const before = new Set(rules.flatMap((r) => baselineOf(ctx, r, own)));
-    const pass = quietCopy(here);
-    const gained = rules
-      .flatMap((r) => r.check(pass))
-      .map(said)
-      .find((m) => !before.has(m));
+    const before = rules.map((r) => baselineOf(ctx, r, own, run.steps));
+    const copy = quietCopy(here, run.steps);
+    const after = rules.flatMap((r) => r.check(copy.pass)).map(said);
+    // A rule that ran out of steps in either reading has not checked the set.
+    if (copy.short || before.some((b) => b.short)) return unverified();
+    const known = new Set(before.flatMap((b) => b.found));
+    const gained = after.find((m) => !known.has(m));
     if (gained !== undefined) {
       const last = items[items.length - 1]!;
       return {
@@ -383,27 +411,49 @@ export const MAX_CLEARANCE_WALK_ROOMS = 64;
 const said = (d: { code?: string; message: string }): string => `${d.code}|${d.message}`;
 
 /** One copy of `c` for one verification pass, shared by every rule of the pass (so the walk's
- *  nav model, cached per context, is built once in it). It files no coverage notes and has an
- *  attribution budget of its own. */
-function quietCopy(c: LintContext): LintContext {
-  return { ...c, skip: () => {}, building: ownBudget(c.building), [VERIFYING]: true } as LintContext;
+ *  nav model, cached per context, is built once in it). It files no coverage notes, has an
+ *  attribution budget of its own and draws on `steps`, never on the plan's own total. `short` says
+ *  that a rule of the pass ran out of steps. */
+interface QuietCopy {
+  pass: LintContext;
+  short: boolean;
+}
+function quietCopy(c: LintContext, steps: PlanSteps): QuietCopy {
+  const skip: LintContext["skip"] = (reason) => {
+    if (reason === "furniture-budget" || reason === "plan-budget") copy.short = true;
+  };
+  const building = { ...ownBudget(c.building), planSteps: steps };
+  const copy: QuietCopy = { pass: { ...c, skip, building, [VERIFYING]: true } as LintContext, short: false };
+  return copy;
 }
 
 /** The plan's own findings of each `readsFurniture` rule, taken once per lint context and rule,
  *  all from one copy of the context. */
-const BASELINE = new WeakMap<LintContext, { pass: LintContext; byRule: Map<LintRule, string[]>; walked?: true }>();
+interface Baseline {
+  copy: QuietCopy;
+  byRule: Map<LintRule, { found: string[]; short: boolean }>;
+  walked?: true;
+}
+const BASELINE = new WeakMap<LintContext, Baseline>();
 /** {@link BASELINE} for {@link withClearances}'s verifications, kept apart so they never change what the hint's own set is charged. */
-const BASELINE_OWN = new WeakMap<LintContext, { pass: LintContext; byRule: Map<LintRule, string[]>; walked?: true }>();
-function baselineOf(ctx: LintContext, rule: LintRule, own = false): string[] {
+const BASELINE_OWN = new WeakMap<LintContext, Baseline>();
+function baselineOf(
+  ctx: LintContext,
+  rule: LintRule,
+  own: boolean,
+  steps: PlanSteps,
+): { found: string[]; short: boolean } {
   const map = own ? BASELINE_OWN : BASELINE;
   let b = map.get(ctx);
   if (b === undefined) {
-    b = { pass: quietCopy(ctx), byRule: new Map() };
+    b = { copy: quietCopy(ctx, steps), byRule: new Map() };
     map.set(ctx, b);
   }
   let found = b.byRule.get(rule);
   if (found === undefined) {
-    found = rule.check(b.pass).map(said);
+    b.copy.short = false;
+    const lines = rule.check(b.copy.pass).map(said);
+    found = { found: lines, short: b.copy.short };
     b.byRule.set(rule, found);
     if (rule.readsFurniture === "walk") b.walked = true;
   }
@@ -419,7 +469,7 @@ function nearWetRoom(ctx: LintContext, room: RRoom): boolean {
     const u = roomUses(r);
     return u.has("bath") || u.has("wc");
   };
-  if (wetRoom(room.id)) return true;
+  if (wetRoom(room.id) || ctx.openRunsStop) return true;
   return ctx
     .access()
     .edges.some((e) => e.between.includes(room.id) && wetRoom(e.between[0] === room.id ? e.between[1] : e.between[0]));
@@ -447,7 +497,7 @@ function mayPinch(ctx: LintContext, room: RRoom, quoted: readonly RFurniture[], 
   const cell = navExtent(ctx.rooms)?.cell ?? navCellSizeMm(0);
   const min = ctx.rules.minPathClearWidthMm + 2 * Math.max(0, cell - navCellSizeMm(0));
   const tight = min + cell;
-  const half = Math.max(0, ...ctx.wallSegs.map((s) => s.thickness / 2));
+  const half = Math.max(0, maxOf(ctx.wallSegs.map((s) => s.thickness / 2)));
   const x0 = room.at.x;
   const y0 = room.at.y;
   const x1 = x0 + room.size.w;
@@ -473,7 +523,7 @@ function mayPinch(ctx: LintContext, room: RRoom, quoted: readonly RFurniture[], 
     // Near a doorway the walk starts or ends there: a piece within the minimum width of any
     // door or opening (its centre, plus half its width) runs the walk.
     if (nearDoor(p)) return true;
-    // Near a wall stub, a stair, a lift or a void standing in the room (touching one included).
+    // Near a wall stub, a stair, a lift, a void or a column standing in the room (touching one included).
     if (inside.some((o) => o(p) < tight)) return true;
     // A gap to a wall the piece is not against: only across the room (the piece flush to the
     // opposite wall, or to none) can it be a walk; a gap beside a piece flush to a wall that
@@ -522,11 +572,11 @@ function mayPinch(ctx: LintContext, room: RRoom, quoted: readonly RFurniture[], 
 
 /**
  * What the walk's nav grid blocks inside a rectangular room besides furniture (`buildGrid`,
- * `src/analyze/nav-grid.ts`, built from `ctx.ir.walls`, `ctx.verticals` and `ctx.voids`), each
+ * `src/analyze/nav-grid.ts`, built from `ctx.ir.walls`, `ctx.verticals`, `ctx.voids` and `walkOf`'s columns), each
  * as the distance from a piece's rectangle to it: every wall segment that reaches the room's
  * interior farther than `half` from its edges (a stub, a nib, a partition run into the room; a
- * wall along an edge is the edge, which {@link mayPinch} reads through its face), and every
- * vertical run or void that meets that interior. A wall's band is measured from its centreline
+ * wall along an edge is the edge, which {@link mayPinch} reads through its face), every
+ * vertical run or void, and every part of a column clear of the walls, that meets that interior. A wall's band is measured from its centreline
  * less half its thickness; a curved segment by the box of its sweep (an under-estimate, so a doubt
  * runs the walk).
  */
@@ -545,7 +595,11 @@ function interiorObstacles(ctx: LintContext, room: RRoom, half: number): ((p: BB
     if (segRectGap(s.a, s.b, core) > 0) continue;
     out.push((p) => Math.max(0, segRectGap(s.a, s.b, p) - s.thickness / 2));
   }
-  const rects = [...verticalObstacles(ctx.verticals).map((o) => o.rect), ...ctx.voids.map((v) => rectOf(v))];
+  const rects = [
+    ...verticalObstacles(ctx.verticals).map((o) => o.rect),
+    ...ctx.voids.map((v) => rectOf(v)),
+    ...floorColumns(ctx).parts.map((p) => p.rect),
+  ];
   for (const r of rects) if (rectGap(r, core) === 0) out.push((p) => rectGap(p, r));
   return out;
 }
@@ -554,9 +608,9 @@ function interiorObstacles(ctx: LintContext, room: RRoom, half: number): ((p: BB
 function boxOf(pts: readonly { x: number; y: number }[]): BBox {
   const xs = pts.map((q) => q.x);
   const ys = pts.map((q) => q.y);
-  const x = Math.min(...xs);
-  const y = Math.min(...ys);
-  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+  const x = minOf(xs);
+  const y = minOf(ys);
+  return { x, y, w: maxOf(xs) - x, h: maxOf(ys) - y };
 }
 
 /** The gap between two closed rectangles (0 when they meet). */
@@ -600,20 +654,31 @@ function segRectGap(a: { x: number; y: number }, b: { x: number; y: number }, r:
     { x: r.x, y: r.y + r.h },
     { x: r.x + r.w, y: r.y + r.h },
   ];
-  return Math.min(distPointToRect(a, r), distPointToRect(b, r), ...corners.map((c) => distPointToSegment(c, a, b)));
+  return Math.min(distPointToRect(a, r), distPointToRect(b, r), minOf(corners.map((c) => distPointToSegment(c, a, b))));
 }
 
 /** The verifications one lint run has spent: keyed by the run's shared attribution budget
  *  object (one per multi-storey run), else by the storey's own context. */
-const SPENT = new WeakMap<object, { used: number; walked: number; reported: boolean }>();
+interface Spent {
+  used: number;
+  walked: number;
+  reported: boolean;
+  /** What is left of the steps its passes may take: `MAX_LINT_PLAN_STEPS`, apart from the plan's own total. */
+  steps: PlanSteps;
+}
+const SPENT = new WeakMap<object, Spent>();
 /** {@link SPENT} for {@link withClearances}'s allowance. */
-const SPENT_OWN = new WeakMap<object, { used: number; walked: number; reported: boolean }>();
-function runOf(ctx: LintContext, own = false): { used: number; walked: number; reported: boolean } {
+const SPENT_OWN = new WeakMap<object, Spent>();
+/** The two for the rooms with an outline of their own ({@link outlined}), each held to the same limits: the
+ *  moved places quoted there (RM9.470) never take a verification a rectangular room would have had. */
+const SPENT_OUTLINED = new WeakMap<object, Spent>();
+const SPENT_OUTLINED_OWN = new WeakMap<object, Spent>();
+function runOf(ctx: LintContext, room: RRoom, own: boolean): Spent {
   const key: object = ctx.building.attributionMeasures ?? ctx;
-  const spent = own ? SPENT_OWN : SPENT;
+  const spent = outlined(room) ? (own ? SPENT_OUTLINED_OWN : SPENT_OUTLINED) : own ? SPENT_OWN : SPENT;
   let s = spent.get(key);
   if (s === undefined) {
-    s = { used: 0, walked: 0, reported: false };
+    s = { used: 0, walked: 0, reported: false, steps: { left: MAX_LINT_PLAN_STEPS } };
     spent.set(key, s);
   }
   return s;
@@ -621,9 +686,9 @@ function runOf(ctx: LintContext, own = false): { used: number; walked: number; r
 
 /** The building context with an attribution budget of its own, and an empty one: the
  *  verification compares findings, not door attributions, so it never re-measures a door
- *  set, and it spends none of the lint run's shared count. */
+ *  set nor asks which furniture pinches a walk, and it spends none of the lint run's shared counts. */
 function ownBudget(b: LintContext["building"]): LintContext["building"] {
-  return { ...b, attributionMeasures: { left: 0, storeys: 0 } };
+  return { ...b, attributionMeasures: { left: 0, storeys: 0 }, pinchMeasures: { left: 0 } };
 }
 
 /** Marks a context {@link pasteSet} built to re-lint a set with its pieces standing: a hint a

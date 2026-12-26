@@ -17,11 +17,11 @@
  * comparing the module's constant to itself.
  */
 
+import { resolve } from "../src/resolve-full.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { parse } from "../src/parser.js";
-import { resolve } from "../src/ir.js";
-import { toScene } from "../src/scene-build.js";
+import { toScene } from "../src/scene-plain.js";
 import { renderSvg } from "../src/backends/svg.js";
 import { weightWidth } from "../src/scene.js";
 import type { PathLoop, Scene, SceneNode } from "../src/scene.js";
@@ -30,7 +30,6 @@ import {
   bulgeArc,
   type CornerRadii,
   dashedPattern,
-  ellipsePoly,
   glyphCtx,
   insetRect,
   insetRectXY,
@@ -41,8 +40,10 @@ import {
   SYMBOL_INK_MIX,
   symbolInk,
 } from "../src/elements/glyph-lib.js";
+import { ellipsePoly } from "../src/elements/glyph-poly.js";
 import { DEFAULT_THEME, hexToHsl, mergeTheme, THEMES } from "../src/theme.js";
-import { CANONICAL_FIXTURES, fixtureGlyph } from "../src/elements/fixtures-glyphs.js";
+import { fixtureGlyph } from "../src/elements/fixtures-glyphs.js";
+import { CANONICAL_FIXTURES } from "../src/elements/fixture-families.js";
 import { defaultFootprint } from "../src/fixtures-catalog.js";
 import { rotateNode } from "../src/elements/furniture.js";
 import { marksEqual, mirrorNode } from "../src/elements/glyph-chirality.js";

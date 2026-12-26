@@ -58,12 +58,14 @@ export interface AdaptOptions {
  * The first core release that carries every export this package reads: the seam (`resolvePlan`,
  * ADR 0031) arrived in 1.44.0, `hatchKey`/`hatchOf` (card A0b) in 1.45.0, `treadCount` (the
  * stairs, amendment 2026-11-06 to ADR 0031) in 1.57.0, `winderTreads` (a `winders` landing's
- * treads, amendment 2026-11-14) in 1.61.0. An older core still builds everything but the stairs
- * (`stair-no-flights`) and a `winders` landing's treads (`stair-winders-not-read`); only a core
+ * treads, amendment 2026-11-14) in 1.61.0, `roofValleys` (card RM9.314) and `dormeredSurfaces` (card
+ * RM9.430) in 1.76.0. An older core still builds everything but the stairs
+ * (`stair-no-flights`), a `winders` landing's treads (`stair-winders-not-read`), the valleys and the
+ * wall dormers; only a core
  * without `resolvePlan` or `hatchKey` is refused, `E3D_CORE_TOO_OLD`. Kept equal to the
  * `peerDependencies` floor (`test/package-meta.test.ts`).
  */
-export const MIN_CORE = "1.61.0";
+export const MIN_CORE = "1.76.0";
 
 /** Whether any storey holds a piece of a handed T0 family, whose reflection the model must know. */
 const hasHanded = (storeys: readonly Storey[]): boolean =>
@@ -334,6 +336,9 @@ export function adaptPlan(source: string, opts: AdaptOptions = {}): AdaptResult 
   const valleys = typeof roofValleys === "function" ? storeys.map((s) => roofValleys(s.ir)) : undefined;
   // And a roof as its wall dormers leave it (card RM9.430): without it the main roof is built unbroken there.
   const dormeredSurfaces = (core as Partial<typeof core>).dormeredSurfaces;
+  // How far each stair climbs (card RM9.576): a core that cannot say leaves every stair its own storey.
+  const stairClimbs = (core as Partial<typeof core>).stairClimbs;
+  const climbs = storeys.length > 1 && typeof stairClimbs === "function" ? stairClimbs(storeys) : undefined;
   const joints: Array<MixedHeightJoint & { level: number }> = [];
   const scene = assembleScene(
     storeys,
@@ -341,6 +346,7 @@ export function adaptPlan(source: string, opts: AdaptOptions = {}): AdaptResult 
       coreVersion: opts.coreVersion ?? "unknown",
       ...(carried.length > 0 ? { carried } : {}),
       ...(valleys ? { valleys } : {}),
+      ...(climbs ? { climbs } : {}),
       ...(typeof dormeredSurfaces === "function" ? { dormered: dormeredSurfaces } : {}),
       readHeadroom: () =>
         core.describe(source, { world: opts.world, facts: ["headroom"] }).levels?.map((l) => l.headroom),

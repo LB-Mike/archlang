@@ -18,8 +18,9 @@
  * `E_STEP_LIMIT`, and the plan then resolves to no elements.
  */
 
-import type { ExprPoint, LevelNode, PlanNode, Point } from "./ast.js";
+import type { ExprPoint, LevelNode, PlanNode, Point, RoomEdge } from "./ast.js";
 import { placeRelational } from "./layout.js";
+import { NAMED_EDGE, type WallsToCome } from "./room-clear.js";
 import {
   beforeRoomsReader,
   functionBodyReader,
@@ -29,18 +30,21 @@ import {
   tableReader,
   type TableReaderOpts,
 } from "./room-datums.js";
-import { statementReadIds } from "./analyze/depends.js";
+import { statementReadIds } from "./analyze/statement-reads.js";
 import { numberAxes } from "./axes.js";
 import type { Frame } from "./frame.js";
 import { tryTransformElement } from "./frame.js";
 import { causeToDomain, type Diagnostic, rootsFirst, type Span } from "./diagnostics.js";
 import type { Env, Expr, Value } from "./expr.js";
-import { fmt0, fmt3, MODEL_RANGE_MM } from "./num-format.js";
+import type { Dim } from "./dimension.js";
+import { noteDimension } from "./ir/silent-accepts.js";
+import { fmt0, fmt3, MODEL_RANGE_MM, snapToGrid } from "./num-format.js";
 import {
   asNum,
   asStr,
   BUDGET_SUBSTITUTE,
   chargeSteps,
+  tryChargeAdvice,
   currentStepSite,
   DIAGNOSTIC_STEPS,
   elementFrames,
@@ -58,17 +62,17 @@ import {
 import { markNativeEvaluator } from "./evaluator.js";
 import type { ResolveCtx, Registry } from "./registry.js";
 import { BUILTIN_REGISTRY, pluginDefOf } from "./registry.js";
-import { pluginShapeGaps, pluginShapeMessage, type ShapeGap } from "./plugin-shape.js";
+import type { PluginChecks, ShapeGap } from "./plugin-shape-check.js";
 import type { World } from "./world.js";
 import { NULL_WORLD } from "./world.js";
 import { idToken } from "./identity.js";
-import { wallCorners } from "./geometry/corners.js";
+import { wallEndFaces } from "./geometry/free-ends.js";
 import type { WallSegment } from "./geometry.js";
 import { hostInfoForWalls, WallGrid } from "./geometry.js";
 import type { LevelStamp } from "./chrome-layout.js";
 import { titleRows } from "./chrome-layout.js";
 import type { ResolvedSheet, SheetFitInput } from "./sheet.js";
-import { resolveSheetDrawn, resolveSheetScale, SHEET_MM } from "./sheet.js";
+import { resolveSheetDrawn, resolveSheetScale } from "./sheet.js";
 import {
   type CeilingFacts,
   deriveCeilings,
@@ -81,19 +85,29 @@ import {
   STOREY_HEIGHT,
 } from "./datum.js";
 import { StampAreaPlan, type StampAreas, stampAreasOf } from "./analyze/stamp-areas.js";
-import { chargeOutdoorSchedule, measureRoomUnions, planTableRows, planTableWidth } from "./sheet-tables.js";
-import { sheetText } from "./sheet-text.js";
+import { chargeOutdoorSchedule, measureRoomUnions } from "./sheet-tables.js";
 import { effectiveVertices, polygonSelfIntersects } from "./geometry/polygon.js";
 import { BUILTIN_NAMES, registerBuiltins } from "./builtins.js";
-import { idSpanOf } from "./id-spans.js";
-import { evaluateKeeps, evaluateStacked, expandKeep, type KeepSink, type StackedStorey, violationOf } from "./keep.js";
+import { closeIdScope, idSpanOf, openIdScope, openReach } from "./id-spans.js";
+import {
+  evaluateKeeps,
+  evaluateStacked,
+  expandKeep,
+  evaluateSiteKeeps,
+  isSiteKeep,
+  memoisedBySiteKeeps,
+  type SiteKeepReader,
+  type KeepResult,
+  type KeepSink,
+  type StackedStorey,
+  violationOf,
+} from "./keep.js";
 import type { KeepNode } from "./ast.js";
-import { keepFormText } from "./statement-print.js";
+import { keepFormText } from "./statement-print-placed.js";
 import type {
   RInstance,
   RWall,
   RRoom,
-  RFurniture,
   ROutdoor,
   ResolvedElement,
   RAxis,
@@ -102,6 +116,8 @@ import type {
   PlanResolution,
 } from "./ir/types.js";
 import type { Entry, ElementBudget } from "./ir/expand.js";
+import { edgeRoomProbes } from "./vertical.js";
+import { barriersOf, wallAtEdge } from "./wall-band.js";
 import { MAX_ELEMENTS, rootZoneFrame, Scope, expandScope, keepValueOf, stampProvenance } from "./ir/expand.js";
 import type { InstanceBody, KeepState } from "./ir/side-tables.js";
 import {
@@ -110,10 +126,13 @@ import {
   datumTablesOfIr,
   droppedForErrorValueOfIr,
   frozenPluginElements,
+  gridOfWalls,
   groundOfIr,
   stepsGroundOfIr,
   lowerLandingsOfIr,
   instanceBodiesOfIr,
+  type InstancePlace,
+  instancePlacesOfIr,
   isPluginElement,
   lotLineOffIr,
   openingTagsOfIr,
@@ -121,20 +140,21 @@ import {
   keepStateOfIr,
   stackedResultsOfIr,
   stackedStepsOfIr,
+  checkedWalls,
   stampDerived,
   stepsOf,
   wallEndsOfPoints,
-  thawed,
   yieldedWalls,
 } from "./ir/side-tables.js";
 import { drawnLotLine, lotLinePages } from "./lot-line.js";
-import { exteriorDoorCells, type PaperOpeningTags } from "./opening-schedule.js";
+import type { PaperOpeningTags } from "./opening-schedule.js";
 import {
   axesDrawn,
   axesMeasured,
   sheetExtents,
   drawnView,
   fmtDenom,
+  tableRowOf,
   resolveSheet,
   scaleInRange,
   scaleOverflowDiagnostic,
@@ -153,10 +173,14 @@ import {
   checkFurnitureRooms,
 } from "./ir/checks.js";
 import type { ResolveGroup, PlacedGroup } from "./ir/groups.js";
+import { storeySharedStatements } from "./ir/shared-statements.js";
 import {
   deepestFirst,
+  descendantOpenings,
+  idDeclsOf,
   descendantView,
   groupEntries,
+  openingsOf,
   chargeDerivedElements,
   assignIds,
   markPlacement,
@@ -165,6 +189,7 @@ import {
   hostWallOf,
   refusedRoom,
   registerOpenings,
+  settleOnLine,
 } from "./ir/groups.js";
 import { siteBlock } from "./site-block.js";
 import {
@@ -175,8 +200,10 @@ import {
   type WallGround,
   wallGrounds,
 } from "./terrain.js";
+import { landingsOnClimb } from "./elements/door-landing.js";
 import { stepsFoot } from "./elements/outdoor-steps.js";
-import { lowerLandings } from "./steps-height.js";
+import { lowerLandings } from "./lower-landings.js";
+import { pushAll, spliceAll } from "./many.js";
 
 export type {
   RBase,
@@ -226,18 +253,7 @@ export type {
 } from "./ir/types.js";
 export { MAX_ELEMENTS, whileSpanKey } from "./ir/expand.js";
 export type { InstanceBody } from "./ir/side-tables.js";
-export {
-  ceilingOf,
-  datumElevationOf,
-  datumTablesOf,
-  droppedForErrorValue,
-  groundOf,
-  stepsGroundOf,
-  instanceBodiesOf,
-  keepResultsOf,
-  evaluationSteps,
-  openingTagsOf,
-} from "./ir/side-tables.js";
+export { datumTablesOf, droppedForErrorValue, openingTagsOf } from "./ir/side-tables.js";
 export { axesDrawn, sheetExtents, drawnView } from "./ir/sheet.js";
 export { lineWeightOutOfRange, MAX_OVERLAP_PAIRS_LISTED, checkRoomOverlaps } from "./ir/checks.js";
 export { DERIVED_ELEMENTS_PER_ROOM } from "./ir/groups.js";
@@ -253,29 +269,12 @@ const RESOLVE_CACHE_MAX = 32;
  * `el` marked as a plugin's shape (`_plugin`, RM9.287). Its object is the plugin's: an extensible
  * one is marked in place; a frozen or sealed one is listed beside the IR instead
  * (`frozenPluginElements`). One the core has a field of its own to write on is a writable copy by
- * then ({@link stampable}, RM9.311).
+ * then (`stampable`, `src/plugin-shape-check.ts`, RM9.311).
  */
 function markedPlugin<T extends ResolvedElement>(el: T): T {
   if (Object.isExtensible(el)) el._plugin = true;
   else frozenPluginElements.add(el);
   return el;
-}
-
-/** `el` as the core may write on it: a frozen plugin element that `e` gives a field to is copied
- *  (RM9.311), and every other one stays the plugin's own object, which it may look itself up by.
- *  `rewalled`: the built-in `rewall` runs on it. The writes are those of the resolve loop below:
- *  zone, file, `_placement` (`markPlacement`), `_idAuthored`, a derived rail. */
-function stampable<T extends ResolvedElement>(el: T, e: Entry, rewalled: boolean): T {
-  const k = el.kind;
-  const written =
-    e.zone !== undefined ||
-    e.file !== undefined ||
-    k === "wall" ||
-    k === "room" ||
-    k === "furniture" ||
-    ((k === "door" || k === "window" || k === "opening") && (e.idAuthored || el._placement !== "relational")) ||
-    (k === "outdoor" && (e.idAuthored || (rewalled && el.railDerived)));
-  return written ? thawed(el) : el;
 }
 
 /** Per-level synthetic PlanNodes, memoized so the resolve memo above can hit. */
@@ -302,6 +301,20 @@ export function clearResolveCache(): void {
  * cannot be allowed to pick a finer scale for the smaller floor).
  */
 interface ResolveExtras {
+  /** The reader of a single-storey plan's site keeps ({@link resolveAllWith}); a storey has none. */
+  siteReader?: SiteKeepReader;
+  /**
+   * What holds a plugin's results to their shape (`PLUGIN_CHECKS`, `src/plugin-shape-check.ts`; RM9.287),
+   * handed in as the reader is. Absent only from the playground's compile, which drops `plugins`
+   * (`compileWithoutErrorCard`), so no plugin's result is ever read unchecked.
+   */
+  pluginChecks?: PluginChecks;
+  /**
+   * On the lowest storey of a multi-storey plan whose root writes a site keep: the identity of the
+   * reader the plan was handed (0 for none). The plan's keep rows are recorded beside that storey's
+   * IR (`stackedResultsOfIr`), so it must not be the object another reader's resolution holds.
+   */
+  lotReader?: number;
   level?: LevelStamp;
   /** How many `level` blocks the plan has: a message names the storey only when this is above 1. */
   storeyCount?: number;
@@ -329,6 +342,8 @@ interface ResolveExtras {
    * where the one below it stopped. Absent = 0, the single-storey plan and the lowest storey.
    */
   stepsBefore?: number;
+  /** The part of {@link stepsBefore} spent on hints and fixes (`tryChargeAdvice`), one allowance for the plan. */
+  adviceBefore?: number;
   /**
    * The `keep` seam (ADR 0033). `probe`: this is a `paper` plan's geometry probe, so its keeps
    * are expanded but never measured (R11). `keepsBefore`/`keepsLimited`: the keeps the storeys
@@ -354,6 +369,17 @@ interface ResolveExtras {
    * again. The lowest storey (and a single-storey resolution) decides from its own check.
    */
   terrainSound?: boolean;
+  /**
+   * The walls of the storey right below, resolved: an end that stands on one of its exterior walls keeps
+   * its cap (`geometry/free-ends.ts`). Absent on the lowest storey and a single-storey plan.
+   */
+  wallsBelow?: readonly RWall[];
+}
+
+/** {@link ResolveExtras.wallsBelow} of the storey under one, its demolished walls included, when it has a wall. */
+function wallsBelowOf(under: ResolvedPlan | undefined): Pick<ResolveExtras, "wallsBelow"> {
+  const walls = under && drawnView(under).walls;
+  return walls && walls.length > 0 ? { wallsBelow: walls } : {};
 }
 
 /** A value-based key for {@link ResolveExtras}, so the memo hits across calls (an
@@ -376,20 +402,31 @@ export function extrasKey(extras: ResolveExtras | undefined): string {
   // The sized tag frames a storey adopts (`schedule openings sizes`): absent on every other plan,
   // so its keys are what they were.
   const o = extras.openingTags ? "|O" : "";
-  return `${l}|${s}|${h}|T${extras.stepsBefore ?? 0}${extras.storeyCount ? `|N${extras.storeyCount}` : ""}${k}${o}`;
+  // The storey below is memoised itself, so its wall list is the same array on the next call.
+  const b = extras.wallsBelow ? `|B${idToken(extras.wallsBelow)}` : "";
+  // The site keeps' reader is no part of this: `memoisedBySiteKeeps` adds it for a result that read
+  // one. The lowest storey under a root site keep is told apart here (`lotReader`).
+  const r = extras.lotReader === undefined ? "" : `|y${extras.lotReader}`;
+  return `${l}|${s}|${h}|T${extras.stepsBefore ?? 0}${extras.adviceBefore ? `|H${extras.adviceBefore}` : ""}${extras.storeyCount ? `|N${extras.storeyCount}` : ""}${k}${o}${b}${r}`;
 }
 
-export function resolve(
+export function resolveWith(
+  site: SiteKeepReader | undefined,
   ast: PlanNode,
   registry: Registry = BUILTIN_REGISTRY,
   world: World = NULL_WORLD,
+  checks?: PluginChecks,
 ): { ir: ResolvedPlan; diagnostics: Diagnostic[] } {
   // The single-storey path returns the memoized result OBJECT itself (not a copy) — the
   // stage-memo contract is identity, not just equality (`test/stage-cache.test.ts`).
-  if (levelBlocks(ast).length === 0) return resolveCached(ast, registry, world);
-  const { ir, diagnostics } = resolveAll(ast, registry, world);
+  if (levelBlocks(ast).length === 0) return resolveCached(ast, registry, world, siteExtras(site, checks));
+  const { ir, diagnostics } = resolveAllWith(site, ast, registry, world, checks);
   return { ir, diagnostics };
 }
+
+/** The extras of a single-storey plan's one resolution: the site keeps' reader and the plugin checks, where handed in. */
+export const siteExtras = (site: SiteKeepReader | undefined, checks?: PluginChecks): ResolveExtras | undefined =>
+  site || checks ? { ...(site ? { siteReader: site } : {}), ...(checks ? { pluginChecks: checks } : {}) } : undefined;
 
 /**
  * Resolve a plan, honouring `level` blocks: one {@link ResolvedPlan} per storey.
@@ -406,34 +443,32 @@ export function resolve(
  * Its diagnostics are the resolver's own: it cannot see the caller's parse or import errors, so
  * `W_TERRAIN_MISSES_PLAN` is withheld only for a resolve error. A caller holding parse errors
  * (`compile()`, `resolvePlan()`) drops it itself, by `withoutTerrainMissOnError` (`src/terrain.ts`).
+ *
+ * `site` is the reader of the plan's site keeps (`siteKeepReader`, `src/keep-site.ts`; ADR 0038),
+ * handed in so that a build entry which never names it does not carry it. Every entry of the
+ * package passes it (`resolveAll`, `src/resolve-full.ts`); with `undefined` a site keep is read by
+ * nothing and its row says so (`evaluateSiteKeeps`, `src/keep.ts`). It is part of the memo's key only
+ * for a plan whose site keeps were read (`memoisedBySiteKeeps`): any other plan has one resolution, the same object.
+ *
+ * `checks` is `PLUGIN_CHECKS` (`src/plugin-shape-check.ts`), handed in for the same reason. It is no part of
+ * the memo's key: every entry that takes plugins passes it, and the built-ins never meet it.
  */
-export function resolveAll(
+export function resolveAllWith(
+  site: SiteKeepReader | undefined,
   ast: PlanNode,
   registry: Registry = BUILTIN_REGISTRY,
   world: World = NULL_WORLD,
+  checks?: PluginChecks,
 ): PlanResolution {
   const blocks = levelBlocks(ast);
   if (blocks.length === 0) {
-    const { ir, diagnostics } = resolveCached(ast, registry, world);
+    const { ir, diagnostics } = resolveCached(ast, registry, world, siteExtras(site, checks));
     return { ir, diagnostics, levels: [] };
   }
   const key = `${idToken(ast)}:${idToken(registry)}:${idToken(world)}`;
-  const hit = levelsCache.get(key);
-  if (hit) return hit;
-  const out = resolveLevelsImpl(ast, blocks, registry, world);
-  if (levelsCache.size >= RESOLVE_CACHE_MAX) {
-    const oldest = levelsCache.keys().next().value;
-    if (oldest !== undefined) levelsCache.delete(oldest);
-  }
-  levelsCache.set(key, out);
-  return out;
-}
-
-/** Resolve a throwaway parsed plan without inserting it or its storeys into any stage memo. */
-export function resolveAllUnmemoised(ast: PlanNode, registry: Registry, world: World): PlanResolution {
-  const blocks = levelBlocks(ast);
-  if (blocks.length) return resolveLevelsImpl(ast, blocks, registry, world, resolveImpl, makeLevelPlan);
-  return { ...resolveImpl(ast, registry, world), levels: [] };
+  return memoisedBySiteKeeps(levelsCache, RESOLVE_CACHE_MAX, key, site, () =>
+    resolveLevelsImpl(site, ast, blocks, registry, world, resolveCached, levelPlanFor, checks),
+  );
 }
 
 /**
@@ -457,8 +492,9 @@ export function levelBlocks(ast: PlanNode): LevelNode[] {
 /**
  * The synthetic {@link PlanNode} for one storey: the plan's settings and declarations, its
  * plan-global body statements (`let`/`set`/…, which apply to every level), then the
- * level's own body. Memoized per (ast, level, dropPaper) so the resolve memo keys on a
- * stable object identity instead of a fresh clone each call.
+ * level's own body. Memoized per (ast, registry, level, dropPaper) so the resolve memo keys on a
+ * stable object identity instead of a fresh clone each call. The registry is in the key because it
+ * says which root statements are the lowest storey's alone (`ElementDef.planLevelOnly`).
  *
  * The parse-stage AST is never mutated (iron law): this is a shallow clone with a new
  * `body` array. `dropPaper` builds the geometry-only variant the shared-sheet pass uses —
@@ -466,7 +502,7 @@ export function levelBlocks(ast: PlanNode): LevelNode[] {
  * exact.
  */
 function levelPlanFor(ast: PlanNode, block: LevelNode, dropPaper: boolean, registry: Registry): PlanNode {
-  const key = `${idToken(ast)}:${block.level}:${dropPaper ? 1 : 0}`;
+  const key = `${idToken(ast)}:${idToken(registry)}:${block.level}:${dropPaper ? 1 : 0}`;
   const hit = levelPlanCache.get(key);
   if (hit) return hit;
   const plan = makeLevelPlan(ast, block, dropPaper, registry);
@@ -475,7 +511,7 @@ function levelPlanFor(ast: PlanNode, block: LevelNode, dropPaper: boolean, regis
   return plan;
 }
 
-function makeLevelPlan(ast: PlanNode, block: LevelNode, dropPaper: boolean, registry: Registry): PlanNode {
+export function makeLevelPlan(ast: PlanNode, block: LevelNode, dropPaper: boolean, registry: Registry): PlanNode {
   // A root `keep` is the plan's, never copied into every storey (R12): `resolveLevelsImpl` reads it.
   // A plan-level-only statement (`ElementDef.planLevelOnly`, the `section` mark) is the lowest
   // storey's alone: that is the page it draws on.
@@ -490,7 +526,7 @@ function makeLevelPlan(ast: PlanNode, block: LevelNode, dropPaper: boolean, regi
       s.kind !== "keep" &&
       (registry.byKind.get(s.kind)?.planLevelOnly === undefined || isLowest()),
   );
-  return {
+  const plan: PlanNode = {
     ...ast,
     ...(dropPaper ? { paper: undefined } : {}),
     // `level <n> height <h>` folds into the synthetic plan's own `height`, so the
@@ -511,36 +547,14 @@ function makeLevelPlan(ast: PlanNode, block: LevelNode, dropPaper: boolean, regi
       : {}),
     body: [...shared, ...block.body],
   };
+  buildingOf.set(plan, ast);
+  return plan;
 }
 
-/** The margin-table row one resolved storey will draw: how many rows deep, which a shared sheet
- *  reserves the maximum of (the second thing after the extent), and how wide (sheet mm), which is
- *  measured on the storey's own page, its exterior doors' cells under its share of the building's
- *  allowance (`exteriorDoorCells`). */
-function tableRowOf(plan: ResolvedPlan, storeys: number): { rows: number; width: number } {
-  const ir = drawnView(plan);
-  const tables = {
-    schedule: ir.schedule,
-    legend: ir.legend,
-    legendAll: ir.legendAll,
-    rooms: ir.elements.filter((e): e is RRoom => e.kind === "room"),
-    zones: ir.zones,
-    walls: ir.walls,
-    furniture: ir.elements.filter((e): e is RFurniture => e.kind === "furniture"),
-    outdoor: ir.elements.filter((e): e is ROutdoor => e.kind === "outdoor"),
-    openingSchedule: ir.openingSchedule,
-    outdoorSchedule: ir.outdoorSchedule,
-    elements: ir.elements,
-    notes: ir.notes,
-    text: sheetText(ir.sheetText?.entries),
-  };
-  return {
-    rows: planTableRows(tables),
-    width: planTableWidth({ ...tables, exteriorCells: exteriorDoorCells(tables, storeys) }, SHEET_MM.ref),
-  };
-}
+/** The whole plan a storey's synthetic one ({@link makeLevelPlan}) was made from. */
+const buildingOf = new WeakMap<PlanNode, PlanNode>();
 
-/** The outer-wall-face extent of a resolved plan (what a sheet fit is measured on). */
+/** The extents of a resolved plan as drawn (what a sheet fit is measured on). */
 function outerExtent(
   ir: ResolvedPlan,
   registry: Registry,
@@ -571,13 +585,15 @@ function outerExtent(
  * `W_SCALE_OVERFLOW` that goes with it is raised ONCE, for the building, rather than once
  * per page — hence it carries no `level`.
  */
-function resolveLevelsImpl(
+export function resolveLevelsImpl(
+  site: SiteKeepReader | undefined,
   ast: PlanNode,
   blocks: LevelNode[],
   registry: Registry,
   world: World,
   resolveStorey = resolveCached,
   storeyPlan = levelPlanFor,
+  pluginChecks?: PluginChecks,
 ): PlanResolution {
   const stampOf = (b: LevelNode): LevelStamp => ({ level: b.level, ...(b.name !== undefined ? { name: b.name } : {}) });
   const shared: Diagnostic[] = [];
@@ -594,6 +610,7 @@ function resolveLevelsImpl(
   // evaluate every storey once and the drawn pass a second time, and the drawn pass starts
   // where the probes stopped. A probe that crosses the budget ends the resolution there.
   let probeSteps = 0;
+  let probeAdvice = 0;
   let probeKeeps: KeepState | undefined;
   if (ast.paper) {
     let w = 0;
@@ -614,21 +631,25 @@ function resolveLevelsImpl(
         level: stampOf(b),
         storeyCount: blocks.length,
         stepsBefore: probeSteps,
+        adviceBefore: probeAdvice,
         probe: true,
+        ...(pluginChecks ? { pluginChecks } : {}),
         ...keepsBeforeOf(probeKeeps),
+        ...wallsBelowOf(probes[probes.length - 1]?.ir),
       });
       probeKeeps = keepStateOfIr.get(probe.ir) ?? probeKeeps;
       probes.push({ b, ...probe });
       const spent = stepsOf(probe.ir);
       if (spent.exhausted) return stoppedLevels(ast, blocks, probes, stampOf, registry);
       probeSteps = spent.used;
+      probeAdvice = spent.advice ?? 0;
       const read = stampPlan?.register(probe.ir.elements, probe.ir.walls);
       stampReads.push(read);
       const e = outerExtent(probe.ir, registry, probe.diagnostics, read);
       w = Math.max(w, e.building.w);
       h = Math.max(h, e.building.h);
       extents.push(e);
-      const row = tableRowOf(probe.ir, blocks.length);
+      const row = tableRowOf(drawnView(probe.ir), blocks.length);
       tableRows = Math.max(tableRows, row.rows);
       tableWidths.push(row.width);
     }
@@ -647,7 +668,12 @@ function resolveLevelsImpl(
       extents.map((e) => e.drawn),
       tableWidths,
     );
-    const scale = resolveSheetScale(ast.paper, scaleInRange(ast, shared), fit);
+    const scale = resolveSheetScale(
+      ast.paper,
+      scaleInRange(ast, shared),
+      fit,
+      extents.flatMap((e) => e.leaving),
+    );
     // The geometry probes have finished. Reserve each page's frames at the shared
     // denominator on the same building-wide meter, even when the building overflows.
     if (ast.openingScheduleSizes) {
@@ -696,8 +722,10 @@ function resolveLevelsImpl(
   // the one below it stopped, and once a storey crosses it the storeys above are not
   // evaluated at all (they resolve to no elements and raise nothing).
   let steps = probeSteps;
+  let advice = 0;
   let stopped = false;
   let keeps: KeepState | undefined;
+  let under: ResolvedPlan | undefined;
   // Whether the lowest storey found the site's terrain sound and read its walls' ground off it
   // (BW15.3): the storeys above then read theirs without a second check.
   let terrainSound = false;
@@ -709,22 +737,28 @@ function resolveLevelsImpl(
     const extras: ResolveExtras = {
       level: stampOf(b),
       storeyCount: blocks.length,
+      ...(pluginChecks ? { pluginChecks } : {}),
       ...(sheet ? { sheet, openingTags: extents[i]!.tagsAt(sheet.denom) } : {}),
       elevation: elevationOf(heightsBelow),
       heightsAuthored,
       stepsBefore: steps,
+      adviceBefore: advice,
       ...keepsBeforeOf(keeps),
       ...(rootStacked.length > 0 ? { keepAuthored: true } : {}),
       ...(rootStacked.length > 0 && i === blocks.length - 1 ? { rootKeeps: rootStacked } : {}),
       ...(i === 0 && siteBlock(ast)?.terrain ? { terrain: true } : {}),
       ...(i > 0 && terrainSound ? { terrainSound: true } : {}),
+      ...wallsBelowOf(under),
+      ...(i === 0 && rootStacked.some(isSiteKeep) ? { lotReader: idToken(site) } : {}),
     };
     const { ir, diagnostics } = resolveStorey(storeyPlan(ast, b, false, registry), registry, world, extras);
     if (i === 0) terrainSound = groundOfIr.has(ir);
+    under = ir;
     const read = stampReads[i] ?? stampPlan?.register(ir.elements, ir.walls);
     if (read) stampAreasOf.set(ir, read);
     const spent = stepsOf(ir);
     steps = spent.used;
+    advice = spent.advice ?? 0;
     stopped = spent.exhausted;
     keeps = keepStateOfIr.get(ir) ?? keeps;
     heightsBelow.push(ir.storeyHeight);
@@ -736,6 +770,25 @@ function resolveLevelsImpl(
       diagnostics: diagnostics.map((d) => (inRootKeep(d) ? { ...d } : { ...d, level: b.level })),
     };
   });
+
+  // A crossing after the last storey leaves the plan unresolved, as any crossing does (R13).
+  const halt = (run: { signal: StepLimitSignal; used: number }, into: Diagnostic[]): void => {
+    into.push(stepLimitDiagnostic(run.signal));
+    stopped = true;
+    for (let i = 0; i < levels.length; i++) {
+      const ir = unresolvedPlan(storeyPlan(ast, blocks[i]!, false, registry), { level: stampOf(blocks[i]!) });
+      stepsSpent.set(ir, { used: run.used, exhausted: true });
+      levels[i] = { ...levels[i]!, ir };
+    }
+  };
+
+  // A door on a landing of a stair that climbs past a storey (card RM9.576): how far a stair climbs reads
+  // the storeys above it, so it is settled here, on the building's step counter.
+  if (!stopped) {
+    const run = withStepMeter(steps, () => landingsOnClimb(levels));
+    steps = run.used;
+    if ("signal" in run) halt(run, shared);
+  }
 
   // The lot line (card SR7.2): which storeys' pages draw it reads every storey (`lotLinePages`,
   // `src/lot-line.ts`), so it is decided here, once the building has resolved, and recorded beside each
@@ -761,6 +814,7 @@ function resolveLevelsImpl(
         own: l.ir._ceiling!,
         subject: `Level ${fmt0(l.level)}`,
         ...(blocks[i]!.clearSpan ? { clearSpan: blocks[i]!.clearSpan } : {}),
+        heightSpan: blocks[i]!.height !== undefined ? blocks[i]!.heightSpan : ast.heightSpan,
       })),
     );
     levels.forEach((l, i) => {
@@ -795,25 +849,32 @@ function resolveLevelsImpl(
       ir: l.ir,
       authored: keepStateOfIr.get(l.ir)?.authored ?? (() => false),
     }));
-    const run = withStepMeter(steps, () =>
-      evaluateStacked(records, storeys, (d) => {
+    const run = withStepMeter(steps, () => {
+      const report = (d: Diagnostic): void => {
         chargeSteps(DIAGNOSTIC_STEPS);
         planKeeps.push(d);
-      }),
-    );
+      };
+      const stacked = evaluateStacked(records, storeys, report);
+      // The keeps that read the lot (ADR 0038), on the same counter; the results in source order.
+      if (!records.some((r) => isSiteKeep(r.node))) return stacked;
+      const lot = evaluateSiteKeeps(
+        records,
+        levels,
+        {
+          ...(ast.site ? { street: ast.site.street } : {}),
+          north: ast.north,
+          boundaryWritten: ast.site?.boundary !== undefined,
+        },
+        report,
+        site,
+      );
+      return inSourceOrder([...stacked, ...lot]);
+    });
     if ("value" in run) {
       for (const r of run.value) if (r.grade === "hard" && !r.holds) planKeeps.push(violationOf(r));
       stackedResultsOfIr.set(levels[0]!.ir, run.value);
       stackedStepsOfIr.set(levels[0]!.ir, run.used);
-    } else {
-      planKeeps.push(stepLimitDiagnostic(run.signal));
-      stopped = true;
-      for (let i = 0; i < levels.length; i++) {
-        const ir = unresolvedPlan(storeyPlan(ast, blocks[i]!, false, registry), { level: stampOf(blocks[i]!) });
-        stepsSpent.set(ir, { used: run.used, exhausted: true });
-        levels[i] = { ...levels[i]!, ir };
-      }
-    }
+    } else halt(run, planKeeps);
   }
 
   // Once per PLAN, not per page: the theme's pen (the drawing budget is the pipeline's).
@@ -895,7 +956,12 @@ function checkStoreyDrawnSizes(
   if (found.length === 0) return;
   let at = l.diagnostics.length;
   while (at > 0 && l.diagnostics[at - 1]!.code === "W_KEEP_VIOLATED") at--;
-  l.diagnostics.splice(at, 0, ...found.map((d) => (inRootKeep(d) ? { ...d } : { ...d, level: l.level })));
+  spliceAll(
+    l.diagnostics,
+    at,
+    0,
+    found.map((d) => (inRootKeep(d) ? { ...d } : { ...d, level: l.level })),
+  );
 }
 
 /**
@@ -938,9 +1004,15 @@ function keepsBeforeOf(k: KeepState | undefined): Pick<ResolveExtras, "keepsBefo
   return { keepsBefore: k.count, ...(k.limited ? { keepsLimited: true } : {}) };
 }
 
+/** Keep results in the order their records were made: by the record's own place (`seq`), since a
+ *  `for` loop makes several records of one statement and the node cannot tell them apart. */
+function inSourceOrder(results: KeepResult[]): KeepResult[] {
+  return results.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+}
+
 /**
- * The root keeps of a multi-storey plan (R12): a `stacked` keep is the plan's, measured after the
- * last storey; any other form there is refused once, with no level (`E_KEEP_PLACEMENT`), and so is
+ * The root keeps of a multi-storey plan (R12): a `stacked` keep and the keeps that read the lot
+ * (`keep site …`, ADR 0038) are the plan's, measured after the last storey; any other form there is refused once, with no level (`E_KEEP_PLACEMENT`), and so is
  * a `stacked` keep on a plan of one storey. Returns the accepted `stacked` keeps and every root
  * keep's span.
  */
@@ -959,7 +1031,8 @@ function rootKeepsOf(ast: PlanNode, storeys: number, out: Diagnostic[]): { stack
         hints: [hint],
       });
     };
-    if (s.form !== "stacked") {
+    if (isSiteKeep(s)) stacked.push(s);
+    else if (s.form !== "stacked") {
       refuse(
         "A keep at the root of a multi-storey plan measures no storey: it sits inside the level it measures",
         `move \`keep ${keepFormText(s)}\` into the \`level\` block whose plan it reads`,
@@ -1078,16 +1151,12 @@ function resolveCached(
   world: World,
   extras?: ResolveExtras,
 ): { ir: ResolvedPlan; diagnostics: Diagnostic[] } {
-  const key = `${idToken(ast)}:${idToken(registry)}:${idToken(world)}:${extrasKey(extras)}`;
-  const hit = resolveCache.get(key);
-  if (hit) return hit;
-  const out = resolveImpl(ast, registry, world, extras);
-  if (resolveCache.size >= RESOLVE_CACHE_MAX) {
-    const oldest = resolveCache.keys().next().value;
-    if (oldest !== undefined) resolveCache.delete(oldest);
-  }
-  resolveCache.set(key, out);
-  return out;
+  // Extras that hold the reader and the plugin checks alone are a plain plan's: its key is the one it has with none.
+  const { siteReader, pluginChecks: _checks, ...rest } = extras ?? {};
+  const key = `${idToken(ast)}:${idToken(registry)}:${idToken(world)}:${extrasKey(Object.keys(rest).length > 0 ? rest : undefined)}`;
+  return memoisedBySiteKeeps(resolveCache, RESOLVE_CACHE_MAX, key, siteReader, () =>
+    resolveImpl(ast, registry, world, extras),
+  );
 }
 
 /**
@@ -1096,7 +1165,7 @@ function resolveCached(
  * statement that crossed it, and the plan resolves to no elements (an error draws nothing,
  * and `describe()`/`lint()` stop at it), so nothing downstream works on a half-evaluated body.
  */
-function resolveImpl(
+export function resolveImpl(
   ast: PlanNode,
   registry: Registry = BUILTIN_REGISTRY,
   world: World = NULL_WORLD,
@@ -1105,15 +1174,18 @@ function resolveImpl(
   const diagnostics: Diagnostic[] = [];
   // Until a group's datum table is frozen, a room-edge datum is read before any room is
   // placed: the expansion and the plan settings refuse it (ADR 0028 §2, `resolveGroup`).
-  const run = withStepMeter(extras.stepsBefore ?? 0, () =>
-    withDatumReader(
-      beforeRoomsReader("expand"),
-      () => resolveBody(ast, registry, world, extras, diagnostics),
-      functionBodyReader,
-    ),
+  const run = withStepMeter(
+    extras.stepsBefore ?? 0,
+    () =>
+      withDatumReader(
+        beforeRoomsReader("expand"),
+        () => resolveBody(ast, registry, world, extras, diagnostics),
+        functionBodyReader,
+      ),
+    extras.adviceBefore,
   );
   if ("value" in run) {
-    stepsSpent.set(run.value.ir, { used: run.used, exhausted: false });
+    stepsSpent.set(run.value.ir, { used: run.used, exhausted: false, advice: run.advice });
     // A root is listed before what follows from it (RM9.4); a plan with no `cause` keeps its list.
     const sorted = rootsFirst(run.value.diagnostics);
     return sorted === run.value.diagnostics ? run.value : { ...run.value, diagnostics: sorted };
@@ -1180,7 +1252,9 @@ function resolveBody(
   diagnostics: Diagnostic[],
 ): { ir: ResolvedPlan; diagnostics: Diagnostic[] } {
   const g = ast.grid;
-  const snap = (v: number) => (g > 0 ? Math.round(v / g) * g : v);
+  // On the plan's grid, a half step going away from zero (M.9). With no grid nothing snaps:
+  // a stored coordinate or length is the double the source evaluates to, as it always was.
+  const snap = (v: number) => snapToGrid(v, g);
   const snapPt = (p: Point): Point => ({ x: snap(p.x), y: snap(p.y) });
 
   // 0. Expand body (lets, assignments, instances, control flow) into a flat
@@ -1198,6 +1272,7 @@ function resolveBody(
   const budget: ElementBudget = { count: 0, capped: false };
   const errorValue = { skipped: false };
   const keepSink: KeepSink = { list: [], count: extras.keepsBefore ?? 0, limited: extras.keepsLimited === true };
+  openReach();
   const entries = expandScope(
     ast.body,
     globalScope,
@@ -1209,8 +1284,9 @@ function resolveBody(
       snap,
       seenInstances: new Set<string>(),
       executedWhiles,
+      roofCalls: new Set(),
       budget,
-      modules: { builtins: builtinScope, envs: new Map() },
+      modules: { builtins: builtinScope, registry, envs: new Map() },
       keeps: keepSink,
       keepPlace: extras.level !== undefined ? "storey" : "plan",
       errorValue,
@@ -1301,9 +1377,12 @@ function resolveBody(
     if (activeEntry) ownerOf.set(out, activeEntry);
     return out;
   };
-  /** What the evaluator itself reported (a root cause, AF3): kept when its element is dropped
-   *  for reading the error value, while the element's follow-on diagnostics go with it. */
+  /** The root cause (AF3 or a malformed plugin result) stays when its element and
+   *  any follow-on diagnostics are dropped. */
   const rootCauses = new Set<Diagnostic>();
+  /** The proven dimension of the value each expression last evaluated to (`ctx.dimOf`, AF10 step
+   *  2): at most one entry per expression node of the source, and none in a plan that proves none. */
+  const dimsRead = new Map<Expr, Dim>();
   const evalDiag = (d: Diagnostic): void => {
     rootCauses.add(pushDiag(d));
   };
@@ -1333,8 +1412,24 @@ function resolveBody(
     const v = evalExpr(e, activeEnv, evalDiag);
     // error value: E_TYPE, E_NON_FINITE, passed on
     if (isBad(v) || v.t !== "num" || !Number.isFinite(v.v)) countPoison(before, rootCauses.size > causes);
+    // The proven dimension of what `e` just made, for the slot that reads it (`ctx.dimOf`). An
+    // entry per expression that has one, so a plan that proves none (every bare-number plan)
+    // keeps the map empty and pays one size test.
+    if (v.t === "num" && v.d !== undefined) dimsRead.set(e, v.d);
+    else if (dimsRead.size > 0) dimsRead.delete(e);
     return asNum(v, evalDiag, exprSpan(e));
   });
+  /** A coordinate is a length: the square and dimension checks, for every point but a wall's
+   *  (which reports its own, against the snapped point). */
+  const notePoint = (e: Expr, v: number): void => {
+    const node = activeEntry?.node;
+    if (node === undefined || node.kind === "wall") return;
+    const kind = node.kind;
+    const subject = ctx.id ? `${kind.charAt(0).toUpperCase()}${kind.slice(1)} "${ctx.id}"` : `\`${kind}\``;
+    // Proof only, never the name-times-itself signal a size reads: a coordinate is as often a
+    // plain function of a counter (`at (t*600, t*t)`, a parabola) as a length.
+    noteDimension(ctx, subject, `a coordinate of a \`${kind}\``, e, v, node.span);
+  };
   const evalStr = (e: Expr): string => {
     const before = refusalHits;
     const causes = rootCauses.size;
@@ -1342,7 +1437,13 @@ function resolveBody(
     if (isBad(v)) countPoison(before, rootCauses.size > causes); // error value: passed on
     return asStr(v);
   };
-  const evalPt = (p: ExprPoint): Point => ({ x: evalNum(p.x), y: evalNum(p.y) });
+  const evalPt = (p: ExprPoint): Point => {
+    const x = evalNum(p.x);
+    const y = evalNum(p.y);
+    notePoint(p.x, x);
+    notePoint(p.y, y);
+    return { x, y };
+  };
   // Openings call isOnWall(at, ref) then hostSegment(at, ref) with identical
   // args back-to-back; a one-entry memo fuses those into a single wall scan.
   // ctx.walls is fully populated before any opening resolves (registry order:
@@ -1411,6 +1512,11 @@ function resolveBody(
     rooms: ReadonlySet<string>;
     overlaps?: ReadonlySet<string> | undefined;
   }[] = [];
+  /** The reports of the group resolving now whose fix or hint waits for its openings (RM9.564,
+   *  `ResolveCtx.diagWithOpenings`): answered, and emptied, after the group's passes. */
+  let openingFixes: { d: Diagnostic; answer: Parameters<NonNullable<ResolveCtx["diagWithOpenings"]>>[1] }[] = [];
+  /** How many of this storey's elements each statement draws: built when a fix first asks. */
+  let drawnBy: Map<Entry["node"], number> | undefined;
   const ctx: ResolveCtx = {
     grid: g,
     snap,
@@ -1436,9 +1542,23 @@ function resolveBody(
     },
     isOnWall: (at, ref) => hostInfo(at, ref).onWall,
     sameFile: (file) => file === activeEntry?.file,
+    sharedStatement: () => {
+      const node = activeEntry?.node;
+      if (!node) return false;
+      if (!drawnBy) {
+        drawnBy = new Map();
+        for (const e of entries) drawnBy.set(e.node, (drawnBy.get(e.node) ?? 0) + 1);
+      }
+      if ((drawnBy.get(node) ?? 0) > 1) return true;
+      const building = buildingOf.get(ast);
+      return building !== undefined && storeySharedStatements(building).has(node);
+    },
     ...(world.now ? { now: () => world.now!() } : {}),
     diag: pushDiag,
     rootDiag: evalDiag,
+    diagWithOpenings: (d, answer) => {
+      openingFixes.push({ d: pushDiag(d), answer });
+    },
     derivationRefused: (d, rooms, overlaps) => {
       if (d.code === undefined || d.span === undefined) return;
       const file = activeEntry?.file;
@@ -1457,7 +1577,9 @@ function resolveBody(
     north: ast.north,
     ...(ast.showRoutes ? { shownRoutes: ast.showRoutes } : {}),
     squaredName: (e) => squaredName(e, activeEnv),
+    dimOf: (e) => dimsRead.get(e),
     ...(ast.imperial ? { imperial: ast.imperial } : {}),
+    ...(ast.unitMeant ? { unitMeant: ast.unitMeant } : {}),
   };
   /** A wall went for the error value (AF3: an authored wall that read it, or a `walls from
    *  rooms` that read it or derived nothing for a room that did), or for a refused plugin result
@@ -1472,6 +1594,7 @@ function resolveBody(
     poisonHits++; // error value: passed on (the wall's own report)
     if (wallsShort === "refusal") refusalHits++;
   };
+  const checks = extras.pluginChecks;
   /** Each plugin result refused, by statement and fault (RM9.311): the one report it has, and how
    *  many more elements of that statement it stands for. */
   const shapeReports = new Map<string, { d: Diagnostic; more: number }>();
@@ -1493,11 +1616,15 @@ function resolveBody(
       return;
     }
     const span = e.node.span;
-    const message = pluginShapeMessage(kind, gaps);
+    const message = checks!.pluginShapeMessage(kind, gaps);
     const key = JSON.stringify([e.file, span, message]);
     const held = shapeReports.get(key);
     if (held) held.more++;
-    else shapeReports.set(key, { d: pushDiag({ severity: "error", code: "E_PLUGIN_SHAPE", message, span }), more: 0 });
+    else {
+      const d = pushDiag({ severity: "error", code: "E_PLUGIN_SHAPE", message, span });
+      rootCauses.add(d);
+      shapeReports.set(key, { d, more: 0 });
+    }
   };
   let wallsNow = ctx.walls;
   Object.defineProperty(ctx, "walls", {
@@ -1578,6 +1705,54 @@ function resolveBody(
   const keepsBuiltinBounds = (kind: string): boolean =>
     registry.byKind.get(kind)?.bounds === BUILTIN_REGISTRY.byKind.get(kind)?.bounds;
 
+  const registered = (kind: string) => registry.byKind.has(kind);
+  // Hosts need walls during resolution. Keep precisely the list checked here.
+  // Other children are derived only once their parent is in its final position.
+  const checkWalls = (el: ResolvedElement, e: Entry, source = el): ShapeGap[] | null => {
+    const owner = registry.byKind.get(e.node.kind);
+    const deriver = owner?.yieldsWalls ? owner : registry.byKind.get(el.kind);
+    if (deriver?.yieldsWalls && deriver.yieldsWalls !== BUILTIN_REGISTRY.byKind.get(deriver.kind)?.yieldsWalls) {
+      const list = deriver.yieldsWalls(source) ?? [];
+      const gaps = checks?.hookGaps("yieldsWalls", list, chargeSteps, keepsBuiltinBounds, registered);
+      if (gaps) return gaps;
+      checkedWalls.set(el, list);
+    }
+    return null;
+  };
+
+  const carry = (f: Frame, local: ResolvedElement, e: Entry) => {
+    // A nearer ancestor may already have refused this descendant in its frame.
+    if (dropped.has(e)) return "none" as const;
+    const def = registry.byKind.get(local.kind);
+    const plugin = def?.transform && def.transform !== BUILTIN_REGISTRY.byKind.get(local.kind)?.transform;
+    const reject = (gaps: ShapeGap[]) => {
+      activeEntry = e;
+      stepSite(e.node.span, e.file, e.frame);
+      refuseShape(e, local.kind, gaps, !!e.poisoned);
+      activeEntry = undefined;
+      return false;
+    };
+    const out = tryTransformElement(
+      f,
+      local,
+      def,
+      plugin
+        ? (v) => {
+            const gaps = checks?.hookGaps("transform", v, chargeSteps, keepsBuiltinBounds, registered);
+            return !gaps || reject(gaps);
+          }
+        : undefined,
+    );
+    if (typeof out !== "string" && registry !== BUILTIN_REGISTRY) {
+      const gaps = checkWalls(out, e);
+      if (gaps) {
+        reject(gaps);
+        return "none" as const;
+      }
+    }
+    return out;
+  };
+
   const resolveGroup = (
     grp: ResolveGroup,
     grpWalls: RWall[],
@@ -1595,17 +1770,62 @@ function resolveBody(
     /** Collects the stand-ins of this group's rooms whose plugin result was refused. */
     refusedRooms: RRoom[],
   ): DatumTable => {
+    // The language service's reference index (RM9.53): a no-op in every compile.
+    openIdScope(
+      () => idDeclsOf(grp, groups, registry),
+      () => activeEntry?.file,
+    );
     ctx.walls = grpWalls;
     ctx.unplacedWall = (ref) => refusedWalls.has(ref);
     ctx.rooms = grpRooms;
     delete ctx.datums;
     if (refusals.length > 0) refusals = [];
+    openingFixes = [];
     // The group's OWN elements resolved so far, in source order (never a descendant's).
     ctx.group = () => {
       chargeSteps(grp.entries.length + 1);
       const own: ResolvedElement[] = [];
       for (const e of grp.entries) if (e.resolved !== undefined) own.push(e.resolved);
       return own;
+    };
+    // The thicknesses the group's wall-deriving statement will use, read at most once a group and
+    // only for a room written by its clear size (ADR 0039): one step per entry, before the scan.
+    let toCome: WallsToCome | null | undefined;
+    ctx.wallsToCome = () => {
+      if (toCome !== undefined) return toCome ?? undefined;
+      chargeSteps(grp.entries.length + 1);
+      toCome = null;
+      for (const e of grp.entries) {
+        const def = registry.byKind.get(e.node.kind);
+        if (!def?.yieldsWalls || !def.wallsToCome) continue;
+        // In the statement's own environment, and silently: it reports its values when it resolves.
+        const read = (x: Expr): number => {
+          // NaN only where it reads a room datum; any other failure is the statement's to report.
+          let datum = false;
+          const v = evalExpr(x, e.env, (d) => {
+            datum ||= d.code === "E_DATUM_BEFORE_ROOMS";
+          });
+          return isBad(v) || v.t !== "num" ? (datum ? Number.NaN : 0) : v.v;
+        };
+        toCome = def.wallsToCome(e.node, read, snap);
+        break;
+      }
+      if (toCome === null) return undefined;
+      // Which edges the group's relational rooms name, off their statements (no geometry).
+      chargeSteps(grp.entries.length);
+      const named = new Map<string, Map<RoomEdge, string[]>>();
+      for (const e of grp.entries) {
+        const rel = e.node.kind === "room" ? e.node.rel : undefined;
+        if (rel === undefined) continue;
+        const edges = named.get(rel.ref) ?? new Map<RoomEdge, string[]>();
+        named.set(rel.ref, edges);
+        const edge = NAMED_EDGE[rel.dir];
+        const by = edges.get(edge) ?? [];
+        by.push(e.id);
+        edges.set(edge, by);
+      }
+      toCome = { ...toCome, named };
+      return toCome;
     };
     wallGrid = null;
     hiKey = "";
@@ -1619,6 +1839,7 @@ function resolveBody(
     const sink = diagSink;
     const resolveKind = (i: number): void => {
       const def = order[i]!;
+      let wallInputs: readonly ResolvedElement[] | undefined;
       diagSink = byKind[i]!;
       for (const e of grp.entries) {
         if (e.node.kind !== def.kind) continue;
@@ -1633,12 +1854,30 @@ function resolveBody(
         /** What this statement read of the error value came only from a refused plugin result. */
         const byRefusal = (): boolean => poisonHits - hits === refusalHits - refusals0;
         let r = def.resolve(e.node, ctx);
-        if (pluginDefOf(registry, def.kind) !== undefined) {
+        const plugin = pluginDefOf(registry, def.kind);
+        if (plugin || def !== BUILTIN_REGISTRY.byKind.get(def.kind)) {
           // A plugin result that names a built-in kind must carry the fields the core reads for
           // it (RM9.287, RM-D331): one missing is refused here, at the statement, and the element
           // is left out of the plan. `ctx.group()` never sees it. A refused wall or room is
           // recorded as one, so what names it or stands on it follows its report (RM9.311).
-          const gaps = pluginShapeGaps(r, def.kind, chargeSteps, keepsBuiltinBounds);
+          const shape = plugin ? (checks?.pluginShapeGaps(r, def.kind, chargeSteps, keepsBuiltinBounds) ?? null) : null;
+          if (!shape && plugin && checks) {
+            const rewalled = early.includes(i) && def.rewall === BUILTIN_REGISTRY.byKind.get("outdoor")!.rewall;
+            r = markedPlugin(checks.stampable(r, e, rewalled));
+          }
+          // Openings need a declared provider's walls now. Prepare only those
+          // walls on a copy, using one prepaid dependency list for this pass.
+          // The original still settles, with diagnostics, against the whole group.
+          const alias = !shape && r.kind !== def.kind;
+          let source = r;
+          if (alias && def.yieldsWalls && def.settle) {
+            wallInputs ??= ctx.group!();
+            source = { ...r };
+            def.settle(source, wallInputs, () => undefined);
+          }
+          // A hook supplied only by the returned kind is not a host dependency.
+          // It can wait for the ordinary, whole-group settle pass.
+          const gaps = shape ?? (alias && def.settle && !def.yieldsWalls ? null : checkWalls(r, e, source));
           if (gaps !== null) {
             const named = typeof r === "object" && r !== null && typeof r.kind === "string" ? r.kind : def.kind;
             // A result built from the error value (AF3) is not the plugin's fault: the evaluator's
@@ -1660,9 +1899,6 @@ function resolveBody(
             }
             continue;
           }
-          // A plugin def's result is the plugin's shape, whatever kind it names (RM9.287).
-          const rewalled = early.includes(i) && def.rewall === BUILTIN_REGISTRY.byKind.get("outdoor")!.rewall;
-          r = markedPlugin(stampable(r, e, rewalled));
         }
         if (poisonHits !== hits) e.poisoned = true;
         if (
@@ -1681,6 +1917,8 @@ function resolveBody(
           );
         e.resolved = r;
         entryOf.set(r, e);
+        // A write added from here on needs its case in `stampable` (`src/plugin-shape-check.ts`): a plugin's
+        // element may be frozen.
         // An instance's element in its own frame names its instance too (RM9.122 (2)).
         if (e.frame) elementFrames.set(r, e.frame);
         markPlacement(r, e.node, e.fromStrip === true);
@@ -1808,18 +2046,40 @@ function resolveBody(
         for (const e of grp.entries) {
           if (e.node.kind !== def.kind || !e.resolved) continue;
           if (own === undefined) {
+            if (def.yieldsWalls && e.resolved.kind !== def.kind) chargeSteps(grp.entries.length + 1);
             own = [];
             for (const x of grp.entries) if (x.resolved !== undefined) own.push(x.resolved);
           }
           diagSink = byKind[i]!;
           activeEntry = e;
           def.settle(e.resolved, own, pushDiag);
+          if (!def.yieldsWalls && e.resolved.kind !== def.kind) {
+            const gaps = checkWalls(e.resolved, e);
+            if (gaps) refuseShape(e, e.resolved.kind, gaps, !!e.poisoned);
+          }
         }
         activeEntry = undefined;
       }
     };
+    /** After every pass: work out the fixes and hints that waited for the group's openings, in report order,
+     *  each after the ones before it, so two that run off one wall are not given one place. The
+     *  list is charged once, and only for a group that waits; each answer charges its own reads. */
+    const answerOpeningFixes = (): void => {
+      if (openingFixes.length === 0 || !tryChargeAdvice(entries.length)) return;
+      const standing = descendantOpenings(grp, groups, placed, registry);
+      for (const { resolved: r } of grp.entries) if (r) pushAll(standing, openingsOf(r, registry));
+      for (const { d, answer } of openingFixes) {
+        const got = answer(standing, grp.frame !== undefined);
+        if (!got) continue;
+        if (got.hints) d.hints = got.hints;
+        // As `stampProvenance` does: a fix names the module its spans are measured in.
+        if (got.fixes) d.fixes = got.fixes.map((x) => ({ ...x, ...(d.file === undefined ? {} : { file: d.file }) }));
+        if (got.stands) standing.push(got.stands);
+      }
+    };
     /** After the derivers: let each early kind refresh what it read off the walls. */
     const rewall = (): void => {
+      gridOfWalls.set(grpWalls, g);
       for (const j of early) {
         const def = order[j]!;
         if (!def.rewall) continue;
@@ -1910,6 +2170,7 @@ function resolveBody(
         }
         auditDerivers();
         settleKinds();
+        answerOpeningFixes();
       });
     } finally {
       diagSink = sink;
@@ -1945,7 +2206,7 @@ function resolveBody(
     // exterior`, `against wall <category>`, a `dim` projection, a wall's height, a rail)
     // reads this array in this order, so it breaks a tie here exactly as it breaks it at
     // the root: the nearest-wall host is first-wins, so a coincident descendant wall wins.
-    const view = descendantView(grp, groups, placed, registry, roomsOfRefusal);
+    const view = descendantView(grp, groups, placed, registry, carry, roomsOfRefusal);
     const refusedRooms: RRoom[] = [];
     // The instance's own relational placement runs inside `resolveGroup`, after its rooms
     // and before its walls, in the LOCAL frame, because `right-of` means the COMPONENT's
@@ -1975,12 +2236,22 @@ function resolveBody(
     // Kinds already refused in THIS instance: a component with ten plugin elements of one
     // kind is one fact, reported once per (instance, kind).
     const refusedKinds = new Set<string>();
-    for (const e of grp.entries) {
+    for (const [i, e] of grp.entries.entries()) {
       // Refused at resolve (`E_PLUGIN_SHAPE`): there is nothing to carry.
       if (dropped.has(e)) continue;
       const local = e.resolved!;
-      const t = tryTransformElement(f, local, registry.byKind.get(local.kind));
+      const t = carry(f, local, e);
       if (typeof t === "string") {
+        // Descendants are carried again in each ancestor's frame. A refused
+        // room travels only by name, exactly like one refused at resolve.
+        locals[i] = undefined;
+        if (local.kind === "room") {
+          refusedIds.set(planId(e), "room");
+          const gone = refusedRoom(e.id, e.node, roomsOfRefusal);
+          roomsOfRefusal.add(gone);
+          refusedRooms.push(gone);
+        }
+        if (dropped.has(e)) continue; // the hook's shape report already names this statement
         // A plugin kind whose `ElementDef` has no `transform()` (or a plugin replacing a
         // built-in kind whose inherited built-in `transform()` threw on the plugin's own
         // resolved shape): the frame cannot carry it, and drawing it at its LOCAL
@@ -2035,10 +2306,15 @@ function resolveBody(
   // 3(ii). Commit the instance groups in the original order, then resolve the root plan
   //        against the plan-wide arrays, which by then carry every instance.
   const instanceBodies = new Map<string, InstanceBody>();
+  const instancePlaces = new Map<string, InstancePlace>();
   for (const grp of groups) {
     const done = placed.get(grp);
     if (!done) continue;
     for (const d of done.diagnostics) diagnostics.push(d);
+    instancePlaces.set(grp.frame!.prefix, {
+      ...(grp.frame!.span ? { span: grp.frame!.span } : {}),
+      ...(grp.frame!.file !== undefined ? { file: grp.frame!.file } : {}),
+    });
     instanceBodies.set(grp.frame!.prefix, {
       local: grp.entries.flatMap((e, i) => (dropped.has(e) ? [] : [done.local[i]!])),
       imported: grp.entries.some((e) => e.file !== undefined),
@@ -2052,11 +2328,21 @@ function resolveBody(
     });
     const derived: RWall[] = [];
     for (const t of done.carried) {
+      // A successful plan transform can precede a refused relative one.
+      if (dropped.has(entryOf.get(t)!)) {
+        if (t.kind === "wall") rootRefusedWalls.add(t.id);
+        else if (t.kind === "room") {
+          const gone = refusedRoom(t.id, t, roomsOfRefusal, t._instance);
+          roomsOfRefusal.add(gone);
+          rooms2.push(gone);
+        }
+        continue;
+      }
       if (t.kind === "wall") {
         if (t.points.length > 0) walls.push(t);
         else rootRefusedWalls.add(t.id);
       } else if (t.kind === "room") rooms2.push(t);
-      else derived.push(...yieldedWalls(registry.byKind.get(t.kind), t));
+      else pushAll(derived, yieldedWalls(registry.byKind.get(t.kind), t));
     }
     const prefix = grp.frame!.prefix;
     for (const r of done.refusedRooms) {
@@ -2131,24 +2417,40 @@ function resolveBody(
     datumTables.set("", table);
   }
 
-  // One report per statement and fault (RM9.311) says how many more elements it stands for.
-  for (const { d, more } of shapeReports.values())
-    if (more > 0)
-      d.message += `. The same goes for ${more} more ${more === 1 ? "element" : "elements"} of this statement`;
-
   // 3. IR element list in source order (for rendering), less any element a `place` could
   //    not carry (`E_INSTANCE_NO_TRANSFORM` above). Relational placement has already run,
   //    inside each group's resolution (3a, ADR 0004), so every room here is final. The
   //    elements a statement derives (`ElementDef.yieldsElements`) follow it.
+  const poisoned = new Set<ResolvedElement>();
   const resolvedElements = entries
     .filter((e) => !dropped.has(e))
     .flatMap((e) => {
-      const kids = registry.byKind.get(e.resolved!.kind)?.yieldsElements?.(e.resolved!) ?? [];
+      const el = e.resolved!;
+      const def = registry.byKind.get(el.kind);
+      const kids = def?.yieldsElements?.(el) ?? [];
+      if (def?.yieldsElements && def.yieldsElements !== BUILTIN_REGISTRY.byKind.get(el.kind)?.yieldsElements) {
+        const saved = currentStepSite();
+        stepSite(e.node.span, e.file, e.frame);
+        const gaps = checks?.hookGaps("yieldsElements", kids, chargeSteps, keepsBuiltinBounds, registered);
+        if (gaps) {
+          activeEntry = e;
+          refuseShape(e, el.kind, gaps, !!e.poisoned);
+          activeEntry = undefined;
+          // The parent may already have supplied walls. Drop them and hosted openings in 3b.
+          poisoned.add(el);
+        }
+        stepSite(saved?.span, saved?.file, saved?.frame);
+        if (gaps) return [];
+      }
       // What a plugin def yields is the plugin's shape too (RM9.287).
-      if (kids.length > 0 && pluginDefOf(registry, e.resolved!.kind) !== undefined)
-        for (const k of kids) markedPlugin(k);
-      return kids.length === 0 ? [e.resolved!] : [e.resolved!, ...kids];
+      if (kids.length > 0 && pluginDefOf(registry, el.kind) !== undefined) for (const k of kids) markedPlugin(k);
+      return kids.length === 0 ? [el] : [el, ...kids];
     });
+
+  // One report per statement and fault (RM9.311) says how many more elements it stands for.
+  for (const { d, more } of shapeReports.values())
+    if (more > 0)
+      d.message += `. The same goes for ${more} more ${more === 1 ? "element" : "elements"} of this statement`;
 
   // 3b. The number domain, once every coordinate is final (frames carried, relational rooms
   //     placed): an element whose geometry is non-finite or beyond the modelling range is
@@ -2158,11 +2460,12 @@ function resolveBody(
   //     diagnostic about a dropped element (its resolve-time errors and warnings) is removed,
   //     so an element out of range is reported exactly once.
   const outside = checkNumberDomain(resolvedElements, registry, diagnostics);
+  /** The elements out of range THEMSELVES, before what goes with them is added to `outside`. */
+  const rangeDropped = new Set(outside);
   //     An element that read the error value (AF3, `POISON`: an unknown name, a refused type, …)
   //     is dropped the same way, with the same companions, and every diagnostic it raised goes
   //     but the evaluator's own: that report is the root cause, and the rest (a size that is
   //     not positive, a door off its wall) only describe the garbage 0 it was drawn from.
-  const poisoned = new Set<ResolvedElement>();
   for (const e of entries) {
     if (!e.resolved || dropped.has(e)) continue;
     // Once a plugin result was refused, a room placed against one that went is known by its mark:
@@ -2256,7 +2559,7 @@ function resolveBody(
                 (("between" in e.node && e.node.between !== undefined) ||
                   (n.attach?.wall !== undefined && splitDatum(n.attach.wall) !== undefined))) ||
               (k === "furniture" && e.node.againstEdge !== undefined);
-            if (byRooms) out.push(...(derivers.get(inst ?? "") ?? []));
+            if (byRooms) pushAll(out, derivers.get(inst ?? "") ?? []);
             const r = el as { _againstWall?: string; _follows?: string };
             if (r._againstWall !== undefined) out.push(r._againstWall);
             if (r._follows !== undefined) out.push(r._follows);
@@ -2305,7 +2608,18 @@ function resolveBody(
     const gone: Diagnostic[] = [];
     for (const d of diagnostics) {
       const owner = ownerOf.get(d);
-      if (owner === undefined || (!droppedEntries.has(owner) && (!poisonedEntries.has(owner) || rootCauses.has(d)))) {
+      // A dimension warning explains its statement's range error (a square of a name past the
+      // modelling range), so it stays when the statement is dropped for that (SR.27).
+      // Only its own statement's: an opening that goes with an out-of-range wall goes silently.
+      const explains =
+        (d.code === "W_AREA_AS_LENGTH" || d.code === "W_DIMENSION_MISMATCH") &&
+        owner?.resolved !== undefined &&
+        rangeDropped.has(owner.resolved);
+      if (
+        owner === undefined ||
+        explains ||
+        (!droppedEntries.has(owner) && (!poisonedEntries.has(owner) || rootCauses.has(d)))
+      ) {
         diagnostics[kept++] = d;
       } else gone.push(d);
     }
@@ -2323,22 +2637,33 @@ function resolveBody(
   }
   const elements = outside.size > 0 ? resolvedElements.filter((e) => !outside.has(e)) : resolvedElements;
 
-  // 3b'. Where two straight wall ends meet, the face each stops on (`geometry/corners.ts`): as soon as
-  //     the walls are final, and before anything below measures one (the sheet reads the net areas a
+  // 3b'. Where two straight wall ends meet, the face each stops on (`geometry/corners.ts`), and the end
+  //     point a free end stops on (`geometry/free-ends.ts`, which reads the exterior walls below too):
+  //     as soon as the walls are final, and before anything below measures one (the sheet reads the net areas a
   //     pinned stamp prints), so every reader of a wall's band has the same corner. The range check
   //     above reads square caps, since it decides which walls there are; nothing keeps what it read,
-  //     and `wallCorners` makes no corner that would leave the range. The standing walls and the demolished ones are
-  //     two sets: neither is part of the other's solid. A crossing of the step budget names a wall.
+  //     and neither makes a face that would leave the range. The standing walls and the demolished ones are
+  //     two sets: neither is part of the other's solid. The standing ones come first, since a demolished end
+  //     may meet one as it is drawn. A crossing of the step budget names a wall.
   const siteBeforeCorners = currentStepSite();
   for (const demolished of [false, true]) {
     const set = walls.filter((w) => (w.status === "demolish") === demolished);
     if (set.length > 0) elementSite(set[0]!);
-    const corners = wallCorners(set);
-    for (const [i, w] of set.entries()) wallEndsOfPoints.set(w.points, corners?.[i] ?? null);
+    // A wall taken down stood on what is there now, or on what goes with it.
+    const below = (extras.wallsBelow ?? []).filter(
+      (w) => w.category === "exterior" && !w._derived?.open && (demolished || w.status !== "demolish"),
+    );
+    const beside = demolished ? walls.filter((w) => w.status !== "demolish") : [];
+    const faces = wallEndFaces(set, { below, beside });
+    for (const [i, w] of set.entries()) wallEndsOfPoints.set(w.points, faces?.[i] ?? null);
   }
   stepSite(siteBeforeCorners?.span, siteBeforeCorners?.file, siteBeforeCorners?.frame);
 
-  // 3c. Register openings: each hosted door/window voids its wall's solid.
+  // 3c. Register openings: each hosted door/window stands on its wall's line and voids its solid.
+  settleOnLine(elements, (from, to) => {
+    const e = entryOf.get(from);
+    if (e) entryOf.set(to, e);
+  });
   registerOpenings(elements, walls);
   // 3d. A demolished wall hosts nothing (B3a). An authored door, window or opening the hosting
   //     rule gave a demolished wall is re-hosted, for the analysis only, on a STANDING wall that
@@ -2359,7 +2684,7 @@ function resolveBody(
       const ref = node?.attach?.wall ?? node?.wall;
       const namesIt = ref !== undefined && (ref === host.id || host.id.endsWith(`.${ref}`));
       if (!namesIt) {
-        const { host: seg, onWall } = hostInfoForWalls(standingWalls, el.at, ref);
+        const { host: seg, onWall } = hostInfoForWalls(standingWalls, el._written ?? el.at, ref);
         if (seg && onWall) {
           rehosted.set(el, seg);
           continue;
@@ -2587,6 +2912,16 @@ function resolveBody(
     ...afterDemolition(elements, walls, rehosted),
     ...(instances.length > 0 ? { instances } : {}),
   };
+  // A door on a stair landing: is the foot of its stair hard against a wall nobody walks through?
+  // The room that door joins is read at that edge (`footRoom`), and the readers that ask have no
+  // walls. Asked of the plan AFTER the demolition: a demolished wall stands across nothing, and a
+  // doorway re-hosted on a standing wall is cut in that one. Through the storey's one set of
+  // barriers (`barriersOf`), which counts what it reads and is shared with every later reader.
+  for (const el of ir.elements) {
+    if (el.kind !== "door" || !el._foot) continue;
+    const wall = wallAtEdge(edgeRoomProbes(el._foot, el._foot.edge), barriersOf(ir));
+    if (wall !== null) el._foot.walled = wall;
+  }
   if (components && !extras.probe) {
     const union = measureRoomUnions(ir.elements, ir.zones, ir.walls, extras.storeyCount ?? 1, () => components);
     if (union) ir._roomUnions = union;
@@ -2598,6 +2933,7 @@ function resolveBody(
   if (stepsGrounds) stepsGroundOfIr.set(ir, stepsGrounds);
   if (landings && landings.size > 0) lowerLandingsOfIr.set(ir, landings);
   if (instanceBodies.size > 0) instanceBodiesOfIr.set(ir, instanceBodies);
+  if (instancePlaces.size > 0) instancePlacesOfIr.set(ir, instancePlaces);
   // Only on a storey the AF3 sweep dropped something from, so every other IR is the one it was.
   if (poisoned.size > 0 || quietIds.length > 0) {
     droppedForErrorValueOfIr.set(ir, [...[...poisoned].map((e) => e.id), ...quietIds]);
@@ -2649,14 +2985,36 @@ function resolveBody(
         diagnostics.push(d);
       },
     });
-    for (const r of results) {
+    // A single-storey plan's keeps that read the lot (ADR 0038): the plan's, measured here, after
+    // its one storey. In a `level` block they were refused at expansion, so none reaches this.
+    const all = keepSink.list.some((r) => isSiteKeep(r.node))
+      ? inSourceOrder([
+          ...results,
+          ...evaluateSiteKeeps(
+            keepSink.list,
+            [{ ir }],
+            {
+              ...(ast.site ? { street: ast.site.street } : {}),
+              north,
+              boundaryWritten: ast.site?.boundary !== undefined,
+            },
+            (d) => {
+              chargeSteps(DIAGNOSTIC_STEPS);
+              diagnostics.push(d);
+            },
+            extras.siteReader,
+          ),
+        ])
+      : results;
+    for (const r of all) {
       if (r.grade === "hard" && !r.holds) {
         chargeSteps(DIAGNOSTIC_STEPS);
         diagnostics.push(violationOf(r));
       }
     }
-    keepState.results = results;
+    keepState.results = all;
   }
   if (keepSink.count > 0 || keepState.authored || keepState.stacked) keepStateOfIr.set(ir, keepState);
+  closeIdScope();
   return { ir, diagnostics };
 }

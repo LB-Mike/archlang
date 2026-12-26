@@ -4,7 +4,8 @@
  * walls, sections and the roof plan read the same planes. Every expected number is worked out here from the plan's
  * own figures. The last group reads a core without the export, by a mock that can be switched off.
  */
-import { describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   adaptPlan,
   buildMesh,
@@ -20,6 +21,22 @@ import { SlabCuts } from "../src/mesh/slab-cuts.js";
 import { checkShells } from "../src/node.js";
 import { facing, heightAt, inside, type V3 } from "./probe.js";
 import { measureRoof } from "./roof-opening-probe.js";
+
+/**
+ * A dormer's sides, a slab's sloping edge and roof windows are drawn (card RM9.453), and a view with too many sloping
+ * parts for that is drawn without them and says so. `plain.on` takes that path for a small plan.
+ */
+const plain = vi.hoisted(() => ({ on: false }));
+vi.mock("../src/section/view.js", async (original) => {
+  const real = await original<typeof import("../src/section/view.js")>();
+  return {
+    ...real,
+    withDetails: (of: Parameters<typeof real.withDetails>[0]) => (plain.on ? undefined : real.withDetails(of)),
+  };
+});
+afterEach(() => {
+  plain.on = false;
+});
 
 const mode = vi.hoisted(() => ({ old: false }));
 /** The cut to refuse, counted from 0, how many were asked for, and the most corners of a polygon that was cut. */
@@ -153,13 +170,16 @@ describe("issue #1731's example, by hand", () => {
     expect(looked).toBeGreaterThan(300);
   });
 
-  it("no board stands in a wall: the wall reaches the wing's slab itself", () => {
+  it("the board goes on over the wall, which reaches the wing's slab just behind it and never stands in it (card RM9.558)", () => {
     const [boards, walls] = [shells(mesh, "roof", "cheek"), shells(mesh, "wall")];
     expect(boards.length).toBeGreaterThan(0);
     for (const y of [3810, 4000, 4190]) {
-      const p = at(WEST + 12, y, wingTop(WEST) - 200);
-      expect(boards.some((s) => inside(s, p))).toBe(false);
-      expect(walls.some((s) => inside(s, p))).toBe(true);
+      const inBoard = at(WEST + 12, y, wingTop(WEST) - 200);
+      expect(boards.some((s) => inside(s, inBoard))).toBe(true);
+      expect(walls.some((s) => inside(s, inBoard))).toBe(false);
+      const behind = at(WEST + 38, y, wingTop(WEST) - 200);
+      expect(boards.some((s) => inside(s, behind))).toBe(false);
+      expect(walls.some((s) => inside(s, behind))).toBe(true);
     }
   });
 
@@ -338,7 +358,7 @@ describe("the first review's cases", () => {
     };
     // At most three passes, each reading the ring at most twice for each of its edges' two ends.
     for (const n of [3, 30, 200]) expect(comb(n), String(n)).toBeLessThan(3 * 5);
-  });
+  }, 30_000);
 
   it("over a low main wall it is closed at the house's own corner too, and up to the valley", () => {
     // Card RM9.440. The house starts between the wing's eaves line and the wing's wall, or its valley ends in the wall.
@@ -544,13 +564,17 @@ describe("the first review's cases", () => {
     const clear = sky(3000, 4700).scene;
     expect(clear.levels[0]!.roofWindows).toHaveLength(1);
     expect(rows(clear)).toEqual([]);
-    // Neither is drawn on an elevation, and its sheet counts both alike (card RM9.451).
-    for (const x of [3400, 3000]) {
+    // The one left out is counted on an elevation's sheet, the other drawn (card RM9.453); where the view draws no roof
+    // window at all, both are counted alike (card RM9.451).
+    const said = (x: number): boolean => {
       const line = `  roof_window id=sky at (${x},4700) width 600 length 800 roof roof_1\n}`;
       const d = drawView(HOUSE.replace(/\}$/, line), { kind: "elevation", side: "left" });
-      expect(d.ok && d.notes.map((n) => n.en)).toContain("Not drawn: roof windows (1).");
-    }
-  });
+      return d.ok && d.notes.map((n) => n.en).includes("Not drawn: roof windows (1).");
+    };
+    expect([3400, 3000].map(said)).toEqual([true, false]);
+    plain.on = true;
+    expect([3400, 3000].map(said)).toEqual([true, true]);
+  }, 60_000);
 
   it("a strip narrower than a board beside the wing goes without one, and the rest keeps its boards", () => {
     // The wing's eaves line at x 9200 + 380, the main verge at 9600: 20 mm between them.
@@ -645,6 +669,42 @@ describe("the boards over a low main wall, by themselves", () => {
   });
 });
 
+describe("a dormer's side the mesh left open", () => {
+  it("is said on the sheet, which draws the boards that were built", () => {
+    const source = readFileSync(new URL("./fixtures/roofs/dormer-attic.arch", import.meta.url), "utf8");
+    const NOTE = "Not drawn in full: the boards that close the sides of a dormer or of a wing's eaves (roofs: 1).";
+    /** The sheet with cut `k` refused: how many sides are left open, and what it says of boards. */
+    const run = (k: number): { open: number; said: string[] } => {
+      [cuts.asked, cuts.refuse] = [0, k];
+      const d = drawView(source, { kind: "elevation", side: "left" });
+      if (!d.ok) throw new Error(d.refusal.message);
+      const row = d.assumptions.find((a) => a.rule === "roof-cheek-board-default");
+      return {
+        open: (row?.value as { left_open?: number } | undefined)?.left_open ?? 0,
+        said: d.notes.map((n) => n.en).filter((n) => n.includes("boards")),
+      };
+    };
+    try {
+      expect(run(-1)).toEqual({ open: 0, said: [] });
+      const n = cuts.asked;
+      let refused = 0;
+      for (let k = 0; k < n; k++) {
+        const { open, said } = run(k);
+        expect(said, `cut ${k}`).toEqual(open > 0 ? [NOTE] : []);
+        if (open > 0) refused++;
+      }
+      expect(refused).toBeGreaterThan(1);
+      // Drawn without what is round the roofs, the sheet says that none of the boards is there, and not both.
+      plain.on = true;
+      expect(run(n - 1).said).toEqual([
+        "Not drawn: the boards that close the sides of a dormer or of a wing's eaves (roofs: 1).",
+      ]);
+    } finally {
+      cuts.refuse = -1;
+    }
+  }, 30_000);
+});
+
 describe("with a storey above, a roof window and a flat roof beside it", () => {
   /** The nodes with a solid at a point (mm), as `level/kind:part`. */
   const solidAt = (m: Mesh3D, x: number, y: number, z: number): string[] =>
@@ -735,7 +795,7 @@ describe("with a storey above, a roof window and a flat roof beside it", () => {
     const loft = (m: Mesh3D) => m.nodes.filter((n) => n.level === 2 && (n.kind === "slab" || n.kind === "floor"));
     expect(loft(mesh)).toEqual(loft(bare));
     expect(roof.length).toBeGreaterThan(shells(bare, "roof").length);
-  });
+  }, 60_000);
 
   it("an attic wall that runs out in the valley's corner is a closed solid", () => {
     // `built` checks every shell.

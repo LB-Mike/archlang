@@ -6,11 +6,13 @@
  * straight. So a band in which one moves is still one plan problem, whose corners move on straight lines in
  * the view. The band splits again wherever the order of what is in it can change: where a moving corner
  * passes another corner's place along the view, crosses the plane, or meets an edge, or a moving edge meets a
- * corner. Corners that stand still are a face's or a cut's ends and the corners of what stands still as it is
+ * corner; and the point where two moving edges of solids that share a volume cross is looked for as a corner is
+ * (`crossingsOf`). Corners that stand still are a face's or a cut's ends and the corners of what stands still as it is
  * seen, two still faces' crossings among them, found only within the sweeps of what moves (`seenIn`), from the
  * band's own still faces. Each such height is a root of a polynomial of degree one or two
  * in the band's own share of height, written out: nothing is bisected or iterated. Not looked for: two moving
- * edges crossing on the plane, or a moving edge passing where two others cross (a cubic). Footed solids that do
+ * edges of solids that share none crossing on the plane, or a moving edge passing where two others cross (a cubic).
+ * Footed solids that do
  * not overlap (`Foot`) give none: their faces that move meet only along their shared sides.
  *
  * Each piece is solved once at its middle height, as a band of prisms is, then every boundary between its
@@ -50,7 +52,8 @@ import {
   toView,
   type View,
 } from "./envelope.js";
-import { cornersAt, footFault, type LeftOut, leftOutOf, type Phase, phasesOf, phaseWork } from "./foot.js";
+import { cornersAt, footFault, leans, type LeftOut, leftOutOf, type Phase, phasesOf, phaseWork } from "./foot.js";
+import { maxOf, minOf } from "../many.js";
 
 /** Where the plane cuts a solid between two of its crossings: grid indices, and the crossings' own places. */
 interface Span {
@@ -75,6 +78,8 @@ interface Moving {
   solid: number;
   phase: Phase;
   stair: string | undefined;
+  /** The plane its head names (card RM9.452). */
+  plane: string | undefined;
 }
 
 const byNumbers = (a: readonly number[], b: readonly number[]): number => {
@@ -93,7 +98,7 @@ function ranked(solids: readonly Solid[]): Array<{ s: Solid; cls: SolidClass }> 
   return solids
     .flatMap((s) => {
       const cls = classOf(s.kind);
-      const points = [...s.rings.flat(2), ...footNumbers(s.foot)];
+      const points = [...s.rings.flat(2), ...footNumbers(s.foot), ...footNumbers(s.head)];
       return cls === null ? [] : [{ s, cls, order: SOLID_CLASSES.indexOf(cls), points }];
     })
     .sort(
@@ -266,9 +271,9 @@ function indexOfStart(fs: readonly Face[], v: number): number {
 
 const at = (t: Track, s: number): Pt => [t.p0[0] + (t.p1[0] - t.p0[0]) * s, t.p0[1] + (t.p1[1] - t.p0[1]) * s];
 const moves = (t: Track): boolean => t.p0[0] !== t.p1[0] || t.p0[1] !== t.p1[1];
-const spread = (...ts: Track[]): [number, number] => {
+const spread = (ts: readonly Track[]): [number, number] => {
   const us = ts.flatMap((t) => [t.p0[0], t.p1[0]]);
-  return [Math.min(...us), Math.max(...us)];
+  return [minOf(us), maxOf(us)];
 };
 
 /** The roots in (0, 1) of `a t² + b t + c`. */
@@ -306,20 +311,77 @@ function onLine(e0: Track, e1: Track, q: Track, ok: (t: number) => boolean, out:
 
 const still = (p: Pt): Track => ({ p0: p, p1: p });
 
+/** A point where two edges cross, and the two: each its polygon's place in the band and its own place round it. */
+interface Crossing {
+  t: Track;
+  of: [[k: number, i: number], [k: number, i: number]];
+}
+
+/**
+ * Where the edges of two solids that share a volume cross (`LeftOut.crossed`, card RM9.452), as tracks: two edges that
+ * each go straight without turning meet at a point that does too. Each is looked for as a corner is (`events`). Two
+ * edges in line, or that meet beyond both of them at the band's foot and top alike, give none; `charge` is asked first,
+ * an edge against an edge.
+ */
+function crossingsOf(plan: Plan, polys: readonly Poly[], charge: (n: number) => boolean): Crossing[] | undefined {
+  if (plan.crossed.size === 0) return [];
+  if (!charge(polys.length)) return undefined;
+  const bySolid = new Map(polys.map((p, k) => [p.m.solid, k] as const));
+  const long = (p: Pt): number => Math.sqrt(p[0] * p[0] + p[1] * p[1]);
+  const meet = (a: Pt, b: Pt, c: Pt, d: Pt): { at: Pt; on: boolean } | undefined => {
+    const [r, s]: [Pt, Pt] = [
+      [b[0] - a[0], b[1] - a[1]],
+      [d[0] - c[0], d[1] - c[1]],
+    ];
+    const den = r[0] * s[1] - r[1] * s[0];
+    // Turned by less than about a thousandth: where they meet is not worth looking for.
+    if (Math.abs(den) <= 1e-3 * long(r) * long(s)) return undefined;
+    const w: Pt = [c[0] - a[0], c[1] - a[1]];
+    const [t, v] = [(w[0] * s[1] - w[1] * s[0]) / den, (w[0] * r[1] - w[1] * r[0]) / den];
+    return { at: [a[0] + r[0] * t, a[1] + r[1] * t], on: t >= 0 && t <= 1 && v >= 0 && v <= 1 };
+  };
+  const out: Crossing[] = [];
+  for (const [kp, p] of polys.entries())
+    for (const other of plan.crossed.get(p.m.solid) ?? []) {
+      if (!charge(1)) return undefined;
+      const kq = bySolid.get(other);
+      if (kq === undefined) continue;
+      const q = polys[kq] as Poly;
+      if (!charge(p.at.length * q.at.length)) return undefined;
+      p.at.forEach((a, i) => {
+        const b = p.at[(i + 1) % p.at.length] as Track;
+        q.at.forEach((c, j) => {
+          const d = q.at[(j + 1) % q.at.length] as Track;
+          const lo = meet(a.p0, b.p0, c.p0, d.p0) ?? meet(at(a, 1e-3), at(b, 1e-3), at(c, 1e-3), at(d, 1e-3));
+          const hi = meet(a.p1, b.p1, c.p1, d.p1) ?? meet(at(a, 0.999), at(b, 0.999), at(c, 0.999), at(d, 0.999));
+          const mid = meet(at(a, 0.5), at(b, 0.5), at(c, 0.5), at(d, 0.5));
+          if (lo && hi && (lo.on || hi.on || mid?.on)) {
+            const of: Crossing["of"] = [
+              [kp, i],
+              [kq, j],
+            ];
+            out.push({ t: { p0: lo.at, p1: hi.at }, of });
+          }
+        });
+      });
+    }
+  return out;
+}
+
 /** The pairs the split heights of a band are looked for in, counted without looking (`events` looks at each). */
-function pairsOf(ctx: Context, polys: readonly Poly[], section: boolean): number {
-  const all = polys.flatMap((p) => p.at);
+function pairsOf(ctx: Context, polys: readonly Poly[], section: boolean, crossings: readonly Crossing[] = []): number {
+  const all = [...polys.flatMap((p) => p.at), ...crossings.map((c) => c.t)];
   let n = all.length * (all.length - 1) + all.length;
   const edges = polys.flatMap((p) => p.at.map((t, i) => [t, p.at[(i + 1) % p.at.length] as Track] as const));
   const movingEdges = edges.filter(([a, b]) => moves(a) || moves(b));
   for (const t of all) {
     if (!moves(t)) continue;
-    const [lo, hi] = spread(t);
+    const [lo, hi] = spread([t]);
     // Its marks, and the faces whose stretch meets its own: begun by `hi` less those over before `lo`.
     n += countIn(ctx.marks, lo, hi) + upTo(ctx.starts, hi) - below(ctx.ends, lo);
   }
   for (const [a, b] of movingEdges) {
-    const [lo, hi] = spread(a, b);
+    const [lo, hi] = spread([a, b]);
     n += countIn(ctx.marks, lo, hi) * (section ? 2 : 1);
   }
   // Every edge is walked against every corner, moving or not.
@@ -327,13 +389,24 @@ function pairsOf(ctx: Context, polys: readonly Poly[], section: boolean): number
 }
 
 /** The heights strictly inside `(z0, z1)` at which the order of what is in the band can change. */
-function events(z0: Um, z1: Um, ctx: Context, polys: readonly Poly[], section: boolean, tally: Meter): number[] {
+function events(
+  z0: Um,
+  z1: Um,
+  ctx: Context,
+  polys: readonly Poly[],
+  section: boolean,
+  tally: Meter,
+  crossings: readonly Crossing[] = [],
+): number[] {
   const out = new Set<number>();
   const put = (t: number): void => {
     const z = Math.round(z0 + (z1 - z0) * t);
     if (z > z0 && z < z1) out.add(z);
   };
-  const tracks = polys.flatMap((p, k) => p.at.map((t, i) => ({ t, k, i })));
+  const tracks: Array<{ t: Track; k: number; i: number; of?: Crossing["of"] }> = [
+    ...polys.flatMap((p, k) => p.at.map((t, i) => ({ t, k, i }))),
+    ...crossings.map(({ t, of }, i) => ({ t, k: polys.length, i, of })),
+  ];
   const edges = polys.flatMap((p, k) =>
     p.at.map((t, i) => ({ a: t, b: p.at[(i + 1) % p.at.length] as Track, k, i, j: (i + 1) % p.at.length })),
   );
@@ -344,7 +417,7 @@ function events(z0: Um, z1: Um, ctx: Context, polys: readonly Poly[], section: b
   for (const { t: p, k, i } of tracks) {
     // Along the view: against every mark that stands still and every other corner.
     if (moves(p)) {
-      const [lo, hi] = spread(p);
+      const [lo, hi] = spread([p]);
       const du = p.p1[0] - p.p0[0];
       if (du !== 0)
         for (let n = below(ctx.marks, lo); n < ctx.marks.length; n++) {
@@ -389,7 +462,7 @@ function events(z0: Um, z1: Um, ctx: Context, polys: readonly Poly[], section: b
   }
   for (const e of edges) {
     const moving = moves(e.a) || moves(e.b);
-    const [lo, hi] = spread(e.a, e.b);
+    const [lo, hi] = spread([e.a, e.b]);
     if (moving) {
       // A corner that stands still on a moving edge; in a section, the edge's crossing of the plane passing a mark.
       for (let n = below(ctx.marks, lo); n < ctx.corners.length; n++) {
@@ -406,7 +479,7 @@ function events(z0: Um, z1: Um, ctx: Context, polys: readonly Poly[], section: b
       }
       if (section) {
         const ds = [e.a.p0[1], e.a.p1[1], e.b.p0[1], e.b.p1[1]];
-        if (Math.min(...ds) <= 0 && Math.max(...ds) >= 0)
+        if (minOf(ds) <= 0 && maxOf(ds) >= 0)
           for (let n = below(ctx.marks, lo); n < ctx.marks.length; n++) {
             const m = ctx.marks[n] as number;
             if (m > hi) break;
@@ -422,10 +495,12 @@ function events(z0: Um, z1: Um, ctx: Context, polys: readonly Poly[], section: b
       }
     }
     // Every corner of the footed solids on this edge, and (in a section) under its crossing of the plane.
-    for (const { t: p, k, i } of tracks) {
+    for (const { t: p, k, i, of } of tracks) {
       tally.work += section ? 2 : 1;
       if (!moving && !moves(p)) continue;
       if (k === e.k && (i === e.i || i === e.j)) continue;
+      // Nor the point where two edges cross on either of the two: it is on them all the way.
+      if (of?.some(([ek, ei]) => ek === e.k && ei === e.i)) continue;
       if (k !== e.k)
         onLine(
           e.a,
@@ -470,9 +545,8 @@ function movingEdges(
   mid: readonly Pt[],
   lo: readonly Pt[],
   hi: readonly Pt[],
-  soffit: readonly boolean[],
-  stair: string | undefined,
-  solid: number,
+  { soffit, slope }: Phase,
+  { stair, plane, solid }: Moving,
   section: boolean,
 ): { faces: Edge[]; spans: Cut[] } {
   const faces: Edge[] = [];
@@ -499,7 +573,10 @@ function movingEdges(
       } else if (fore) return;
     }
     if (!(u0 < u1)) return;
-    const foot = soffit[k] ? { soffit: stair === undefined ? {} : { stair } } : {};
+    const foot = {
+      ...(soffit[k] ? { soffit: stair === undefined ? {} : { stair } } : {}),
+      ...(slope?.[k] ? { slope: plane === undefined ? {} : { of: plane } } : {}),
+    };
     const end = [lo, hi].map((c): Face => {
       const [ea, eb] = [c[ia] as Pt, c[ib] as Pt];
       const cut = crossed ? planeU(ea, eb) : 0;
@@ -598,16 +675,23 @@ interface Plan {
   /** Per band: whether anything moves in it, and how many corners do (made once, by differences over the bands). */
   moves: boolean[];
   tracksIn: number[];
+  /** The ranks of the solids each leaning solid crosses (`LeftOut.crossed`), the lower rank's list alone. */
+  crossed: ReadonlyMap<number, readonly number[]>;
 }
 
 /** What `planOf` does with the footed solids of `solids` (`phasesOf`, `foot.ts`), counted without doing it. */
 function setupWork(solids: readonly Solid[], view: View): number {
   let n = 0;
-  for (const s of solids) if (s.foot && footFault(s) === undefined) n += phaseWork(s, view);
+  for (const s of solids) if (leans(s) && footFault(s) === undefined) n += phaseWork(s, view);
   return n;
 }
 
-function planOf(solids: readonly Solid[], view: View, tally?: Meter): Plan {
+function planOf(
+  solids: readonly Solid[],
+  view: View,
+  tally?: Meter,
+  pairs: ReadonlyArray<readonly [Solid, Solid]> = [],
+): Plan {
   // A footed solid that breaks a condition of its foot is left out, and its stair with it (`leftOutOf`).
   const all = ranked(solids.filter((s) => footFault(s) === undefined));
   const to = toView(view);
@@ -615,7 +699,7 @@ function planOf(solids: readonly Solid[], view: View, tally?: Meter): Plan {
   const stills: Still[] = [];
   const moving: Moving[] = [];
   all.forEach(({ s }, solid) => {
-    if (!s.foot) {
+    if (!leans(s)) {
       stills.push({
         solid,
         z0: s.z0,
@@ -631,7 +715,7 @@ function planOf(solids: readonly Solid[], view: View, tally?: Meter): Plan {
     for (const phase of phasesOf(s, view, tally)) {
       if (phase.whole)
         stills.push({ solid, z0: phase.z0, z1: phase.z1, ...edgesOf([phase.lo.map(to)], solid, section) });
-      else moving.push({ solid, phase, stair: s.foot.stair });
+      else moving.push({ solid, phase, stair: s.foot?.stair, plane: s.head?.stair });
     }
   });
   const marks: number[] = [];
@@ -664,7 +748,17 @@ function planOf(solids: readonly Solid[], view: View, tally?: Meter): Plan {
     tracksIn[k] = t;
   }
   tracksIn.length = bands;
-  return { all, section, stills, moving, grid, ends, zs, toPlanView: to, moves, tracksIn };
+  const crossed = new Map<number, number[]>();
+  if (pairs.length > 0) {
+    const rank = new Map(all.map(({ s }, i) => [s, i] as const));
+    for (const pair of pairs) {
+      const [i, j] = pair.map((s) => rank.get(s) as number).sort((x, y) => x - y) as [number, number];
+      const known = crossed.get(i);
+      if (known) known.push(j);
+      else crossed.set(i, [j]);
+    }
+  }
+  return { all, section, stills, moving, grid, ends, zs, toPlanView: to, moves, tracksIn, crossed };
 }
 
 /** A band as the walk reads it: its heights, what stands still in it and what moves. */
@@ -740,7 +834,7 @@ function stillContext(band: BandAt, seen: readonly Pt[]): Context {
  * band, which (going straight) they reach at its foot or top; sweeps that meet are one.
  */
 function sweepsOf(polys: readonly Poly[]): Array<[number, number]> {
-  const all = polys.filter((p) => p.at.length > 0).map((p) => spread(...p.at));
+  const all = polys.filter((p) => p.at.length > 0).map((p) => spread(p.at));
   all.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
   const out: Array<[number, number]> = [];
   for (const [lo, hi] of all) {
@@ -817,7 +911,7 @@ function pieceEdges(plan: Plan, moving: readonly Moving[], z0: Um, z1: Um) {
       const q = hi[i] as Pt;
       return [Math.round((p[0] + q[0]) / 2), Math.round((p[1] + q[1]) / 2)];
     });
-    return movingEdges(mid, lo, hi, m.phase.soffit, m.stair, m.solid, plan.section);
+    return movingEdges(mid, lo, hi, m.phase, m, plan.section);
   });
 }
 
@@ -1050,12 +1144,14 @@ function prepareBand(
   const seen = seenIn(plan, band, polys, charge);
   if (!seen) return undefined;
   const ctx = stillContext(band, seen);
-  const pairs = pairsOf(ctx, polys, plan.section);
+  const crossings = crossingsOf(plan, polys, charge);
+  if (!crossings) return undefined;
+  const pairs = pairsOf(ctx, polys, plan.section, crossings);
   if (!charge(pairs)) return undefined;
   // `events` tallies its own steps; the charge above is what they may come to.
   meter.work -= pairs;
   const before = meter.work;
-  const at = events(band.z0, band.z1, ctx, polys, plan.section, meter);
+  const at = events(band.z0, band.z1, ctx, polys, plan.section, meter, crossings);
   const tracks = polys.reduce((n, p) => n + p.at.length, 0);
   return { ctx, heights: [band.z0, ...at, band.z1], tracks, pairs, events: meter.work - before };
 }
@@ -1081,13 +1177,13 @@ export function footedLooks(solids: readonly Solid[], view: View, limit: number,
   // Which stairs the view leaves out, and why: asked of every footed solid before anything else (`leftOutOf`).
   const left = leftOutOf(solids, charge);
   if (!left) return counted.n;
-  const { out } = left;
+  const { out, crossed } = left;
   const kept = out.size === 0 ? solids : solids.filter((s) => !out.has(s));
   const setup = setupWork(kept, view);
   if (!charge(setup)) return counted.n;
   // `phasesOf` tallies its own steps; the charge above is what they may come to.
   meter.work -= setup;
-  const plan = planOf(kept, view, meter);
+  const plan = planOf(kept, view, meter, crossed);
   const bands = Math.max(0, plan.zs.length - 1);
   const { statics, sizes } = staticsOf(plan);
   let first = walkWork(plan);
@@ -1125,8 +1221,8 @@ export function footedLooks(solids: readonly Solid[], view: View, limit: number,
 
 /** The envelope of a view in which some solids have a sloping foot. */
 export function footedEnvelope(solids: readonly Solid[], view: View): RawEnvelope {
-  const { out, left } = leftOutOf(solids) as LeftOut;
-  const plan = planOf(out.size === 0 ? solids : solids.filter((s) => !out.has(s)), view);
+  const { out, left, crossed } = leftOutOf(solids) as LeftOut;
+  const plan = planOf(out.size === 0 ? solids : solids.filter((s) => !out.has(s)), view, undefined, crossed);
   const bands: RawBand[] = [];
   const meter = { work: 0 };
   const bandAt = walk(plan, meter);
@@ -1159,7 +1255,8 @@ export function footedEnvelope(solids: readonly Solid[], view: View): RawEnvelop
       const top = b.top as Piece[];
       const hidden = b.pieces.every((p, n) => {
         const q = top[n] as Piece;
-        const still = plan.all[p.solid]?.s.foot === undefined;
+        const of = plan.all[p.solid]?.s;
+        const still = of !== undefined && !leans(of);
         return still && p.u0 === q.u0 && p.u1 === q.u1 && p.solid === q.solid && p.face === q.face;
       });
       if (hidden) still(b.z0, b.z1, b.pieces);

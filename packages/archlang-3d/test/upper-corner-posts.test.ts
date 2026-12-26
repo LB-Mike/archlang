@@ -79,6 +79,16 @@ describe("a lower wall round the corner of the storey above", () => {
           }
     }, 30_000);
 
+  it("nor at a sharp corner of unequal walls, one as thick as the wall below (card RM9.471)", () => {
+    for (const angle of [15, 30, 31])
+      for (const pair of [
+        [300, 100],
+        [100, 300],
+        [300, 200],
+      ] as const)
+        expect(corner(angle, 300, pair, 1).raised, `${angle}, ${pair}`).toEqual([]);
+  }, 30_000);
+
   it("nor where the wall below is two that share the corner", () => {
     for (const angle of [45, 59, 75, 80, 90, 105, 121, 150])
       for (const pair of PAIRS) expect(corner(angle, 300, pair, 1, false).raised, `${angle}, ${pair}`).toEqual([]);
@@ -239,7 +249,7 @@ describe("what a post is not", () => {
               200,
               [
                 [0, 0],
-                [3700, 0],
+                [3800, 0],
               ],
             ],
             [
@@ -251,8 +261,7 @@ describe("what a post is not", () => {
             ],
           ],
           [200, SQUARE],
-          // The wall stops flush at x 3700, 100 past the loft's face.
-          [3650, 0],
+          [3700, 0],
         ],
         [
           [
@@ -260,12 +269,12 @@ describe("what a post is not", () => {
               300,
               [
                 [0, 0],
-                [3900, 0],
+                [4050, 0],
               ],
             ],
           ],
           [200, POINTED, true],
-          [3890, 0],
+          [3900, 0],
         ],
         [
           [

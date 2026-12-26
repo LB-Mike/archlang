@@ -2,15 +2,17 @@
  *  the host wall (no door leaf, no glazing) that still connects the two spaces. The clauses
  *  after the placement come in any order (`src/clause-order.ts`). */
 
+import { noteIdUse } from "../id-spans.js";
 import type { Point, OpeningNode } from "../ast.js";
 import { evaluateIn } from "../evaluator.js";
 import type { ElementDef, ParseCtx, ResolveCtx, TransformCtx } from "../registry.js";
-import type { SceneNode } from "../scene.js";
+import type { CadPart, SceneNode } from "../scene.js";
+import { cadTurnOf } from "../scene.js";
 import type { ROpening } from "../ir.js";
 import { add, mul, nearestWallNote, normal, segmentDirAt } from "../geometry.js";
-import { leadOf, parseAttachTarget, resolveOpeningLead, wallClause } from "../attach.js";
+import { leadOf, parseAttachTarget, placedBy, resolveOpeningLead, strayWallClause, wallClause } from "../attach.js";
 import { fixesFrom, offWallFix, openingWidthFix } from "../fix-producers.js";
-import { reprint } from "./reprint.js";
+import { canAttach, offWallHint, reprint } from "./reprint.js";
 import { openingCover } from "./glyph-lib.js";
 import { noteSquare } from "../ir/silent-accepts.js";
 import {
@@ -43,8 +45,9 @@ function drawOpening(op: ROpening, curved: boolean): SceneNode[] {
   // across the floor, overhanging a whole `wallStroke` past each wall face.
   //
   // The polygon is still EMITTED, at the wall's own half-extent, because it is how the
-  // ASCII and DXF backends *locate* the passage (they read the polygon on the
-  // `openings` pass). Half-extent, not `h + wallStroke`: a stroke-width overhang was
+  // ASCII backend *locates* the passage (it reads the polygon on the `openings` pass). The
+  // SVG writes it unpainted; the PDF and the DXF, whose jambs already end the walls, write
+  // nothing for it. Half-extent, not `h + wallStroke`: a stroke-width overhang was
   // slack for a cover that had to hide a face line, and there is no face line here.
   const cover: Point[] = [
     add(add(op.at, mul(d, -hw)), mul(n, h)),
@@ -71,12 +74,6 @@ export const opening: ElementDef = {
   keyword: "opening",
   // `set` applies no bare word to this kind: its resolver reads nothing from `ctx.defaults`.
   setWords: {},
-  doc: "A cased opening: a leaf-less gap in a wall that connects two spaces.",
-  params: [
-    { name: "at", type: "point", doc: "Center position (x, y) in mm." },
-    { name: "width", type: "number", doc: "Opening width in mm." },
-    { name: "wall", type: "name", optional: true, doc: "Host wall by id or category (else nearest)." },
-  ],
 
   parse(ctx: ParseCtx): OpeningNode {
     const kw = ctx.eatKeyword("opening");
@@ -98,7 +95,9 @@ export const opening: ElementDef = {
           if (keep) width = v;
         },
       },
-      ...(at ? [wallClause(ctx, 2, (ref) => (wall.wall = ref))] : []),
+      ...(at
+        ? [wallClause(ctx, 2, (ref) => (wall.wall = ref))]
+        : [strayWallClause(ctx, "opening", placedBy(attach, between))]),
       // The vertical datum: `head` only. A cased opening's sill is the floor.
       ...openingHeightClauses(ctx, heights, { sill: false }, 3),
     ]);
@@ -120,6 +119,7 @@ export const opening: ElementDef = {
 
   resolve(node, ctx: ResolveCtx): ROpening {
     const n = node as OpeningNode;
+    noteIdUse("wall", n.wall, n, "wall");
     const id = ctx.id;
     const wv = evaluateIn(ctx, n.width);
     noteSquare(ctx, `Opening "${id}"`, "an opening's width", n.width, wv, n.span);
@@ -176,8 +176,11 @@ export const opening: ElementDef = {
         span: n.span,
         relatedSpans: note ? [note] : undefined,
         ...fixesFrom(
-          reprint(ctx, n, "off", `${at.x},${at.y}`, () => offWallFix("opening", n, at, ctx.walls), ctx.walls),
+          canAttach(ctx, n)
+            ? reprint(ctx, n, "off", `${at.x},${at.y}`, () => offWallFix("opening", n, at, ctx.walls), ctx.walls)
+            : null,
         ),
+        ...offWallHint("opening", ctx, n, at),
       });
     }
     const host = ctx.hostSegment(at, n.wall);
@@ -201,6 +204,16 @@ export const opening: ElementDef = {
   annotationFootprint(resolved): SceneNode[] | undefined {
     const op = resolved as ROpening;
     return op.host && openingCover(op.host, op.at, op.width) ? drawOpening(op, false) : undefined;
+  },
+  /**
+   * A block at the opening's centre, in the frame of its wall, so a CAD file counts and finds the
+   * passage as it does a door. The block holds what a flat file holds for it, which is nothing:
+   * the jambs are the walls' own ends, and the cover is never painted.
+   */
+  cadPart(resolved): CadPart | undefined {
+    const op = resolved as ROpening;
+    if (!op.host) return undefined;
+    return { t: "block", name: `OPENING-${op.width}`, at: op.at, turn: cadTurnOf(segmentDirAt(op.host, op.at)) };
   },
   /** The frame's action on a cased opening (`frame.ts`'s `transformElement` calls this). */
   transform(resolved, t: TransformCtx): ROpening {

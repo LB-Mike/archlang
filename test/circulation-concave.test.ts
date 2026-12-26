@@ -1,14 +1,15 @@
 /** circulation — a concave room's routing anchor is on the room, not on its notch lip. */
 
+import { resolve } from "../src/resolve-full.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { describe as describePlan } from "../src/index.js";
-import { buildDoorAccessGraph, DEFAULT_TOL, roomBox } from "../src/analyze.js";
+import { DEFAULT_TOL, roomBox } from "../src/analyze.js";
+import { buildDoorAccessGraph } from "../src/analyze/access-graph.js";
 import { computeCirculationOverlay } from "../src/analyze/circulation-overlay.js";
 import { distToPolygonEdge, pointInPolygon, polygonCentroid, polygonLabelPoint } from "../src/geometry/polygon.js";
-import { resolve } from "../src/ir.js";
 import type { RDoor, RFurniture, ROpening, RRoom } from "../src/ir.js";
 import { parse } from "../src/parser.js";
 import { verticalsOf } from "../src/vertical.js";

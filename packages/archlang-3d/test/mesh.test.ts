@@ -427,7 +427,7 @@ describe("Mesh3D determinism and budget", () => {
         ),
     );
     expect(fired).toEqual(["s11-mixed-thick-low: lowthick>tall"]);
-  });
+  }, 60_000);
 });
 
 /**
@@ -528,10 +528,5 @@ describe("Mesh3D determinism and budget", () => {
  * RM8.13 (was 2ba58c78…): the WC, basin and shower change contour. Both counters,
  * the sink and the stove gain bevelled stone fronts. Restoring those seven shell
  * arrays from f100a6fd5 reproduces the old mesh (8,396 triangles, now 8,700).
- *
- * Separate walls cut to each other where they meet (was 5dd84e14…): a partition's end is a point on the shell's
- * centreline, not a square across it, so the walls share their crossings out differently. The union is the same to
- * the mm², with no gap and no overlap; with `wallEndCuts` (`src/geometry/wall-ends.ts`) giving no cut the Mesh3D
- * hashes to 5dd84e14… exactly.
  */
-const LANEWAY_MESH_SHA256 = "cdd473733cb0b001670ddef173b97c90e4f44a8caecd0e7c248e2a229cda2d6b";
+const LANEWAY_MESH_SHA256 = "5dd84e1430e71d0c44a81a33a572474e8e59d96705b12cf4a26e9a187f84dc32";

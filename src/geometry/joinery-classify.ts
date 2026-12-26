@@ -10,7 +10,7 @@ import { distPointToArc } from "./arc.js";
 import { distPointToSegment } from "../geometry.js";
 import { MITER_LIMIT } from "../scene.js";
 import type { GridBox } from "./grid-index.js";
-import { cellsSpanned, GridIndex } from "./grid-index.js";
+import { cellsFilled, cellsSpanned, GridIndex } from "./grid-index.js";
 import { type Edge, SNAP_MM, edgeEnd, edgeLength, edgeStart, edgeTangentAt, loopBBox, loopWinding } from "./band.js";
 import { perp } from "./intersect.js";
 import type { EdgeGroup, JoineryCut, JoineryWall } from "./joinery.js";
@@ -77,6 +77,9 @@ export const edgeBBox = (e: Edge): GridBox => loopBBox([e]);
  * index than this is charged one unit per cell instead.
  */
 const GROUP_WORK = 40;
+
+/** How near an edge group's midpoint a band edge of `w` must come for `w` to be asked about its probes. */
+export const reachOf = (w: JoineryWall): number => (w.thickness / 2) * REACH_FACTOR + SNAP_MM * 4;
 
 /** A sub-edge's owner on one side: the thickest wall whose material is there, or `null`. */
 type Owner = JoineryWall | null;
@@ -322,6 +325,7 @@ export function classify(
   cuts: readonly JoineryCut[],
   faces: readonly string[] | undefined,
   work: CompileWork | undefined,
+  fuse = SNAP_MM,
 ): Classified[] {
   let reads = 0;
   let winds = 0;
@@ -343,7 +347,6 @@ export function classify(
   // the walls actually near the point. Indexing the wall's whole bbox instead is what
   // made this the hot loop: a closed ring's band bbox is the WHOLE BUILDING, so every
   // midpoint wound every wall in the plan.
-  const reachOf = (w: JoineryWall): number => (w.thickness / 2) * REACH_FACTOR;
   const edgeBoxes: GridBox[] = [];
   const entries: Array<{ wall: JoineryWall; edge: Edge; reach: number; slot: number }> = [];
   // One SLOT per distinct wall `index`, so a group can de-duplicate candidate walls by
@@ -351,7 +354,9 @@ export function classify(
   // `Set` was, so two walls that shared an index would still collapse to the first one met.
   const slotOf = new Map<number, number>();
   for (const w of walls) {
-    const reach = reachOf(w);
+    // Grown by the offset ceiling too: a wall that covers the PROBE must be a
+    // candidate, and the probe sits up to `SNAP_MM * 4` off the midpoint queried.
+    const g = reachOf(w);
     let slot = slotOf.get(w.index);
     if (slot === undefined) {
       slot = slotOf.size;
@@ -360,9 +365,6 @@ export function classify(
     for (const l of w.loops) {
       for (const e of l) {
         const b = edgeBBox(e);
-        // Grown by the offset ceiling too: a wall that covers the PROBE must be a
-        // candidate, and the probe sits up to `SNAP_MM * 4` off the midpoint queried.
-        const g = reach + SNAP_MM * 4;
         const box = { minX: b.minX - g, minY: b.minY - g, maxX: b.maxX + g, maxY: b.maxY + g };
         edgeBoxes.push(box);
         entries.push({ wall: w, edge: e, reach: g, slot });
@@ -382,6 +384,18 @@ export function classify(
   chargeDraw(0, cells);
   for (let i = 0; i < entries.length; i++) wallIndex.insert(edgeBoxes[i]!, i);
   const cutIndex = new GridIndex<JoineryCut>(pointCell(cuts.map((c) => c.bbox)));
+  // A cut is bucketed into every cell its box fills too, and the median cut sets the cell: a wide
+  // opening among many narrow ones can fill thousands (900 of them 14 million, 0.7 s and 700 MB of
+  // cells, measured). Charged as an edge's place is, one unit a cell past a floor, before any cell is
+  // filled. The floor is {@link GROUP_WORK} for each edge of the cut's loop, which is what reading
+  // those edges as groups is charged below: it prices an ordinary cut's few cells, and no cut of the
+  // corpus fills more than 70, so no plan of it counts more than it did. A cut too large to bucket is
+  // one entry, which every scan that reads it pays for (card RM9.135).
+  let cutCells = 0;
+  for (const c of cuts) {
+    cutCells += Math.max(cellsFilled(c.bbox, cutIndex.cellSize) - GROUP_WORK * c.loop.length, 0);
+  }
+  chargeDraw(0, cutCells);
   for (const c of cuts) cutIndex.insert(c.bbox, c);
 
   const pointBox = (p: Point): GridBox => ({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y });
@@ -456,7 +470,7 @@ export function classify(
       n++;
       tick(1);
       const d = edgeDist(mid, en.edge);
-      if (d >= SNAP_MM && d < dmin) dmin = d;
+      if (d >= fuse && d < dmin) dmin = d;
       doubted(d);
       if (d > en.reach || seen[en.slot] === gi) return;
       seen[en.slot] = gi;
@@ -466,7 +480,7 @@ export function classify(
       tick(1 + c.loop.length);
       for (const e of c.loop) {
         const d = edgeDist(mid, e);
-        if (d >= SNAP_MM && d < dmin) dmin = d;
+        if (d >= fuse && d < dmin) dmin = d;
         doubted(d);
       }
     });
@@ -566,7 +580,7 @@ export function classify(
       if (far(s.ownOf(i), mid, r)) return;
       tick(1);
       const d = edgeDist(mid, entries[i]!.edge);
-      if (d >= SNAP_MM && d < dmin) dmin = d;
+      if (d >= fuse && d < dmin) dmin = d;
       doubted(d);
     };
     const covers = (k: number, p: Point): boolean => {
@@ -618,7 +632,7 @@ export function classify(
         tick(c.loop.length);
         for (const e of c.loop) {
           const d = edgeDist(mid, e);
-          if (d >= SNAP_MM && d < dmin) dmin = d;
+          if (d >= fuse && d < dmin) dmin = d;
           doubted(d);
         }
       });
@@ -698,7 +712,7 @@ function faceAt(p: Point, owner: Owner, near: Near, faces: readonly string[]): s
  * so a probe's cell holds only the walls actually near it. The `/ 8` floor keeps a
  * zero-thickness sliver from collapsing the cell to nothing.
  */
-function pointCell(boxes: readonly GridBox[]): number {
+export function pointCell(boxes: readonly GridBox[]): number {
   if (boxes.length === 0) return 1;
   const ext = boxes
     .map((b) => {

@@ -12,24 +12,27 @@
  * randomness), so the same source always yields the same SVG bytes.
  *
  * One mark per diagnostic, never merged: two warnings from one statement (a `for` body, a
- * component placed twice) are two marks. A diagnostic keys to an element only by its span, so
- * when several elements share the span and nothing in the diagnostic says which one it means,
- * the sheet rings none of them and says so in the legend (exact attribution waits on
- * diagnostics carrying an element id, card PS4.6).
+ * component placed twice) are two marks. A diagnostic carries a span, not an element id, so when
+ * several elements share the span it is laid at the one its instance or a quoted id tells
+ * (`src/diagnostic-element.ts`, shared with `impact`); when nothing tells, the sheet rings none of
+ * them and says so in the legend.
  */
 
+import { resolvePlan } from "../resolve-full.js";
 import { compile, describe, describeLevel, diagnosticToJson, lint } from "../index.js";
 import type { Diagnostic, Scene, SceneNode, World } from "../index.js";
-import { EXTERIOR_NODE, resolvePlan } from "../analyze.js";
+import { EXTERIOR_NODE } from "../analyze.js";
+import { edgeConnector } from "../analyze/door-pair-spans.js";
 import { roomLabelAnchor } from "../elements/room.js";
 import type { Point } from "../ast.js";
-import type { RDoor, ROpening, RRoom, RWall, RWindow, ResolvedElement } from "../ir.js";
-import { distToPolygonEdge, pointInPolygon } from "../geometry/polygon.js";
+import type { RDoor, ROpening, RRoom, RWall, ResolvedElement } from "../ir.js";
+import { diagnosticLocator } from "../diagnostic-element.js";
 import { roomRing } from "../geometry/room-ring.js";
 import { fmt2 } from "../num-format.js";
 import { textWidth } from "../text-metrics.js";
 import { xmlText } from "../text-safe.js";
 import { kindsWith } from "../elements/facets.js";
+import { maxOf } from "../many.js";
 
 /** The sheet's own coordinate width; the root `width` scales it to the requested pixels. */
 export const REVIEW_SHEET_UNITS = 1600;
@@ -187,55 +190,17 @@ const overlaps = (a: ReviewBox, b: ReviewBox): boolean =>
 type Attribution = { element: ResolvedElement } | { unringed: ReviewUnringed };
 
 /**
- * The element a diagnostic names: the one whose statement contains its span, the narrowest
- * (the rule `impact` keys diagnostics by), in the file the span is measured in. Several
- * elements share one span when a statement is repeated (a `for` body, a component placed more
- * than once); then the one whose id a hint quotes wins, else the tied room nearest a door or
- * opening a hint quotes. Otherwise the diagnostic does not say which copy it means, and it is
+ * The element a diagnostic is about, as `impact` reads it ({@link diagnosticLocator}, one rule for
+ * both): the narrowest statement of the diagnostic's own file that holds its span, and of several
+ * elements of that statement the one the diagnostic can be shown to mean. Otherwise it is
  * attributed to none of them.
  */
-function attribute(d: Diagnostic, elements: readonly ResolvedElement[]): Attribution {
-  const s = d.span;
-  if (!s) return { unringed: { reason: "whole-plan" } };
-  let best: ResolvedElement[] = [];
-  let bestLen = Infinity;
-  for (const e of elements) {
-    const es = e.span;
-    if (!es || e._file !== d.file || es.start > s.start || es.end < s.end) continue;
-    const len = es.end - es.start;
-    if (len < bestLen) {
-      best = [e];
-      bestLen = len;
-    } else if (len === bestLen) best.push(e);
-  }
-  if (best.length === 0) return { unringed: { reason: d.file !== undefined ? "imported" : "no-element" } };
-  if (best.length === 1) return { element: best[0]! };
-  const hints = (d.hints ?? []).join("\n");
-  const named = best.filter((e) => hints.includes(`"${e.id}"`));
-  if (named.length === 1) return { element: named[0]! };
-  // A hint that quotes a door or opening (the bottleneck of a walk, say) places the
-  // diagnostic: the one tied room whose floor that connector stands on (nearest its outline).
-  const quoted = elements.filter(
-    (e): e is RDoor | ROpening | RWindow =>
-      (e.kind === "door" || e.kind === "opening" || e.kind === "window") && hints.includes(`"${e.id}"`),
-  );
-  if (quoted.length === 1 && best.every((e) => e.kind === "room")) {
-    const at = quoted[0]!.at;
-    let near: RRoom | undefined;
-    let nearD = Infinity;
-    let tie = false;
-    for (const e of best) {
-      const ring = roomRing(e as RRoom);
-      const dist = pointInPolygon(at.x, at.y, ring) ? 0 : distToPolygonEdge(at, ring);
-      if (dist < nearD) {
-        near = e as RRoom;
-        nearD = dist;
-        tie = false;
-      } else if (dist === nearD) tie = true;
-    }
-    if (near && !tie) return { element: near };
-  }
-  return { unringed: { reason: "repeated", copies: best.length } };
+function attribute(d: Diagnostic, quotesIds: boolean, locate: ReturnType<typeof diagnosticLocator>): Attribution {
+  if (!d.span) return { unringed: { reason: "whole-plan" } };
+  const at = locate(d, quotesIds);
+  if (at.element) return { element: at.element };
+  if (at.among) return { unringed: { reason: "repeated", copies: at.among.length } };
+  return { unringed: { reason: d.file !== undefined && !at.first ? "imported" : "no-element" } };
 }
 
 /** Ring geometry for an element, from its shape (rooms, walls, openings) or its drawn nodes. */
@@ -294,14 +259,23 @@ function wrap(text: string, size: number, maxW: number): string[] {
   return lines.length > 0 ? lines : [""];
 }
 
-/** The SVG root's attributes and its inner markup, so the drawing can be embedded unchanged. */
-function splitSvg(svg: string): { viewBox: [number, number, number, number]; font: string; inner: string } {
+/**
+ * The SVG root's attributes and its inner markup, so the drawing can be embedded unchanged.
+ * `labelledBy` holds the ids of its `<title>` and `<desc>`, only on an `accessible` drawing.
+ */
+export function splitSvg(svg: string): {
+  viewBox: [number, number, number, number];
+  font: string;
+  inner: string;
+  labelledBy?: string[];
+} {
   const open = svg.indexOf(">");
   const root = svg.slice(0, open);
   const vb = /viewBox="([^"]+)"/.exec(root)![1]!.split(/\s+/).map(Number) as [number, number, number, number];
   const font = /font-family="([^"]*)"/.exec(root)?.[1] ?? "";
   const close = svg.lastIndexOf("</svg>");
-  return { viewBox: vb, font, inner: svg.slice(open + 1, close) };
+  const labelledBy = /aria-labelledby="([^"]*)"/.exec(root)?.[1]?.split(" ");
+  return { viewBox: vb, font, inner: svg.slice(open + 1, close), ...(labelledBy ? { labelledBy } : {}) };
 }
 
 /** A numbered badge: a filled disc with the number, centred on `c`, radius `r` (same units). */
@@ -333,7 +307,7 @@ function ringSvg(ring: Ring, k: number): string {
 function tagSize(marks: readonly ReviewMark[], k: number): { w: number; h: number } {
   const r = 11 / k;
   const font = 12 / k;
-  const text = Math.max(...marks.map((m) => textWidth(m.code.replace(/^W_/, ""), font)));
+  const text = maxOf(marks.map((m) => textWidth(m.code.replace(/^W_/, ""), font)));
   return { w: 2 * r + r * 0.35 + text + 4 / k, h: marks.length * 2.3 * r };
 }
 
@@ -466,6 +440,7 @@ export function reviewSheetAndWarnings(
     mark.ringed.push({ id: e.id, kind: e.kind, box: box(ring.ext) });
     return true;
   };
+  const locate = diagnosticLocator(elements);
   order.forEach(({ d, channel }, i) => {
     const j = diagnosticToJson(source, d);
     const mark: ReviewMark = {
@@ -479,7 +454,7 @@ export function reviewSheetAndWarnings(
       ringed: [],
     };
     marks.push(mark);
-    const a = attribute(d, elements);
+    const a = attribute(d, channel === "compile", locate);
     if ("element" in a) {
       if (!ringFor(a.element, mark)) mark.unringed = { reason: "not-drawn" };
     } else mark.unringed = a.unringed;
@@ -524,7 +499,9 @@ export function reviewSheetAndWarnings(
   const summary = describe(source, world ? { world } : {});
   const access = (level !== undefined ? describeLevel(summary, level) : summary).access;
   const nodeAt = new Map<string, Point>(rooms.map((r) => [r.id, roomLabelAnchor(r)]));
-  const connAt = new Map<string, Point>([...doors, ...openings].map((c) => [c.id, c.at]));
+  const connectorById = new Map([...doors, ...openings].map((c): [string, RDoor | ROpening] => [c.id, c]));
+  // A pair of leaves is one connector, marked at the middle of the pair.
+  const connAt = new Map(access.edges.map((e) => [e.doorId, edgeConnector(e, connectorById)?.at] as const));
   const reachable = new Map(access.rooms.map((r) => [r.id, r.reachable]));
   const graph: string[] = [];
   const captions: string[] = [];

@@ -47,15 +47,13 @@ export const D4_ELEMENTS: readonly D4[] = Object.freeze([
 ]);
 
 /** The canonical (frozen) element for `(k, f)`. */
-const at = (k: QuarterTurn, f: 0 | 1): D4 => D4_ELEMENTS[4 * f + k]!;
+export const at = (k: QuarterTurn, f: 0 | 1): D4 => D4_ELEMENTS[4 * f + k]!;
 
 /** The identity. */
 export const D4_IDENTITY: D4 = at(0, 0);
-/** The half-turn `R²` — the map that sends every side and letter to its opposite. */
-export const D4_HALF_TURN: D4 = at(2, 0);
 
 /** `R^k · Fx^f` as a matrix, indexed `4·f + k`. Literal zeros: no `-0` is introduced. */
-const MATRICES: readonly Mat2[] = [
+export const MATRICES: readonly Mat2[] = [
   [1, 0, 0, 1],
   [0, -1, 1, 0], // R: (x,y) → (−y, x)
   [-1, 0, 0, -1],
@@ -116,31 +114,6 @@ export function fromMatrix(m: Mat2): D4 | null {
   return null;
 }
 
-/**
- * The product `g · h` — apply `h` first, then `g`. In normal form, from
- * `Fx · R^b = R^(−b) · Fx`: `R^a Fx^f · R^b Fx^e = R^(a ± b) · Fx^(f ⊕ e)`.
- */
-export function compose(g: D4, h: D4): D4 {
-  const b = g.f ? (4 - h.k) % 4 : h.k;
-  return at(((g.k + b) % 4) as QuarterTurn, (g.f ^ h.f) as 0 | 1);
-}
-
-/** The inverse: a rotation turns back; every reflection is its own inverse. */
-export function inverse(g: D4): D4 {
-  return g.f ? g : at(((4 - g.k) % 4) as QuarterTurn, 0);
-}
-
-/** `+1` for a rotation, `−1` for a reflection. */
-export function det(g: D4): 1 | -1 {
-  return g.f ? -1 : 1;
-}
-
-/** Act on a vector by the element's matrix. */
-export function applyVec(g: D4, v: { x: number; y: number }): { x: number; y: number } {
-  const [a, b, c, d] = MATRICES[4 * g.f + g.k]!;
-  return { x: a * v.x + b * v.y, y: c * v.x + d * v.y };
-}
-
 // ---------------------------------------------------------------------------
 // Sides of an axis-aligned rectangle — its four outward normals
 // ---------------------------------------------------------------------------
@@ -167,11 +140,6 @@ export function sideOfNormal(v: { x: number; y: number }): Side | null {
     if (n.x === v.x && n.y === v.y) return s;
   }
   return null;
-}
-
-/** The side `s` becomes under `g`: its normal pushed through the matrix, read back. */
-export function actOnSide(g: D4, s: Side): Side {
-  return sideOfNormal(applyVec(g, SIDE_NORMAL[s]))!;
 }
 
 const OPPOSITE_SIDE: Readonly<Record<Side, Side>> = Object.freeze({
@@ -209,11 +177,6 @@ export const SIDE_LETTER: Readonly<Record<Side, Letter>> = Object.freeze({
   bottom: "S",
   left: "W",
 });
-
-/** The page letter `l` becomes under `g`. */
-export function actOnLetter(g: D4, l: Letter): Letter {
-  return SIDE_LETTER[actOnSide(g, LETTER_SIDE[l])];
-}
 
 /**
  * Turn a PAGE-relative letter into a true COMPASS letter, given the plan's north as
@@ -257,11 +220,6 @@ export function degOfBackVector(v: { x: number; y: number }): 0 | 90 | 180 | 270
   if (v.y === 1) return 180;
   if (v.x === -1) return 270;
   return 0;
-}
-
-/** The quarter-turn a fixture turned `d` faces after `g`: its back vector pushed through. */
-export function actOnQuarterTurn(g: D4, d: number | undefined): 0 | 90 | 180 | 270 {
-  return degOfBackVector(applyVec(g, backVectorOfDeg(d ?? 0)));
 }
 
 /** The footprint side a fixture's back lands on at quarter-turn `d` (non-quarter reads as `top`). */

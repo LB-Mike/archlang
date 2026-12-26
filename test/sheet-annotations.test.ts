@@ -17,6 +17,7 @@
  *    `describe().doors[].between` / `windows[].room`, the hand read off the drawn leaf.
  */
 
+import { resolve, resolveAll } from "../src/resolve-full.js";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +26,8 @@ import { clearCache, compile, describe as describePlan, finish, lint } from "../
 import { completion } from "../src/lsp.js";
 import { format } from "../src/format.js";
 import { parse } from "../src/parser.js";
-import { evaluationSteps, extrasKey, openingTagsOf, resolve, resolveAll } from "../src/ir.js";
+import { extrasKey, openingTagsOf } from "../src/ir.js";
+import { evaluationSteps } from "../src/ir/side-table-reads.js";
 import type { RDoor, ResolvedElement } from "../src/ir.js";
 import { chargeOpeningTagSetup, doorHand, openingRows, openingTagFrames } from "../src/opening-schedule.js";
 import { chargeSteps, MAX_EVAL_STEPS, withStepMeter } from "../src/expr.js";
@@ -219,6 +221,75 @@ describe("schedule openings sizes", () => {
     expect(place([...sheet.frames].reverse())).toEqual(place(sheet.frames));
   });
 
+  it.each(["both", "left", "right"])(
+    "measures no tag over the end of an open barn panel, `slide %s` (RM9.276)",
+    (slide) => {
+      // A second door slid along the wall past each parked panel's end: a panel is longer than its leaf, so it
+      // ends past the track. The measured frames know the openings alone, the drawn panels are the truth.
+      const plan = (x: number, swing: string) => `plan "T" {
+  units mm
+  wall id=w interior thickness 200 { (-4000,0) (12000,0) }
+  room id=a at (-4000,-3000) size 16000x3000
+  room id=b at (-4000,0) size 16000x3000
+  door id=d barn at (4000,0) width 2000 wall w slide ${slide} swing ${swing} open 1
+  door id=e pocket at (${x},0) width 700 wall w slide ${x > 4000 ? "right" : "left"}
+}`;
+      let near = 0;
+      for (let off = 2000; off <= 4400; off += 20)
+        for (const x of [4000 - off, 4000 + off])
+          for (const swing of ["in", "out"]) {
+            const src = plan(x, swing);
+            const panels = compile(src, { annotate: true, noCache: true })
+              .scene!.nodes.filter((n) => n.elementId === "d")
+              .slice(1) // the opening cover
+              .flatMap((n) => (n.prim.t === "polygon" ? [n.prim.pts] : []));
+            expect(panels.length).toBe(slide === "both" ? 2 : 1);
+            const frame = openingTagFrames(elementsOf(src), sizesAtScale(50, 1), () => undefined).find(
+              (f) => f.id === "e",
+            )!;
+            for (const pts of panels) {
+              const [x0, x1] = [Math.min(...pts.map((p) => p.x)), Math.max(...pts.map((p) => p.x))];
+              const [y0, y1] = [Math.min(...pts.map((p) => p.y)), Math.max(...pts.map((p) => p.y))];
+              const dx = Math.max(x0 - frame.at.x, frame.at.x - x1) - frame.hw;
+              const dy = Math.max(y0 - frame.at.y, frame.at.y - y1) - frame.hh;
+              expect(dx < -1e-6 && dy < -1e-6, `x ${x} swing ${swing}`).toBe(false);
+              if (dy < 0 && dx < 40) near++;
+            }
+          }
+      // The sweep does pass close by a panel's end on its own face.
+      expect(near).toBeGreaterThan(0);
+    },
+    30_000,
+  );
+
+  it.each([
+    ["left", 1],
+    ["right", -1],
+  ] as const)("measures no tag over the other end of a shut barn leaf, `slide %s` (RM9.276)", (slide, away) => {
+    // The leaf is 3300 long on a 3000 opening: 150 past the jamb it does not park at.
+    const jamb = away * 1500;
+    let near = 0;
+    for (let off = 0; off <= 900; off += 10)
+      for (const swing of ["in", "out"] as const) {
+        const src = `plan "T" {
+  units mm
+  wall id=w interior thickness 200 { (-8000,0) (8000,0) }
+  room id=a at (-8000,-3000) size 16000x3000
+  room id=b at (-8000,0) size 16000x3000
+  door id=d barn at (0,0) width 3000 wall w slide ${slide} swing ${swing} open 0
+  door id=e pocket at (${jamb + away * (350 + off)},0) width 700 wall w slide ${slide === "left" ? "right" : "left"}
+}`;
+        const f = openingTagFrames(elementsOf(src), sizesAtScale(50, 1), () => undefined).find((t) => t.id === "e")!;
+        // The panel's depth: 0.35 of the wall, 0.1 of it off the face.
+        const s = swing === "in" ? 1 : -1;
+        const over = s * f.at.y - f.hh < 190 && s * f.at.y + f.hh > 120;
+        const clear = away * f.at.x - f.hw - 1650;
+        expect(over && clear < -1e-6, `off ${off} swing ${swing}`).toBe(false);
+        if (over && clear < 40) near++;
+      }
+    expect(near).toBeGreaterThan(0);
+  });
+
   it("stops before the first grid insertion when the meter has no steps left", () => {
     const elements = elementsOf(box(openings));
     const visits = { cells: 0, entries: 0 };
@@ -269,8 +340,8 @@ describe("schedule openings sizes", () => {
   it("reserves the protruding frame in both the paper verdict and the left page margin", () => {
     const plain = `plan "Edge" { paper A4 landscape scale 1:50
       north hidden title hidden scale hidden
-      wall id=w exterior thickness 200 { (0,0) (12850,0) }
-      door on w at 505 width 1001.25 hinge left
+      wall id=w exterior thickness 200 { (-100,0) (12950,0) }
+      door on w at 605 width 1001.25 hinge left
       schedule openings
     }`;
     const sized = compile(plain.replace("schedule openings", "schedule openings sizes"));
@@ -445,14 +516,19 @@ describe("schedule openings sizes", () => {
       expect(bytesOf(src, note)).toBe("paper A3 landscape");
     }, 30_000);
 
-    // Synchronous for 60 s on a slow runner: it yields between its runs (`test/helpers/event-loop.ts`).
-    it("both written under `reissue`: the sheet is kept, the rest is written, and the note says so (RM9.124 (3))", async () => {
+    it("both written under `reissue`: the sheet is kept, the rest is written, and the note says so (RM9.124 (3))", async ({
+      annotate,
+    }) => {
       await settleWorkerRpc();
       const src = crowded900("paper A4 portrait\n      scale 1:5");
       const note = limitNote(src, true);
       await yieldToEventLoop();
       expect(note.reason).toMatch(/at the authored scale crossed .* — the authored `paper` and `scale` were kept$/);
       expect(bytesOf(src, note)).toBe("paper A4 portrait");
+      // This one finish() can occupy the worker for over a minute. Vitest 3 awaits
+      // finishSendTasksUpdate before reporting an annotation, so even a slow reply
+      // to the test-start update has arrived before we enter the synchronous call.
+      await annotate("Reissuing the 900-window sheet in one finish() call");
       const done = finish(src, { reissue: true });
       await yieldToEventLoop();
       expect(done.changes.map((c) => c.statement)).toEqual(

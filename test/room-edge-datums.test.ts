@@ -20,10 +20,12 @@
  */
 
 // Room labels now use net area. Restoring the previous stamps and sheet note recovers the preceding drawing pins.
+import { resolve, resolveAll } from "../src/resolve-full.js";
 import { describe as suite, expect, it } from "vitest";
 import { compile, describe as describePlan, lint, makeVirtualWorld } from "../src/index.js";
 import { link } from "../src/import.js";
-import { clearResolveCache, datumTablesOf, evaluationSteps, resolve, resolveAll, type RFurniture } from "../src/ir.js";
+import { clearResolveCache, datumTablesOf, type RFurniture } from "../src/ir.js";
+import { evaluationSteps } from "../src/ir/side-table-reads.js";
 import { parse } from "../src/parser.js";
 import { BUILTIN_REGISTRY } from "../src/registry.js";
 import { NULL_WORLD } from "../src/world.js";
@@ -423,7 +425,7 @@ const DIGESTS: [string, string][] = [
   ["plain", "bf4ec026e434a89c2be176ae8804621ab852770bb61212799711fd0424efd38a"],
   ["frames", "6d4253e3406b68e8c6156ecbdd324da4849ac0034dac5edd892d5556eac5fdb5"],
   ["compass", "191ab353c23a79afc4140e86b389c3e30e86c66e525525f10a3d79e908eabdac"],
-  ["half-grid", "8130b79dc685b96e7daf485e487bc3feba3af5dc901c5119374405f574ff2ed3"], // a wall end stops flush, or is cut to the wall it meets (was 4909a420)
+  ["half-grid", "f127cc6707bab2b15584865b848df35c8bf5c0cf92779d1b908389bc40f3bf00"], // RM9.510: a free wall end stops on its last point (was fe48f72c). RM1.5b: a printed negative half rounds away from zero (was 4909a420)
 ];
 
 suite("datum plans: digest table", () => {

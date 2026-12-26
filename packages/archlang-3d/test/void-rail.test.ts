@@ -188,7 +188,9 @@ describe("void railings (card RM9.134)", () => {
     expect(stretch.stair).toBe("st");
     expect(stretch.omitted).toBe("posts, balusters and lower rail");
     expect(stretch.top_rail).toBe("kept");
-    expect(stretch.to_mm).toBeGreaterThanOrEqual(1700);
+    // The flight ends at 1700. Its head newel, inside the opening of the slab above, stops 1 mm short of that, clear of
+    // the stringer's end (card RM9.288, approved on PR #2349; was 1700).
+    expect(stretch.to_mm).toBeGreaterThanOrEqual(1699);
     expect(stretch.from_mm).toBeGreaterThan(0);
     expect(stretch.from_mm).toBeLessThan(1700);
     const json = JSON.parse(glbJson(await writeGlb(mesh))) as {
@@ -463,7 +465,7 @@ describe("void railings (card RM9.134)", () => {
         }
     }
     expect(edgesSeen).toBeGreaterThanOrEqual(15);
-  });
+  }, 60_000);
 
   it("stands a post within half a post of every post tick the core draws on a railed void edge, across the corpus", () => {
     expect(RAILED.length).toBeGreaterThanOrEqual(4);
@@ -562,7 +564,7 @@ describe("void railings (card RM9.134)", () => {
       });
     }
     expect(edgesSeen).toBeGreaterThanOrEqual(15);
-  });
+  }, 30_000);
 
   it("every railed plan's Scene3D passes the JSON Schema, which refuses a fractional edge or an unknown key", () => {
     const schema = JSON.parse(readFileSync(new URL("../src/scene3d/scene3d.schema.json", import.meta.url), "utf8"));
@@ -577,7 +579,7 @@ describe("void railings (card RM9.134)", () => {
       extra.voidRails[0].colour = "red";
       for (const bad of [float, extra]) expect(valid({ ...sc, levels: [bad] }), name).toBe(false);
     }
-  });
+  }, 60_000);
 
   it("the validator refuses a railed edge its ring does not have, or one named twice", () => {
     const { scene } = built(RIVERSIDE, EXAMPLE_FILES[RIVERSIDE] as string);

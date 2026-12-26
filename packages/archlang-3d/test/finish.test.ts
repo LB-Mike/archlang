@@ -551,13 +551,12 @@ describe("a demolished wall (B3a), from ir.drawn", () => {
     const ghost = m.mesh.nodes.find((x) => x.part === "demolish") as MeshNode;
     expect(ghost.shells.some((s) => inside(s, [3000000, 1000000, 0]))).toBe(false);
     expect(m.mesh.assumptions.filter((a) => a.rule === "wall-demolish-overlap")).toEqual([]);
-    // A ghost thicker than the shell keeps the corner the joinery gives it: measured and ledgered. Each end is cut to
-    // a point on the shell's centreline, a triangle 300 wide and 100 deep.
+    // A ghost thicker than the shell keeps the corner the joinery gives it: measured and ledgered.
     expect(
       probe(300)
         .mesh.assumptions.filter((a) => a.rule === "wall-demolish-overlap")
         .map((a) => [a.id, a.value]),
-    ).toEqual([["x1", "ghost overlaps a thinner standing wall by 30000 mm²"]]);
+    ).toEqual([["x1", "ghost overlaps a thinner standing wall by 120000 mm²"]]);
   });
 
   it("adds nothing to a plan that demolishes nothing (no `demolished` key)", () => {

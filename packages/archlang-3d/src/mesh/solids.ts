@@ -5,7 +5,7 @@
  * row of the mesh reads it back, so a build with a sink and one without are the same bytes.
  *
  * A shell the builder did not tell the sink about (a piece of furniture, a sloped roof) is counted in
- * {@link LeftOut}, never dropped silently. A stair is told as the solids a section draws it as (`stairParts`), not
+ * {@link LeftOut}, never dropped silently. Some of those it knows sloping pieces of ({@link SolidSink.drawn}). A stair is told as the solids a section draws it as (`stairParts`), not
  * as its shells.
  *
  * One height under one sloped roof. A wall or a post that follows a roof has a sloping top, which no
@@ -16,17 +16,29 @@
  */
 import type { Level, Polygon, Pt, Roof, Um } from "../scene3d/types.js";
 import { tidyRings } from "./extrude.js";
-import { areaUnder, type Overhead, OVERLAP_MIN_UM2, type RoofField, roofField, type WallPart } from "./roof.js";
+import {
+  areaUnder,
+  isRoofWindow,
+  type Overhead,
+  OVERLAP_MIN_UM2,
+  RoofCuts,
+  type RoofField,
+  roofField,
+  type WallPart,
+} from "./roof.js";
 import { cutUnder, planArea } from "./slab.js";
+import { type DrawnAs, type PlanePiece, planePieces, type Slope, type TopPiece } from "./sloped-pieces.js";
 import type { StairPart } from "./stair.js";
 import type { MeshNode, NodeKind, Shell } from "./types.js";
+import { pushAll } from "../many.js";
 
 /**
  * A foot that slopes: below it a {@link Solid} is not, so its underside is a soffit (card DS15;
  * `docs/plans/drawing-set/design/section.md` § 9). `plane`: level across the line from `from` to `to`, at
  * `z0` through `from` and `z1` through `to`. `fan`: swept by level lines through `apex`, at `z0` along the
  * line to `from` and `z1` along the one to `to`; between them a line's height goes with its share of the two
- * unit directions (`section/foot.ts`). Feet that name one `stair` are one soffit: no line is drawn between them.
+ * unit directions (`section/foot.ts`). Feet that name one `stair` are one soffit: no line is drawn between them. A {@link Solid.head}'s name does the same
+ * for the tops of one plane.
  *
  * Its conditions (`footFault`, `section/foot.ts`, says which one a solid breaks): every number finite; the
  * ring convex, going round once, with no holes; a plane's `from` not its `to`; a fan's `from` and `to` not its
@@ -55,6 +67,18 @@ export interface Solid {
   z1: Um;
   /** Present on a solid whose underside slopes; without it the solid is the prism above. */
   foot?: Foot;
+  /**
+   * Present on a solid whose top slopes (card RM9.452): a plane it stays below, `z1` no lower than its highest point
+   * over the ring or a level top that cuts it. A solid with a sloping foot too has the foot nowhere above the head: a
+   * piece of roof has the two parallel, a board at a dormer's side (card RM9.453) has them slope apart.
+   */
+  head?: Extract<Foot, { kind: "plane" }>;
+  /**
+   * What is left out with it, where a view leaves it out: a roof goes with all its planes. Without it, its stair, or
+   * itself. What belongs to a roof and is no plane of it (a dormer's side, a roof window) names the roof and has a `key`
+   * of its own: it goes with the roof, never the roof with it. A roof window's is of kind `window`, as it is drawn.
+   */
+  whole?: string;
 }
 
 export type LeftOutWhy = "not-collected" | "under-slope" | "demolished";
@@ -87,6 +111,12 @@ export interface RoofStop {
   inside: boolean;
 }
 
+/** What stands under the roofs and the roofs themselves, none of it cut to one height, and what is in no solid. */
+export interface Standing {
+  solids: Solid[];
+  leftOut: LeftOut[];
+}
+
 interface Made {
   poly: Polygon;
   z0: Um;
@@ -97,6 +127,8 @@ interface Made {
     outside: Um | undefined;
     /** The part of a post that the storey above stops, while another part of it goes up to the roof (card RM9.418). */
     capped: boolean;
+    /** Its top in convex pieces, as the mesh cut it. */
+    pieces?: readonly TopPiece[];
   };
 }
 
@@ -115,10 +147,15 @@ interface Cover {
   region: Polygon[];
 }
 
+/** The part of a roof's node that closes a dormer's sides, and a wing's eaves over a lower roof (`cheekBoards`). */
+export const CHEEK = "cheek";
 const OPENINGS: ReadonlySet<NodeKind> = new Set<NodeKind>(["door", "window", "opening"]);
 /** The core's word for a wall on the building's outside. */
 const OUTER = "exterior";
 const least = (xs: readonly number[]): number => xs.reduce((a, b) => Math.min(a, b), Number.POSITIVE_INFINITY);
+
+/** Node `key`'s name for its surface in the plane `s`: one surface wherever it is cut. */
+const named = (key: string, { from, to, z0, z1 }: Slope): string => [key, ...from, ...to, z0, z1].join(" ");
 
 /** The lowest of the heights `at` gives for `roofs`; `undefined` under none. */
 const lowest = (at: readonly number[], roofs: readonly number[]): number | undefined =>
@@ -128,8 +165,17 @@ const lowest = (at: readonly number[], roofs: readonly number[]): number | undef
 export class SolidSink {
   readonly solids: Solid[] = [];
   readonly leftOut: LeftOut[] = [];
+  /** How far an opening went to the ground with its wall, µm, by its id and storey as a ledger row names them. */
+  readonly down = new Map<string, Um>();
   readonly roofStops: RoofStop[] = [];
+  /** Everything as the mesh has it (card RM9.452); the roofs join it last (`withRoofs`). */
+  readonly standing: Standing = { solids: [], leftOut: [] };
+  private readonly roofs = new Map<string, { level: number; roof: Roof; e: Um; openings: readonly Polygon[] }>();
   private readonly made = new WeakMap<Shell, Made | "with-the-first">();
+  /** The pieces of shells that are in no solid of {@link standing} (`drawn`). */
+  private readonly pieces = new WeakMap<Shell, readonly PlanePiece[]>();
+  /** By node, how many of its shells {@link pieces} has, and the solids they are. */
+  private readonly details = new Map<string, { shells: number; roof?: string; solids: Solid[] }>();
   /** The keys of the stair nodes a section draws as their own solids (`stair`). */
   private readonly stairs = new Set<string>();
   /** The nodes of a storey with a sloped roof, until it ends: its roofs' heights need every one of them. */
@@ -160,6 +206,12 @@ export class SolidSink {
     this.made.set(shell, { poly, z0, z1 });
   }
 
+  /** `to` is `shell` moved up by `dz` (card RM9.557). */
+  moved(shell: Shell, to: Shell, dz: Um): void {
+    const m = this.made.get(shell);
+    if (m) this.made.set(to, m === "with-the-first" ? m : { ...m, z0: m.z0 + dz, z1: m.z1 + dz });
+  }
+
   /**
    * `shells` together are the solid over `poly` from `z0` up to a roof's underside, its tops from `low` to
    * `high`, and to `outside` where no roof is over it (a post has no such part).
@@ -168,29 +220,101 @@ export class SolidSink {
     shells: ReadonlyArray<Shell | null>,
     poly: Polygon,
     z0: Um,
-    { low, high, capped }: { low: Um; high: Um; capped: boolean },
+    { low, high, capped, pieces }: { low: Um; high: Um; capped: boolean; pieces?: readonly TopPiece[] },
     outside?: Um,
   ): void {
     let first = true;
     for (const s of shells) {
       if (!s) continue;
-      this.made.set(s, first ? { poly, z0, z1: high, follows: { low, outside, capped } } : "with-the-first");
+      this.made.set(
+        s,
+        first
+          ? { poly, z0, z1: high, follows: { low, outside, capped, ...(pieces ? { pieces } : {}) } }
+          : "with-the-first",
+      );
       first = false;
     }
   }
 
   /**
    * The stair whose node is `key` is drawn as `parts` (`stairParts`, card DS15), not as its shells: open treads,
-   * stringers and a balustrade no section draws. Told before its nodes, none of whose shells is then left out.
+   * stringers and a balustrade no section draws; `plinth`: what is assumed under its foot (`stair-plinth.ts`), a solid
+   * without a foot of its own. Told before its nodes, none of whose shells is then left out.
    */
-  stair(key: string, level: number, id: string, parts: readonly StairPart[]): void {
-    for (const p of parts)
-      this.solids.push({ key, level, kind: "stair", id, rings: [p.ring], z0: p.z0, z1: p.z1, foot: p.foot });
+  stair(
+    key: string,
+    level: number,
+    id: string,
+    parts: readonly StairPart[],
+    plinth: ReadonlyArray<{ rings: Pt[][]; z0: Um; z1: Um }>,
+  ): void {
+    const shared = { key, level, kind: "stair" as const, id };
+    for (const s of [
+      ...parts.map((p): Solid => ({ ...shared, rings: [p.ring], z0: p.z0, z1: p.z1, foot: p.foot })),
+      ...plinth.map((p): Solid => ({ ...shared, ...p })),
+    ]) {
+      this.solids.push(s);
+      this.standing.solids.push(s);
+    }
     if (parts.length > 0) this.stairs.add(key);
+  }
+
+  /** The pitched roof whose nodes are `key`, cut by `openings`: the last told of one roof is how it is built. */
+  roof(key: string, level: number, roof: Roof, e: Um, openings: readonly Polygon[]): void {
+    this.roofs.set(key, { level, roof, e, openings });
+  }
+
+  /** What each of these shells is drawn as, where a view draws the pitched roofs whole (card RM9.453). */
+  drawn(shells: DrawnAs): void {
+    for (const [s, pieces] of shells) this.pieces.set(s, pieces);
+  }
+
+  /**
+   * {@link standing} with the pitched roofs in it, `undefined` where the mesh has none. Each plane is its whole
+   * outline, boards and all, less the openings the mesh cut in it. The cuts are charged to an allowance of their own,
+   * as large as the mesh's; a roof it does not reach to stays left out. `detailed` has what the mesh builds round
+   * them as well (`drawn`), where it builds any.
+   */
+  withRoofs(): { standing: Standing; detailed?: Standing } | undefined {
+    if (this.roofs.size === 0) return undefined;
+    const cuts = new RoofCuts();
+    const drawn = new Set<string>();
+    for (const [key, { level, roof, e, openings }] of this.roofs) {
+      const planes = (roof.planes ?? []).map((p, k) => {
+        const polys = cuts.split({ outer: p.ring }, openings);
+        return polys && planePieces(p, polys, e, `${key}:plane-${k}`);
+      });
+      if (planes.some((p) => p === null)) continue;
+      drawn.add(key);
+      for (const { ring, ...of } of planes.flatMap((p) => p ?? []))
+        this.standing.solids.push({ key, level, kind: "roof", id: roof.id, rings: [ring], ...of, whole: key });
+    }
+    const inRoof = (l: LeftOut): boolean =>
+      l.kind === "roof" && l.part !== CHEEK && !isRoofWindow(l) && drawn.has(`L${l.level}/roof:${l.id}`);
+    const { solids } = this.standing;
+    const leftOut = this.standing.leftOut.filter((l) => !inRoof(l));
+    // A window the mesh took away again (`openRoofs`) is no longer left out either: nothing of it is there.
+    const more = leftOut.flatMap((l) => {
+      const d = l.why === "not-collected" ? this.details.get(l.key) : undefined;
+      return d && (d.roof === undefined || drawn.has(d.roof)) ? [[l, d] as const] : [];
+    });
+    if (more.length === 0) return { standing: { solids, leftOut } };
+    const found = new Map(more);
+    return {
+      standing: { solids, leftOut },
+      detailed: {
+        solids: [...solids, ...more.flatMap(([, d]) => d.solids)],
+        leftOut: leftOut.flatMap((l) => {
+          const shells = l.shells - (found.get(l)?.shells ?? 0);
+          return shells > 0 ? [{ ...l, shells }] : [];
+        }),
+      },
+    };
   }
 
   /** `n` is in the mesh: its prisms are kept, and what of it is none is counted. */
   node(n: MeshNode): void {
+    this.stand(n);
     if (this.sloped) this.held.push(n);
     else this.keep(n, () => []);
   }
@@ -300,9 +424,9 @@ export class SolidSink {
         continue;
       }
       // What fills an opening stops where the wall round it does, its casing past the cut too.
-      const over =
-        this.lintels.get(o.id)?.flatMap((parts) => parts.flatMap(owned).flatMap((p) => p.roofs)) ??
-        split({ outer: o.cut }, regions).flatMap((p) => p.roofs);
+      // A cut whose lintel told no cell (`[[]]`) is asked like one with no lintel at all (card RM9.345).
+      const cells = this.lintels.get(o.id)?.flat() ?? [];
+      const over = (cells.length > 0 ? cells.flatMap(owned) : split({ outer: o.cut }, regions)).flatMap((p) => p.roofs);
       const at = lowest(host, over);
       this.keep(n, (m) => [{ poly: m.poly, at }]);
     }
@@ -325,6 +449,61 @@ export class SolidSink {
       const m = this.made.get(s);
       return m === undefined || m === "with-the-first" ? [] : [m];
     });
+  }
+
+  /** `n` as the mesh has it, into {@link standing}. */
+  private stand(n: MeshNode): void {
+    const { key, level, kind, id, part } = n;
+    const left = (why: LeftOutWhy, shells: number): void => {
+      this.standing.leftOut.push({ key, level, kind, id, ...(part ? { part } : {}), why, shells });
+    };
+    if (n.extras.status === "demolish") {
+      left("demolished", n.shells.length);
+      return;
+    }
+    if (kind === "stair" && this.stairs.has(`L${level}/stair:${id}`)) return;
+    for (const m of this.known(n)) {
+      if (m.follows?.pieces) {
+        for (const { ring, z1, head } of m.follows.pieces)
+          if (z1 > m.z0)
+            this.standing.solids.push({
+              key,
+              level,
+              kind,
+              id,
+              rings: [ring],
+              z0: m.z0,
+              z1,
+              // Named for its plane: a top that folds under two is two surfaces.
+              ...(head ? { head: { ...head, stair: named(key, head) } } : {}),
+            });
+        continue;
+      }
+      const rings = m.z1 > m.z0 ? tidyRings(m.poly) : null;
+      if (rings) this.standing.solids.push({ key, level, kind, id, rings, z0: m.z0, z1: m.z1 });
+    }
+    const unknown = n.shells.filter((s) => !this.made.has(s)).length;
+    if (unknown > 0) left("not-collected", unknown);
+    const known = n.shells.flatMap((s) => this.pieces.get(s) ?? []);
+    const shells = n.shells.filter((s) => this.pieces.has(s)).length;
+    if (shells === 0) return;
+    const window = isRoofWindow(n);
+    const roof = kind === "roof" ? `L${level}/roof:${window ? n.extras.roof : id}` : undefined;
+    const solids = known.map(
+      ({ ring, z0, z1, foot, head }): Solid => ({
+        key,
+        level,
+        kind: window ? "window" : kind,
+        id,
+        rings: [ring],
+        z0,
+        z1,
+        ...(foot ? { foot: { ...foot, stair: named(key, foot) } } : {}),
+        ...(head ? { head: { ...head, stair: named(key, head) } } : {}),
+        ...(roof === undefined ? {} : { whole: roof }),
+      }),
+    );
+    this.details.set(key, { shells, ...(roof === undefined ? {} : { roof }), solids });
   }
 
   /**
@@ -394,7 +573,10 @@ export function split(poly: Polygon, regions: ReadonlyArray<readonly Polygon[]>,
         out.push({ poly: p, roofs: over });
         return [];
       }
-      out.push(...parts.under.map((q) => ({ poly: q, roofs: [roof] })));
+      pushAll(
+        out,
+        parts.under.map((q) => ({ poly: q, roofs: [roof] })),
+      );
       return parts.clear;
     });
   });

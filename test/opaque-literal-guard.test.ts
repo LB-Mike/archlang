@@ -67,6 +67,8 @@ const opaqueLiteralsIn = (path: string): string[] => [...read(path).matchAll(OPA
  *  compare against; the rules themselves are the individual `it`s. */
 const HAVE_RULES = [
   "packages/archlang-3d/test/pins.ts",
+  "test/analysis-meter-byte-identity.test.ts",
+  "test/roof-storeys-byte-identity.test.ts",
   "test/byte-identity-baseline.ts",
   "test/double-door-byte-identity.test.ts",
   "test/height-byte-identity.test.ts",
@@ -75,11 +77,20 @@ const HAVE_RULES = [
   "test/indexnow-script.test.ts",
   "test/open-crossing.test.ts",
   "test/site-street-optional-byte-identity.test.ts",
+  "test/tables/dxf-before-extents.ts",
   "test/room-arc-edges.test.ts",
   "test/silent-accepts.test.ts",
   "test/wall-status-byte-identity.test.ts",
   "test/while-byte-identity-baseline.ts",
 ].sort();
+
+/** Files above whose digests all live in the shared tables (`test/corpus-digests/`) now. */
+const READS_SHARED = [
+  "test/datum-ground-byte-identity.test.ts",
+  "test/silent-accepts.test.ts",
+  "test/wall-status-byte-identity.test.ts",
+  "test/while-byte-identity-baseline.ts",
+];
 
 describe("every gitleaks-excluded file is guarded for what it may CONTAIN", () => {
   it("every live excluded path has a content rule, and every absent one is genuinely gone", () => {
@@ -92,22 +103,19 @@ describe("every gitleaks-excluded file is guarded for what it may CONTAIN", () =
     }
   });
 
-  it.each(["test/byte-identity-baseline.ts", "test/while-byte-identity-baseline.ts"])(
-    "%s holds only digests and names of examples that ship",
-    (file) => {
-      // A pure data file: measured SHA-256 values keyed by example name. Tying the names to
-      // real plans makes this a little stronger than a shape check. Any other long unbroken
-      // string — a token, a key, a base64 blob — fails here.
-      const opaque = opaqueLiteralsIn(file);
-      expect(opaque.length).toBeGreaterThan(0);
-      const unexplained = opaque.filter((s) => {
-        if (/^[0-9a-f]{64}$/.test(s)) return false;
-        if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(s)) return true;
-        return !existsSync(resolve(ROOT, "examples", `${s}.arch`));
-      });
-      expect(unexplained, "an opaque string that is neither a digest nor a shipped example name").toEqual([]);
-    },
-  );
+  it.each(["test/byte-identity-baseline.ts"])("%s holds only digests and names of examples that ship", (file) => {
+    // A pure data file: measured SHA-256 values keyed by example name. Tying the names to
+    // real plans makes this a little stronger than a shape check. Any other long unbroken
+    // string — a token, a key, a base64 blob — fails here.
+    const opaque = opaqueLiteralsIn(file);
+    expect(opaque.length).toBeGreaterThan(0);
+    const unexplained = opaque.filter((s) => {
+      if (/^[0-9a-f]{64}$/.test(s)) return false;
+      if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(s)) return true;
+      return !existsSync(resolve(ROOT, "examples", `${s}.arch`));
+    });
+    expect(unexplained, "an opaque string that is neither a digest nor a shipped example name").toEqual([]);
+  });
 
   it("test/import-module-lets.test.ts holds only digests and the names of corpus directories", () => {
     // A test file whose closing byte-identity table pins every corpus plan, eval goldens
@@ -121,18 +129,46 @@ describe("every gitleaks-excluded file is guarded for what it may CONTAIN", () =
     expect(unexplained, "an opaque string that is neither a digest nor a corpus directory").toEqual([]);
   });
 
-  it.each([
-    "test/double-door-byte-identity.test.ts",
-    "test/silent-accepts.test.ts",
-    "test/wall-status-byte-identity.test.ts",
-  ])("%s holds only digests and catalogued diagnostic codes", (file) => {
-    // A byte-identity suite whose BASELINE pins every corpus plan by path (a `.` and a `/`, so
-    // no candidate) and measured SHA-256 value; its assertions name diagnostics by code. What
-    // remains must be a digest or a code the error catalog defines.
-    const opaque = opaqueLiteralsIn(file);
+  it("the shared digest tables hold only digests, and the files below read them", () => {
+    // Card RM9.579 moved the digests several laws read into `test/corpus-digests/`. The rule moved with
+    // them: a table's opaque strings are SHA-256 values and the name it exports itself under, nothing else (a
+    // plan's name carries a `.` or a `:`, or is spelled in words).
+    const files = readdirSync(resolve(ROOT, "test/corpus-digests")).map((f) => `test/corpus-digests/${f}`);
+    for (const file of files) {
+      const opaque = opaqueLiteralsIn(file);
+      expect(opaque.filter((s) => /^[0-9a-f]{64}$/.test(s)).length, file).toBeGreaterThan(0);
+      expect(
+        opaque.filter(
+          (s) => !/^[0-9a-f]{64}$/.test(s) && !read(file).includes(`export const ${s} = digestTable("${s}"`),
+        ),
+        `${file}: an opaque string that is not a digest`,
+      ).toEqual([]);
+    }
+    for (const file of READS_SHARED) expect(read(file), file).toMatch(/from "\.\/corpus-digests\/whole\.js"/);
+  });
+
+  it.each(READS_SHARED)("%s holds no opaque string but catalogued diagnostic codes", (file) => {
+    // Every digest these files held is a row of a shared table now, so not even a digest is expected here.
+    expect(opaqueLiteralsIn(file).filter((s) => !Object.hasOwn(ERROR_CATALOG, s))).toEqual([]);
+  });
+
+  it.each(["test/double-door-byte-identity.test.ts", "test/roof-storeys-byte-identity.test.ts"])(
+    "%s holds only digests and catalogued diagnostic codes",
+    (file) => {
+      // A byte-identity suite whose BASELINE pins every corpus plan by path (a `.` and a `/`, so
+      // no candidate) and measured SHA-256 value; its assertions name diagnostics by code. What
+      // remains must be a digest or a code the error catalog defines.
+      const opaque = opaqueLiteralsIn(file);
+      expect(opaque.filter((s) => /^[0-9a-f]{64}$/.test(s)).length).toBeGreaterThan(0);
+      const unexplained = opaque.filter((s) => !/^[0-9a-f]{64}$/.test(s) && !Object.hasOwn(ERROR_CATALOG, s));
+      expect(unexplained, "an opaque string that is neither a digest nor a catalogued code").toEqual([]);
+    },
+  );
+
+  it("test/analysis-meter-byte-identity.test.ts holds only digests and the reason a skipped check gives", () => {
+    const opaque = opaqueLiteralsIn("test/analysis-meter-byte-identity.test.ts");
     expect(opaque.filter((s) => /^[0-9a-f]{64}$/.test(s)).length).toBeGreaterThan(0);
-    const unexplained = opaque.filter((s) => !/^[0-9a-f]{64}$/.test(s) && !Object.hasOwn(ERROR_CATALOG, s));
-    expect(unexplained, "an opaque string that is neither a digest nor a catalogued code").toEqual([]);
+    expect(opaque.filter((s) => !/^[0-9a-f]{64}$/.test(s) && s !== "enclosure-budget")).toEqual([]);
   });
 
   it("packages/archlang-3d/test/pins.ts holds only digests and the names of its stress plans", () => {
@@ -150,7 +186,7 @@ describe("every gitleaks-excluded file is guarded for what it may CONTAIN", () =
     expect(unexplained, "an opaque string that is neither a digest nor a stress plan's name").toEqual([]);
   });
 
-  it.each(["test/datum-ground-byte-identity.test.ts", "test/site-street-optional-byte-identity.test.ts"])(
+  it.each(["test/site-street-optional-byte-identity.test.ts", "test/tables/dxf-before-extents.ts"])(
     "%s holds only digests",
     (file) => {
       // A byte-identity law whose BASELINE pins corpus plans by path (a `.` and a `/`, so no
@@ -224,9 +260,11 @@ describe("every gitleaks-excluded file is guarded for what it may CONTAIN", () =
 /**
  * `.gitleaks.toml` holds one exception, for measured digest rows, and its safety is that every
  * condition must hold at once: one rule, one place, one whole-line shape. These read the pattern and
- * the path out of the file and probe them BY BEHAVIOUR, so a widened value class, a lost anchor, a
- * looser key, paths or regexes alone, OR (an unknown key such as `matchCondition` falls back to it),
- * a global allowlist or a weakened rule fails here, in seconds on the PR, not a night later.
+ * the path out of the file and probe them BY BEHAVIOUR, so a widened value class, a lost anchor,
+ * paths or regexes alone, OR (an unknown key such as `matchCondition` falls back to it), a global
+ * allowlist or a weakened rule fails here, in seconds on the PR, not a night later. A looser key,
+ * indent or line end fails only where a probe has the characters it lets in: the widenings known to
+ * fail are listed in `WIDENED` and each is proved to, below.
  */
 type TomlValue = string | boolean | string[];
 function parseGitleaksToml(text: string): { section: string; keys: Record<string, TomlValue> }[] {
@@ -277,7 +315,8 @@ describe(".gitleaks.toml: one exception, for digest rows, scoped by rule AND pla
   const place = new RegExp((allow.paths as string[])[0]!);
   const line = new RegExp((allow.regexes as string[])[0]!);
   // gitleaks 8.24.3's "line" starts at the previous line's newline (none on a fragment's first line)
-  // and keeps a CRLF's `\r`; a git patch line arrives without its `+`. Every value is built here, so
+  // and keeps a CRLF's `\r`; a git patch line arrives without its `+`. (A last line with no newline after
+  // it starts at byte 0 of the file instead, so it is reported: `.gitleaks.toml`.) Every value is built here, so
   // this file holds no digest-shaped literal.
   const hex = "ab".repeat(32);
   const forms = (row: string) => [row, `\n${row}`, `\n  ${row}`, `\n  ${row},`, `\n\t${row},\r`];
@@ -296,27 +335,75 @@ describe(".gitleaks.toml: one exception, for digest rows, scoped by rule AND pla
     }
   });
 
+  const row = (key: string, value: string) => `\n  ["${key}", "${value}"],`;
+  /** Lines the scan must still report, each one step away from an exempt row. */
+  const REPORTED = [
+    row("accessible", hex.toUpperCase()),
+    row("accessible", hex.slice(1)),
+    row("accessible", `${hex}a`),
+    row("accessible", `${hex.slice(1)}z`), // 64 of [0-9a-z], a letter past f
+    row("examples/studio.arch", hex), // a key without `access`
+    row("x-accessible-token", hex), // `access` not at the start of the name
+    row("lint/accessible.arch", hex), // a prefix other than examples/ or eval/goldens/
+    // A name with a character no corpus plan has: a credential's own name first of all.
+    ...["access_token", "access.token", "access token", "access:key", "accessKey", "access/key", "access$"].map((k) =>
+      row(k, hex),
+    ),
+    ...["accent-wall", "acc", "acces", "Accessible"].map((k) => row(k, hex)), // short of `access`
+    ...["accessible.json", "accessible.arch.arch", "accessible.archive"].map((k) => row(k, hex)),
+    `\n  x = ["accessible", "${hex}"],`, // something before the `[`
+    `\n  ["accessible", "${hex}"], // a note`, // something after the `]`
+    `\n  ["accessible", "${hex}"]],`,
+    `\n  ["accessible","${hex}"],`, // no space between the two, or more than one
+    `\n  ["accessible",  "${hex}"],`,
+    `\n  fetch(u, { headers: ["accessible", "${hex}"] });`, // a pair inside a call
+    `\nconst accessible = "${hex}";`,
+    `\n  ["accessible", "${hex}"],\n  ["accessible", "${hex}"],`, // two lines are not one row
+    // An indent of anything but blanks and tabs, or a second newline before the row.
+    ...["\n\n  ", "\n\v", "\n\f", "\n\r", "\n\u00a0"].map((lead) => `${lead}["accessible", "${hex}"],`),
+    // After the row: anything but one comma and a CRLF's `\r`.
+    ...[",,", ", ", ",\t", ";", ",\n", ",\r\r", ",\r\n"].map((end) => `\n  ["accessible", "${hex}"]${end}`),
+  ];
+
   it("reports everything else: other values, keys, surroundings and places", () => {
-    const row = (key: string, value: string) => `\n  ["${key}", "${value}"],`;
-    const lines = [
-      row("accessible", hex.toUpperCase()),
-      row("accessible", hex.slice(1)),
-      row("accessible", `${hex}a`),
-      row("accessible", `${hex.slice(1)}z`), // 64 of [0-9a-z], a letter past f
-      row("examples/studio.arch", hex), // a key without `access`
-      row("x-accessible-token", hex), // `access` not at the start of the name
-      row("lint/accessible.arch", hex), // a prefix other than examples/ or eval/goldens/
-      `\n  x = ["accessible", "${hex}"],`, // something before the `[`
-      `\n  ["accessible", "${hex}"], // a note`, // something after the `]`
-      `\n  ["accessible", "${hex}"]],`,
-      `\n  fetch(u, { headers: ["accessible", "${hex}"] });`, // a pair inside a call
-      `\nconst accessible = "${hex}";`,
-      `\n  ["accessible", "${hex}"],\n  ["accessible", "${hex}"],`, // two lines are not one row
-    ];
-    for (const text of lines) expect(exempt("test/a-law.test.ts", text), JSON.stringify(text)).toBe(false);
+    for (const text of REPORTED) expect(exempt("test/a-law.test.ts", text), JSON.stringify(text)).toBe(false);
     for (const path of ["test/sub/x.ts", "src/x.ts", "scripts/x.mjs", "docs/x.md", "test/x.json", "x/test/y.ts"]) {
       expect(exempt(path, row("accessible", hex)), path).toBe(false);
     }
+  });
+
+  /** One way each to loosen the pattern: the text replaced, and what it becomes. */
+  const WIDENED: [string, string][] = [
+    ["access[a-z0-9-]*", "access[\\w.-]*"],
+    ["access[a-z0-9-]*", "access[\\w-]*"],
+    ["access[a-z0-9-]*", 'access[^"]*'],
+    ["access[a-z0-9-]*", "access.*"],
+    ["access[a-z0-9-]*", "access[A-Za-z0-9-]*"],
+    ["access[a-z0-9-]*", "access[a-z0-9/-]*"],
+    ["access[a-z0-9-]*", "acc[a-z0-9-]*"],
+    ["access[a-z0-9-]*", "[a-z0-9-]*"],
+    ["(?:\\.arch)?", "(?:\\.\\w+)?"],
+    ["(?:\\.arch)?", "(?:\\.arch)*"],
+    ['", "', '", *"'],
+    ["[0-9a-f]{64}", "[0-9a-fA-F]{64}"],
+    ["[0-9a-f]{64}", "[0-9a-z]{64}"],
+    ["[0-9a-f]{64}", "[0-9a-f]+"],
+    ["^\\n?", "\\n?"],
+    ["^\\n?", "^\\n*"],
+    ["[ \\t]*", "\\s*"],
+    ["[ \\t]*", ".*"],
+    ["\\],?", "\\],*"],
+    ["\\],?", "\\][,;]?"],
+    ["\\r?$", "\\r*$"],
+    ["\\r?$", "\\s*$"],
+    ["\\r?$", "[ \\t]*\\r?$"],
+    ["\\r?$", ".*$"],
+    ["\\r?$", ""],
+  ];
+  it.each(WIDENED)("a pattern with `%s` loosened to `%s` hides a line above", (from, to) => {
+    expect(line.source.split(from), "the text is in the pattern once").toHaveLength(2);
+    const loose = new RegExp(line.source.replace(from, () => to));
+    expect(REPORTED.filter((text) => loose.test(text))).not.toEqual([]);
   });
 
   it("every row the exception admits in a top-level test file names a corpus plan that exists", () => {

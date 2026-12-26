@@ -3,7 +3,7 @@ import type { PlanNode, SceneSummary, Statement } from "archlang";
 import { TERRAIN_PART } from "@chanmeng666/archlang-3d";
 import type { Box, Level, Mesh3D, MeshNode, NodeKind, Scene3D, Storey, Vec3 } from "@chanmeng666/archlang-3d";
 
-export const kinds: Record<NodeKind, string> = {
+const kinds: Record<NodeKind | "roof_window", string> = {
   floor: "Room",
   wall: "Wall",
   door: "Door",
@@ -13,6 +13,7 @@ export const kinds: Record<NodeKind, string> = {
   stair: "Stair",
   slab: "Slab",
   roof: "Roof",
+  roof_window: "Roof window",
   furniture: "Furniture",
   outdoor: "Outdoor",
   fence: "Fence",
@@ -27,6 +28,7 @@ export interface Property {
 export interface Element3d {
   id: string;
   kind: NodeKind;
+  kindLabel: string;
   level: number;
   keys: string[];
   box: Box;
@@ -97,10 +99,22 @@ export function atSource(items: Element3d[], source: string, offset: number) {
 
 function statements(plan: PlanNode) {
   const map = new Map<number, Statement>();
-  function add(nodes: Statement[]) {
+  function add(nodes: Statement[], budget?: { left: number }) {
+    // Each statement has at least one source character. Charge the whole list
+    // before indexing it, including statements that the evaluator never visited.
+    if (budget) {
+      budget.left -= nodes.length;
+      if (budget.left < 0) return;
+    }
     for (const node of nodes) {
       if (node.span) map.set(node.span.start, node);
-      if ("body" in node && Array.isArray(node.body)) add(node.body);
+      // Index the parsed branches once, even in a loop or component. The resolved
+      // element's exact span below selects the branch that ran for each instance.
+      if (node.kind === "if" && node.span) {
+        const branch = budget ?? { left: node.span.end - node.span.start };
+        add(node.then, branch);
+        if (node.else) add(node.else, branch);
+      } else if ("body" in node && Array.isArray(node.body)) add(node.body, budget);
     }
   }
   add(plan.body);
@@ -119,8 +133,10 @@ function detail(
   roofBuildUp?: number,
 ): Element3d {
   const { id, kind, level } = parts[0];
+  // The frame and glass share the roof's visibility layer, but belong to the window's statement.
+  const item = kind === "roof" && parts[0].extras.element === "roof_window" ? "roof_window" : kind;
   const rail = kind === "fence" && parts[0].part === "rail";
-  const sourceKind = kind === "floor" ? "room" : rail ? (parts[0].extras.style === "void" ? "void" : "outdoor") : kind;
+  const sourceKind = kind === "floor" ? "room" : rail ? (parts[0].extras.style === "void" ? "void" : "outdoor") : item;
   const element = ir.elements.find((e) => e.kind === sourceKind && e.id === id);
   const wall = kind === "wall" ? ir.walls.find((w) => w.id === id) : undefined;
   const span = (element ?? wall)?.span;
@@ -148,7 +164,7 @@ function detail(
   const roomName = (id: string) => summary.rooms.find((r) => r.id === id)?.label || id;
   const storeyHeight = plan.height || plan.body.some((n) => n.kind === "level" && n.level === level && n.height);
   const height = box.hi[1] - box.lo[1];
-  let title = kinds[kind];
+  let title = kinds[item];
   if (kind === "floor") {
     const room = summary.rooms.find((r) => r.id === id);
     title = room?.label || "Room";
@@ -250,7 +266,9 @@ function detail(
       const col = lv.columns.find((c) => c.id === id);
       if (col) add("Section", mm(col.size.w / 1000) + " × " + mm(col.size.h / 1000), field("size"));
     }
-    if (kind === "roof") {
+    if (item === "roof_window") {
+      add("Host roof", extras.roof, "Resolved");
+    } else if (kind === "roof") {
       const form = lv.roofs.find((r) => r.id === id)?.fields?.form;
       add("Form", extras.form, form === "authored" ? "Plan" : form === "derived" ? "Derived" : "Default");
       if (extras.form === "flat") add("Thickness", mm(height), "Default");
@@ -274,6 +292,7 @@ function detail(
   return {
     id,
     kind,
+    kindLabel: kinds[item],
     level,
     title,
     box,

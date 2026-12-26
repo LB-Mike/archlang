@@ -13,7 +13,10 @@
  *    {@link PlanNode}. It works by emitting canonical `.arch` text and running the
  *    real parser, so every parse-time check is reused. **Not supported** (by design):
  *    scripting (`let`/`for`/`if`/`component`) and `import` — author those in `.arch`; the
- *    exception is a placed component that derives its walls (`components`/`instances`, PS3.9).
+ *    exception is a placed component, carried with its `place`s (`components`/`instances`,
+ *    PS3.9, RM3.1). Two things in a document are settled with one warning each: an id two rows
+ *    declare (`W_JSON_RENAMED_ID`) and a door's `swing` beside a `swing_building` that resolves
+ *    the other way (`W_JSON_SWING_CONFLICT`).
  *  - {@link planToJson} — parse + resolve a `.arch` source and project it OUT to the
  *    same shape, enriched with output-only facts (`area`, `floor_polygon`,
  *    `room_count`, `total_area`, `room_types`, `edges`, `input_graph`). Round-trip
@@ -24,7 +27,7 @@
  *    no expansion (so it does not round-trip through {@link planFromJson}).
  *
  * Plus {@link checkGraph} (T3b) — compare an intended adjacency dict against a
- * plan's compiled interior-door connectivity.
+ * plan's compiled connectivity: doors, cased openings, and stairs or lifts between storeys.
  *
  * This module is the entry point and declares nothing itself: the room-type tables live in
  * `plan-json/room-types.ts`, the wire types in `plan-json/types.ts`, `planToJson` in
@@ -35,13 +38,8 @@
  */
 
 export type { RoomType } from "./plan-json/room-types.js";
-export {
-  ROOM_TYPES,
-  USE_TO_ROOM_TYPE,
-  ROOM_TYPE_TO_USE,
-  roomTypeForUses,
-  usesForRoomType,
-} from "./plan-json/room-types.js";
+export { USE_TO_ROOM_TYPE, roomTypeForUses } from "./plan-json/room-types.js";
+export { ROOM_TYPES, ROOM_TYPE_TO_USE, usesForRoomType } from "./plan-json/room-type-uses.js";
 export type {
   PointJson,
   WallArcJson,
@@ -61,6 +59,8 @@ export type {
   OutdoorStepsJson,
   FenceJson,
   TitleJson,
+  VerticalJson,
+  VoidJson,
   EdgeJson,
   PlanBodyJson,
   ComponentJson,
@@ -72,6 +72,6 @@ export { buildInputGraph } from "./plan-json/input-graph.js";
 export { resolvedToJson, UNPROJECTED_KINDS, planToJson } from "./plan-json/to-json.js";
 export { planJsonToArch, planFromJson } from "./plan-json/emit.js";
 export { astToJson } from "./plan-json/ast-json.js";
-export type { GraphCheck } from "./plan-json/check-graph.js";
+export type { AmbiguousRoom, GraphCheck } from "./plan-json/check-graph.js";
 export { checkGraph } from "./plan-json/check-graph.js";
 export { PLAN_JSON_SCHEMA } from "./plan-json/schema.js";

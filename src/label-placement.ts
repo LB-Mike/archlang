@@ -88,11 +88,11 @@
 
 import type { Point } from "./ast.js";
 import type { CompileWork } from "./compile-work.js";
-import { add, length, mul, segmentRectangle, segmentsOfWall, sub } from "./geometry.js";
+import { add, capReach, length, mul, segmentRectangle, segmentsOfWall, sub } from "./geometry.js";
 import { arcTessellate } from "./geometry/arc.js";
 import type { BBox } from "./geometry/rect.js";
 import { overlap1d } from "./geometry/rect.js";
-import { CELL_FILL_READS, CELL_WALK_READS, cellsFilled, GridIndex, type GridBox } from "./geometry/grid-index.js";
+import { CELL_WALK_READS, fillReads, GridIndex, type GridBox } from "./geometry/grid-index.js";
 import { chargeDraw, LabelStopSignal } from "./draw-meter.js";
 import { convexMeet, pointInPolygon, polygonBounds, rectAreaOutside, rectInsidePolygon } from "./geometry/polygon.js";
 import { ROOF_LAYER } from "./elements/roof.js";
@@ -407,9 +407,9 @@ export function primBBox(prim: ScenePrim): BBox | null {
  * {@link GRID_SAFE} is visited on every query, or answered by the plain loop.
  *
  * `pay`, when given, is told the reads each step costs before it is taken (card RM9.152): a box pushed,
- * each grid cell a box fills ({@link CELL_FILL_READS}), each cell a query walks
+ * the grid cells and columns a box fills ({@link fillReads}), each cell a query walks
  * ({@link CELL_WALK_READS}, as `costedOverlapIndex` pays one off the fallback; on the fallback, what the
- * unpriced index reports), each bucket's entries before they are
+ * priced index reports), each bucket's entries before they are
  * visited, and each term summed and the sort of the hits ({@link SUM_TERM_READS}). A `pay` that throws
  * stops the work there, before anything unpaid is read or allocated. Without it nothing is counted.
  *
@@ -435,14 +435,14 @@ export class BoxSums {
   }
 
   push(b: BBox): void {
-    this.pay?.(1 + (this.grid ? this.fillReads(b) : 0));
+    this.pay?.(1 + (this.grid ? this.indexReads(b) : 0));
     this.boxes.push(b);
     if (this.grid) this.index(this.boxes.length - 1);
   }
 
-  /** The reads indexing `b` costs: {@link CELL_FILL_READS} a cell it fills, one for a loose box. */
-  private fillReads(b: BBox): number {
-    return gridSafe(b) ? cellsFilled(gridBox(b), this.grid?.cellSize ?? this.cellSize()) * CELL_FILL_READS : 1;
+  /** The reads indexing `b` costs: {@link fillReads}, or one for a loose box. */
+  private indexReads(b: BBox): number {
+    return gridSafe(b) ? fillReads(gridBox(b), this.cellSize()) : 1;
   }
 
   /** The cell the grid is built with (`GridIndex` takes a cell of at most 0 as 1). */
@@ -483,10 +483,10 @@ export class BoxSums {
         // A read a box to count what it fills, then what the inserts fill (card RM9.184).
         pay(boxes.length);
         let fill = 0;
-        for (const b of boxes) fill += gridSafe(b) ? cellsFilled(gridBox(b), this.cellSize()) * CELL_FILL_READS : 1;
+        for (const b of boxes) fill += this.indexReads(b);
         pay(fill);
       }
-      this.grid = new GridIndex<number>(this.cell);
+      this.grid = new GridIndex<number>(this.cell, true);
       for (let i = 0; i < boxes.length; i++) this.index(i);
     }
     let n = 0;
@@ -720,12 +720,20 @@ export function wallBands(ir: ResolvedPlan, clear: number): BBox[] {
 export function wallQuads(ir: ResolvedPlan): Point[][] {
   const quads: Point[][] = [];
   for (const w of ir.walls) {
+    const reach = capReach(w);
+    const half = w.thickness / 2;
     for (const s of segmentsOfWall(w)) {
+      // Square at every end but a free one, which stops on its last point.
+      const [back, on] = reach(s.index);
       // A CURVED edge is banded along its own tessellation rather than boxed whole: one
       // box round a quarter arc would claim the entire square it turns through, most of
       // which is the room the label is trying to sit in.
       const run = s.arc ? arcTessellate(s.arc) : [s.a, s.b];
-      for (let k = 0; k + 1 < run.length; k++) quads.push(segmentRectangle(run[k]!, run[k + 1]!, s.thickness));
+      const last = run.length - 2;
+      for (let k = 0; k <= last; k++)
+        quads.push(
+          segmentRectangle(run[k]!, run[k + 1]!, s.thickness, [k === 0 ? back : half, k === last ? on : half]),
+        );
     }
   }
   return quads;
@@ -1155,7 +1163,8 @@ function relocate(
 
     const { ring, anchor } = g;
     pay((6 + 2 * ring.length) * SIG_READS);
-    // Probe 0 is the trigger, 1 the incumbent, 2 + k the k-th lattice point.
+    // Probe 1 is the trigger and the incumbent, the same box read once (card RM9.183), 2 + k the k-th
+    // lattice point.
     let sig = `${numKey(rect0.x)},${numKey(rect0.y)},${numKey(rect0.w)},${numKey(rect0.h)}|${numKey(anchor.x)},${numKey(anchor.y)}|`;
     for (const p of ring) sig += `${numKey(p.x)},${numKey(p.y)};`;
     let mine = probes.get(sig);
@@ -1185,7 +1194,7 @@ function relocate(
     const edges = g.edges;
     const onEdges = (dx: number, dy: number): number => through(edges!, dx, dy);
 
-    const trigger = crowd(rect0, probe(0));
+    const trigger = crowd(rect0, probe(1));
     // Whether the lattice (and the chain gaps) are searched: the label is buried or a chain runs
     // through it. A label clear of both but crossed by its own edge lines is only given the relief.
     const searched = !(trigger.obstacles + trigger.placed <= COLLIDE_MIN && (!lines || crossed(0, 0) === 0));

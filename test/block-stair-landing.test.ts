@@ -10,8 +10,8 @@
  * back from the rule. Nothing here claims a stair complies.
  */
 
+import { resolvePlan } from "../src/resolve-full.js";
 import { describe, expect, it } from "vitest";
-import { resolvePlan } from "../src/analyze.js";
 import { compile, describe as describePlan, type Diagnostic, lint, lintCoverage } from "../src/index.js";
 import { buildLintContext } from "../src/lint/context.js";
 import { LINT_RULES } from "../src/lint/rules/index.js";
@@ -216,10 +216,21 @@ describe("what stands in a landing", () => {
   const wall = (clause: string) => `    wall id=p partition thickness 100${clause} { (2300,1250) (3700,1250) }`;
   const withWall = (clause: string): string => hallPlan(`${stairBlock(CLEAR_L)}\n${wall(clause)}`, HEIGHT);
 
+  it("a wall must rise past the drawn landing to obstruct it", () => {
+    // The 1000 and 1400 mm flights draw 4 and 5 treads. Each has one head riser,
+    // so the turn stands at (4 + 1) / (5 + 6) × 2750 = 1250 mm.
+    const at = (height: number) => withWall(` height ${height}`);
+    expect(describePlan(at(1250), { facts: ["stairs"] }).stairs![0]!.landings[0]!.level_mm).toBe(1250);
+    expect(of(at(1250), NO_LANDING)).toEqual([]);
+    expect(turns(at(1250))).toEqual([{ end: "turn", need_mm: 1000, clear_mm: 1000, by: null }]);
+    expect(of(at(1251), NO_LANDING)).toHaveLength(1);
+    expect(turns(at(1251))).toEqual([{ end: "turn", need_mm: 1000, clear_mm: 800, by: { kind: "wall", id: "p" } }]);
+  });
+
   it("a wall lower than the landing stands under it", () => {
-    // 1000 of 2400 mm of flights climbed of 2750 mm: the landing stands at 1146 mm.
+    // Both walls stop below the 1250 mm landing. A full-height wall crosses it.
     expect(of(withWall(" height 1000"), NO_LANDING)).toEqual([]);
-    expect(of(withWall(" height 1200"), NO_LANDING).length).toBe(1);
+    expect(of(withWall(" height 1200"), NO_LANDING).length).toBe(0);
     expect(of(withWall(""), NO_LANDING).length).toBe(1);
   });
 
@@ -427,16 +438,17 @@ describe("a rising block is read to the height asked", () => {
     hallPlan(`${stairBlock(CLEAR_L)}\n${piece(x, w)}`, head);
 
   it("the high end of the last flight is passed under; its low end is not", () => {
-    // 2000 of 2750 mm is 1745 of the 2400 mm of flights: all of the first, 1000, and 745 of the
-    // second, which runs west from x 2500. So it stands in the way from x 1755 on.
+    // The 5 + 6 risers rise 250 mm each. At 2000 mm we are 3 risers into the second flight,
+    // halfway along its 1400 mm run west from x 2500. The wardrobe ending at x 1800 just touches.
     expect(of(onHigh(1200, 500), FURNITURE)).toEqual([]);
-    const [d] = of(onHigh(1700, 100), FURNITURE);
+    expect(of(onHigh(1700, 100), FURNITURE)).toEqual([]);
+    const [d] = of(onHigh(1745, 100), FURNITURE);
     expect(d!.message).toContain("it covers 45 × 600 mm of the flight, where less than 2000 mm of headroom is left.");
-    expect(d!.hints![0]).toContain("(x 1755–2500, y 1100–2100)");
+    expect(d!.hints![0]).toContain("(x 1800–2500, y 1100–2100)");
   });
 
   it("with no height authored it reads 3000 mm, which can only quiet it", () => {
-    // 2000 of 3000 mm is 1600 of 2400 mm: 600 of the second flight, from x 1900 on.
+    // At 3000 mm rise, 2000 mm is 7⅓ risers up, or 2⅓ of the last 6. The cutoff rounds to x 1956.
     expect(of(onHigh(1800, 90, ""), FURNITURE)).toEqual([]);
     expect(of(onHigh(1800, 90), FURNITURE).length).toBe(1);
   });
@@ -451,8 +463,8 @@ describe("a rising block is read to the height asked", () => {
   });
 
   it("a door's leaf swings under the high end, and into the low end it does not", () => {
-    // A door's head is 2100 mm: 1833 of the 2400 mm of flights, so the second flight is in the way
-    // from x 1667 on. Each door stands in a wall along the second flight's south side.
+    // A door's head is 2100 mm: 8.4 of the 5 + 6 risers of 250 mm, so the second flight is in the way
+    // from x 1707 on. Each door stands in a wall along the second flight's south side.
     const door = (at: number): string =>
       hallPlan(
         `${stairBlock(CLEAR_L)}\n    wall id=p partition thickness 100 { (300,2200) (2450,2200) }\n    door id=n at (${at},2200) width 700 wall p swing out`,
@@ -463,7 +475,7 @@ describe("a rising block is read to the height asked", () => {
   });
 
   it("a doorway beside the high end opens under it, and beside the low end it does not", () => {
-    // Beside the part of the second flight under 2 m, from x 1755 on, 50 mm from it.
+    // Beside the part of the second flight under 2 m, from x 1800 on, 50 mm from it.
     const door = (at: number): string =>
       hallPlan(
         `${stairBlock(CLEAR_L)}\n    wall id=p partition thickness 100 { (300,2200) (2450,2200) }\n    door id=n at (${at},2200) width 700 wall p`,

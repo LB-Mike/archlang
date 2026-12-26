@@ -5,12 +5,15 @@
  * (mechanical; behavior unchanged).
  */
 
+import { resolvePlan } from "../resolve-full.js";
 import { readFileSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { fmt2, fmtWritten, plainDigits } from "../num-format.js";
 import {
-  describe,
   describeLevel,
+  describeKeys,
+  describeRooms,
+  unknownDescribeKey,
   DESCRIBE_FACTS,
   lint,
   LINT_PROFILE_NAMES,
@@ -42,20 +45,23 @@ import type {
   IntentScope,
   GraphCheck,
   SceneSummary,
-  FreedomElement,
-  FreedomReport,
   LintCoverage,
   TasteReport,
   NextInput,
   NextItem,
 } from "../index.js";
-import { keepResultsOf } from "../ir.js";
+import { DESCRIBE_KEYS } from "../describe/select-keys.js";
+import { diffReport } from "../diff-report.js";
+import { keepResultsOf } from "../ir/side-table-reads.js";
 import { withSee } from "../spec-reference.js";
 import { cell, takeoffCsv, takeoffStoreys, takeoffSummary } from "../analyze/takeoff.js";
 import { MAX_WASTE_PCT } from "../describe.js";
+import { describeForLevel } from "../describe-full.js";
 import type { QuantityFacts } from "../index.js";
 import { diagnosticsSummary, plural, validateSummary } from "./summary.js";
-import { type KeepResult, keepValidateRow } from "../keep.js";
+import type { KeepResult } from "../keep.js";
+import { keepValidateRow } from "../keep-validate.js";
+import { ambiguousRoomLine } from "../next.js";
 import {
   AUTHORING_STAGES,
   type AuthoringStage,
@@ -68,7 +74,6 @@ import {
 } from "../stages.js";
 // Internal (not part of the public surface): parse → link → resolve without
 // rendering — validate/lint need only the diagnostics, never the SVG.
-import { resolvePlan } from "../analyze.js";
 import type { PlanNode } from "../ast.js";
 // The one human line of the lint coverage report (internal: only `lint` prints it).
 import { coverageLine } from "../lint/coverage.js";
@@ -97,6 +102,7 @@ import {
   type CliIo,
   EXIT,
   baseDirOf,
+  displayName,
   emitDiagnosticsHuman,
   emitJson,
   ioError,
@@ -107,14 +113,15 @@ import {
   usageErrorFor,
   withSource,
 } from "./io.js";
+import { pushAll } from "../many.js";
 
 // ---------------------------------------------------------------------------
 // Bounded output — the narrowing filters behind `describe --room/--select`
 // and `lint`/`validate` `--code/--severity`.
 //
-// These live in the CLI layer on purpose: `describe()` and `lint()` stay pure,
-// whole-plan fact producers, and the narrowing is a presentation concern of the one
-// consumer that has a context budget. The library is never asked to know less.
+// These live beside the commands on purpose: `describe()` and `lint()` stay pure, whole-plan fact
+// producers, and narrowing is a display filter over what they return. The `describe` filters the MCP
+// `describe` tool shares, `describeLevel`, `describeRooms` and `describeKeys`, live in the core.
 // ---------------------------------------------------------------------------
 
 /** Split a `a,b , c` flag value into trimmed, non-empty parts. */
@@ -140,172 +147,13 @@ function didYouMean(name: string, candidates: readonly string[]): string {
   return c === null ? "" : ` (did you mean "${c}"?)`;
 }
 
-/**
- * The `describe --json` keys that are ALWAYS emitted, whatever `--select` names: an
- * agent must never lose the pass/fail envelope by narrowing the payload.
- */
-const DESCRIBE_ENVELOPE: readonly string[] = ["ok", "plan", "units", "diagnostics"];
-
-/**
- * Every top-level key of a {@link SceneSummary} (envelope + selectable). `--select`
- * validates against this; `test/cli-narrow.test.ts` pins it to the real key set of a
- * `describe()` result, so a new summary field cannot silently become unselectable.
- */
-export const DESCRIBE_KEYS: readonly string[] = [
-  ...DESCRIBE_ENVELOPE,
-  "caption",
-  "accTitle",
-  "accDescr",
-  "scale",
-  "sheet",
-  "bbox",
-  "bbox_outer",
-  "axes",
-  "site",
-  // The lot of a `site` with no `street` (RM-D144), which has no `site` key.
-  "lot",
-  "instances",
-  "rooms",
-  "doors",
-  "windows",
-  "openings",
-  "furniture",
-  "verticals",
-  "voids",
-  // `walls from rooms` (ADR 0028 §6): present only on a storey that derived a wall.
-  "derived_walls",
-  // The walls' remodel status (B3a): present only on a storey whose wall writes `status`.
-  "wall_status",
-  // `wall … retaining left|right` (BW15.4): present only on a storey whose wall writes it.
-  "retaining",
-  // The ground surfaces and fences (RM3.1): present only on a storey that writes one.
-  "outdoor",
-  "fences",
-  // The routes (RM9.79): present only on a storey that writes one.
-  "routes",
-  // The roof windows (RM9.146): present only on a storey that draws one.
-  "roof_windows",
-  // The plan's section marks (RM6.1): present only on a plan that marks one.
-  "sections",
-  // The vertical datum. Conditional like `voids` — present only when the plan
-  // authored a height clause — and therefore exactly the shape that let `voids` ship
-  // UNSELECTABLE with the drift test green, so the set-equality fixture below now writes a
-  // `height` (see `test/cli-narrow.test.ts`).
-  //
-  // It is NOT in `PER_STOREY_OPTIONAL_KEYS`: the gate is whole-PLAN, so when the block
-  // exists it exists on every storey and a `--level N` spread always overwrites it with
-  // that storey's own numbers. There is never a stale one left standing.
-  "heights",
-  "access",
-  "circulation",
-  "totals",
-  "input_graph",
-  "freedom",
-  "schedule",
-  // `schedule outdoor` (RM9.80): present only on a plan that selects it.
-  "schedule_outdoor",
-  "zones",
-  "levels",
-  "vertical",
-  // Opt-in: present only under `--facts`, so selectable only alongside it.
-  "symmetry",
-  "syntax",
-  "depends",
-  "clearances",
-  "quantities",
-  "stairs",
-  "headroom",
-  "woflv",
-];
+export { DESCRIBE_KEYS };
 
 /** Why a `--waste` value is refused, or `null` when it is a percentage `describe()` takes. */
 function wasteError(w: number): string | null {
   return Number.isFinite(w) && w >= 0 && w <= MAX_WASTE_PCT
     ? null
     : `--waste takes a percentage from 0 to ${MAX_WASTE_PCT} (e.g. --waste 10)`;
-}
-
-/** Tally a {@link FreedomReport} bucket without fighting the placement unions. */
-const bump = (bucket: object, key: string): void => {
-  const b = bucket as Record<string, number>;
-  b.total = (b.total ?? 0) + 1;
-  b[key] = (b[key] ?? 0) + 1;
-};
-
-/** Re-tally a {@link FreedomReport} over just the surviving elements, so a narrowed
- *  summary's counts describe what it actually lists (never the whole plan). */
-function recountFreedom(elements: FreedomElement[]): FreedomReport {
-  const f: FreedomReport = {
-    rooms: { total: 0, absolute: 0, relational: 0, strip: 0 },
-    openings: { total: 0, attached: 0, absolute: 0 },
-    furniture: { total: 0, anchored: 0, againstWall: 0, absolute: 0 },
-    elements,
-  };
-  for (const el of elements) {
-    if (el.kind === "room") bump(f.rooms, el.placement);
-    else if (el.kind === "furniture") bump(f.furniture, el.placement === "against-wall" ? "againstWall" : el.placement);
-    else bump(f.openings, el.placement);
-  }
-  return f;
-}
-
-/**
- * `describe --room a,b` — keep only the named rooms and the elements that TOUCH them
- * (a door/opening whose `between` names a kept room, a window/furniture whose host room
- * is kept), plus the access/circulation/freedom rows for those elements.
- *
- * Deliberately NOT narrowed: `bbox`/`bbox_outer`, `totals`, `caption` and each room's `adjacent`
- * list. Those are facts about the whole plan, and an agent reading one room still needs
- * to know the plan is 8 rooms wide and what its neighbours are called — silently
- * rewriting them to the selection would make a narrowed read lie about the building.
- * The `filtered`/`selected_rooms` markers say which lists were cut.
- */
-function narrowToRooms(s: SceneSummary, ids: string[]): SceneSummary {
-  const keep = new Set(ids);
-  const touches = (spaces: readonly string[]): boolean => spaces.some((x) => keep.has(x));
-
-  const rooms = s.rooms.filter((r) => keep.has(r.id));
-  const doors = s.doors.filter((d) => touches(d.between));
-  const windows = s.windows.filter((w) => w.room !== null && keep.has(w.room));
-  const openings = s.openings.filter((o) => touches(o.between));
-  // Furniture is attributed by its declared `in <room>` clause — describe() carries no
-  // position for it, so a fixture with no owning room cannot be tied to a kept room.
-  const furniture = s.furniture.filter((f) => f.room !== undefined && keep.has(f.room));
-
-  // A freedom row survives iff its element did (kind+id — ids are unique per kind).
-  const kept = new Set<string>([
-    ...rooms.map((r) => `room:${r.id}`),
-    ...doors.map((d) => `door:${d.id}`),
-    ...windows.map((w) => `window:${w.id}`),
-    ...openings.map((o) => `opening:${o.id}`),
-    ...furniture.map((f) => `furniture:${f.id}`),
-  ]);
-  const connectorIds = new Set<string>([...doors.map((d) => d.id), ...openings.map((o) => o.id)]);
-
-  return {
-    ...s,
-    rooms,
-    doors,
-    windows,
-    openings,
-    furniture,
-    access: {
-      ...s.access,
-      entrances: s.access.entrances.filter((id) => connectorIds.has(id)),
-      edges: s.access.edges.filter((e) => touches(e.between)),
-      rooms: s.access.rooms.filter((r) => keep.has(r.id)),
-    },
-    circulation:
-      s.circulation === null
-        ? null
-        : {
-            ...s.circulation,
-            rooms: s.circulation.rooms.filter((r) => keep.has(r.roomId)),
-            routes: s.circulation.routes.filter((r) => keep.has(r.fromRoomId) || keep.has(r.toRoomId)),
-          },
-    input_graph: Object.fromEntries(Object.entries(s.input_graph).filter(([id]) => keep.has(id))),
-    freedom: recountFreedom(s.freedom.elements.filter((el) => kept.has(`${el.kind}:${el.id}`))),
-  };
 }
 
 /**
@@ -324,31 +172,17 @@ function narrowToZones(s: SceneSummary, paths: string[]): SceneSummary {
   const want = new Set(paths);
   const inSelection = (p: string): boolean => want.has(p) || paths.some((sel) => p.startsWith(`${sel}.`));
   const roomIds = [...new Set((s.zones ?? []).filter((z) => want.has(z.path)).flatMap((z) => z.rooms))];
-  return { ...narrowToRooms(s, roomIds), zones: (s.zones ?? []).filter((z) => inSelection(z.path)) };
-}
-
-/** `--select k1,k2` — keep the envelope plus the named keys, in the summary's own key
- *  order (so a selected object is a strict subset of the full one, never a reshuffle). */
-function selectKeys(obj: Record<string, unknown>, keys: string[]): Record<string, unknown> {
-  const want = new Set([...DESCRIBE_ENVELOPE, ...keys]);
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(obj)) if (want.has(k)) out[k] = v;
-  return out;
+  return { ...describeRooms(s, roomIds), zones: (s.zones ?? []).filter((z) => inSelection(z.path)) };
 }
 
 export function cmdDescribe(args: Args, io: CliIo): number {
   // Both narrowing flags are validated BEFORE any work: a typo'd room id or key is a
   // usage error (exit 3), not a silently empty result.
   const selected = args.select === undefined ? null : csv(args.select);
-  if (selected) {
-    for (const k of selected) {
-      if (!DESCRIBE_KEYS.includes(k)) {
-        return usageError(
-          io,
-          `unknown --select key "${k}"${didYouMean(k, DESCRIBE_KEYS)} (available: ${echoList(DESCRIBE_KEYS)})`,
-        );
-      }
-    }
+  const badKey = unknownDescribeKey(selected ?? []);
+  if (badKey) {
+    const hint = badKey.suggestion === undefined ? "" : ` (did you mean "${badKey.suggestion}"?)`;
+    return usageError(io, `unknown --select key "${badKey.key}"${hint} (available: ${echoList(badKey.available)})`);
   }
   const wantRooms = args.room === undefined ? null : csv(args.room);
   const wantZones = args.zone === undefined ? null : csv(args.zone);
@@ -378,13 +212,17 @@ export function cmdDescribe(args: Args, io: CliIo): number {
   }
 
   return withSource(io, args, (source, input) => {
-    const full = describe(source, {
-      captionAreaBasis: args.json,
-      netFloorRings: args.json && facts.includes("quantities"),
-      world: makeNodeWorld(baseDirOf(io, input)),
-      ...(facts.length > 0 ? { facts: facts as DescribeFact[] } : {}),
-      ...(args.waste !== undefined ? { wastePct: args.waste } : {}),
-    });
+    const full = describeForLevel(
+      source,
+      {
+        captionAreaBasis: args.json,
+        netFloorRings: args.json && facts.includes("quantities"),
+        world: makeNodeWorld(baseDirOf(io, input)),
+        ...(facts.length > 0 ? { facts: facts as DescribeFact[] } : {}),
+        ...(args.waste !== undefined ? { wastePct: args.waste } : {}),
+      },
+      args.level,
+    );
 
     // A plan that failed to resolve has no rooms to narrow: report ITS diagnostics
     // rather than a misleading `unknown room` (the room list is empty for a reason).
@@ -435,7 +273,7 @@ export function cmdDescribe(args: Args, io: CliIo): number {
           );
         }
       }
-      summary = narrowToRooms(summary, wantRooms);
+      summary = describeRooms(summary, wantRooms);
       filtered = true;
     }
 
@@ -444,7 +282,7 @@ export function cmdDescribe(args: Args, io: CliIo): number {
         ...summary,
         diagnostics: summary.diagnostics.map((d) => diagnosticToJson(source, d)),
       };
-      const shaped = selected ? selectKeys(base, selected) : base;
+      const shaped = selected ? describeKeys(base, selected) : base;
       // The markers ride OUTSIDE `--select` — a narrowed read must always be able to
       // tell that it is narrowed.
       emitJson(
@@ -476,7 +314,7 @@ export function cmdDescribe(args: Args, io: CliIo): number {
             )}; level ${inView.level}${inView.name !== undefined ? ` "${inView.name}"` : ""}: `
           : `${summary.plan}${storey} — `;
       // With room/zone filters count only the displayed rooms, even on a selected level.
-      const omitted = adjacencyOmittedNote(wantRooms || wantZones ? { rooms: summary.rooms } : summary);
+      const omitted = adjacencyOmittedNote(wantRooms || wantZones ? { rooms: summary.rooms } : summary, "cli");
       const lines = [
         `${head}${roomsArea(summary.totals.rooms, summary.totals.floor_area_m2)}${filtered ? ` (showing ${summary.rooms.length})` : ""}`,
         ...summary.rooms.map(
@@ -484,6 +322,20 @@ export function cmdDescribe(args: Args, io: CliIo): number {
             `  ${r.id}${r.label ? ` "${r.label}"` : ""}: ${r.area_m2} m²${r.adjacent.length ? ` — adj: ${r.adjacent.join(", ")}` : ""}`,
         ),
         ...(omitted ? [omitted] : []),
+        ...(summary.levels ?? [summary]).flatMap((s) =>
+          s.access.open_runs_omitted
+            ? [
+                `access${"level" in s ? ` on level ${s.level}` : ""}: which rooms are reached omitted, too many demolished walls to read (step budget)`,
+              ]
+            : [],
+        ),
+        ...(summary.levels ?? [summary]).flatMap((s) =>
+          s.circulation?.ways_around_omitted
+            ? [
+                `circulation${"level" in s ? ` on level ${s.level}` : ""}: no wider way around the passages demolished walls leave was looked for, too many cells to read (budget)`,
+              ]
+            : [],
+        ),
         ...factLines(summary),
       ];
       io.stdout.write(lines.join("\n") + "\n");
@@ -495,19 +347,36 @@ export function cmdDescribe(args: Args, io: CliIo): number {
 /** One compact human line per requested opt-in fact (`--facts` without `--json`). */
 function factLines(s: SceneSummary): string[] {
   const out: string[] = [];
-  if (s.symmetry) {
+  if (s.symmetry?.omitted) out.push("symmetry: omitted (step budget)");
+  else if (s.symmetry) {
     const g = (l: LayerSymmetry | null): string =>
       l === null ? "—" : `${l.group}${l.axis ? ` ${l.axis}` : ""}${l.axes ? ` ${l.axes.join("/")}` : ""}`;
     const { shell, rooms, full } = s.symmetry.layers;
     out.push(`symmetry: shell ${g(shell)} · rooms ${g(rooms)} · full ${g(full)}; repeats ${s.symmetry.repeats.length}`);
   }
-  if (s.syntax) out.push(`syntax: k=${s.syntax.k} cycleRank=${s.syntax.cycleRank}`);
+  if (s.syntax?.omitted) out.push("syntax: omitted (step budget)");
+  else if (s.syntax) out.push(`syntax: k=${s.syntax.k} cycleRank=${s.syntax.cycleRank}`);
   if (s.depends) {
     const linked = s.depends.elements.filter(
       (e) => e.on.length > 0 || e.params.length > 0 || e.axes.length > 0 || e.hostWallId !== undefined,
     ).length;
+    // The top level repeats the lowest storey; a plan's rows run out on any of them (RM9.513).
+    const storeys = s.levels ? s.levels.flatMap((l) => l.depends ?? []) : [s.depends];
+    const unlisted = storeys.flatMap((d) => [...d.elements, ...d.derived_walls]).filter((r) => r.omitted).length;
     out.push(
-      `depends: ${linked} of ${s.depends.elements.length} element(s) depend on another id, a name, an axis or a host wall; ${s.depends.derived_walls.length} derived wall(s)${s.depends.unknown ? `; ${s.depends.unknown.length} element(s) whose dependencies are unknown (depends.unknown gives why)` : ""} (--json for the lists)`,
+      `depends: ${linked} of ${s.depends.elements.length} element(s) depend on another id, a name, an axis or a host wall; ${s.depends.derived_walls.length} derived wall(s)${s.depends.unknown ? `; ${s.depends.unknown.length} element(s) whose dependencies are unknown (depends.unknown gives why)` : ""}${unlisted > 0 ? `; ${unlisted} row(s) without their lists (step budget; each says omitted)` : ""} (--json for the lists)`,
+    );
+  }
+  if (s.provenance) {
+    // Every figure is the whole plan's: the top level repeats the lowest storey (or is the one
+    // `--level` kept), so each storey is counted once.
+    const storeys = s.levels ? s.levels.flatMap((l) => l.provenance ?? []) : [s.provenance];
+    const rows = storeys.flatMap((p) => p.elements);
+    const count = (how: string): number => rows.filter((e) => e.how === how).length;
+    const walls = storeys.reduce((n, p) => n + p.derived_walls.length, 0);
+    const hints = storeys.reduce((n, p) => n + (p.hints?.length ?? 0), 0);
+    out.push(
+      `provenance: ${rows.length} element(s)${storeys.length > 1 ? ` on ${storeys.length} storeys` : ""}: ${count("literal")} at written numbers, ${count("computed")} computed, ${count("relative")} relative, ${count("derived")} derived${count("unknown") > 0 ? `, ${count("unknown")} unknown` : ""}; ${walls} derived wall(s); ${hints} room(s) a relation would place exactly${storeys.some((p) => p.omitted) ? "; lists omitted on some rows (step budget)" : ""} (--json for the rows)`,
     );
   }
   if (s.clearances) {
@@ -529,6 +398,27 @@ function factLines(s: SceneSummary): string[] {
       `stairs: ${s.stairs.length} stair(s), ${s.stairs.reduce((n, st) => n + st.risers, 0)} riser(s) drawn${winders > 0 ? `, ${winders} winder landing(s)` : ""} (--json for the figures)`,
     );
   }
+  if (s.walls) {
+    const derived = s.walls.filter((w) => w.source === "rooms").length;
+    // A run `open between` voids over its whole clear span is a row with nothing built along it.
+    const open = s.walls.filter((w) => w.open?.whole).length;
+    out.push(
+      s.walls.length === 0
+        ? "walls: none drawn on this storey"
+        : `walls: ${s.walls.length} wall(s) as drawn, ${derived === 0 ? "none derived by `walls from rooms`" : `${derived} derived by \`walls from rooms\``}${open > 0 ? `, ${open} of them open over the whole clear span (\`open between\`: no wall built there)` : ""} (--json for the rows)`,
+    );
+  }
+  // Human output normally only gives the lowest storey's figures. Report an
+  // omission even when it occurred higher up and the lowest floor is complete.
+  if (s.stairs || s.symmetry || s.syntax) {
+    for (const storey of s.levels ?? [s]) {
+      const where = "level" in storey ? ` on level ${storey.level}` : "";
+      if (storey.symmetry?.omitted && !s.symmetry?.omitted) out.push(`symmetry${where}: omitted (step budget)`);
+      if (storey.syntax?.omitted && !s.syntax?.omitted) out.push(`syntax${where}: omitted (step budget)`);
+      if (storey.stairs?.some(({ under_roof: r }) => r && "omitted" in r && r.omitted === "budget"))
+        out.push(`stairs${where}: roof headroom omitted (step budget)`);
+    }
+  }
   if (s.headroom) {
     const measured = s.headroom.rooms.filter((r) => r.bands).length;
     const lines = s.headroom.rooms.reduce((n, r) => n + (r.lines?.length ?? 0), 0);
@@ -536,7 +426,23 @@ function factLines(s: SceneSummary): string[] {
       `headroom: ${measured} of ${s.headroom.rooms.length} room(s) measured under a lining, ${lines} line(s) at ${s.headroom.thresholds_mm.join("/")} mm (--json for the figures)`,
     );
   }
-  if (s.woflv) out.push(...woflvLines(s.woflv));
+  if (s.woflv) pushAll(out, woflvLines(s.woflv));
+  if (s.egress?.omitted)
+    out.push(
+      s.egress.omitted === "budget"
+        ? "egress: omitted (step budget)"
+        : "egress: omitted (a storey has too many walls to tell what they close in)",
+    );
+  else if (s.egress) {
+    const e = s.egress;
+    const two = e.rooms.filter((r) => r.second_route).length;
+    const none = e.rooms.filter((r) => r.hops === null).length;
+    const bare = (e.not_walked ?? []).filter((n) => n.reason === "no-ground-drawn").length;
+    const free = e.rooms.filter((r) => r.second_route && r.next_must_pass === null).length;
+    out.push(
+      `egress: ${e.rooms.length} room(s), ${e.exits.length} way(s) out: ${two} room(s) with a second route that shares no door (${free} of them with no room on both), ${e.rooms.length - two - none} with one route, ${none} with none${e.not_walked ? `; ${e.not_walked.length} connector(s) or shaft(s) not walked` : ""}${bare > 0 ? `, ${bare} of them outside door(s) on an upper storey with no ground drawn outside` : ""} (--json for what each room must pass and its routes)`,
+    );
+  }
   return out;
 }
 
@@ -602,27 +508,27 @@ function takeoffMd(plan: string, storeys: ReadonlyArray<{ title?: string; q: Qua
     // A demolition row can precede the first row with a face length or area.
     const wallCols = columnsOf(q.walls).filter((c) => c !== "status");
     if (split) wallCols.push("status");
-    out.push("", `${h}walls`, "", ...mdTable(wallCols, q.walls as unknown as Record<string, number | string>[]));
+    pushAll(out, ["", `${h}walls`, "", ...mdTable(wallCols, q.walls as unknown as Record<string, number | string>[])]);
     if (q.faces_omitted) out.push("", `Face lengths omitted: ${q.faces_omitted}.`);
-    out.push("", `${h}rooms`, "", ...mdTable(columnsOf(q.rooms), q.rooms as unknown as Record<string, number>[]));
+    pushAll(out, ["", `${h}rooms`, "", ...mdTable(columnsOf(q.rooms), q.rooms as unknown as Record<string, number>[])]);
     const floor = {
       floor_area_net_m2: q.floor_area_net_m2,
       ...(q.waste_pct !== undefined ? { waste_pct: q.waste_pct } : {}),
       ...(q.floor_area_with_waste_m2 !== undefined ? { floor_area_with_waste_m2: q.floor_area_with_waste_m2 } : {}),
     };
-    out.push("", `${h}floor`, "", ...mdTable(Object.keys(floor), [floor]));
-    out.push(
+    pushAll(out, ["", `${h}floor`, "", ...mdTable(Object.keys(floor), [floor])]);
+    pushAll(out, [
       "",
       `${h}doors`,
       "",
       ...mdTable(["kind", "width_mm", "count"], q.doors as unknown as Record<string, number>[]),
-    );
-    out.push(
+    ]);
+    pushAll(out, [
       "",
       `${h}windows`,
       "",
       ...mdTable(["width_mm", "count"], q.windows as unknown as Record<string, number>[]),
-    );
+    ]);
   }
   return `${out.join("\n")}\n`;
 }
@@ -866,14 +772,14 @@ function stageLine(at: NonNullable<Staged["at"]>): string {
 /**
  * The drafting stage's north hint (product roadmap RM1.2a). At `--stage drafting`, a plan that
  * writes no `north` statement has one `info` item for `next`: a plan with none still draws a north
- * arrow, pointing up the page, so the item says what the sheet assumes. It ranks after every tier
- * that gates (error to profile) and above `taste` and the compile-channel `info` warnings
+ * arrow, pointing up the page, so the item says what the sheet assumes. It ranks after the
+ * tiers from error to profile and above `taste` and the compile-channel `info` warnings
  * (`W_GRID_SNAPPED`), so `next` carries it for as long as it is outstanding. It is no
  * diagnostic, so `ok`, the exit code and the summary never move; but it keeps the stage from being
  * clean until it is answered, whatever ranks above it (a taste item included, though taste never
- * gates). A plan that writes any `north` (`north … hidden` too) gets nothing, and `arch fmt` always
- * writes `north up`, so a formatted plan never gets it. `plan` is the resolved plan's parse,
- * present only when the plan resolves.
+ * gates). A plan that writes any `north` (`north … hidden` too) gets nothing; `arch fmt` prints
+ * `north` only where the plan writes it (RM1.2d), so formatting never answers it. `plan` is the
+ * resolved plan's parse, present only when the plan resolves.
  */
 const northUnstated = (stage: AuthoringStage | undefined, plan: PlanNode | undefined): boolean =>
   stage === "drafting" && plan !== undefined && plan.northSpan === undefined;
@@ -886,7 +792,7 @@ const NORTH_HINT: NextItem = {
   hint: "Write `north up` (or `down`, `left`, `right`, or a bearing in degrees) to say which way north is, or `north hidden` to draw no arrow.",
 };
 
-/** `next`, with the north hint ranked after the tiers that gate and above taste and `info`. */
+/** `next`, with the north hint ranked after the tiers from error to profile and above taste and `info`. */
 function draftingNext(input: NextInput, unstated: boolean): NextItem | null {
   const found = nextDiagnostic(input);
   if (!unstated) return found;
@@ -1015,7 +921,7 @@ const isCheckError = (v: unknown): v is CheckError => isRecord(v) && typeof v.ex
 
 /**
  * Read + parse a `--graph <graph.json>` file and compare it to the plan's compiled
- * interior-door adjacency. The file is a bare adjacency dict (`{ "room": ["room", …] }`)
+ * connections: doors, cased openings, and stairs or lifts between storeys. The file is a bare adjacency dict (`{ "room": ["room", …] }`)
  * or wrapped under `input_graph`. On an IO/usage problem the message is written and the
  * exit code returned (as {@link CheckError}); otherwise the {@link GraphCheck} block.
  */
@@ -1045,11 +951,22 @@ function loadGraphCheck(
       exit: usageError(io, "--graph must be an adjacency object { room: [neighbours] } (optionally under input_graph)"),
     };
   }
-  const intent: Record<string, string[]> = {};
+  const rows: [string, string[]][] = [];
   for (const [k, v] of Object.entries(intentRaw)) {
-    intent[k] = Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    if (!Array.isArray(v))
+      return { exit: usageError(io, `--graph: ${JSON.stringify(k)} must be an array of neighbouring rooms`) };
+    const bad = v.findIndex((x) => typeof x !== "string");
+    if (bad !== -1) {
+      const path = `${intentRaw === raw ? "" : "input_graph"}[${JSON.stringify(displayName(k))}][${bad}]`;
+      const error = `--graph: ${path} must be a string`;
+      if (!args.json) return { exit: usageError(io, error) };
+      emitJson(io, { ok: false, error }, "arguments");
+      return { exit: EXIT.USAGE };
+    }
+    rows.push([k, v]);
   }
-  return checkGraph(source, intent, { world });
+  // `fromEntries` defines each key, where an assignment to `__proto__` would drop the room.
+  return checkGraph(source, Object.fromEntries(rows), { world });
 }
 
 /**
@@ -1195,8 +1112,10 @@ function reportWithChecks(
       o.graph = {
         ok: graph.ok,
         missing_rooms: graph.missing_rooms,
+        ...(graph.ambiguous_rooms ? { ambiguous_rooms: graph.ambiguous_rooms } : {}),
         missing_connections: graph.missing_connections,
         extra_connections: graph.extra_connections,
+        ...(graph.unread_connections ? { unread_connections: graph.unread_connections } : {}),
       };
     }
     if (intentResult) {
@@ -1229,8 +1148,11 @@ function reportWithChecks(
       if (active) io.stderr.write(`  (display filter: showing ${shown.length} of ${diags.length} diagnostics)\n`);
       if (graph) {
         for (const rm of graph.missing_rooms) io.stderr.write(`  graph: room "${rm}" not found in plan\n`);
+        for (const r of graph.ambiguous_rooms ?? []) io.stderr.write(`  ${ambiguousRoomLine(r)}\n`);
         for (const [a, b] of graph.missing_connections) io.stderr.write(`  graph: missing connection ${a} — ${b}\n`);
         for (const [a, b] of graph.extra_connections) io.stderr.write(`  graph: unexpected connection ${a} — ${b}\n`);
+        for (const [a, b] of graph.unread_connections ?? [])
+          io.stderr.write(`  graph: connection ${a} — ${b} not checked: too many demolished walls to read\n`);
       }
       if (intentResult) {
         for (const m of intentResult.measures ?? []) io.stderr.write(measureLine(m));
@@ -1487,11 +1409,12 @@ export function cmdImpact(args: Args, io: CliIo): number {
       return EXIT.USER;
     }
     const report = impact(before, after, { world, beforeWorld, ...(lock ? { lock } : {}) });
-    const { ok, ...rest } = report;
     if (args.json) {
-      // Only the override failed if the unedited plan resolved. Coverage already knows both sides.
+      // A failed lock on two resolved plans is a verdict, not a source or argument error.
+      const { ok: resolved, ...rest } = report;
+      const ok = resolved && (report.lock?.ok ?? true);
       const kind = set && report.coverage.storeys.before !== null ? "arguments" : "source";
-      emitJson(io, { ok, ...(set ? { set } : {}), ...rest }, kind);
+      emitJson(io, { ok, ...(set ? { set } : {}), ...rest }, resolved ? "verdict" : kind);
     } else if (!args.quiet) {
       const head = set ? `${set.name}: ${set.before} → ${set.after}` : `${args.against} → ${input}`;
       // Where each changed locked element's statement stands on each side (line:col in its file).
@@ -1507,9 +1430,62 @@ export function cmdImpact(args: Args, io: CliIo): number {
         (v) => `  ${v.id}: ${where(v.before, before, beforeFile)} → ${where(v.after, after, afterFile)}`,
       );
       const lines = [head, ...report.summary];
-      if (spans.length > 0) lines.push("Locked elements that changed, before → after:", ...spans);
+      if (spans.length > 0) pushAll(lines, ["Locked elements that changed, before → after:", ...spans]);
       io.stdout.write(`${lines.join("\n")}\n`);
     }
     return report.lock && !report.lock.ok ? EXIT.USER : EXIT.OK;
   });
+}
+
+/**
+ * `arch diff <a.arch> <b.arch>` (card RM2.2): what differs between two plans, `a` before and `b`
+ * after, grouped by rooms, doors/windows/openings, furniture and walls, with how many of each did not
+ * change ({@link diffReport}, a view of `impact`'s comparison). A report exits 0 whether or not the
+ * plans differ; a side that does not parse or resolve exits 2 with its diagnostics; an unreadable
+ * file exits 1. Each file resolves its `import`s against its own directory.
+ */
+export function cmdDiff(args: Args, io: CliIo): number {
+  const [a, b] = args._;
+  if (!a || !b || args._.length !== 2)
+    return usageErrorFor(io, "diff", "diff needs two plans: diff <a.arch> <b.arch> (one may be `-` for stdin)");
+  if (a === "-" && b === "-") return usageErrorFor(io, "diff", "only one side of diff can be read from stdin");
+  const read = (path: string): string | null => {
+    try {
+      return readInput(io, path);
+    } catch {
+      return null;
+    }
+  };
+  const before = read(a);
+  if (before === null) return ioError(io, `cannot read ${a}`, args.json);
+  const after = read(b);
+  if (after === null) return ioError(io, `cannot read ${b}`, args.json);
+  const worlds = [makeNodeWorld(baseDirOf(io, a)), makeNodeWorld(baseDirOf(io, b))] as const;
+  // A side that does not parse or resolve cannot be compared: exit 2 with the errors of each such side,
+  // each marked with its side (the report counts an error both sides share, it does not list it). The
+  // comparison reuses these resolves.
+  const failed = (["before", "after"] as const).flatMap((side, k) => {
+    const source = k === 0 ? before : after;
+    const errors = resolvePlan(source, { world: worlds[k]! }).diagnostics.filter((d) => d.severity === "error");
+    return errors.length > 0 ? [{ side, path: k === 0 ? a : b, source, errors }] : [];
+  });
+  if (failed.length > 0) {
+    if (args.json)
+      emitJson(io, {
+        ok: false,
+        side: failed.length === 2 ? "both" : failed[0]!.side,
+        diagnostics: failed.flatMap((f) => f.errors.map((d) => ({ side: f.side, ...diagnosticToJson(f.source, d) }))),
+      });
+    else
+      for (const f of failed) {
+        if (!args.quiet) io.stderr.write(`${f.path} (the ${f.side} plan) does not resolve:\n`);
+        emitDiagnosticsHuman(io, f.source, f.errors, args.quiet);
+      }
+    return EXIT.USER;
+  }
+  const report = diffReport(before, after, { world: worlds[1], beforeWorld: worlds[0] });
+  if (args.json) emitJson(io, report);
+  else if (!args.quiet) io.stdout.write(`${[`${a} → ${b}`, ...report.summary].join("\n")}\n`);
+  // Both sides resolved above, so the report compared them; `ok` is `impact`'s own, kept as the gate.
+  return report.ok ? EXIT.OK : EXIT.USER;
 }

@@ -20,6 +20,7 @@
  * relocation stopped is never offered to the memo.
  */
 
+import { resolveAll, resolvePlan } from "../src/resolve-full.js";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { describe as suite, expect, it, vi } from "vitest";
@@ -44,32 +45,24 @@ import { countAnalysisSteps } from "../src/analysis-steps.js";
 import { PointInterner } from "../src/geometry/band.js";
 import { GridIndex } from "../src/geometry/grid-index.js";
 import { clearCache, compile, describe, lint, lintWithCoverage } from "../src/index.js";
-import { resolveAll } from "../src/ir.js";
 import { parse } from "../src/parser.js";
-import { compileWork } from "../src/pipeline.js";
+import { compileWork } from "./helpers/compile-work.js";
 import { BUILTIN_REGISTRY, BUILTIN_RUNTIME } from "../src/registry.js";
 import { drawScene } from "../src/scene-build.js";
-import { meteredScene, sceneMemoStats } from "../src/scene-memo.js";
-import { resolvePlan } from "../src/analyze.js";
+import { sceneMemoStats } from "../src/scene-memo.js";
+import { meteredScene } from "../src/scene-memo-read.js";
 import type { World } from "../src/world.js";
 import { NULL_WORLD } from "../src/world.js";
 import { corpusFiles } from "./helpers/corpus.js";
 import { workCountPlans } from "./helpers/work-counts.js";
 import { worldFor } from "./helpers/world.js";
-import { settleWorkerRpc } from "./helpers/event-loop.js";
-
-/** Half the diagonal of a millimetre square: how far past its end, each way, a 1 mm wall's square end stood at 45°. */
-const HALF_DIAGONAL = Math.SQRT2 / 4;
+import { settleWorkerRpc, yieldToEventLoop } from "./helpers/event-loop.js";
 
 /** `n` zig-zag walls of `points` points, a millimetre apart and 100 mm thick: every band over every other. */
 const pile = (n: number, points: number): string => {
-  if (points % 2 || points < 4) throw new Error("an even number of points: the last piece runs up at 45°");
   const lines = ['plan "Pile" {', "  units mm"];
   for (let k = 0; k < n; k++) {
-    // The first and last pieces run at 45°: each free end is written half a thickness (50) further out along it, where
-    // a square end reached, so every band is the one the counts below were taken on.
-    const off = (i: number) => (i === 0 ? -25 * Math.SQRT2 : i === points - 1 ? 25 * Math.SQRT2 : 0);
-    const pts = Array.from({ length: points }, (_, i) => `(${i + off(i)},${k + (i % 2) + off(i)})`);
+    const pts = Array.from({ length: points }, (_, i) => `(${i},${k + (i % 2)})`);
     lines.push(`  wall partition thickness 100 { ${pts.join(" ")} }`);
   }
   lines.push("}");
@@ -104,19 +97,21 @@ const stacked = (n: number): string =>
     "}",
   ].join("\n");
 
+/** Half of a 1 mm wall's thickness along each axis of a 45° run: how far the free ends below are written out. */
+const OUT = 0.5 * Math.SQRT1_2;
+
 /**
  * `n` parallel 1 mm walls on the diagonal, a metre apart, each a 1 mm step and then a 700 mm run (card
  * RM9.128): the step's and the ends' tiny boxes are most of the wall index's boxes, so their median sets
  * its cell at about 6.5 mm, and each run's two faces fill some 12,000 cells apiece. Before RM9.128 an
  * edge was charged a flat forty units whatever it filled: 1,000 of these walls took 5.6 s and 3.9 GB,
- * 2,000 ran out of a 4 GB heap. A free wall end stops flush, so here and in the fixtures below each is written
- * half a thickness longer than it was with square ends: the bands, and so the counts, are the same ones.
+ * 2,000 ran out of a 4 GB heap.
  */
 const kink = (n: number): string => {
   const lines = ['plan "Kink" {', "  units mm"];
   for (let k = 0; k < n; k++) {
     lines.push(
-      `  wall partition thickness 1 { (${k * 1000 - HALF_DIAGONAL},${-HALF_DIAGONAL}) (${k * 1000 + 1},1) (${k * 1000 + 700 + HALF_DIAGONAL},${700 + HALF_DIAGONAL}) }`,
+      `  wall partition thickness 1 { (${k * 1000 - OUT},${-OUT}) (${k * 1000 + 1},1) (${k * 1000 + 700 + OUT},${700 + OUT}) }`,
     );
   }
   lines.push("}");
@@ -133,7 +128,7 @@ const kinkRun = (n: number): string => {
   const lines = ['plan "Kink" {', "  units mm"];
   for (let k = 0; k < n; k++) {
     lines.push(
-      `  wall partition thickness 1 { (${k * 1000 - HALF_DIAGONAL},${-HALF_DIAGONAL}) (${k * 1000 + 1},1) (${k * 1000 + 100 + HALF_DIAGONAL},${100 + HALF_DIAGONAL}) }`,
+      `  wall partition thickness 1 { (${k * 1000 - OUT},${-OUT}) (${k * 1000 + 1},1) (${k * 1000 + 100 + OUT},${100 + OUT}) }`,
     );
   }
   lines.push("}");
@@ -156,10 +151,8 @@ const sparse = (h: number, m: number): string => {
   for (let k = 0; k < 20; k++) {
     lines.push(`  wall partition thickness 1 { (${-5000.5 - k * 10},-5000) (${-4998.5 - k * 10},-5000) }`);
   }
-  for (let k = 0; k < m; k++) {
-    const [from, to] = [-HALF_DIAGONAL, 20000 + HALF_DIAGONAL];
-    lines.push(`  wall partition thickness 1 { (${3 * k + from},${from}) (${3 * k + to},${to}) }`);
-  }
+  for (let k = 0; k < m; k++)
+    lines.push(`  wall partition thickness 1 { (${3 * k - OUT},${-OUT}) (${20000 + 3 * k + OUT},${20000 + OUT}) }`);
   lines.push("}");
   return lines.join("\n");
 };
@@ -176,7 +169,7 @@ const stackOverflow = (): string => {
   for (let k = 0; k < 20; k++) {
     lines.push(`  wall partition thickness 1 { (${-5000.5 - k * 10},-5000) (${-4998.5 - k * 10},-5000) }`);
   }
-  for (let k = 0; k < 20; k++) lines.push(`  wall partition thickness 1 { (${-k - 0.5},0) (${40000.5 - k},0) }`);
+  for (let k = 0; k < 20; k++) lines.push(`  wall partition thickness 1 { (${-0.5 - k},0) (${40000.5 - k},0) }`);
   lines.push("}");
   return lines.join("\n");
 };
@@ -333,13 +326,12 @@ suite("the drawing's meter (card RM9.123 (c))", () => {
   // shows here.
   //
   // The whole-compile caps (card RM9.129) hold the same rule over every storey's counts summed: the
-  // largest is `tower24` above, 24 storeys of 142,640 units, 3,423,360 (3,491,280 while the free ends of its walls
-  // were square-capped). Each is at least its storey's
+  // largest is `tower24` above, 24 storeys of 145,590 units, 3,494,160. Each is at least its storey's
   // cap too, so a one-storey plan is never refused by the whole compile's cap before its own.
   //
   // The split's caps (card RM9.130) likewise: the largest storey is `offWall300` again, 337,396 units,
   // and no plan's storeys sum past it, so the whole cap is the storey's own.
-  it("each cap is at least ten times the largest count of the corpus", () => {
+  it("each cap is at least ten times the largest count of the corpus", async () => {
     let joinery = 0;
     let tags = 0;
     let split = 0;
@@ -370,15 +362,23 @@ suite("the drawing's meter (card RM9.123 (c))", () => {
         ms.reduce((n, m) => n + m.used[1]!, 0),
       );
     };
-    for (const f of corpusFiles({ absolute: true }))
+    for (const f of corpusFiles({ absolute: true })) {
       take(storeys(readFileSync(f, "utf8"), [0, 0], worldFor(dirname(f))));
-    for (const p of workCountPlans()) take(storeys(p.src, [0, 0], p.world));
+      await yieldToEventLoop();
+    }
+    for (const p of workCountPlans()) {
+      take(storeys(p.src, [0, 0], p.world));
+      await yieldToEventLoop();
+    }
     expect(joinery, "no corpus plan joins walls").toBeGreaterThan(0);
     expect(tags, "no corpus plan tags an opening").toBeGreaterThan(0);
-    for (const src of [comb(200), offWall300(), crowded900(), tower24()]) take(storeys(src));
+    for (const src of [comb(200), offWall300(), crowded900(), tower24()]) {
+      take(storeys(src));
+      await yieldToEventLoop();
+    }
     expect(joinery).toBeGreaterThanOrEqual(2_458_404);
     expect(tags).toBeGreaterThan(200_000);
-    expect(joineryTotal).toBeGreaterThanOrEqual(3_423_360);
+    expect(joineryTotal).toBeGreaterThanOrEqual(3_494_160);
     expect(split).toBeGreaterThanOrEqual(337_396);
     expect(MAX_JOINERY_SPLIT_WORK).toBeGreaterThanOrEqual(10 * split);
     expect(MAX_JOINERY_SPLIT_WORK_TOTAL).toBeGreaterThanOrEqual(Math.max(10 * splitTotal, MAX_JOINERY_SPLIT_WORK));
@@ -386,15 +386,15 @@ suite("the drawing's meter (card RM9.123 (c))", () => {
     expect(MAX_TAG_TESTS).toBeGreaterThanOrEqual(10 * tags);
     expect(MAX_JOINERY_WORK_TOTAL).toBeGreaterThanOrEqual(Math.max(10 * joineryTotal, MAX_JOINERY_WORK));
     expect(MAX_TAG_TESTS_TOTAL).toBeGreaterThanOrEqual(Math.max(10 * tagsTotal, MAX_TAG_TESTS));
-    // The room-label relocation (card RM9.152): the largest storey is `comb(200)`'s, 14,700,184 reads
-    // when measured (`tower24`'s 3,093,353, `test/fixtures/chain30.arch` the corpus file's 541,284), and
-    // `tower24`'s 24 storeys sum to 74,211,188, the largest whole plan.
+    // The room-label relocation (card RM9.152): the largest storey is `comb(200)`'s, 14,561,282 reads
+    // when measured (`tower24`'s 3,046,512, `test/fixtures/chain30.arch` the corpus file's 541,284), and
+    // `tower24`'s 24 storeys sum to 73,088,840, the largest whole plan.
     expect(labels, "no corpus plan relocates a label").toBeGreaterThan(100_000);
     expect(MAX_LABEL_WORK).toBeGreaterThanOrEqual(10 * labels);
     expect(MAX_LABEL_WORK_TOTAL).toBeGreaterThanOrEqual(Math.max(10 * labelsTotal, MAX_LABEL_WORK));
   }, 120_000);
 
-  // The pile counts 210,666 units (105,106 reads, 279,732 wound edges) and 337,230 of the split; 150 stacked windows 450,900 tag tests. Each charge comes before its
+  // The pile counts 210,666 units (105,106 reads, 279,732 wound edges) and 338,776 of the split; 150 stacked windows 450,900 tag tests. Each charge comes before its
   // work, so the last one allowed is the cap itself.
   it("a storey that counts exactly to a cap passes, and one count more is refused", () => {
     const walls = pile(16, 16);
@@ -405,7 +405,7 @@ suite("the drawing's meter (card RM9.123 (c))", () => {
     expect(storeys(walls, [MAX_JOINERY_WORK - x!.used[0]!, 0])[0]!.signal).toBeUndefined();
     expect(storeys(walls, [MAX_JOINERY_WORK - x!.used[0]! + 1, 0])[0]!.signal?.count).toBe(0);
     // The split's count on the same pile (card RM9.130), held to its own cap the same way.
-    expect(x!.used[2]).toBe(337_230);
+    expect(x!.used[2]).toBe(338_776);
     expect(storeys(walls, [0, 0, MAX_JOINERY_SPLIT_WORK - x!.used[2]!])[0]!.signal).toBeUndefined();
     expect(storeys(walls, [0, 0, MAX_JOINERY_SPLIT_WORK - x!.used[2]! + 1])[0]!.signal?.count).toBe(2);
 
@@ -441,14 +441,16 @@ suite("the drawing's meter (card RM9.123 (c))", () => {
     const each = most(levels(zigzag(3500)), 0);
     expect(2 * each).toBeGreaterThan(MAX_JOINERY_WORK);
     expect(each).toBeLessThan(MAX_JOINERY_WORK);
+    await yieldToEventLoop();
     expect(refusals(levels(zigzag(3500), zigzag(3500)))).toEqual([]);
 
+    await yieldToEventLoop();
     const src = levels(zigzag(10), zigzag(5000));
     const over = refusals(src);
     expect(over).toHaveLength(1);
     expect(over[0]!.level).toBe(1);
     expect(over[0]!.message).toBe(
-      `Joining the walls of level 1 takes more than ${MAX_JOINERY_WORK} units of work, the most one storey may take; split the storey, draw fewer walls over one another, or draw a long curved wall as an \`arc\` or with fewer points`,
+      `Joining the walls of level 1 takes more than ${MAX_JOINERY_WORK} units of work, the most one storey may take; split the storey, draw fewer walls over one another or fewer openings tens of metres wide, or draw a long curved wall as an \`arc\` or with fewer points`,
     );
     expect(over[0]!.span).toEqual(parse(src, BUILTIN_REGISTRY).plan!.headerSpan);
   }, 120_000);
@@ -480,27 +482,39 @@ suite("the drawing's meter (card RM9.123 (c))", () => {
   // Two storeys of 240 stacked windows test 2,016,857 tags each, under a storey's cap and past the whole
   // compile's together; three of the zig-zag storeys above (12,979,546 units each) likewise. The refusal
   // names the storey being drawn when the plan ran out, and what the storeys before it took.
-  it("compile() refuses storeys that each fit when together they cross a whole-compile cap", async () => {
+  it("compile() refuses storeys that each fit when together they cross a whole-compile cap: the tags", async () => {
     await settleWorkerRpc();
     const tags = tagLevels(2, 240);
     const tagged = storeys(tags).map((m) => m.used[1]!);
     expect(Math.max(...tagged)).toBeLessThan(MAX_TAG_TESTS);
+    await yieldToEventLoop();
     const t = refusals(tags);
     expect(t.map((d) => d.message)).toEqual([
       `Placing the opening tags of level 1 takes the plan past ${MAX_TAG_TESTS_TOTAL} tests, the most one plan may take (the storeys before it took ${tagged[0]}); draw fewer storeys, or split this one or draw fewer tagged openings over one another in it`,
     ]);
     expect(t[0]!.level).toBe(1);
     expect(t[0]!.span).toEqual(parse(tags, BUILTIN_REGISTRY).plan!.headerSpan);
-    const walls = levels(zigzag(3500), zigzag(3500), zigzag(3500));
-    const joined = storeys(walls).map((m) => m.used[0]!);
-    for (const opts of [{}, { view: "iso" }]) {
+  }, 120_000);
+
+  // Apart from the tags, and a test a view: in one, the three took 114 s under the nightly's coverage.
+  it.each([
+    ["the plan", {}],
+    ["the axonometric", { view: "iso" }],
+  ] as const)(
+    "compile() refuses storeys that each fit when together they cross a whole-compile cap: the walls of %s",
+    async (_, opts) => {
+      await settleWorkerRpc();
+      const walls = levels(zigzag(3500), zigzag(3500), zigzag(3500));
+      const joined = storeys(walls).map((m) => m.used[0]!);
+      await yieldToEventLoop();
       const w = refusals(walls, opts);
       expect(w.map((d) => d.level)).toEqual([2]);
       expect(w[0]!.message).toBe(
-        `Joining the walls of level 2 takes the plan past ${MAX_JOINERY_WORK_TOTAL} units of work, the most one plan may take (the storeys before it took ${joined[0]! + joined[1]!}); draw fewer storeys, or split this one or draw fewer walls over one another in it`,
+        `Joining the walls of level 2 takes the plan past ${MAX_JOINERY_WORK_TOTAL} units of work, the most one plan may take (the storeys before it took ${joined[0]! + joined[1]!}); draw fewer storeys, or split this one or draw fewer walls over one another or fewer openings tens of metres wide in it`,
       );
-    }
-  }, 600_000);
+    },
+    120_000,
+  );
 
   // A storey past its own cap is named whatever the storeys before it hold (the review's repro): with
   // nothing tagged below, 300 stacked windows on level 1 meet the storey's cap; with two windows tagged
@@ -546,7 +560,7 @@ suite("the drawing's meter (card RM9.123 (c))", () => {
       MAX_TAG_TESTS_TOTAL,
       MAX_JOINERY_SPLIT_WORK,
       MAX_JOINERY_SPLIT_WORK_TOTAL,
-    ]).toEqual([24_585_000, 2_960_000, 34_913_000, 2_960_000, 3_374_000, 3_374_000]);
+    ]).toEqual([24_585_000, 2_960_000, 34_942_000, 2_960_000, 3_374_000, 3_374_000]);
     const grouped = (n: number): string => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
     const prose = readFileSync("docs/language-reference.md", "utf8").split(/\s+/).join(" ");
     expect(prose).toContain(`at most ${grouped(MAX_JOINERY_WORK)} units a storey`);
@@ -562,15 +576,18 @@ suite("the drawing's meter (card RM9.123 (c))", () => {
     );
   });
 
-  it("compile() refuses a storey past a cap at the plan header, in the plan and in the view, and draws and counts nothing", () => {
+  it("compile() refuses a storey past a cap at the plan header, in the plan and in the view, and draws and counts nothing", async () => {
+    await settleWorkerRpc();
     const tags = stacked(300);
     const t = compile(tags, { noCache: true });
+    await yieldToEventLoop();
     expect(refusals(tags).map((d) => d.message)).toEqual([
       `Placing the opening tags takes more than ${MAX_TAG_TESTS} tests, the most one storey may take; split the storey, or draw fewer tagged openings over one another`,
     ]);
     expect(t.svg).toBe("");
     expect(t.scene).toBeUndefined();
 
+    await yieldToEventLoop();
     const walls = `plan "Zigzag" {\n  units mm\n${zigzag(5000)}\n}`;
     expect(refusals(walls, { view: "iso" }).map((d) => d.code)).toEqual(["E_DRAWING_LIMIT"]);
   }, 120_000);
@@ -603,7 +620,7 @@ suite("the drawing's meter (card RM9.123 (c))", () => {
   // six band edges (240 units at forty) and counts 24,634 units, where the flat forty counted 514.
   it("an edge's place in the wall index is charged by the cells it fills, before any is filled", () => {
     expect(most(kink(1), 0)).toBe(24_634);
-    expect(most(kink(20), 0)).toBe(492_020);
+    expect(most(kink(20), 0)).toBe(492_080);
     // The wall index's inserts (made from `classify`, `src/geometry/joinery-classify.ts`) in one storey.
     const indexed = (start: number) => {
       let inserts = 0;
@@ -697,7 +714,8 @@ suite("the joinery's split phase and lint()'s own drawing (card RM9.130)", () =>
   // The #1578 review's pile: 1,000 zig-zag walls of 50 points took 25 s and 1 GB in the split phase
   // before the classification refused it. Its pairs cross the split's cap long before.
   it("a pile of walls is refused before its crossings are cut in", () => {
-    const src = pile(1000, 50);
+    // Closed, so that no end of theirs is looked up (`geometry/free-ends.ts`): that search meets the step limit first.
+    const src = pile(1000, 50).replaceAll(" }", " close }");
     const over = refusals(src);
     expect(over.map((d) => d.message)).toEqual([
       `Cutting the walls where they cross takes more than ${MAX_JOINERY_SPLIT_WORK} units of work, the most one storey may take; split the storey, or draw fewer walls over or across one another`,
@@ -761,11 +779,10 @@ suite("the joinery's split phase and lint()'s own drawing (card RM9.130)", () =>
 
   // Fix round 2: the fallback is charged what it reads, not the whole index each time. Charged the whole
   // index per query (round 1), this site was refused; it compiles in some 0.4 s on main.
-  // 935,602 before the corners of its outer ring, eight walls at 135°, were mitred (RM9.424), and 935,509 before
-  // the bays' walls were cut to each other where they cross: an end there has two short edges where it had one, so
-  // the index has more edges and, their boxes being smaller, a finer cell.
+  // 935,602 before the corners of its outer ring, eight walls at 135°, were mitred (RM9.424), and 935,509
+  // before a wall's free end stopped on its last point (RM9.510).
   it("a large site whose garden walls take the index's fallback compiles", () => {
-    expect(most(site(), 2)).toBe(2_074_523);
+    expect(most(site(), 2)).toBe(932_015);
     expect(refusals(site())).toEqual([]);
   }, 60_000);
 
@@ -813,10 +830,12 @@ suite("the joinery's split phase and lint()'s own drawing (card RM9.130)", () =>
     const drawn = lintWithCoverage(src);
     expect(annotationSkips(drawn.coverage).map((s) => s.levels)).toEqual([[1]]);
     clearCache();
+    await yieldToEventLoop();
     // Any annotated lint asks the memo for annotated Scenes, so the compile below offers what it draws.
     lint(stackedRoom(1));
     expect(refusals(src, { annotate: true, noCache: false }).map((d) => d.level)).toEqual([1]);
     const before = sceneMemoStats().hits;
+    await yieldToEventLoop();
     const handed = lintWithCoverage(src);
     expect(sceneMemoStats().hits).toBeGreaterThan(before);
     expect(handed).toEqual(drawn);
@@ -851,8 +870,9 @@ suite("the room-label relocation on the drawing's meter (card RM9.152)", () => {
   it("compile() is never refused by it; a held drawing passes at the cap and stops one read past it", () => {
     const src = crowd(10, 10);
     const x = draw(src, 0, true).used[3]!;
-    // 525,971 reads when measured: every one of the hundred labels searched.
-    expect(x).toBeGreaterThan(100_000);
+    // Every one of the hundred labels searched, its own place read once: with the trigger's read apart
+    // from the incumbent's it is 541,091 (card RM9.183).
+    expect(x).toBe(532_178);
     expect(draw(src, MAX_LABEL_WORK - x, true).signal).toBeUndefined();
     expect(draw(src, MAX_LABEL_WORK - x + 1, true).signal).toMatchObject({ count: 3, whole: false });
     // Not held (`compile()`'s drawing): never refused; at the cap it stops before its first read, and
@@ -880,13 +900,15 @@ suite("the room-label relocation on the drawing's meter (card RM9.152)", () => {
   // `compile()` relocates them all (about 470,000,000 reads, 4 to 5 s on one machine); `lint()` stops
   // at the cap (about 1.5 s of it) and skips its annotation rules, so it reports no
   // `W_ANNOTATION_OVERLAP`, where a smaller crowd it draws whole reports some.
-  it("lint() stops at the cap and skips its annotation rules", () => {
+  it("lint() stops at the cap and skips its annotation rules", async () => {
+    await settleWorkerRpc();
     const card = withStores(crowd(40, 50));
     clearCache();
     const over = lintWithCoverage(card);
     expect(annotationSkips(over.coverage)).toHaveLength(1);
     expect(over.diagnostics.map((d) => d.code)).not.toContain("W_ANNOTATION_OVERLAP");
     expect(over.diagnostics.map((d) => d.code)).not.toContain("E_DRAWING_LIMIT");
+    await yieldToEventLoop();
     // What it counted is noted, to the cap, so `reroll()` charges it: the cap's steps and no more.
     clearCache();
     expect(countAnalysisSteps(() => lint(card)).steps).toBeGreaterThanOrEqual(labelSteps(MAX_LABEL_WORK));
@@ -997,11 +1019,13 @@ suite("the room-label relocation on the drawing's meter (card RM9.152)", () => {
     clearCache();
     const alone = lintWithCoverage(card);
     clearCache();
+    await yieldToEventLoop();
     // Any annotated lint asks the memo for annotated Scenes, so the compile below would offer what it draws.
     lint(stackedRoom(1));
     const before = sceneMemoStats().size;
     expect(compile(card, { annotate: true, noCache: false }).diagnostics.map((d) => d.code)).toContain("W_LABEL_LIMIT");
     expect(sceneMemoStats().size).toBe(before);
+    await yieldToEventLoop();
     const hits = sceneMemoStats().hits;
     expect(lintWithCoverage(card)).toEqual(alone);
     expect(sceneMemoStats().hits).toBe(hits);

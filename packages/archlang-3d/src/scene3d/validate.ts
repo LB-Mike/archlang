@@ -80,11 +80,12 @@ const object =
     }
   };
 
-/** A flight's tread divisions: a whole number, at least 1 (the core draws at least 2). */
 /** A level's `slab` (card RM6.1b): integer micrometres, at least 1 (a written slab is never 0). */
 const slabUm: Check = (v, p, out) => {
   if (!Number.isInteger(v) || (v as number) < 1) fail(out, p, "must be an integer of at least 1 (micrometres)");
 };
+/** A flight's tread divisions: a whole number, at least 1 (the core draws at least 2 on a flight that writes no
+ *  `risers`, and 1 where it writes `risers 2`). */
 const treadCount: Check = (v, p, out) => {
   if (!Number.isInteger(v) || (v as number) < 1) fail(out, p, "must be an integer of at least 1");
 };
@@ -95,6 +96,10 @@ const share: Check = (v, p, out) => {
 /** A place in a collection: a whole number, at least 0. */
 const index: Check = (v, p, out) => {
   if (!Number.isInteger(v) || (v as number) < 0) fail(out, p, "must be an integer of at least 0");
+};
+/** A count of storeys over a door's own: a whole number, at least 1. */
+const storeysUp: Check = (v, p, out) => {
+  if (!Number.isInteger(v) || (v as number) < 1) fail(out, p, "must be an integer of at least 1");
 };
 const pt = array(integer, 2, 2);
 const ring = array(pt, 3);
@@ -176,6 +181,10 @@ const LEVEL_COLLECTIONS: Record<string, Check> = {
       },
       {
         doorKind: oneOf("hinged", "sliding", "barn", "bifold", "pocket", "garage", "double", "glazed_sliding"),
+        on: object(
+          { stair: id, landing: integer },
+          { top: integer, slab: oneOf(true), from: storeysUp, unbuilt: oneOf(true) },
+        ),
         leaves: array(array(pt, 2, 3)),
         hinge: oneOf("left", "right"),
         swing: oneOf("in", "out"),
@@ -211,6 +220,7 @@ const LEVEL_COLLECTIONS: Record<string, Check> = {
           ),
         ),
         rail: array(oneOf("top", "bottom", "left", "right")),
+        climb: object({ to: integer, rise: integer }),
       },
     ),
   ),
@@ -223,6 +233,7 @@ const LEVEL_COLLECTIONS: Record<string, Check> = {
       { id, source, form: oneOf("flat", "gable", "mono", "edges"), ring, provenance },
       {
         wall: id,
+        top: slabUm,
         planes: roofPlanes,
         fields: object({ form: provenance, eaves: provenance, planes: provenance }),
       },
@@ -235,13 +246,21 @@ const level = object(
   {
     name: string,
     slab: slabUm,
+    house: array(ring),
+    wallArcPoints: array(pt, 1),
     demolished: array(wall),
     roofWindows: array(object({ id, roof: id, plane: index, footprint: array(pt, 4, 4) }), 1),
     voidRails: array(object({ id, source, ring, edges: array(integer, 1) })),
     carried: array(
       object(
         { level: integer, roof: index, drop: slabUm, box: array(integer, 4, 4) },
-        { polygon: oneOf(true), outlinedRooms: array(id, 1), outlinedAreas: array(index, 1), planes: roofPlanes },
+        {
+          polygon: oneOf(true),
+          outlinedRooms: array(id, 1),
+          outlinedAreas: array(index, 1),
+          higherWith: array(index, 1),
+          planes: roofPlanes,
+        },
       ),
       1,
     ),
@@ -293,11 +312,13 @@ function references(v: Obj, out: ValidationIssue[]): void {
     if (!isObj(lv)) return;
     const ids = (k: string): string[] =>
       (Array.isArray(lv[k]) ? (lv[k] as unknown[]) : []).map((e) => (isObj(e) ? String(e.id) : ""));
+    const stairs = new Map<string, number>();
     for (const k of [...Object.keys(LEVEL_COLLECTIONS), "demolished", "voidRails", "roofWindows"]) {
       const seen = new Set<string>();
       ids(k).forEach((x, i) => {
         if (seen.has(x)) fail(out, `/levels/${li}/${k}/${i}/id`, `duplicates id "${x}" in ${k}`);
         seen.add(x);
+        if (k === "stairs") stairs.set(x, i);
       });
     }
     const walls = new Set(ids("walls"));
@@ -316,6 +337,28 @@ function references(v: Obj, out: ValidationIssue[]): void {
       if (isObj(o) && !walls.has(String(o.host))) {
         fail(out, `/levels/${li}/openings/${i}/host`, `names no wall of this level ("${String(o.host)}")`);
       }
+      if (!isObj(o) || !isObj(o.on)) return;
+      const path = `/levels/${li}/openings/${i}/on`;
+      if (o.kind !== "door") fail(out, path, "only a door can stand on a stair landing");
+      const index = stairs.get(String(o.on.stair));
+      const stair = index === undefined || !Array.isArray(lv.stairs) ? undefined : lv.stairs[index];
+      if (!isObj(stair) || stair.dir !== "up") {
+        fail(out, `${path}/stair`, "names no stair climbing from this level");
+        return;
+      }
+      const n = o.on.landing;
+      const landing = typeof n === "number" && Array.isArray(stair.landings) ? stair.landings[n - 1] : undefined;
+      if (!isObj(landing) || landing.winders) fail(out, `${path}/landing`, "names no level landing of this stair");
+      // The storey the doorway starts in is one of the scene's (card RM9.576).
+      if (typeof o.on.from === "number" && li + o.on.from >= levels.length)
+        fail(out, `${path}/from`, "names a storey over the scene's last");
+    });
+    // A climb arrives on a storey of the scene, over the one it starts on (card RM9.576).
+    (Array.isArray(lv.stairs) ? lv.stairs : []).forEach((st, i) => {
+      if (!isObj(st) || !isObj(st.climb)) return;
+      const to = levels.findIndex((x) => isObj(x) && x.level === (st.climb as Obj).to);
+      if (to <= li) fail(out, `/levels/${li}/stairs/${i}/climb/to`, "names no storey over this one");
+      if (st.dir !== "up") fail(out, `/levels/${li}/stairs/${i}/climb`, "only a stair that climbs from here has one");
     });
     (Array.isArray(lv.demolished) ? lv.demolished : []).forEach((w, i) => {
       if (isObj(w) && Array.isArray(w.cuts) && w.cuts.length > 0)
@@ -342,6 +385,7 @@ function references(v: Obj, out: ValidationIssue[]): void {
       for (const k of ["planes", "fields"])
         if (k in r !== (r.form !== "flat"))
           fail(out, `${at}/${k}`, r.form === "flat" ? "a flat roof has none" : "is required on a pitched roof");
+      if ("top" in r && r.form !== "flat") fail(out, `${at}/top`, "a pitched roof has none");
       if ("wall" in r && r.form !== "flat" && !hasValley(r))
         fail(out, `${at}/wall`, "a pitched roof without a valley has none");
       else if ("wall" in r && !walls.has(String(r.wall)))
@@ -369,6 +413,13 @@ function references(v: Obj, out: ValidationIssue[]): void {
       const roof = isObj(from) && Array.isArray(from.roofs) ? from.roofs[c.roof as number] : undefined;
       if (!isObj(roof) || !Array.isArray(roof.planes))
         fail(out, `/levels/${li}/carried/${i}`, "names no pitched roof of a storey below");
+      if (Array.isArray(c.higherWith)) {
+        c.higherWith.forEach((k, j) => {
+          const other = isObj(from) && Array.isArray(from.roofs) ? from.roofs[k] : undefined;
+          if (!isObj(other) || !Array.isArray(other.planes) || k === c.roof)
+            fail(out, `/levels/${li}/carried/${i}/higherWith/${j}`, "names no other pitched roof on the source level");
+        });
+      }
       perVertex(c.planes, `/levels/${li}/carried/${i}`);
     });
     (Array.isArray(lv.walls) ? lv.walls : []).forEach((w, i) => {

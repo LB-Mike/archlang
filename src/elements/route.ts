@@ -54,6 +54,7 @@ import { failExpected } from "../clause-order.js";
 import type { Span } from "../diagnostics.js";
 import { fmt3 } from "../num-format.js";
 import { inkWidth } from "../text-metrics.js";
+import { pushAll } from "../many.js";
 
 /** How one route kind draws: its pen, its dash, whether it carries arrows, and its CAD layer. */
 export interface RouteStyle {
@@ -94,8 +95,8 @@ function strokeNode(kind: RouteKind, a: Point, b: Point, theme: Theme, sizes: Re
     layer: "annotations",
     prim: { t: "line", a, b },
     lineWeight: st.weight,
-    // A dashed stroke names its line type AND carries the pattern it resolves to, so the SVG
-    // (which follows the name) and the PDF (which follows the number) draw one dash.
+    // A dashed stroke names its line type, which the backends follow, AND carries the pattern it
+    // resolves to (`glyph-lib.ts`, the dash convention).
     ...(dashed ? { lineType: "dashed" as const } : {}),
     paint: {
       fill: "none",
@@ -279,21 +280,6 @@ export const route: ElementDef = {
   keyword: "route",
   // `set` applies no bare word to this kind: its resolver reads nothing from `ctx.defaults`.
   setWords: {},
-  doc: "A route across the plan (pedestrian, vehicle, fire access or service). Drawn only when the plan writes `show route <kind>`.",
-  params: [
-    {
-      name: "kind",
-      type: ROUTE_KINDS.join("|"),
-      doc: "What the route is: it picks the line, the CAD layer and the legend row.",
-    },
-    { name: "points", type: "point…", doc: "The polyline's vertices (x, y) in mm, at least two, in travel order." },
-    {
-      name: "label",
-      type: "string",
-      optional: true,
-      doc: "Printed along the longest segment when the route is shown.",
-    },
-  ],
 
   /**
    * `route` starts a statement only before a kind word, or before `id=`: `room id=route`,
@@ -394,7 +380,7 @@ export const route: ElementDef = {
     const layerName = ROUTE_STYLES[r.routeKind].layer;
     const nodes: SceneNode[] = [];
     for (let i = 0; i + 1 < r.points.length; i++) {
-      nodes.push(...routeSegmentNodes(r.routeKind, r.points[i]!, r.points[i + 1]!, theme, sizes));
+      pushAll(nodes, routeSegmentNodes(r.routeKind, r.points[i]!, r.points[i + 1]!, theme, sizes));
     }
     const label = routeLabelPrim(r, sizes);
     // `marginInk`: the label can run past the points that bound the drawing, so the page grows to it.

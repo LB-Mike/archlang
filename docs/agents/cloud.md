@@ -51,7 +51,8 @@ Coordination, for every platform:
   environment): the default two minutes kills `check:quick` on a cold tree.
 - **The session's gate is `npm run check:quick`** (+ `npm run docs:build` after a `docs/*.md` or site
   edit) and the CLI (`npm run cli -- compile|describe|lint --json`), on the exact tree you commit.
-  Then push; the coordinator reads the PR's CI: only CI green is merge evidence.
+  Run them one after the other: both use `dist/`, and the second to start stops and names the first. `git add`
+  new files first: the gate refuses without it. Then push; the coordinator reads the PR's CI: only CI green is merge evidence.
 - CI runs them, never the session (nor through a wrapper): vitest directly, `npm test`, `check`,
   `check:drift`, `typecheck:all`, `check:3d`, e2e, bench, Playwright suites.
 - Moving a golden is never the session's own call (`gotchas.md`; who decides: RM-D400): hand it
@@ -79,10 +80,13 @@ Enforced by GitHub whatever the session loads:
 
 Advisory (the session keeps them itself; the hooks enforced them on the owner's machine):
 
-- Run no heavy suite in the session (above): it costs usage and proves nothing CI does not. Two
-  exceptions, and no other use of `#allow-local-heavy`: the lines `.claude/commands/release-check.md`
-  marks `#allow-local-heavy release gate`, run only by the session that holds the owner's yes for that
-  release; and the one scoped golden update a brief gives with its decision link (`orchestration.md`).
+- Run no heavy suite in the session (above): it costs usage and proves nothing CI does not. There
+  are two exceptions, and no other use of `#allow-local-heavy` is allowed.
+  - Only the session with the owner's yes for a release may run the marked commands in
+    `.claude/commands/release-check.md`. These are the `#allow-local-heavy release gate` lines and,
+    after Deploy finishes, the live demo check
+    `E2E_PROD=1 E2E_BASE_URL=https://archlang.uk npx playwright test -c docs-site arch-plan --grep @prod  #allow-local-heavy live release check`.
+  - A brief with a decision link may allow one scoped golden update (`orchestration.md`).
 - No direct merge onto a red `main` (the train refuses one itself: `scripts/main-red.mjs`). Before a direct merge, read `main`'s newest `ci.yml` push run
   (`gh api "repos/ChanMeng666/archlang/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=1"`)
   and open `ci-red` issues; merge onto red only the PR that is the fix, and say so in the PR.
@@ -128,7 +132,9 @@ Advisory (the session keeps them itself; the hooks enforced them on the owner's 
   red-team review first (a new cloud session, or `redteam`; model per § Usage), at most 2 rounds; leftover findings become
   backlog cards. Then approve at the reviewed head, as `commands.md` § Merging a PR asks, over REST:
   `gh api repos/ChanMeng666/archlang/issues/<n>/comments -f body="reviewed <full 40-char head sha>"`.
-  The first line stays exactly that; a second line names the reviewing model. The train refuses a medium
+  The first line stays exactly that; a second line names the reviewing model. To take a pin back, post
+  `withdrawn <full sha>` as the first line (a reason may follow): the train refuses that SHA until a
+  newer `reviewed <full sha>`, and any later head without its own, at every tier; a direct merge reads no comment, so look for one by hand. The train refuses a medium
   or high PR without it.
 - Read a PR with `gh api repos/ChanMeng666/archlang/pulls/<n>` (`head.sha`, `mergeable_state`) and
   its CI with `gh api repos/ChanMeng666/archlang/commits/<sha>/check-runs`.

@@ -8,6 +8,7 @@
 import type { Assumption, Um } from "../scene3d/types.js";
 import type { Mark, Seg } from "./svg.js";
 import { fitText, ROW, TEXT, widthOf, wrapText } from "./style.js";
+import { maxOf } from "../many.js";
 
 /** The fixed words (decision D10): on every drawing, with no option to leave them out. */
 export const NOT_FOR_CONSTRUCTION = {
@@ -29,7 +30,7 @@ export const hasDemolishedRoofWindow = (rows: readonly Assumption[]): boolean =>
 
 export const DEMOLISHED_WALLS: Words = { zh: "未画待拆除的墙。", en: "Not drawn: walls to be demolished." };
 export const DEMOLISHED_ROOFS: Words = { zh: "未画待拆除的屋面。", en: "Not drawn: roofs to be demolished." };
-/** On the roof plan alone: a section or an elevation draws no roof window, one that stays included. */
+/** On the roof plan, and on a section or an elevation: each draws the roof windows that stay (card RM9.453). */
 export const DEMOLISHED_ROOF_WINDOWS: Words = {
   zh: "未画待拆除的天窗。",
   en: "Not drawn: roof windows to be demolished.",
@@ -115,8 +116,8 @@ export function layOut(a: Annotated, denom: number, width: number, left = 0, top
 
   const rise = Math.max(
     0,
-    ...figures.map((y) => TIP + TEXT.dim + 1 - y),
-    ...(along ? [] : beside.map((y) => TEXT.dim - y)),
+    maxOf(figures.map((y) => TIP + TEXT.dim + 1 - y)),
+    maxOf(along ? [] : beside.map((y) => TEXT.dim - y)),
     a.axes.length > 0 && a.axesThrough ? GAP : 0,
   );
   // Axes nearer than a bubble stand in rows of their own.
@@ -135,7 +136,7 @@ export function layOut(a: Annotated, denom: number, width: number, left = 0, top
 
   const body = dimBand + GROUND_RUN + wide + GROUND_RUN + LEAD + longest + 2;
   const text = titleRows(a, denom, width);
-  const w = Math.max(body, ...text.map((t) => widthOf(t.text, t.size)));
+  const w = Math.max(body, maxOf(text.map((t) => widthOf(t.text, t.size))));
 
   const x0 = left + (w - body) / 2 + dimBand + GROUND_RUN;
   const y0 = top + rise;

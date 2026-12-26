@@ -172,7 +172,7 @@ describe("the solids kept beside the mesh", () => {
   const RUN = `plan "Wall running out" { units mm
   height 2600
   wall id=shell exterior thickness 200 { (0,0) (5700,0) (5700,6000) (0,6000) close }
-  wall id=run partition thickness 100 { (1000,3000) (10000,3000) }
+  wall id=run partition thickness 100 { (950,3000) (10050,3000) }
   room id=a at (0,0) size 5700x6000 label "A"
   opening id=in at (3000,3000) wall run width 900 head 2500
   opening id=out at (8000,3000) wall run width 900 head 2500
@@ -219,12 +219,12 @@ describe("the solids kept beside the mesh", () => {
     const c = collectMesh(sceneOf(RUN));
     expect(c.roofStops.map((r) => r.at)).toEqual([2_450_000]);
     expect(along(c, "L1/wall:run")).toEqual([
-      [2_450_000, 1_000_000, 2_550_000],
+      [2_450_000, 950_000, 2_550_000],
       [2_450_000, 3_450_000, 5_600_000],
       [2_450_000, 5_800_000, 6_000_000],
       [2_600_000, 6_000_000, 7_550_000],
       [2_600_000, 7_550_000, 8_450_000],
-      [2_600_000, 8_450_000, 10_000_000],
+      [2_600_000, 8_450_000, 10_050_000],
     ]);
     const topOf = (id: string): number => Math.max(...c.solids.filter((s) => s.id === id).map((s) => s.z1));
     expect([topOf("in"), topOf("out")]).toEqual([2_450_000, 2_550_000]);
@@ -962,17 +962,15 @@ describe("T4: the rays find each planted fault", () => {
  * shards compare it on Linux in every PR; its `Windows tests` shards, in a train, on `main` and nightly. A
  * row moves with the plan's source, its mesh or the envelope, and only with the reason in the commit. Stairs drawn
  * (card DS15) moved garden-house, haus_winders, hillside-villa and two-storey, each in the one section its stair
- * shows in, and in no elevation. Separate walls cut to each other where they meet, and flush where they meet nothing
- * (`src/geometry/wall-ends.ts`), moved aquarium (421b6a5f…), haus_winders (0bcf3e08…), hillside-villa (d9219d9e…) and
- * laneway-house (32098aa8…): with `wallEndCuts` giving no cut, all four hash as before.
+ * shows in, and in no elevation.
  */
 const PINS: ReadonlyArray<readonly [plan: string, sha256: string]> = [
-  ["aquarium", "8007cc50424dfa55f3a7472912725dda1447653f79da5bbed034c852387c568e"],
+  ["aquarium", "421b6a5f7589ca5de44d2007805a1d019a700579eb54024ae906406c06c5244d"],
   ["gable-cottage", "8d402cd37bada8670d8c434d3dd7c4e21187f4b788940b4bb3c15e50e65cbb36"],
   ["garden-house", "fcf7a3860c25eebb4a4c8d0fc5d187d3b2d1469509c82d8e1ec9b7bf711640c3"],
-  ["haus_winders", "9697cf2376e72018c5dc3e45258e71bad0aed07afd672ccfcaadf98856243627"],
-  ["hillside-villa", "bb5fc48756b552dccc849e3844294d2829ac74b3d815def7daf59d9b211b4e9d"],
-  ["laneway-house", "59a186b2b192609383806b50434f18e1f0a167327c4b84d51bb89f9b74d28635"],
+  ["haus_winders", "0bcf3e08ffd458688687ada2b8587ac3668acc46b5c34a45f58b7d703a4201a4"],
+  ["hillside-villa", "d9219d9e4527ed0968333fd54b0305d52c097c32d1ac0bbb435f2f0f77ec80ca"],
+  ["laneway-house", "32098aa8847ef5eec5b724cfecb29d69e0e077746709a3cf56c607a4ecd4393a"],
   ["s5-door-on-arc", "279b89fde4f80dfa0a720ab83c0205f1859ffb848a8cad7ade8488fff9cb8c36"],
   ["mono-canopy", "26b29545c8c4739f1c94abf0d7251847d3b6ec39e80c134be9c0d29fea0ccc2f"],
   ["two-storey", "2178e5eb07c7984f165d9566083436a2d2095865247b4cbedd0ed0215626696a"],

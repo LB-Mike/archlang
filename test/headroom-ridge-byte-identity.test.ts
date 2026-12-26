@@ -21,6 +21,11 @@
  * - WITHOUT_RIDGES `5f3dad6390749e12ea69ac84b605710e0d569ceed27cbce7021343f47e1ca29d`, the tree before the ridge;
  *   the value now is this tree's, the one row that table holds which that tree did not give.
  * The later diagnostic change for `stairs-attic` below adds a second exception to that measurement.
+ *
+ * All ten moved with card RM9.344 (owner ruling RM-D362): a ridge stops at the inner wall faces and breaks at text and
+ * stairs, on the lower storey's page too. So {@link WITHOUT_RIDGES} now takes the ridge strokes off every page, and its
+ * five digests were measured with this very body on `c9de843dc`, the tree before that change, which this tree matches:
+ * nothing but ridges moved. The values before are in #2324.
  */
 
 import { describe as suite, expect, it } from "vitest";
@@ -28,6 +33,7 @@ import { compile, describe as describePlan, lint, resolvePlan } from "../src/ind
 import type { CompilerApi } from "./helpers/byte-identity-payload.js";
 import { clearHeightDigest, isRidge, withoutRidgesDigest } from "./helpers/roof-storeys-law.js";
 import { GABLE_ATTIC, LOW_ATTIC, SECTION_ATTIC, STAIRS_ATTIC, WING_ATTIC } from "./tables/roof-storeys-plans.js";
+import { CLEAR_HEIGHT } from "./corpus-digests/clear-height.js";
 
 const API: CompilerApi = { compile, describe: describePlan, lint };
 
@@ -43,26 +49,25 @@ const ATTIC = 3;
 
 /** `[plan, digest of the overlay-on surface]`, measured on this tree. */
 // biome-ignore format: a row stays alone on its line, the one shape the secret scan reads as a digest row.
-const ON: [string, string][] = [
-  ["inline:gable-attic", "8da97dd70e36ec11744edcdd2d7e167ed54f7e61fbd1dca3db042844a33e5b6f"], // a wall end stops flush, or is cut to the wall it meets (was febf7909)
-  // RM9.314 (owner ruling RM-D343): the hall's floor under the wing's lining goes to the 2 m band (11.93 to 7.21 m² under it), the 2.00 m line turns at the wing, the wing's ridge ends at its valleys (was 3a0657aa)
-  ["inline:wing-attic", "1092296690cd116dc5da61fe28428b8026c43c78c3e92d4524119e36d8b2a7d0"], // a wall end stops flush, or is cut to the wall it meets (was d2b527f8); a shell an exterior wall divides has its gross area (was 4ef87584); a wall between two enclosures is not in the gross area (was 2ff9082e)
-  ["inline:section-attic", "779dafc5d1637fe42ca131084a037090640472dcdd84e7e5b6f7f4edf757e9e4"], // a wall end stops flush, or is cut to the wall it meets (was 89c9e5e2)
-  ["inline:low-attic", "89360b40b67873ff961ddb9829394abbdec5f9d489e57b89314c89ad9331638b"], // a wall end stops flush, or is cut to the wall it meets (was 7db56388)
-  // RM9.200 wide rule: each room with no lining on a storey with no measured headroom is named (was f0da9476)
-  ["inline:stairs-attic", "ef5e1b1cdd45002795aa4b572873fc32e2ee2bde6a8c9a28b9639077fbb382d8"], // a wall end stops flush, or is cut to the wall it meets (was 206c4213)
-];
+const ON: [string, string][] = CLEAR_HEIGHT.rows([
+  ["inline:gable-attic", "d5334a8b9475e923b88f8cf705ef936d9ab4d8af342a96fb1e1ed208ceb7d073"],
+  "inline:wing-attic",
+  "inline:section-attic",
+  "inline:low-attic",
+  "inline:stairs-attic",
+]);
 
-/** `[plan, digest of that surface less the attic page's ridge strokes]`, measured on the tree before the ridge was carried. */
+/** `[plan, digest of that surface less every page's ridge strokes]`, measured on `c9de843dc`, before RM9.344. */
 // biome-ignore format: a row stays alone on its line, the one shape the secret scan reads as a digest row.
 const WITHOUT_RIDGES: [string, string][] = [
-  ["inline:gable-attic", "3b3ed96f289e03147646a29a64761696346a68be1898d80c52c675de94e4b0f1"], // a wall end stops flush, or is cut to the wall it meets (was c511c50d)
+  ["inline:gable-attic", "4ebca88f2d105ef0740239511f3cfc8ec83535abd593572cdca0de72fecb4992"], // RM9.510: no wall moves; the Scene marks an end that keeps its cap (was cf012f75).
   // RM9.314: the lower storey's page and facts, as above; the attic's own do not move (was 9c3dd931)
-  ["inline:wing-attic", "717c8b085c2e4eae753b79ffb27d40eacc59f529997c36e27b5ebca85c141542"], // a wall end stops flush, or is cut to the wall it meets (was 3b732252); a shell an exterior wall divides has its gross area (was f6ada322); a wall between two enclosures is not in the gross area (was 627ee413)
-  ["inline:section-attic", "1e763ea80e602eb96502c80996a040c7241d0deb6c948793dc5756bf0b8706b1"], // a wall end stops flush, or is cut to the wall it meets (was 9b0231e5)
-  ["inline:low-attic", "9cb68e304cc9962afda9fe136da77bec14b6a76a01a2eace6527cf6e1f88d8b3"], // a wall end stops flush, or is cut to the wall it meets (was bb354cd2)
+  // RM9.475 (owner decision on #2270): the attic reads the wing's roof too, so 0.44 m² of it goes to the 1 m band (19.97 to 20.42 m²) and its 1 m line turns at the wing; nothing else moves (was 3b732252)
+  ["inline:wing-attic", "a18ee5f21bb246f3ba8eb123beb549cfd9c47527e8a4af25eb4ac441b53f8f2b"], // RM9.510: no wall moves; the Scene marks an end that keeps its cap (was 90e634e8).
+  ["inline:section-attic", "a39b0f04ae1f6b9fd4d8f260d7d2bb51c7c8233b6b34d8ef83fe0fe8a0ec2d46"], // RM9.510: no wall moves; the Scene marks an end that keeps its cap (was a104e4ee).
+  ["inline:low-attic", "995bbf9031ed648848da73261bd318c9c1645c57405d99e7c3094f9f1ea57a3a"], // RM9.510: no wall moves; the Scene marks an end that keeps its cap (was afc65f25).
   // RM9.200 wide rule: each room with no lining on a storey with no measured headroom is named (was af0af36d)
-  ["inline:stairs-attic", "915a433bbb6c1b9c996d0cdcee78dd604fbc0dbea7a8f32040dcb6fa6914138a"], // a wall end stops flush, or is cut to the wall it meets (was 14167322)
+  ["inline:stairs-attic", "2a6b7ee58ed16ce07091f0785815377251bc4f5e5d8470ac3d5ae98ea59bdf29"], // RM9.510: no wall moves; the Scene marks an end that keeps its cap (was 767959b9).
 ];
 
 suite("the ridge carried onto an attic page — the byte-identity law", () => {
@@ -76,14 +81,26 @@ suite("the ridge carried onto an attic page — the byte-identity law", () => {
   });
 
   it.each(WITHOUT_RIDGES)(
-    "%s: less the attic's ridge, what the page gave before; the attic writes no roof, and one ridge is drawn",
+    "%s: less the attic's ridge, what the page gave before; the attic writes no roof, and one ridge is drawn for each roof over it",
     (name, digest) => {
       const src = PLANS.get(name)!;
-      expect(withoutRidgesDigest(API, src, ATTIC)).toBe(digest);
+      expect(withoutRidgesDigest(API, src)).toBe(digest);
       const attic = resolvePlan(src).levels.find((l) => l.level === ATTIC)!;
       expect(attic.ir.elements.filter((e) => e.kind === "roof")).toEqual([]);
       const page = compile(src, { noCache: true, overlays: ["headroom", "woflv"] }).pages!;
-      expect(page.find((p) => p.level === ATTIC)!.scene.nodes.filter(isRidge)).toHaveLength(1);
+      // A ridge broken at a text is several strokes on one line (RM9.344): the lines are counted, however many pieces.
+      const lines = new Set(
+        page
+          .find((p) => p.level === ATTIC)!
+          .scene.nodes.filter(isRidge)
+          .map(({ prim }) => {
+            if (prim.t !== "line") throw new Error(prim.t);
+            expect(prim.a.x === prim.b.x).not.toBe(prim.a.y === prim.b.y);
+            return prim.a.x === prim.b.x ? `x ${prim.a.x}` : `y ${prim.a.y}`;
+          }),
+      );
+      // The main roof's, and the wing's that runs into it (RM9.485, decision on #2299).
+      expect(lines.size).toBe(name === "inline:wing-attic" ? 2 : 1);
     },
   );
 });

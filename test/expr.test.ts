@@ -1,9 +1,9 @@
 /** expressions; Value coercions (errors-as-data, never thrown); expression grammar (T2.2). */
 
+import { resolve } from "../src/resolve-full.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { parse } from "../src/parser.js";
-import { resolve } from "../src/ir.js";
 import {
   asNum,
   asStr,
@@ -16,6 +16,7 @@ import {
   type Value,
 } from "../src/expr.js";
 import { lex } from "../src/lexer.js";
+import { DIM_COUNT } from "../src/dimension.js";
 import type { Diagnostic } from "../src/diagnostics.js";
 
 /** Build an ExprTokens stream over a source fragment (for grammar unit tests). */
@@ -180,12 +181,14 @@ describe("expression grammar (T2.2)", () => {
   });
 
   it("ranges are half-open integer arrays", () => {
+    // Each item says what it is proven to be (AF10 step 2): it counts, so it is a plain number or
+    // that many millimetres (`d`, `src/dimension.ts`). The numbers are what they were.
     expect(ev("0..3").value).toEqual({
       t: "arr",
       v: [
-        { t: "num", v: 0 },
-        { t: "num", v: 1 },
-        { t: "num", v: 2 },
+        { t: "num", v: 0, d: DIM_COUNT },
+        { t: "num", v: 1, d: DIM_COUNT },
+        { t: "num", v: 2, d: DIM_COUNT },
       ],
     });
     expect(ev("3..0").value).toEqual({ t: "arr", v: [] });

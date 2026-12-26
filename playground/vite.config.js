@@ -1,7 +1,7 @@
 import { defineConfig } from "vite";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { coreFiles, describeFiles, firstUseFiles, lintFiles } from "./scripts/core-files.mjs";
+import { coreFiles, describeFiles, firstUseFiles, lintFiles, siteKeepsFiles } from "./scripts/core-files.mjs";
 
 /** The built core's directory, as rolldown spells module ids (forward slashes). */
 const CORE_DIST = `${resolve(__dirname, "../dist").replace(/\\/g, "/")}/`;
@@ -21,8 +21,9 @@ const CORE_FILES = coreFiles(
 );
 const isCompiler = (id) => id === CORE_DOOR || (id.startsWith(CORE_DIST) && CORE_FILES.has(id.slice(CORE_DIST.length)));
 // `describe()`'s built files beyond the compiler's (card RM9.285: src/describe-path.ts) and the
-// playground's door to them (src/describe-core.ts), in one `describe` chunk: the page's first use
-// loads it with the compiler, the embed page never (embedPathBudget).
+// playground's door to them (src/describe-core.ts), in one `describe` chunk: the page
+// loads it once a plan is drawn, so no first drawing waits for it (compilerPathBudget,
+// firstUsePathBudget), and the embed page never (embedPathBudget).
 const DESCRIBE_FILES = describeFiles(
   (rel) => readFileSync(CORE_DIST + rel, "utf8"),
   (rel) => existsSync(CORE_DIST + rel),
@@ -46,6 +47,19 @@ const FIRST_USE_FILES = firstUseFiles(
 const FIX_TEXT_DOOR = resolve(__dirname, "src/fix-text.ts").replace(/\\/g, "/");
 const isFixText = (id) =>
   id === FIX_TEXT_DOOR || (id.startsWith(CORE_DIST) && FIRST_USE_FILES.has(id.slice(CORE_DIST.length)));
+// What measures a plan's `keep site …` (src/site-keeps-path.ts, ADR 0038) and the playground's door
+// to it (src/site-keeps-core.ts), in one `site-keeps-core` chunk: no compile or describe carries the
+// reader, so the page loads this chunk with the first source that writes such a keep, and the
+// compile worker imports it by its own URL (`SITE_KEEPS_URL`), as it does `lint`. The door must be
+// the chunk's own module for that URL. `lint` hands the reader in itself, so its chunk imports this one.
+const SITE_KEEPS_FILES = siteKeepsFiles(
+  (rel) => readFileSync(CORE_DIST + rel, "utf8"),
+  (rel) => existsSync(CORE_DIST + rel),
+  new Set([...CORE_FILES, ...DESCRIBE_FILES, ...FIRST_USE_FILES]),
+);
+const SITE_KEEPS_DOOR = resolve(__dirname, "src/site-keeps-core.ts").replace(/\\/g, "/");
+const isSiteKeeps = (id) =>
+  id === SITE_KEEPS_DOOR || (id.startsWith(CORE_DIST) && SITE_KEEPS_FILES.has(id.slice(CORE_DIST.length)));
 // `lint`'s built files beyond those (card 3.19b: the chunks `lint-path.js` imports,
 // src/lint-path.ts) and the playground's door to them (src/lint-core.ts), in one `lint` chunk: edit
 // mode imports the door statically, and the compile worker imports that chunk by its own URL
@@ -56,7 +70,7 @@ const isFixText = (id) =>
 const LINT_FILES = lintFiles(
   (rel) => readFileSync(CORE_DIST + rel, "utf8"),
   (rel) => existsSync(CORE_DIST + rel),
-  new Set([...CORE_FILES, ...DESCRIBE_FILES, ...FIRST_USE_FILES]),
+  new Set([...CORE_FILES, ...DESCRIBE_FILES, ...FIRST_USE_FILES, ...SITE_KEEPS_FILES]),
 );
 const LINT_DOOR = resolve(__dirname, "src/lint-core.ts").replace(/\\/g, "/");
 const isLint = (id) => id === LINT_DOOR || (id.startsWith(CORE_DIST) && LINT_FILES.has(id.slice(CORE_DIST.length)));
@@ -72,6 +86,17 @@ const isLint = (id) => id === LINT_DOOR || (id.startsWith(CORE_DIST) && LINT_FIL
  */
 
 /**
+ * pdfkit and every package it imports, which only Download PDF reaches (src/pdf-export.ts): one
+ * lazy chunk, `pdfkit`. The list is pdfkit's dependency tree as the lockfile has it; a package
+ * missing from it is still loaded only with a PDF, in a chunk of its own name.
+ */
+const PDF_MODULES =
+  /node_modules[\\/](?:pdfkit|fontkit|fflate|linebreak|png-js|@noble[\\/](?:ciphers|hashes)|@swc[\\/]helpers|base64-js|brotli|clone|dfa|fast-deep-equal|pako|restructure|tiny-inflate|tslib|unicode-properties|unicode-trie)[\\/]/;
+
+/** The core's version: the root package.json's, never retyped. */
+const coreVersion = () => JSON.parse(readFileSync(resolve(__dirname, "../package.json"), "utf8")).version;
+
+/**
  * Fill index.html's JSON-LD with the values it must not retype: the core's version (the root
  * package.json, the way the docs config reads it) and the archlang.uk node ids it references
  * (`ids` in site-shared/identity.json, the same ids the docs graph defines its nodes by, so a
@@ -84,7 +109,7 @@ const isLint = (id) => id === LINT_DOOR || (id.startsWith(CORE_DIST) && LINT_FIL
  * points at that node with `isPartOf`/`isBasedOn` instead.
  */
 function identityJsonLd() {
-  const version = JSON.parse(readFileSync(resolve(__dirname, "../package.json"), "utf8")).version;
+  const version = coreVersion();
   const { ids } = JSON.parse(readFileSync(resolve(__dirname, "../site-shared/identity.json"), "utf8"));
   const values = {
     '"%ARCHLANG_VERSION%"': JSON.stringify(version),
@@ -162,8 +187,14 @@ export default defineConfig({
       // which `dist/index.js` does not export, so the compiler chunk carries no error card and no
       // catalogue fix column. A core file (scripts/core-files.mjs), likewise before the bare name.
       "archlang/compile-path": resolve(__dirname, "../dist/compile-path.js"),
+      // The site keeps' reader (src/site-keeps-path.ts): a lazy chunk of its own, loaded with the
+      // first source that writes `keep site` (src/site-keeps-core.ts), likewise before the bare name.
+      "archlang/site-keeps-path": resolve(__dirname, "../dist/site-keeps-path.js"),
       // The describe door's build entry (src/describe-path.ts, card RM9.285), likewise.
       "archlang/describe-path": resolve(__dirname, "../dist/describe-path.js"),
+      // The PDF door's build entry (src/pdf-path.ts, backlog U.18), likewise: the exporter in a
+      // chunk of its own, loaded with pdfkit on the first PDF download.
+      "archlang/pdf-path": resolve(__dirname, "../dist/pdf-path.js"),
       archlang: resolve(__dirname, "../dist/index.js"),
       // archlang-3d is read from its source, as it always was: its published `exports` name a
       // dist/ this build has no reason to need. The longer key goes first (prefix match).
@@ -174,14 +205,17 @@ export default defineConfig({
       "@chanmeng666/archlang": resolve(__dirname, "../dist/index.js"),
     },
   },
+  // The version a report line quotes (src/recovery.ts), in edit mode's chunk: the core's, as above.
+  define: { __ARCHLANG_VERSION__: JSON.stringify(coreVersion()) },
   server: {
     fs: { allow: [resolve(__dirname, "..")] },
   },
-  // The core's optional Node-only backends (@resvg/resvg-js, pdfkit, clipper2-wasm)
+  // The core's optional Node-only backends (@resvg/resvg-js, clipper2-wasm)
   // are reached only via lazy `import()`s that never run in the browser. Exclude
   // them from dev dep-prebundling so esbuild doesn't try to load their native
   // `.node`/wasm files (the `build.rolldownOptions.external` below covers prod).
-  optimizeDeps: { exclude: ["@resvg/resvg-js", "pdfkit", "clipper2-wasm", "archlang"] },
+  // pdfkit is not one of them here: Download PDF imports its browser build (src/pdf-export.ts).
+  optimizeDeps: { exclude: ["@resvg/resvg-js", "clipper2-wasm", "archlang"] },
   build: {
     outDir: "dist",
     emptyOutDir: true,
@@ -192,12 +226,13 @@ export default defineConfig({
         index: resolve(__dirname, "index.html"),
         embed: resolve(__dirname, "embed.html"),
       },
-      // The core's Node-only export backends (PNG via @resvg/resvg-js, PDF via
-      // pdfkit, angled-geometry via clipper2-wasm) are reached only through lazy
-      // `import()`s that never run in the browser — the playground rasterizes via
-      // <canvas> and embeds PDF via jsPDF. Externalize them (and node: builtins)
-      // so Rolldown doesn't try to bundle native binaries it can't parse.
-      external: [/^node:/, "@resvg/resvg-js", "pdfkit", "clipper2-wasm"],
+      // The core's Node-only backends (PNG via @resvg/resvg-js, angled-geometry via
+      // clipper2-wasm) are reached only through lazy `import()`s that never run in the
+      // browser — the playground rasterizes via <canvas>. Externalize them (and node:
+      // builtins) so Rolldown doesn't try to bundle native binaries it can't parse. The
+      // core's own `import("pdfkit")` is hidden from the bundler and never runs here either:
+      // Download PDF hands `toPdf` pdfkit's browser build (src/pdf-export.ts), which is bundled.
+      external: [/^node:/, "@resvg/resvg-js", "clipper2-wasm"],
       output: {
         // The built core's compile path in one chunk, `compiler`, whichever page or lazy chunk
         // reaches it (the rest of the core goes with the lazy chunks that use it, card RM0.7f):
@@ -206,26 +241,28 @@ export default defineConfig({
         // optional Node backends are lazy imports), so it gets a chunk of its own first:
         // left to the bundler it lands in `compiler`, and the startup chunk would then import
         // the whole core statically just to reach it.
-        // jsPDF (Download PDF's lazy import) is a group of its own for the same trap with the
-        // bundler's runtime helpers (`__export`, `__commonJS`, …), which the compiler, jsPDF and
-        // the 3D chunks all use. No group `test` ever sees that runtime module: left to the
-        // automatic split, it was put in jsPDF's chunk, and the compiler then imported all of
-        // jsPDF (~129 KB gzip) statically on every visit. With jsPDF captured by a group, Rolldown
+        // pdfkit and what it imports (Download PDF's lazy import, src/pdf-export.ts) are a group of
+        // their own for the same trap with the bundler's runtime helpers (`__export`,
+        // `__commonJS`, …), which the compiler, pdfkit and the 3D chunks all use. No group `test`
+        // ever sees that runtime module: left to the automatic split, it was put in the PDF
+        // library's chunk (jsPDF then), and the compiler imported all of it (~129 KB gzip)
+        // statically on every visit. With the library captured by a group, Rolldown
         // emits the runtime as its own `rolldown-runtime` chunk (~0.4 KB gzip). That placement is
         // a bundler heuristic, not something this config can pin: no group can name the runtime,
         // and a Rolldown upgrade or a new shared dependency may move it again. What holds it is
         // the startup gate (playground/e2e/preview3d.spec.ts, "startup chunks"), which walks the
-        // static imports from both pages and fails when jsPDF or another lazy chunk is reached.
+        // static imports from both pages and fails when pdfkit or another lazy chunk is reached.
         // `fix-text` (cards 3.18, RM9.447) is what a copied prompt reads beyond the compiler
         // (FIRST_USE_FILES above); `lint` (card 3.19b) is `lint()` and its door, which edit mode,
         // the Checks overlay, the press-only core and the compile worker share (LINT_FILES above).
         codeSplitting: {
           groups: [
             { name: "preload-helper", test: (id) => id.includes("vite/preload-helper") },
-            { name: "jspdf", test: /node_modules[\\/]jspdf[\\/]/ },
+            { name: "pdfkit", test: (id) => PDF_MODULES.test(id) },
             { name: "compiler", test: (id) => isCompiler(id.replace(/\\/g, "/")) },
             { name: "describe", test: (id) => isDescribe(id.replace(/\\/g, "/")) },
             { name: "fix-text", test: (id) => isFixText(id.replace(/\\/g, "/")) },
+            { name: "site-keeps-core", test: (id) => isSiteKeeps(id.replace(/\\/g, "/")) },
             { name: "lint", test: (id) => isLint(id.replace(/\\/g, "/")) },
           ],
         },

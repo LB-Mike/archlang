@@ -24,11 +24,13 @@ import {
 import { layOutPlan, NORTH_LETTER, NORTH_R, type PlanExtent, type PlanLaid } from "../drawing/plan-sheet.js";
 import { chooseSheet, type Sheet } from "../drawing/sheet.js";
 import { INK, MARGIN, TEXT, widthOf } from "../drawing/style.js";
+import { movedTops } from "../mesh/build.js";
 import { type Layer, type Mark, type Quad, type Seg, writeSvg } from "../drawing/svg.js";
 import type { Storey } from "../scene3d/build.js";
 import { sheetSide } from "../scene3d/roof.js";
 import type { Assumption, Pt, Scene3D, Um } from "../scene3d/types.js";
 import { type DrawOptions, type DrawResult, levelFigure, MAX_VIEW_LOOKS, zeroOf } from "../section/draw.js";
+import { roundUm } from "../units.js";
 import { boxesMeet, boxOf, heightAt, heightOf, sideOf } from "./geometry.js";
 import {
   type CountShares,
@@ -40,6 +42,7 @@ import {
   roofPlan,
   crossesPane,
 } from "./plan.js";
+import { pushAll } from "../many.js";
 
 export const ROOF_PLAN_TITLE: Words = { zh: "屋顶平面图", en: "Roof plan" };
 /** The dash (mm on the sheet) of the outer wall face under a roof. */
@@ -426,10 +429,21 @@ function drawSheet(
   }
   for (const r of rp.outlineOnly) {
     const a = named(r);
-    notes.push({
-      zh: `屋面 ${a.zh} 没有声明坡面：只画轮廓，不标坡度与标高，也不参与遮挡。`,
-      en: `Roof ${a.en} declares no planes: its outline only, with no fall or level, and it hides nothing.`,
-    });
+    const on = scene.levels.find((l) => l.level === r.level);
+    const top = on?.roofs[r.roof]?.top;
+    // A flat roof with a written height (card RM9.464) states its level in the note; it is an outline all the same.
+    const at = on && top !== undefined ? levelFigure(on.elevation + top - zero) : undefined;
+    notes.push(
+      at === undefined
+        ? {
+            zh: `屋面 ${a.zh} 没有声明坡面：只画轮廓，不标坡度与标高，也不参与遮挡。`,
+            en: `Roof ${a.en} declares no planes: its outline only, with no fall or level, and it hides nothing.`,
+          }
+        : {
+            zh: `屋面 ${a.zh} 是平屋面，顶标高 ${at}：只画轮廓，不参与遮挡。`,
+            en: `Roof ${a.en} is flat, its top at ${at}: its outline only, and it hides nothing.`,
+          },
+    );
     assume("roof-plan-outline-only", field(r), "outline only", r.id);
   }
   for (const w of rp.hiddenWindows)
@@ -629,7 +643,7 @@ function placeLabels(
       });
     };
     if (crossesWindow()) assume("roof-plan-arrow-omitted", where, { why: "crosses a roof window", pitch: f.pitch }, id);
-    else arrows.push(...ink);
+    else pushAll(arrows, ink);
     pitchAt.push({ x: (px + ex) / 2, y: (py + ey) / 2, v: u, slide: len / 2, text });
   }
 
@@ -787,6 +801,7 @@ function placeLabels(
  * than {@link HIDE_UM} higher there: the rule `roofPlan` hides by (§ 5), for where an eaves figure may stand.
  */
 function coverOf(scene: Scene3D, budget: PlacementBudget) {
+  const moved = movedTops(scene);
   const surfaces = scene.levels.flatMap((l) => [
     ...l.roofs.flatMap((r, i) =>
       (r.planes ?? []).flatMap((p) => {
@@ -808,7 +823,7 @@ function coverOf(scene: Scene3D, budget: PlacementBudget) {
           level: l.level,
           roof: -1,
           rings: [f.outer, ...(f.holes ?? [])],
-          h: { gx: 0, gy: 0, c: l.elevation + w.height },
+          h: { gx: 0, gy: 0, c: l.elevation + (moved.get(w) ?? w.height) },
         })),
       ),
   ]);
@@ -876,7 +891,7 @@ function noRoof(source: string, opts: DrawOptions, scene: Scene3D, storeys: read
   const candidates: string[] = [];
   if (wall) candidates.push(`roof overhang 400 wall ${wall.id} ridge x pitch 35`);
   if (ring && ring.length >= 3) {
-    const points = ring.map(([x, y]) => `(${Math.round(x / MM)},${Math.round(y / MM)})`).join(" ");
+    const points = ring.map(([x, y]) => `(${roundUm(x / MM)},${roundUm(y / MM)})`).join(" ");
     candidates.push(`roof polygon ${points} edges eave${" verge".repeat(ring.length - 1)} pitch 10`);
   }
   // Statement spans include the closing brace. For the plan itself skip

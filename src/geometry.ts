@@ -7,7 +7,7 @@
  * (`sectorIntersectsRect`, `swingsCollide`) is in `./geometry/swing-overlap.ts`.
  */
 
-import { wallPhraseOf } from "./wall-ref.js";
+import { wallPhraseOf } from "./wall-phrase.js";
 import type { Point } from "./ast.js";
 import type { DoorHinge, DoorKind, DoorSwingDir } from "./grammar/tokens.js";
 import type { Arc } from "./geometry/arc.js";
@@ -26,6 +26,7 @@ import type { GridBox } from "./geometry/grid-index.js";
 import { GridIndex } from "./geometry/grid-index.js";
 import { distPointToSegment } from "./geometry/polygon.js";
 import { rectRing } from "./geometry/polygon.js";
+import { wallEndsOf } from "./ir/side-tables.js";
 
 export { distPointToSegment };
 
@@ -85,53 +86,6 @@ export interface DimLike {
   from: Point;
   to: Point;
   offset: number;
-}
-
-/**
- * Midpoint of the line a `dim` actually DRAWS: the midpoint of what it measures,
- * pushed `offset` along the LEFT normal of from→to. The endpoints themselves are
- * no use for this — a dimension legitimately runs corner to corner and so sits ON
- * the building's edges; the midpoint is what answers which side the offset threw it.
- */
-export function dimLineMid(dm: DimLike): Point {
-  const off = mul(normal(unit(sub(dm.to, dm.from))), dm.offset);
-  return add({ x: (dm.from.x + dm.to.x) / 2, y: (dm.from.y + dm.to.y) / 2 }, off);
-}
-
-/** The same dimension with its two endpoints exchanged — exactly what the
- *  `W_DIM_INSIDE` fix writes, expressed as geometry so it can be evaluated
- *  BEFORE the fix is offered. Reversing from→to negates the left normal, so the
- *  drawn line mirrors across the measured segment. */
-export const dimSwapped = (dm: DimLike): DimLike => ({ from: dm.to, to: dm.from, offset: dm.offset });
-
-/** Margin (mm) the drawn line must clear the room-extents box by to count as outside. */
-const DIM_INSIDE_EPS = 1;
-
-/** Does this dimension's drawn LINE (not its witness lines) read inside `box`,
- *  the room extents of the building it annotates? */
-export function dimReadsInside(dm: DimLike, box: Bounds): boolean {
-  const p = dimLineMid(dm);
-  return (
-    p.x > box.minX + DIM_INSIDE_EPS &&
-    p.x < box.maxX - DIM_INSIDE_EPS &&
-    p.y > box.minY + DIM_INSIDE_EPS &&
-    p.y < box.maxY - DIM_INSIDE_EPS
-  );
-}
-
-/**
- * Start/end angles (in degrees) of the **minor** arc from `start` to `end` about
- * `center`, in CAD orientation (Y up, counter-clockwise positive — the opposite
- * of the screen's Y-down space these points live in). Returned ordered so the
- * swept arc is the shorter one. Backends that emit native arcs (e.g. DXF `ARC`)
- * use this so the trig lives here, not in the serializer.
- */
-export function minorArcDegrees(center: Point, start: Point, end: Point): [number, number] {
-  const deg = (p: Point): number => (Math.atan2(-(p.y - center.y), p.x - center.x) * 180) / Math.PI;
-  const a1 = deg(start);
-  const a2 = deg(end);
-  const ccw = (((a2 - a1) % 360) + 360) % 360;
-  return ccw <= 180 ? [a1, a2] : [a2, a1];
 }
 
 /** The hinge/leaf/arc geometry of a door swing, in plan space (mm). */
@@ -201,15 +155,27 @@ export function doorSwing(d: DoorLike): DoorSwing | null {
 }
 
 /**
+ * Is `at` too far off a curved wall, past an end of it too, for the wall to be cut there ({@link onWallReach},
+ * `openingCut`'s own limit)? Such an opening is reported off its wall, and is drawn along the tangent at its own
+ * point. Not one on the arc's circle: that is where an opening put on the wall's line stands, and drawn along
+ * the circle it stays at its point.
+ */
+export function offCurve(seg: { thickness: number; arc?: Arc }, at: Point): boolean {
+  const { arc } = seg;
+  if (!arc || distPointToArc(at, arc) <= onWallReach(seg.thickness)) return false;
+  return Math.abs(Math.hypot(at.x - arc.center.x, at.y - arc.center.y) - arc.r) > 0.01;
+}
+
+/**
  * The two jambs of an opening `width` wide centred at `at` on a CURVED host, on the wall's
  * centreline: the ends of the span the joinery's cut severs the wall along (`arcOpeningSpan`;
  * `openingCut`, `src/geometry/band.ts`), the jamb behind on the run first. `null` on a straight
- * host, where the joinery makes no annular cut (`r ≤ t/2`), and where the span closes on itself
- * (`half = π`), so the two jambs would not be apart.
+ * host, where the joinery makes no annular cut (`r ≤ t/2`, or {@link offCurve}), and where the span closes
+ * on itself (`half = π`), so the two jambs would not be apart.
  */
 export function arcCutJambs(seg: { thickness: number; arc?: Arc }, at: Point, width: number): [Point, Point] | null {
   const arc = seg.arc;
-  if (!arc || !(arc.r > seg.thickness / 2)) return null;
+  if (!arc || !(arc.r > seg.thickness / 2) || offCurve(seg, at)) return null;
   const s = arcOpeningSpan(arc, at, width);
   if (!(s.half < Math.PI)) return null;
   return [polarPoint(s.center, s.th0, s.r), polarPoint(s.center, s.th1, s.r)];
@@ -317,14 +283,19 @@ export const rectCorners = (x: number, y: number, w: number, h: number): Point[]
 /**
  * Square-capped offset rectangle for a wall segment: the segment is widened by
  * `thickness` and extended by `thickness/2` at each end so orthogonal corners
- * fill cleanly when adjacent segments are drawn.
+ * fill cleanly when adjacent segments are drawn. `reach` gives other extensions ({@link capReach}).
  */
-export function segmentRectangle(a: Point, b: Point, thickness: number): Point[] {
+export function segmentRectangle(
+  a: Point,
+  b: Point,
+  thickness: number,
+  [back, on]: CapReach = [thickness / 2, thickness / 2],
+): Point[] {
   const d = unit(sub(b, a));
   const n = normal(d);
   const half = thickness / 2;
-  const a2 = add(a, mul(d, -half));
-  const b2 = add(b, mul(d, half));
+  const a2 = add(a, mul(d, -back));
+  const b2 = add(b, mul(d, on));
   return [add(a2, mul(n, half)), add(b2, mul(n, half)), add(b2, mul(n, -half)), add(a2, mul(n, -half))];
 }
 
@@ -372,6 +343,9 @@ export interface WallLike {
   arcs?: ReadonlyArray<Arc | undefined>;
 }
 
+/** With only two points, `close` adds no return segment. The wall still has two ends. */
+export const hasClosingSegment = (w: Pick<WallLike, "closed" | "points">): boolean => w.closed && w.points.length > 2;
+
 /** Flatten a single wall into its individual segments. */
 export function segmentsOfWall(w: WallLike): WallSegment[] {
   const segs: WallSegment[] = [];
@@ -390,7 +364,7 @@ export function segmentsOfWall(w: WallLike): WallSegment[] {
       ...(curved ? { arcWall: true } : {}),
     });
   }
-  if (w.closed && w.points.length > 2) {
+  if (hasClosingSegment(w)) {
     const k = w.points.length - 1;
     const arc = arcAt(k);
     segs.push({
@@ -405,6 +379,62 @@ export function segmentsOfWall(w: WallLike): WallSegment[] {
     });
   }
   return segs;
+}
+
+/** A free end's face: its last point, and the unit direction the wall leaves it in. */
+export interface EndFace {
+  at: Point;
+  out: Vec;
+}
+
+/** How far a segment's wall runs on past its `a` and past its `b`, mm, and the end faces it stops at on the way. */
+export type CapReach = readonly [back: number, on: number, faces?: readonly EndFace[]];
+
+/**
+ * How far each segment of a wall runs on past its two ends, by the segment's index: half the thickness,
+ * but nothing at a free end, which is drawn flush on its last point (ADR 0027, `./geometry/free-ends.ts`).
+ * A segment, straight or curved, that ends within half the thickness of a free end runs on no further than
+ * the wall's end face, along its own direction there, and names that face, which leans across it past a bend.
+ * A repeated end point has no body of its own. One visit to each segment that near a free end.
+ */
+export function capReach(w: WallLike): (index: number) => CapReach {
+  const half = w.thickness / 2;
+  const whole: CapReach = [half, half];
+  const ends = wallEndsOf(w);
+  if (!ends?.start?.free && !ends?.end?.free) return () => whole;
+  const cut = new Map<number, [number, number, EndFace[]]>();
+  const last = w.points.length - 2;
+  /** From the free end of segment `k` inward; `side` is the end of each segment that looks out. */
+  const from = (k: number, step: 1 | -1, side: 0 | 1): void => {
+    const tip = w.points[k + side]!;
+    let out: Vec | undefined;
+    for (let gone = 0; k >= 0 && k <= last && gone < half; k += step) {
+      const arc = w.arcs?.[k];
+      const end = w.points[k + side]!;
+      const v = sub(end, w.points[k + 1 - side]!);
+      const len = arc ? arcLength(arc) : length(v);
+      const d = arc ? mul(arcTangentAt(arc, end), step === 1 ? -1 : 1) : unit(v);
+      const c = cut.get(k) ?? [half, half, []];
+      if (len === 0) c[0] = c[1] = 0;
+      else if (!out) c[side] = 0;
+      else {
+        const turn = out.x * d.x + out.y * d.y;
+        if (turn <= 0) return;
+        const on = sub(tip, end);
+        const lean = Math.abs(out.x * d.y - out.y * d.x);
+        const face = on.x * d.x + on.y * d.y + half * lean;
+        c[side] = Math.min(half, Math.max(0, face));
+        // Square to the run, the face is where the reach ends.
+        if (lean > 1e-9) c[2].push({ at: tip, out });
+      }
+      cut.set(k, c);
+      if (len > 0) out ??= d;
+      gone += len;
+    }
+  };
+  if (ends.start?.free) from(0, 1, 0);
+  if (ends.end?.free) from(last, -1, 1);
+  return (index) => cut.get(index) ?? whole;
 }
 
 /** Does this wall carry any curved edge? (The one predicate the lowering splits on.) */
@@ -490,23 +520,6 @@ export function segmentFaceExtremes(s: { a: Point; b: Point; arc?: Arc }, thickn
   return [...arcExtremes(arcOffset(s.arc, half)), ...arcExtremes(arcOffset(s.arc, -half))];
 }
 
-/** The wall segment hosting an opening point (nearest), filtered by ref if given. */
-export function hostSegmentForWalls(walls: WallLike[], at: Point, ref?: string): WallSegment | null {
-  const candidates = ref ? walls.filter((w) => w.id === ref || w.category === ref) : walls;
-  let best: WallSegment | null = null;
-  let bestDist = Infinity;
-  for (const w of candidates) {
-    for (const s of segmentsOfWall(w)) {
-      const dist = distPointToWallSegment(at, s);
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = s;
-      }
-    }
-  }
-  return best;
-}
-
 /**
  * The wall nearest to `p` (by closest segment), as a related-span diagnostic
  * note — used to point a "door/window not on any wall" warning at the wall it
@@ -536,13 +549,18 @@ export function nearestWallNote<T extends WallLike & { span?: { start: number; e
   return { span: best.span, message: `nearest ${wallPhraseOf(best)} is here` };
 }
 
+/** How far (mm) from the line of a wall this thick a point still lies on it. An opening written at a
+ *  point is asked it of its HOST, the nearest wall: past it `W_DOOR_OFF_WALL` and its kin report the
+ *  opening, within it the joinery cuts that wall for it (`openingCut`). */
+export const onWallReach = (thickness: number): number => thickness / 2 + Math.max(thickness, 1);
+
 /**
  * Single-pass host lookup: the nearest wall segment AND whether the point lies
- * on some wall, computed in one scan (distPointToSegment evaluated once per
- * segment). Byte-identical to calling {@link hostSegmentForWalls} and
- * {@link isOnSomeWall} separately — the nearest uses the same first-wins
- * `dist < best` rule; `onWall` is an order-independent OR of the per-wall
- * tolerance test. This halves the per-opening scan cost (the benchmark's
+ * on that segment's wall, computed in one scan (distPointToSegment evaluated once per
+ * segment). Byte-identical to calling `hostSegmentForWalls` and
+ * `isOnSomeWall` (`src/geometry/host-wall.ts`) separately — the nearest uses the same first-wins
+ * `dist < best` rule; `onWall` holds the winner to its own wall's
+ * {@link onWallReach}, never to a thicker wall further off, which is not the one cut. This halves the per-opening scan cost (the benchmark's
  * dominant stage) without changing output.
  */
 export function hostInfoForWalls(
@@ -555,14 +573,14 @@ export function hostInfoForWalls(
   let bestDist = Infinity;
   let onWall = false;
   for (const w of candidates) {
-    const tol = w.thickness / 2 + Math.max(w.thickness, 1);
+    const reach = onWallReach(w.thickness);
     for (const s of segmentsOfWall(w)) {
       const dist = distPointToWallSegment(at, s);
       if (dist < bestDist) {
         bestDist = dist;
         host = s;
+        onWall = dist <= reach;
       }
-      if (!onWall && dist <= tol) onWall = true;
     }
   }
   return { host, onWall };
@@ -624,7 +642,7 @@ export class WallGrid {
     const segs: SegEntry[] = [];
     let index = 0;
     for (const w of walls) {
-      const tol = w.thickness / 2 + Math.max(w.thickness, 1);
+      const tol = onWallReach(w.thickness);
       if (tol > maxTol) maxTol = tol;
       for (const seg of segmentsOfWall(w)) {
         const bb = segBox(seg);
@@ -694,31 +712,80 @@ export class WallGrid {
       if (d < bestDist) {
         bestDist = d;
         host = e.seg;
+        onWall = d <= e.tol;
       }
-      if (!onWall && d <= e.tol) onWall = true;
     }
     return { host, onWall };
   }
 }
 
+/** Do two straight segments run between the same two points, either way round? To 1e-6 mm, as copies of a wall are told. */
+const sameRun = (s: WallSegment, t: WallSegment): boolean => {
+  const on = (p: Point, q: Point): boolean => Math.abs(p.x - q.x) <= 1e-6 && Math.abs(p.y - q.y) <= 1e-6;
+  return (on(s.a, t.a) && on(s.b, t.b)) || (on(s.a, t.b) && on(s.b, t.a));
+};
+
 /**
- * Outer-face extent of a building: the union of every wall's **offset rectangle**
- * (so the box lands on the wall faces, half a thickness outside each centerline)
- * and any sized-element rectangles passed in. Every end is read with a square cap of its
- * own half thickness, so it can stand further out than the drawn corner of two walls of
- * unequal thickness (ADR 0027). This is what `describe().bbox_outer` reports — distinct from the
- * centerline extent (`describe().bbox`, the union of raw wall points + room rects).
- *
- * Falls back to the supplied rectangles when there are no walls, and to a
- * degenerate empty box when there is nothing at all (never throws).
+ * Outer wall faces and the supplied rectangles. Sheet fit keeps its square caps.
+ * For `describe().bbox_outer`, a straight end is read at its resolved face: a two-wall corner's, or a free end's
+ * own end point. Bends within a wall and the analytic extrema of arcs keep their own measurements.
  */
-export function outerFaceBounds(walls: readonly WallLike[], rects: readonly RectXYWH[] = []): Bounds {
+export function outerFaceBounds(
+  walls: readonly WallLike[],
+  rects: readonly RectXYWH[] = [],
+  caps: "square" | "drawn" = "square",
+): Bounds {
   const b = emptyBounds();
+  // A mitre shares each tip by identity between two end faces (cornerOf).
+  // Wait for both walls so the diagonal's copy cannot put a floating-point
+  // overshoot back into the box. A vertical face fixes x, a horizontal one y.
+  // A copy of a wall shares its tips too, on the same segment: it is no second owner, before the pair or after.
+  const pending = new Map<Point, { x: number; y: number; s: WallSegment; met: boolean }>();
+  const take = (s: WallSegment, cap: Point, tip?: Point): void => {
+    if (!tip) {
+      extendBounds(b, cap.x, cap.y);
+      return;
+    }
+    const other = pending.get(tip);
+    if (other && (other.met || sameRun(other.s, s))) return;
+    const x = s.a.x === s.b.x ? cap.x : (other ?? tip).x;
+    const y = s.a.y === s.b.y ? cap.y : (other ?? tip).y;
+    if (other) {
+      extendBounds(b, x, y);
+      other.met = true;
+    } else {
+      pending.set(tip, { x, y, s, met: false });
+    }
+  };
+
   for (const w of walls) {
+    // The table excludes actual rings. A two-point wall with `close` still has ends.
+    const ends = caps === "drawn" ? wallEndsOf(w) : undefined;
+    const reach = ends && capReach(w);
     for (const s of segmentsOfWall(w)) {
-      for (const c of segmentFaceExtremes(s, s.thickness)) extendBounds(b, c.x, c.y);
+      // A run that stops short of a free end by less than half the thickness has no square cap past it either.
+      const points =
+        reach && !s.arc ? segmentRectangle(s.a, s.b, s.thickness, reach(s.index)) : segmentFaceExtremes(s, s.thickness);
+      if (ends && !s.arc && (s.a.x !== s.b.x || s.a.y !== s.b.y)) {
+        // Match positions so repeated end points cannot hide the real segment.
+        const first = w.points[0]!;
+        const last = w.points[w.points.length - 1]!;
+        const start = s.a.x === first.x && s.a.y === first.y ? ends.start : undefined;
+        const end = s.b.x === last.x && s.b.y === last.y ? ends.end : undefined;
+        // segmentRectangle visits start+, end+, end−, start−.
+        take(s, points[0]!, start?.plus);
+        take(s, points[1]!, end?.plus);
+        take(s, points[2]!, end?.minus);
+        take(s, points[3]!, start?.minus);
+      } else {
+        for (const c of points) extendBounds(b, c.x, c.y);
+      }
     }
   }
+  // Unpaired tips (shortened square ends and bevels) keep their drawn coordinates.
+  // A bevel passes through the other wall's tip and its own midpoint, already
+  // covered by the two faces. At most four tips per wall, bounded by MAX_ELEMENTS.
+  for (const [p, { met }] of pending) if (!met) extendBounds(b, p.x, p.y);
   for (const r of rects) {
     extendBounds(b, r.x, r.y);
     extendBounds(b, r.x + r.w, r.y + r.h);
@@ -765,21 +832,9 @@ export function projectToWallFace(
     }
   }
   if (!best) return null;
-  if (bestDist > best.thickness / 2 + Math.max(best.thickness, 1)) return null;
+  if (bestDist > onWallReach(best.thickness)) return null;
   // Signed distance from p to the segment's line, measured along u.
   const along = (best.a.x - p.x) * u.x + (best.a.y - p.y) * u.y;
   const half = best.thickness / 2;
   return { at: add(p, mul(u, mode === "faces" ? along + half : along - half)), seg: best };
-}
-
-/** Whether a point lies within tolerance of some wall (filtered by ref if given). */
-export function isOnSomeWall(walls: WallLike[], at: Point, ref?: string): boolean {
-  const candidates = ref ? walls.filter((w) => w.id === ref || w.category === ref) : walls;
-  for (const w of candidates) {
-    const tol = w.thickness / 2 + Math.max(w.thickness, 1);
-    for (const s of segmentsOfWall(w)) {
-      if (distPointToWallSegment(at, s) <= tol) return true;
-    }
-  }
-  return false;
 }

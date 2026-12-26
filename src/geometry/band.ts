@@ -76,7 +76,7 @@ import {
 } from "./arc.js";
 import type { WallLike, WallSegment } from "../geometry.js";
 import type { WallEndCuts } from "./wall-ends.js";
-import { distPointToWallSegment, segmentsOfWall } from "../geometry.js";
+import { distPointToWallSegment, onWallReach, segBox, segmentsOfWall } from "../geometry.js";
 import type { GridBox } from "./grid-index.js";
 import { MITER_LIMIT } from "../scene.js";
 import type { Vec2 } from "./intersect.js";
@@ -94,6 +94,7 @@ import {
   sub2,
   unit2,
 } from "./intersect.js";
+import { pushAll } from "../many.js";
 
 /* ---------------------------------------------------------------------------
  * Edges and loops
@@ -212,13 +213,24 @@ export function pointKey(p: Point): string {
 /**
  * The single place a positional tolerance lives.
  *
- * Two points within {@link SNAP_MM} are the SAME vertex, and the first one registered
+ * Two points within the fuse radius (normally {@link SNAP_MM}) are the SAME vertex, and the first one registered
  * is the object every later caller gets back — so registration order is the canonical order,
  * and it is deterministic because the joinery layer registers in a fixed tag order.
- * Downstream code compares vertices by object identity or by {@link pointKey}, never by
+ * Downstream code compares vertices by object identity or by the interner's key, never by
  * subtracting coordinates and picking an epsilon.
  */
 export class PointInterner {
+  // A finer split keeps the same relationship between cell size and fuse radius.
+  constructor(private readonly precision = 1) {}
+
+  get fuse(): number {
+    return SNAP_MM / this.precision;
+  }
+
+  key(p: Point): string {
+    return this.precision === 1 ? pointKey(p) : pointKey({ x: p.x * this.precision, y: p.y * this.precision });
+  }
+
   /**
    * Registered points by CELL, each list in registration order. Keyed by the two integer
    * cell coordinates, nested, so a lookup allocates no string; `Map` compares with
@@ -246,8 +258,8 @@ export class PointInterner {
    * close together can join differently than before.
    */
   get(p: Point): Point {
-    const cx = Math.round(p.x * KEY_SCALE);
-    const cy = Math.round(p.y * KEY_SCALE);
+    const cx = Math.round(p.x * this.precision * KEY_SCALE);
+    const cy = Math.round(p.y * this.precision * KEY_SCALE);
     let best: { p: Point; ord: number } | null = null;
     for (let dx = -SNAP_RING; dx <= SNAP_RING; dx++) {
       const col = this.cells.get(cx + dx);
@@ -256,7 +268,7 @@ export class PointInterner {
         const list = col.get(cy + dy);
         if (!list) continue;
         for (const c of list) {
-          if (Math.hypot(c.p.x - p.x, c.p.y - p.y) > SNAP_MM) continue;
+          if (Math.hypot(c.p.x - p.x, c.p.y - p.y) > this.fuse) continue;
           if (!best || c.ord < best.ord) best = c;
         }
       }
@@ -396,18 +408,25 @@ export const tessellateLoops = (loops: readonly EdgeLoop[]): Point[][] => loops.
 /**
  * An open end's face where another wall's end meets it (`./corners.ts`): the points the wall's `+σ`
  * and `−σ` faces run to in place of a square cap, and what the end passes through on its way from
- * the one to the other (a bevelled corner's), if anything.
+ * the one to the other (a bevelled corner's), if anything. `free` when nothing meets the end and it
+ * stops on its own end point (`./free-ends.ts`).
  */
 export interface WallEndFace {
   plus: Point;
   minus: Point;
   via?: readonly Point[];
+  free?: true;
 }
 
-/** The ends of one wall that another wall's end meets; an end not listed is capped square. */
+/**
+ * The ends of one wall that another wall's end meets or that nothing does; an end not listed is capped square.
+ * `kept` names those capped for a wall that is not joined with this one: one of the storey below, or a standing
+ * wall beside a demolished one (`./free-ends.ts`).
+ */
 export interface WallEnds {
   start?: WallEndFace;
   end?: WallEndFace;
+  kept?: { start?: true; end?: true };
 }
 
 /** What {@link wallBand} needs of a resolved wall — id and category are not read. */
@@ -428,8 +447,11 @@ export type Face = { t: "line"; a: Point; b: Point; d: Vec2 } | { t: "arc"; arc:
  */
 export interface BandFaces {
   segs?: readonly WallSegment[];
-  plus?: readonly unknown[];
-  minus?: readonly unknown[];
+  plus?: readonly Face[];
+  minus?: readonly Face[];
+  /** By the first face's index: the points between two faces that share no corner ({@link Side}). */
+  plusVia?: ReadonlyMap<number, readonly Point[]>;
+  minusVia?: ReadonlyMap<number, readonly Point[]>;
 }
 
 const asWallLike = (w: BandWall): WallLike => ({
@@ -441,8 +463,8 @@ const asWallLike = (w: BandWall): WallLike => ({
   ...(w.arcs ? { arcs: w.arcs } : {}),
 });
 
-const faceStart = (f: Face): Point => (f.t === "line" ? f.a : f.arc.a);
-const faceEnd = (f: Face): Point => (f.t === "line" ? f.b : f.arc.b);
+export const faceStart = (f: Face): Point => (f.t === "line" ? f.a : f.arc.a);
+export const faceEnd = (f: Face): Point => (f.t === "line" ? f.b : f.arc.b);
 const faceToEdge = (f: Face): Edge => (f.t === "line" ? { t: "line", a: f.a, b: f.b } : { t: "arc", arc: f.arc });
 
 /**
@@ -640,8 +662,9 @@ function outsOf(prev: WallSegment, next: WallSegment, sigma: 1 | -1): readonly [
 /**
  * The corners of one side that a curve cannot be mitred at: where its face would be re-cut too far, or be
  * carried round to a full turn or more, over itself. Each corner is weighed on the faces as they are before
- * any corner is cut, and a face's two ends together, so a wall draws the same from either end: of two corners
- * that carry a face round too far, the one that reaches further goes, or both where they reach as far.
+ * any corner is cut, and a face's two ends together, so a wall draws the same from either
+ * end: of two corners that carry a face round too far, the one that reaches further goes, or both where they
+ * reach as far. One given up for nothing, since the other of the two went for another curve, stays ({@link putBack}).
  */
 function cutOff(
   offset: readonly Face[],
@@ -662,23 +685,75 @@ function cutOff(
     if (!via || via.length > 0) reach.set(k, [further(was[0]!, now[0]!), further(was[1]!, now[1]!)]);
     else out.add(k);
   }
-  const look = offset.flatMap((f, i) => (f.t === "arc" ? [i] : []));
-  for (let i = look.pop(); i !== undefined; i = look.pop()) {
-    const f = offset[i]!;
-    if (f.t !== "arc") continue;
-    const before = (i + n - 1) % n; // the corner at its start (an open run's first face has none)
-    const start = reach.get(before)?.[1] ?? 0;
-    const end = reach.get(i)?.[0] ?? 0;
-    if (Math.abs(f.arc.sweep) + start + end < FULL_TURN) continue;
-    for (const [k, mine, other] of [
-      [before, start, end],
-      [i, end, start],
-    ] as const) {
-      // Both faces of a corner given up may now reach further than they did: they are looked at again.
-      if (!(mine > other - 1e-9) || !reach.delete(k)) continue;
-      out.add(k);
-      look.push(k, (k + 1) % n);
+  // In rounds: every curve still carried too far names its corners on what the round began with, and they all go
+  // together, so which curve is read first changes nothing. A round after the first reads only curves that lost one.
+  const was = new Map(reach);
+  let look = new Set(offset.flatMap((f, i) => (f.t === "arc" ? [i] : [])));
+  while (look.size > 0) {
+    const gone = new Set<number>();
+    for (const i of look) {
+      const f = offset[i]!;
+      if (f.t !== "arc") continue;
+      const before = (i + n - 1) % n; // the corner at its start (an open run's first face has none)
+      const start = reach.get(before)?.[1] ?? 0;
+      const end = reach.get(i)?.[0] ?? 0;
+      if (Math.abs(f.arc.sweep) + start + end < FULL_TURN) continue;
+      if (start > end - 1e-9 && reach.has(before)) gone.add(before);
+      if (end > start - 1e-9 && reach.has(i)) gone.add(i);
     }
+    look = new Set();
+    for (const k of gone) {
+      reach.delete(k);
+      out.add(k);
+      // Both faces of a corner given up may now reach further than they did: they are looked at again.
+      look.add(k).add((k + 1) % n);
+    }
+  }
+  return putBack(out, offset, reach, was);
+}
+
+/**
+ * `out` less the corners given up only for a neighbour that was given up as well: cut now, they carry no curve round
+ * too far. The one that reaches least goes first, and of two alike that cannot both be back, neither is. So it is
+ * settled by the shape alone, and in one pass: a corner put back only takes room from the others.
+ */
+function putBack(
+  out: Set<number>,
+  offset: readonly Face[],
+  kept: Map<number, [number, number]>,
+  reach: ReadonlyMap<number, [number, number]>,
+): Set<number> {
+  const n = offset.length;
+  const fits = (i: number): boolean => {
+    const f = offset[i]!;
+    const turn = (kept.get((i + n - 1) % n)?.[1] ?? 0) + (kept.get(i)?.[0] ?? 0);
+    return f.t !== "arc" || Math.abs(f.arc.sweep) + turn < FULL_TURN;
+  };
+  const fitsBeside = (k: number): boolean => fits(k) && fits((k + 1) % n);
+  const least = [...out]
+    .flatMap((k) => {
+      const r = reach.get(k);
+      return r ? [{ k, r, most: Math.max(r[0], r[1]) }] : [];
+    })
+    .sort((a, b) => a.most - b.most);
+  for (let i = 0; i < least.length; ) {
+    // Those that reach as far as the one before are tried together.
+    let j = i + 1;
+    while (j < least.length && least[j]!.most - least[j - 1]!.most <= 1e-9) j++;
+    const alone = least.slice(i, j).filter(({ k, r }) => {
+      kept.set(k, r);
+      const fit = fitsBeside(k);
+      kept.delete(k);
+      return fit;
+    });
+    for (const { k, r } of alone) kept.set(k, r);
+    const both = alone.filter(({ k }) => fitsBeside(k));
+    for (const { k } of alone) kept.delete(k);
+    for (const { k, r } of both) {
+      kept.set(k, r);
+      out.delete(k);
+    }
+    i = j;
   }
   return out;
 }
@@ -690,9 +765,15 @@ const further = (was: Face, now: Face): number =>
 /** One side of a wall: its faces, and where two of them do not share a corner, what runs between them. */
 interface Side {
   faces: Face[];
-  /** By the first face's index: the points the way between passes through (none: straight across, a bevel). */
+  /** By the first face's index: the points a bevel passes through (none: straight across). */
   bevels: Map<number, readonly Point[]>;
 }
+
+/** The cosine of the turn from which a corner counts as turning back: a right angle, and 1 degree for rounding. */
+const TURNS_BACK = -Math.sin(Math.PI / 180);
+
+/** The most corners on one side of a wall, each between two short straights that turn back, drawn face by face. */
+const MAX_TURNS_BACK = 32;
 
 /**
  * The corners of one side whose two faces must not be cut back to each other. On the INSIDE of a corner a
@@ -710,10 +791,12 @@ function overrun(
 ): Set<number> {
   const out = new Set<number>();
   const inside = new Set<number>();
+  const back: number[] = [];
   for (let i = 0; i < joins; i++) {
     const j = (i + 1) % segs.length;
     const [prev, next] = [segs[i]!, segs[j]!];
-    if (!(sigma * cross2(travelAt(prev, prev.b), travelAt(next, next.a)) > 1e-9)) continue;
+    const [into, from] = [travelAt(prev, prev.b), travelAt(next, next.a)];
+    if (!(sigma * cross2(into, from) > 1e-9)) continue;
     inside.add(i);
     const mitred = !side.bevels.has(i);
     const M = mitred ? [faceEnd(side.faces[i]!)] : [];
@@ -722,11 +805,13 @@ function overrun(
       ![...M, faceStart(offset[j]!)].every((p) => reaches(prev, "end", p)),
       ![...M, faceEnd(offset[i]!)].every((p) => reaches(next, "start", p)),
     ];
-    // Where two straights of an open run both fall short, the mitre stays: without it a wall of many tiny steps
-    // would be drawn face by face, each crossing all the others.
-    if (curved || joins === segs.length ? short[0] || short[1] || (curved && !mitred) : short[0] !== short[1])
-      out.add(i);
+    // Where two straights both fall short, the mitre stays: without it a wall of many tiny steps would be drawn
+    // face by face, each crossing all the others. In a ring too narrow for its wall, `runsBack` below takes them.
+    if (curved ? short[0] || short[1] || !mitred : short[0] !== short[1]) out.add(i);
+    else if (!curved && short[0] && dot2(into, from) < TURNS_BACK) back.push(i);
   }
+  // A few corners where the wall turns back on itself are drawn that way after all; a long saw edge keeps its mitres.
+  if (back.length <= MAX_TURNS_BACK) for (const i of back) out.add(i);
   // Cut back from both its ends past its own middle, a face runs backwards: neither cut stands.
   side.faces.forEach((f, i) => {
     if (!(joins === segs.length || segs[i]!.arc) || !runsBack(f, offset[i]!)) return;
@@ -765,11 +850,29 @@ function through(a: Point, via: readonly Point[] | undefined, b: Point): Edge[] 
 /** Push a point `d` mm along `t` (the square cap at an open end). */
 const along = (p: Point, t: Vec2, d: number): Point => ({ x: p.x + t.x * d, y: p.y + t.y * d });
 
+/** If both spans of the centreline are smaller than the thickness, even a disc of
+ *  half the thickness cannot fit inside the ring. Include the bulge of every arc. */
+function narrowerThanWall(segs: readonly WallSegment[], thickness: number): boolean {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const s of segs) {
+    const b = segBox(s);
+    minX = Math.min(minX, b.minX);
+    minY = Math.min(minY, b.minY);
+    maxX = Math.max(maxX, b.maxX);
+    maxY = Math.max(maxY, b.maxY);
+    if (maxX - minX >= thickness || maxY - minY >= thickness) return false;
+  }
+  return true;
+}
+
 /**
  * The band of one wall as closed edge loops.
  *
  * An OPEN wall gives exactly one loop: the `σ = +1` faces out, an end cap, the `σ = −1`
- * faces back, a start cap. A CLOSED ring gives two — an outer loop and a hole.
+ * faces back, a start cap. A CLOSED ring normally gives an outer loop and a hole.
  *
  * **Every returned loop obeys the ORIENTATION LAW: the wall's material lies on the
  * `+perp` side of travel** (outer loops positive, holes negative). That is not
@@ -793,7 +896,7 @@ const along = (p: Point, t: Vec2, d: number): Point => ({ x: p.x + t.x * d, y: p
  * the overlap — which is what a drawing wants: the poché is solid there, rather than carrying a hole
  * the wall does not have.
  *
- * `ends` is what the wall's neighbours make of its two ends (`./corners.ts`), a resolved wall's own
+ * `ends` is what the wall's neighbours make of its two ends (`./corners.ts`, `./free-ends.ts`), a resolved wall's own
  * unless the caller has worked out others: every reader of a wall's band gets the same corner. `cuts` is
  * what a junction of any kind makes of them (`./wall-ends.ts`), for those `ends` says nothing of.
  */
@@ -856,7 +959,10 @@ export function wallBand(
   const plus = build(1);
   const minus = build(-1);
   // The arrays themselves: the caps below replace their end faces in place.
-  if (faces) Object.assign(faces, { segs, plus: plus.faces, minus: minus.faces });
+  if (faces) {
+    const via = { plusVia: plus.bevels, minusVia: minus.bevels };
+    Object.assign(faces, { segs, plus: plus.faces, minus: minus.faces, ...via });
+  }
 
   const finish = (edges: Edge[]): EdgeLoop => internLoop(edges, intern);
 
@@ -869,6 +975,8 @@ export function wallBand(
     // Outer = the larger area, forced positive, so nonzero filling gives a wall ring a real
     // hole however the author wound the wall.
     const [outer, hole] = Math.abs(loopArea(a)) >= Math.abs(loopArea(b)) ? [a, b] : [b, a];
+    // If BOTH spans invert, the inner loop has the winding of a real hole again.
+    if (narrowerThanWall(segs, w.thickness)) return [loopArea(outer) > 0 ? outer : reverseLoop(outer)];
     // Both turn over together, since the inner loop runs the other way of itself. Where the ring is so
     // narrow that its inner face turned inside out it runs the outer's way: it is solid, not a hole.
     return loopArea(outer) > 0 ? [outer, hole] : [reverseLoop(outer), reverseLoop(hole)];
@@ -883,8 +991,8 @@ export function wallBand(
   // An end a junction cut (`cuts`, from `./wall-ends.ts`) is not capped: each face stops at the
   // cut path's point on its own side, and the cap runs along the path instead. An end
   // that meets just one other stops on the corner's face (`ends`, from `./corners.ts`): that goes first.
-  const startCut = cutAt(ends?.start ? undefined : cuts?.start, first, "start", plus.faces[0], minus.faces[0]);
-  const endCut = cutAt(
+  const startCut = cutPath(ends?.start ? undefined : cuts?.start, first, "start", plus.faces[0], minus.faces[0]);
+  const endCut = cutPath(
     ends?.end ? undefined : cuts?.end,
     last,
     "end",
@@ -936,8 +1044,9 @@ export function wallBand(
  * a real arc between them instead of a dragged first chord. Where the inner face has
  * shrunk to the centre it has no tangent, and the wall's own `curve` gives it.
  *
- * `to` is where the face runs instead when another wall's end meets this one, always on a line face
- * (`./corners.ts` joins straight ends only).
+ * `to` is where the face runs instead when another wall's end meets this one (always on a line face:
+ * `./corners.ts` joins straight ends only) or when nothing does (`./free-ends.ts`): a curve's face then
+ * already ends there.
  */
 function capEnd(faces: Face[], which: "start" | "end", h: number, curve: Arc | undefined, to?: Point): Edge[] {
   const idx = which === "start" ? 0 : faces.length - 1;
@@ -947,6 +1056,7 @@ function capEnd(faces: Face[], which: "start" | "end", h: number, curve: Arc | u
     else faces[idx] = { ...f, b: to ?? along(f.b, f.d, h) };
     return [];
   }
+  if (to) return [];
   const own = f.arc.r > 0 || !curve ? f.arc : curve;
   if (which === "start") {
     const t = arcTangentAt(own, own.a);
@@ -961,7 +1071,7 @@ function capEnd(faces: Face[], which: "start" | "end", h: number, curve: Arc | u
  * `plusFace` lies on) and its last on the `σ = −1` face. `null` for no cut, or a cut that
  * cannot apply (a path whose ends are not either side of the wall, or that a curved face cannot reach).
  */
-function cutAt(
+function cutPath(
   path: readonly Point[] | undefined,
   seg: { a: Point; b: Point; arc?: Arc },
   which: "start" | "end",
@@ -1013,7 +1123,7 @@ function sideRunEdges(faces: Face[], bevels: Side["bevels"]): Edge[] {
   for (let i = 0; i < faces.length; i++) {
     out.push(faceToEdge(faces[i]!));
     const via = bevels.get(i);
-    if (i < faces.length - 1 && via) out.push(...through(faceEnd(faces[i]!), via, faceStart(faces[i + 1]!)));
+    if (i < faces.length - 1 && via) pushAll(out, through(faceEnd(faces[i]!), via, faceStart(faces[i + 1]!)));
   }
   return out;
 }
@@ -1024,7 +1134,7 @@ function sideLoopEdges(faces: Face[], bevels: Side["bevels"]): Edge[] {
   for (let i = 0; i < faces.length; i++) {
     out.push(faceToEdge(faces[i]!));
     const via = bevels.get(i);
-    if (via) out.push(...through(faceEnd(faces[i]!), via, faceStart(faces[(i + 1) % faces.length]!)));
+    if (via) pushAll(out, through(faceEnd(faces[i]!), via, faceStart(faces[(i + 1) % faces.length]!)));
   }
   return out;
 }
@@ -1053,10 +1163,51 @@ function internLoop(edges: Edge[], intern: PointInterner): EdgeLoop {
  * Opening cuts
  * ------------------------------------------------------------------------- */
 
+/**
+ * An opening this near its wall's line is on it. Half the fuse radius, not the radius itself: at
+ * exactly `SNAP_MM` the cut's corner and the face's are apart by that plus rounding, so the interner
+ * keeps both and the skin stays.
+ */
+export const ON_LINE_MM = SNAP_MM / 2;
+
+/**
+ * Where on the line of its host an opening stands whose own point is beside it: across the wall and
+ * not along it, so on a curve at the same angle. `null` where the point is on the line already (within
+ * {@link ON_LINE_MM}) or the host has no direction to measure across. The point {@link openingCut}
+ * centres its hole on, and the one every other reader of the opening is given (`settleOnLine`, `src/ir/groups.ts`).
+ */
+export function openingOnLine(at: Point, host: { a: Point; b: Point; arc?: Arc }): Point | null {
+  const { arc } = host;
+  if (arc) {
+    const dx = at.x - arc.center.x;
+    const dy = at.y - arc.center.y;
+    const d = Math.hypot(dx, dy);
+    if (!(d > 0) || Math.abs(d - arc.r) <= ON_LINE_MM) return null;
+    return { x: arc.center.x + (dx * arc.r) / d, y: arc.center.y + (dy * arc.r) / d };
+  }
+  const dir = unit2(sub2(host.b, host.a));
+  if (dir.x === 0 && dir.y === 0) return null;
+  const n = perp(dir);
+  const off = (at.x - host.a.x) * n.x + (at.y - host.a.y) * n.y;
+  return Math.abs(off) > ON_LINE_MM ? { x: at.x - n.x * off, y: at.y - n.y * off } : null;
+}
+
+/**
+ * {@link openingOnLine} for an opening as its statement places it; `null` where it stays at `from`. `named`
+ * is one its statement hosts (`on <wall> at …`, `between A and B`): it goes to the line from any distance,
+ * as its cut does, and one written `at (x,y)` only from within {@link onWallReach}.
+ */
+export function settledPoint(from: Point, host: WallSegment, named: boolean): Point | null {
+  if (!named && distPointToWallSegment(from, host) > onWallReach(host.thickness)) return null;
+  return openingOnLine(from, host);
+}
+
 /** What {@link openingCut} needs of a resolved opening. */
 export interface CutOpening {
   at: Point;
   width: number;
+  /** The wall segment it is hosted on, where that is not left to the nearest one within reach. */
+  seg?: number;
 }
 
 /**
@@ -1074,23 +1225,49 @@ export interface CutOpening {
  * has to hold here too, not only for bands.
  *
  * On a STRAIGHT host it is the rotated rectangle spanning `width` along the segment and
- * the full wall thickness across it — the arithmetic `scene-build.ts`'s `openingPoly`
- * has always used, moved here so there is one copy. On a CURVED host it is the annular
+ * the full wall thickness across it, centred on the WALL's line and not on the opening's own
+ * point: an opening 1 mm off the line is still on the wall for every other reader, and a cut
+ * 1 mm out would leave a 1 mm skin of wall across the doorway (card RM8.8d). An opening written
+ * at a point past {@link onWallReach} (`W_DOOR_OFF_WALL` and its kin) keeps its own point. One the
+ * author hosted by name goes to its segment's line from any distance ({@link CutOpening.seg}). On a CURVED host it is the annular
  * sector between `r ± h`, bounded by RADIAL jamb lines: the half-angle is `hw / r`, so
  * the opening spans its width by ARC LENGTH, exactly as `on <wall> at <pos>` walks a
- * curve by run length rather than by chord.
+ * curve by run length rather than by chord. An opening past the same reach of it has no cut.
+ *
+ * `breadth` is how far across the wall the volume reaches, the wall's thickness unless a caller
+ * wants a thinner one in the same place (the glass in a window's hole).
  */
-export function openingCut(w: BandWall, op: CutOpening, intern: PointInterner): EdgeLoop | null {
-  const h = w.thickness / 2;
+export function openingCut(
+  w: BandWall,
+  op: CutOpening,
+  intern: PointInterner,
+  breadth: number = w.thickness,
+): EdgeLoop | null {
+  return cutAt(w, op, intern, breadth, onWallReach(w.thickness));
+}
+
+/** {@link openingCut}'s volume centred on `block.at` itself, wherever that stands beside the wall: the
+ *  pieces of a crossing's block (`freeCrossingCuts`, `src/wall-lowering.ts`), placed off the line on purpose. */
+export const blockCut = (w: BandWall, block: CutOpening, intern: PointInterner): EdgeLoop | null =>
+  cutAt(w, block, intern, w.thickness, 0);
+
+/** The volume; on a straight host its centre is brought onto the wall's line from up to `reach` away. */
+function cutAt(w: BandWall, op: CutOpening, intern: PointInterner, breadth: number, reach: number): EdgeLoop | null {
+  const h = breadth / 2;
   if (!(h > 0) || !(op.width > 0)) return null;
   const segs = segmentsOfWall(asWallLike(w));
   let host: (typeof segs)[number] | null = null;
   let best = Infinity;
-  for (const s of segs) {
-    const d = distPointToWallSegment(op.at, s);
-    if (d < best) {
-      best = d;
-      host = s;
+  if (op.seg !== undefined && segs[op.seg]) {
+    host = segs[op.seg]!;
+    best = 0;
+  } else {
+    for (const s of segs) {
+      const d = distPointToWallSegment(op.at, s);
+      if (d < best) {
+        best = d;
+        host = s;
+      }
     }
   }
   if (!host) return null;
@@ -1103,9 +1280,13 @@ export function openingCut(w: BandWall, op: CutOpening, intern: PointInterner): 
     // would carry a 0-edge cut. A segment with no length has no hole in it.
     if (dir.x === 0 && dir.y === 0) return null;
     const n = perp(dir);
+    // A point put on an oblique wall is off it by its own rounding, and moving that would change
+    // bytes and nothing drawn. The rest moves: see `ON_LINE_MM`.
+    const off = (op.at.x - host.a.x) * n.x + (op.at.y - host.a.y) * n.y;
+    const v0 = best <= reach && Math.abs(off) > ON_LINE_MM ? -off : 0;
     const corner = (u: number, v: number): Point => ({
-      x: op.at.x + dir.x * u + n.x * v,
-      y: op.at.y + dir.y * u + n.y * v,
+      x: op.at.x + dir.x * u + n.x * (v0 + v),
+      y: op.at.y + dir.y * u + n.y * (v0 + v),
     });
     const pts = [corner(-hw, -h), corner(hw, -h), corner(hw, h), corner(-hw, h)];
     return positive(
@@ -1116,6 +1297,9 @@ export function openingCut(w: BandWall, op: CutOpening, intern: PointInterner): 
     );
   }
 
+  // Off the wall by the straight wall's own measure: `W_DOOR_OFF_WALL` and its kin report it, and it
+  // cuts nothing. The sector would else be cut from any distance (card RM9.520). A block has no reach.
+  if (reach > 0 && best > reach) return null;
   const arc = host.arc;
   if (!(arc.r > h)) return null; // a hole through the centre is not a doorway
   // The span every drawing of the opening reads too (`arcOpeningSpan`), so its jambs stand here.

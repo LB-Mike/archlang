@@ -96,7 +96,8 @@ import {
   subArc,
   unit2,
 } from "./intersect.js";
-import { type Classified, classify, edgeBBox } from "./joinery-classify.js";
+import { classify, edgeBBox } from "./joinery-classify.js";
+import type { Around, Owned } from "./joinery-keep.js";
 import { SETTLE_WORK, type Way, settle } from "./joinery-settle.js";
 
 /* ---------------------------------------------------------------------------
@@ -224,12 +225,12 @@ interface Tagged {
 export type KeyOf = (p: Point) => string;
 
 /** A fresh per-call {@link KeyOf}. Exported for `test/joinery-split-oracle.test.ts` only. */
-export function keyMemo(): KeyOf {
+export function keyMemo(intern?: PointInterner): KeyOf {
   const memo = new Map<Point, string>();
   return (p) => {
     let k = memo.get(p);
     if (k === undefined) {
-      k = pointKey(p);
+      k = intern ? intern.key(p) : pointKey(p);
       memo.set(p, k);
     }
     return k;
@@ -487,9 +488,22 @@ function splitAll(universe: Tagged[], intern: PointInterner, work: CompileWork |
             collect(j);
           }
         });
-      } else {
+      } else if (fallback) {
         pay(index.overflowSize);
-        index.forEach(grown, collect, fallback ? pay : undefined);
+        index.forEach(grown, collect, pay);
+      } else {
+        // A straight edge's own range: the same buckets, each read backwards and only down to `i`,
+        // since the earlier indices' pairs were handled when those edges asked. The candidates are the
+        // same set, sorted below, and the charges the same counts: what a pair that shares many cells
+        // costs in visits is halved, and nothing is paid here that was not before (card RM9.135).
+        pay(index.overflowSize);
+        index.forEachBucket(grown, (bucket) => {
+          for (let k = bucket.length - 1; k >= 0; k--) {
+            const j = bucket[k]!;
+            if (j <= i) break;
+            collect(j);
+          }
+        });
       }
     }
     candidates.sort((x, y) => x - y);
@@ -847,13 +861,18 @@ function finishLoops(chains: Chain[], key: KeyOf): EdgeLoop[] {
  * The join
  * ------------------------------------------------------------------------- */
 
+/** Scale for separating intersections of nearly coincident retraced faces. */
+export const RETRACE_PRECISION = 10_000;
+
 /**
  * Join a set of wall bands into one outline plus one fill region per material group.
  *
  * Pure: no I/O, no clock, no randomness, and no dependence on the ORDER of the `walls`
  * or `cuts` arrays — every decision keys off their `index` fields. See the module header
  * for the four movements. `work`, when given, counts the split phase's candidate pairs and
- * the classification's reads (`src/compile-work.ts`); an out-parameter only.
+ * the classification's reads (`src/compile-work.ts`); an out-parameter only. `around`, when given,
+ * stands round the split and the classification, to keep what they made or answer from it
+ * (`./joinery-keep.ts`); it changes no result.
  */
 export function joinWalls(
   walls: readonly JoineryWall[],
@@ -861,11 +880,16 @@ export function joinWalls(
   groups: readonly string[],
   faces?: readonly string[],
   work?: CompileWork,
+  retraced = false,
+  around: Around = (split) => split(),
 ): JoineryResult {
   const empty: JoineryResult = { outline: [], fills: groups.map((group) => ({ group, loops: [] })) };
   if (walls.length === 0) return empty;
 
-  const intern = new PointInterner();
+  // Intersections between distinct retraced faces can sit within a normal
+  // snap of a corner. Keep them distinct to a millionth of a millimetre,
+  // with matching keys and probe distances throughout the join.
+  const intern = new PointInterner(retraced ? RETRACE_PRECISION : 1);
 
   /**
    * Re-intern an incoming edge's endpoints through THIS call's interner.
@@ -919,59 +943,62 @@ export function joinWalls(
   universe.sort(byTag);
   if (universe.length === 0) return empty;
 
-  const pieces = splitAll(universe, intern, work);
-  const key = keyMemo();
-
-  // GROUP the sub-edges by canonical key. This is the deduplication (a face two walls
-  // share is emitted once) and it happens BEFORE classification, so N coincident sub-edges
-  // cost one pair of readings rather than N.
-  const edgeGroups = groupEdges(pieces, key);
-
-  const classified = classify(edgeGroups, wallsSorted, cutsSorted, faces, work);
+  const key = keyMemo(intern);
+  const classified = around(
+    () => {
+      const pieces = splitAll(universe, intern, work);
+      // GROUP the sub-edges by canonical key. This is the deduplication (a face two walls
+      // share is emitted once) and it happens BEFORE classification, so N coincident sub-edges
+      // cost one pair of readings rather than N.
+      const edgeGroups = groupEdges(pieces, key);
+      return classify(edgeGroups, wallsSorted, cutsSorted, faces, work, intern.fuse);
+    },
+    wallsSorted,
+    cutsSorted,
+    intern.fuse,
+  );
 
   // Shared by every pass below.
   const budget = { left: SETTLE_WORK };
+  // The face of each kept edge's solid side, keyed by the edge OBJECT the chainer is handed and hands back. A
+  // split is its one reader, and it reads the outline's edges alone: a later pass keeps the same object only
+  // the way the outline did, with the same face, and reverses into an object of its own. Without faces it
+  // holds `undefined` for each, which nothing reads.
+  const faceOfEdge = new Map<Edge, string | undefined>();
   /**
-   * The chains of the edges with material on exactly one side, each run with that side on +perp. `plus` and
-   * `minus` say which sides count in this pass. Where a chain is left open, `settle` sets right the edges a
-   * sliver had misread and they are chained again.
+   * The chains of the edges with material on exactly one side, each run with that side on +perp. `counts`
+   * says of a side's owner and face whether it counts in this pass. Where a chain is left open, `settle` sets
+   * right the edges a sliver had misread and they are chained again. `of`: the edges to read, when not all.
    */
   const chain = (
-    plus: (c: Classified) => boolean,
-    minus: (c: Classified) => boolean,
-    onKept?: (e: Edge, c: Classified, way: Way) => void,
+    counts: (owner: Owned["plus"], face?: string) => boolean,
+    of: readonly Owned[] = classified,
   ): Chain[] => {
-    const ways = classified.map((c): Way => (plus(c) === minus(c) ? 0 : plus(c) ? 1 : -1));
+    const ways = of.map((c): Way => {
+      const plus = counts(c.plus, c.plusFace);
+      return plus === counts(c.minus, c.minusFace) ? 0 : plus ? 1 : -1;
+    });
     const run = (): Chain[] => {
       const kept: Edge[] = [];
-      classified.forEach((c, i) => {
+      of.forEach((c, i) => {
         const way = ways[i]!;
         if (way === 0) return;
         const e = way === 1 ? c.edge : reverseEdge(c.edge);
         kept.push(e);
-        onKept?.(e, c, way);
+        faceOfEdge.set(e, way === 1 ? c.plusFace : c.minusFace);
       });
       return chainLoops(kept, key);
     };
     const chains = run();
     if (chains.every((c) => c.closed)) return chains;
-    return settle(ways, classified, key, budget) ? run() : chains;
+    // `settle` reads every edge and is charged for each, so an open pass over a few is made again over all.
+    return of !== classified ? chain(counts) : settle(ways, of, key, budget) ? run() : chains;
   };
 
   // OUTLINE: exactly one side owned. Directed so the solid is on the +perp side, which is
   // the clockwise-positive orientation this codebase uses for "material inside". No
   // dedupe pass is needed — the groups ARE the deduplication.
-  // The face of each kept edge's solid side — recorded only for a split, which is the one
-  // reader. Keyed by the edge OBJECT the chainer is handed and hands back.
-  const faceOfEdge = faces ? new Map<Edge, string>() : null;
-  const outlineChains = chain(
-    (c) => c.plus !== null,
-    (c) => c.minus !== null,
-    (e, c, way) => {
-      const face = way === 1 ? c.plusFace : c.minusFace;
-      if (face !== undefined) faceOfEdge?.set(e, face);
-    },
-  );
+  const outlineChains = chain((owner) => owner !== null);
 
   const outline = finishLoops(outlineChains, key);
 
@@ -989,25 +1016,43 @@ export function joinWalls(
       (c) => (c.plus?.group === group) === (c.plus !== null) && (c.minus?.group === group) === (c.minus !== null),
     );
     if (asOutline) return { group, loops: outline.map((l) => l.slice()) };
-    const chains = chain(
-      (c) => c.plus?.group === group,
-      (c) => c.minus?.group === group,
-    );
+    const chains = chain((owner) => owner?.group === group);
     return { group, loops: finishLoops(chains, key) };
   });
 
-  if (!faces || !faceOfEdge) return { outline, fills };
+  if (!faces) return { outline, fills };
 
   // SPLIT (see `JoinerySplit`). Fills: the same keep-and-direct rule as a group's fill,
   // with "owned by that group" narrowed to "owned by that group, on that face".
   const splitFills: JoinerySplit["fills"] = [];
+  // A face's pass keeps only edges with that face on a side, so it is handed those alone, in their order:
+  // with one face a wall (the 3D preview's ownership) every edge is then read twice, not once a wall.
+  const beside = new Map<string | undefined, Owned[]>();
+  for (const c of classified)
+    for (const f of new Set([c.plusFace, c.minusFace]))
+      beside
+        .set(f, beside.get(f) ?? [])
+        .get(f)!
+        .push(c);
+  // Counted once, so that only a face beside every owned edge is asked whether it owns them all.
+  const ownedEdges = classified.filter((c) => c.plus || c.minus).length;
   for (const group of groups) {
     for (const face of faces) {
-      const chains = chain(
-        (c) => c.plus?.group === group && c.plusFace === face,
-        (c) => c.minus?.group === group && c.minusFace === face,
-      );
-      splitFills.push({ group, face, loops: finishLoops(chains, key) });
+      const counts = (owner: Owned["plus"], f?: string): boolean => owner?.group === group && f === face;
+      // As a group's fill above: where this one owns all that is owned (every wall of one class), its loops are
+      // the outline's. Only where nothing was settled, since what `settle` may still spend differs by pass.
+      const asOutline =
+        budget.left === SETTLE_WORK &&
+        beside.get(face)?.length === ownedEdges &&
+        classified.every(
+          (c) =>
+            counts(c.plus, c.plusFace) === (c.plus !== null) && counts(c.minus, c.minusFace) === (c.minus !== null),
+        );
+      splitFills.push({
+        group,
+        face,
+        loops: asOutline ? outline.map((l) => l.slice()) : finishLoops(chain(counts, beside.get(face) ?? []), key),
+      });
     }
   }
   // An edge `settle` kept with air on both sides has no face of its own: it takes its neighbour's.

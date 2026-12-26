@@ -13,17 +13,17 @@
  * ## The fixture
  *
  * ```
- * wall id=w exterior thickness 200 { (-100,0) (4100,0) }
+ * wall id=w exterior thickness 200 { (0,0) (4000,0) }
  * window at (2000,0) width 1000 wall w
  * ```
  *
- * A 4200 mm wall, 200 thick, standing 3000 tall (the datum's default storey), with a
+ * A 4000 mm wall, 200 thick, standing 3000 tall (the datum's default storey), with a
  * 1000-wide window centred at x = 2000 taking the datum's default sill 900 and head 2100.
  * So in plan the band spans `y ∈ [−100, +100]`, the window's cut spans `x ∈ [1500, 2500]`,
  * and the glazing band — 20% of the wall's thickness, centred — spans `y ∈ [−20, +20]`.
  *
- * The band spans `x ∈ [−100, +4100]`, the wall's own length: a free wall end stops FLUSH at its
- * last vertex (`geometry/wall-ends.ts`), with no cap beyond it. That is the plan view's own
+ * The band spans `x ∈ [−100, +4100]`, not `[0, 4000]`: a free wall end gets a SQUARE cap
+ * half a thickness beyond its last vertex (`geometry/band.ts`). That is the plan view's own
  * rule, arriving here unchanged, and it is the cheapest evidence that the extraction of
  * `joinWallSet` really did hand the view the drawing's own footprint rather than a second
  * one computed here.
@@ -52,8 +52,8 @@
  * sign error can reproduce by accident.
  */
 
+import { resolveAll } from "../src/resolve-full.js";
 import { describe as suite, expect, it } from "vitest";
-import { resolveAll } from "../src/ir.js";
 import { parse } from "../src/parser.js";
 import { cameraFor } from "../src/view/camera.js";
 import { facesOf } from "../src/view/extrude.js";
@@ -123,8 +123,8 @@ suite("iso projection — hand-derived corners", () => {
     expect([...ys].sort((a, b) => a - b)).toEqual([-20, 20]);
   });
 
-  it("a free wall end stops flush at its last vertex", () => {
-    // The plan view's rule (`src/geometry/wall-ends.ts`), unchanged: a 4200 mm wall makes a 4200 mm band.
+  it("a free wall end stops on its last vertex", () => {
+    // The plan view's rule, unchanged: a wall written 4200 mm long makes a 4200 mm band.
     const xs = new Set<number>();
     for (const f of faces.filter((x) => x.elementId.endsWith("walls@3000"))) {
       for (const loop of f.loops) for (const p of loop) xs.add(p.x);

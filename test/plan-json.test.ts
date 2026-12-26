@@ -22,6 +22,7 @@ import {
 // projection itself follows, so a fifth `dims auto` mode cannot pass this suite unnoticed.
 import { AUTO_DIMS_MODES } from "../src/ast.js";
 import { CANNOT_ROUND_TRIP, UNRESOLVED_WAY_BACK } from "./tables/plan-json-gaps.js";
+import { flattened, unmarked } from "./helpers/plan-json-flat.js";
 import { WALLS_FROM_ROOMS_PLANS } from "./tables/walls-from-rooms-plans.js";
 
 /**
@@ -623,12 +624,11 @@ describe("plan-json — schema object", () => {
  * document holds as written. A piece with a dotted id came flattened out of a `place`: it stays
  * `E_JSON_MIRROR`, as a door or a dimension does (the next block).
  *
- * The second test is still a TRIPWIRE, armed on purpose: a plan containing `place` does
- * not round-trip at all (`planFromJson` refuses a namespaced id with a pathed `E_JSON_SCHEMA`).
- * When someone makes a placed plan round-trip, it goes red here and names the work left:
- * the reflection is projected, but nothing in source can yet receive it.
- *
- * Do not "fix" this file by deleting it.
+ * The second test was a TRIPWIRE: a plan containing `place` did not round-trip at all
+ * (`planFromJson` refused each namespaced id with a pathed `E_JSON_SCHEMA`). RM3.1 carries the
+ * component and its `place` (`components`/`instances`), so it is now the law that a placed plan,
+ * reflected or not, comes back the same drawing; the refusal is pinned for a document that holds the
+ * instance flattened only.
  */
 describe("plan-json — G.10: a frame's reflection is projected", () => {
   const placed = (mirror: string): string => `plan "p" {
@@ -680,22 +680,21 @@ describe("plan-json — G.10: a frame's reflection is projected", () => {
     expect(y?.mirror).toBe(true);
     expect(y).toEqual(x180);
 
-    // The way back is refused for a flattened instance's piece: source cannot declare `a.d`, and the
-    // `place` that states the reflection is gone. It stays this code, never the parser's.
-    const back = planJsonToArch({ ...planToJson(placed(" mirror x")).json, furniture: [b] });
+    // The way back is refused for a piece of an instance the document does not carry (a nested
+    // `place`, an imported component, an older export: `flattened`): source cannot declare `a.d`, and
+    // the `place` that states the reflection is gone. It stays this code, never the parser's.
+    const flat = flattened(planToJson(placed(" mirror x")).json!);
+    const back = planJsonToArch({ ...flat, furniture: flat.furniture });
     expect(back.source).toBeUndefined();
     const refusal = back.diagnostics.find((d) => d.code === "E_JSON_MIRROR");
     expect(refusal?.severity).toBe("error");
     expect(refusal?.message).toContain("/furniture/0/mirror");
-    expect(
-      planFromJson({ ...planToJson(placed(" mirror x")).json, furniture: [b] }).diagnostics.map((d) => d.code),
-    ).not.toContain("E_DOTTED_DECL");
+    expect(planFromJson(flat).diagnostics.map((d) => d.code)).not.toContain("E_DOTTED_DECL");
     // A piece the document holds as written prints its own clause.
     // (The flattened walls and rooms carry dotted ids too, which the validator refuses (EH1.24), so
     // the document is held as written: each declared id is reduced to its tail.)
     const written = (m: string) => {
-      const j = planToJson(placed(m)).json;
-      if (!j) throw new Error("expected the plan to project");
+      const j = flattened(planToJson(placed(m)).json!);
       const tail = (id = ""): string => id.slice(id.lastIndexOf(".") + 1);
       return {
         ...j,
@@ -703,29 +702,37 @@ describe("plan-json — G.10: a frame's reflection is projected", () => {
         walls: (j.walls ?? []).map((w) => ({ ...w, id: tail(w.id) })),
       };
     };
-    const own = planJsonToArch({ ...written(" mirror x"), furniture: [{ ...b, id: "d" }] });
+    const own = planJsonToArch({ ...written(" mirror x"), furniture: [{ ...unmarked(b), id: "d" }] });
     expect(own.diagnostics.map((d) => d.code)).not.toContain("E_JSON_MIRROR");
     expect(own.source).toContain("size 1400x700 mirror");
     // `mirror: false` is the absent key spelled out, and prints nothing.
-    const spelled = planJsonToArch({ ...written(""), furniture: [{ ...a, id: "d", mirror: false }] });
+    const spelled = planJsonToArch({ ...written(""), furniture: [{ ...unmarked(a), id: "d", mirror: false }] });
     expect(spelled.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
     expect(spelled.source).not.toContain("mirror");
   });
 
-  it("is MASKED because a `place`d plan cannot round-trip at all (pathed E_JSON_SCHEMA)", () => {
-    const payload = planToJson(placed("")).json;
-    if (!payload) throw new Error("expected the plan to project");
-    const back = planFromJson(payload);
-    const errors = back.diagnostics.filter((d) => d.severity === "error");
+  it("a `place`d plan round-trips, its reflection stated by the `place` (RM3.1)", () => {
+    // This was the tripwire: a placed plan came back refused, each dotted id a pathed
+    // `E_JSON_SCHEMA`. The document now carries the component and the `place`, so the mirrored
+    // fixture comes back reflected by its frame, and `mirror: true` on its flattened row is not read.
+    for (const m of ["", " mirror x", " mirror y", " rotate 90", " rotate 270 mirror x"]) {
+      const payload = planToJson(placed(m)).json;
+      if (!payload) throw new Error("expected the plan to project");
+      const back = planFromJson(payload);
+      expect(back.diagnostics, m).toEqual([]);
+      expect(back.source, m).toContain(`  place c() as a at (4000,0)${m}\n`);
+      expect(compile(back.source!).svg, m).toBe(compile(placed(m)).svg);
+      expect(planToJson(back.source!).json, m).toEqual(payload);
+    }
+    // A document that holds the instance flattened only (`flattened`) is refused as it was, by path.
+    const errors = planFromJson(flattened(planToJson(placed("")).json!)).diagnostics.filter(
+      (d) => d.severity === "error",
+    );
     expect(errors.length).toBeGreaterThan(0);
     for (const d of errors) {
       expect(d.code).toBe("E_JSON_SCHEMA");
       expect(d.message).toMatch(/^plan JSON \/[a-z]+\/\d+\/id: /);
     }
-    expect(back.source).toBeUndefined();
-
-    // WHEN THIS FAILS: someone taught `planFromJson` to accept a namespaced id. Lift the dotted-id
-    // refusal (`declId` in `src/plan-json/from-json.ts`) then, and a mirrored fixture round-trips by its `mirror` clause.
   });
 });
 
@@ -733,8 +740,9 @@ describe("plan-json — G.10: a frame's reflection is projected", () => {
  * Backlog 6.3 — the same projection for a reflected DOOR and DIMENSION (`_mirror`): the flag
  * records the frame's reflection (a sliding door's track, a zero-offset call-out's number
  * side), is present ONLY when reflected, and its way back is refused like furniture's.
- * Vertical runs (`_tail`) are deliberately not projected — Plan JSON has no stair/escalator/
- * elevator members. These tests go red if the flag is dropped from either projection.
+ * Vertical runs (`_tail`) are deliberately not projected: a run is listed by its footprint alone
+ * (`verticals`, RM9.12; test/plan-json-footprints.test.ts). These tests go red if the flag is dropped
+ * from either projection.
  */
 describe("plan-json — 6.3: a frame's reflection reaches doors and dimensions", () => {
   const placed = (mirror: string): string => `plan "p" {
@@ -787,9 +795,11 @@ describe("plan-json — 6.3: a frame's reflection reaches doors and dimensions",
     expect("mirror" in (j?.dims?.[0] ?? {})).toBe(false);
   });
 
-  it("refuses the way back with E_JSON_MIRROR at the element's own path", () => {
-    const j = planToJson(placed(" mirror x")).json;
-    if (!j) throw new Error("expected the plan to project");
+  it("refuses the way back of a flattened instance with E_JSON_MIRROR at the element's own path", () => {
+    // Carried as `components`/`instances`, the plan comes back by its `place` (RM3.1); the refusal
+    // is for a document that holds the reflected rows alone.
+    expect(planJsonToArch(planToJson(placed(" mirror x")).json).diagnostics).toEqual([]);
+    const j = flattened(planToJson(placed(" mirror x")).json!);
     const back = planJsonToArch(j);
     const msgs = back.diagnostics.filter((d) => d.code === "E_JSON_MIRROR").map((d) => d.message);
     expect(msgs.some((m) => m.includes("/openings/0/mirror"))).toBe(true);
@@ -798,7 +808,7 @@ describe("plan-json — 6.3: a frame's reflection reaches doors and dimensions",
     expect(msgs.some((m) => m.includes("/dims/1/mirror"))).toBe(true);
     expect(back.source).toBeUndefined();
     // `mirror: false` is the absent key spelled out, and is accepted; a non-boolean is a type error
-    const plain = planToJson(placed("")).json;
+    const plain = flattened(planToJson(placed("")).json!);
     const spelled = { ...plain, openings: plain?.openings?.map((o) => ({ ...o, mirror: false })) };
     expect(planJsonToArch(spelled).diagnostics.map((d) => d.code)).not.toContain("E_JSON_MIRROR");
     const bad = { ...plain, dims: plain?.dims?.map((d) => ({ ...d, mirror: "yes" })) };
@@ -815,8 +825,20 @@ describe("plan-json — 6.3: a frame's reflection reaches doors and dimensions",
     }
   });
 
-  it("projects no `_tail`: a vertical run leaves no member in Plan JSON", () => {
+  it("projects no `_tail`: a mirrored stair is listed by kind, id, dir and footprint alone", () => {
     const j = planToJson(placed(" mirror x")).json as unknown as Record<string, unknown>;
     expect(Object.keys(j).some((k) => /stair|escalator|elevator|tail/i.test(k))).toBe(false);
+    // With a stair in the reflected component (RM9.12): its row says where it stands, and nothing
+    // of the frame's reflection or the edge it is entered across.
+    const withStair = placed(" mirror x").replace(
+      "    dim (0,3400)",
+      "    stair id=st at (500,500) size 1000x2000 dir up\n    dim (0,3400)",
+    );
+    expect(withStair).toContain("stair id=st");
+    const k = planToJson(withStair).json!;
+    expect(Object.keys(k).some((key) => /stair|escalator|elevator|tail/i.test(key))).toBe(false);
+    expect(k.verticals!.map((v) => Object.keys(v))).toEqual([["kind", "id", "dir", "footprint"]]);
+    expect(k.verticals![0]).toMatchObject({ kind: "stair", id: "a.st", dir: "up" });
+    expect(JSON.stringify(k.verticals)).not.toMatch(/tail|mirror/);
   });
 });

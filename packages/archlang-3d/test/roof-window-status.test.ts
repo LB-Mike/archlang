@@ -165,11 +165,28 @@ describe("the sheets and the replay", () => {
     expect(sheet(blank(source), "roof-plan").notes).toEqual(r.notes.filter((n) => n.en !== NOTE.en));
   });
 
-  it("a section and an elevation, which draw no roof window at all, are the same and keep the rows", () => {
+  /** What is drawn, from its own top down: a note more moves the whole drawing up the sheet, and changes none of it. */
+  const drawing = (svg: string): number[] => {
+    const s = readSheet(svg);
+    const top = s.lines.reduce((m, l) => Math.min(m, l.y0, l.y1), Number.POSITIVE_INFINITY);
+    return [
+      ...s.lines.flatMap((l) => [l.width, l.x0, l.y0 - top, l.x1, l.y1 - top]),
+      ...s.shapes.flat().flatMap(([x, y]) => [x, y - top]),
+    ];
+  };
+
+  it("a section and an elevation draw the same without those that come out, and say so once", () => {
     for (const kind of ["section", "elevation"] as const) {
       const [r, want] = [sheet(source, kind), sheet(blank(source), kind)];
-      expect(r.svg).toBe(want.svg);
-      expect(r.notes).toEqual(want.notes);
+      const [is, was] = [drawing(r.svg), drawing(want.svg)];
+      expect(is).toHaveLength(was.length);
+      expect(Math.max(...is.map((v, i) => Math.abs(v - (was[i] as number))))).toBeLessThan(0.005);
+      // `northLight` is drawn, so a reader would take the two that are not for a fault.
+      expect(r.assumptions.some((a) => a.rule === "section-glass-opaque")).toBe(true);
+      expect(r.notes.filter((n) => n.en === NOTE.en)).toEqual([NOTE]);
+      expect(readSheet(r.svg).texts.filter((t) => t.text === `${NOTE.zh} ${NOTE.en}`)).toHaveLength(1);
+      expect(r.notes.filter((n) => n.en !== NOTE.en)).toEqual(want.notes);
+      expect(want.svg).not.toContain(NOTE.zh);
       expect(r.assumptions.filter(gone)).toHaveLength(2);
       expect(less(r.assumptions)).toEqual(want.assumptions);
     }
@@ -182,17 +199,14 @@ describe("the sheets and the replay", () => {
   });
 });
 
-/**
- * Scene, mesh and GLB, and the roof plan, before card RM9.334. A plan without `demolish` never moves.
- * `wall` (was ba0dbd54…): its free-standing wall stops flush at its end points, 100 shorter at each end.
- */
+/** Scene, mesh and GLB, and the roof plan, before card RM9.334. A plan without `demolish` never moves. */
 describe("a plan that marks no roof window for demolition keeps its bytes", () => {
   const PINS: Record<string, string> = {
     gable: "d70a7c11111414aa072774dbcf21aa0fdd1348b36bc1a6e864dcf3c1ab06921f",
     hip: "2cec7b43e4e02835d124016c66d899ee84cdf5876490d0e23e53350d688ebe8a",
     mono: "ea1cd0699804b77aacb3e7c4f9c12aa2cece5c1ab322ee89b31f9c455b12e921",
     rotated: "a8e79f2f8bf3ac3185275cfb24c917fe04bf21744a25cf4bede44f97b620edc3",
-    wall: "0a71c7de90ffc0b36342945e1c5e5db26da7a150e566cfd48dc02b06f55b1937",
+    wall: "0a71c7de90ffc0b36342945e1c5e5db26da7a150e566cfd48dc02b06f55b1937", // RM9.510: a free wall end stops on its last point (was ba0dbd54).
   };
   for (const name of ["gable", "hip", "mono", "rotated", "wall"])
     it(name, async () => {

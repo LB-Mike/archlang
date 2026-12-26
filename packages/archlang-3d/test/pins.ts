@@ -80,9 +80,8 @@ export const PIN_TOOL = { archlang3d: PIN_VERSION, archlang: PIN_VERSION } as co
  * RM8.14 review 1 (was 96177f35737a08b6f11e1719d0f076a4b83dd2b713c51d1e668a380dd5911e75):
  * area-weighted corner normals and the revised wall, timber and tile colours change the GLB.
  * The main digest above still reproduces from these shells with the main writer and palette.
- * Separate walls cut to each other where they meet (was 12ef84dd…): as `LANEWAY_MESH_SHA256` (`test/mesh.test.ts`).
  */
-export const LANEWAY_GLB_SHA256 = "6672e4937833d32e9eba25e9777251f7f3d7990b566d10e4998ad4273b86fdce";
+export const LANEWAY_GLB_SHA256 = "12ef84dd515e8b0db179943b6f7431f16c28d8aea444d34984d1aa391699d62d";
 
 /**
  * The GLB of every test-corpus plan that builds (the shipped examples and the stress plans; none
@@ -96,117 +95,131 @@ export const LANEWAY_GLB_SHA256 = "6672e4937833d32e9eba25e9777251f7f3d7990b566d1
  * change: first check that the old code still gives this value, name the plans that moved and why, then
  * take it from the new code.
  *
- * Wall ends (`src/geometry/wall-ends.ts`) moved 29 of the 49 here and in `NO_STEPS_MESHES`: with `wallEndCuts` giving
- * no cut, every row is as before. Free ends are flush in aquarium, classroom-block, hexagon-pavilion, s2, s3, s9, s10
- * and s11. A thick wall's square end no longer shows past a thinner one it meets in hillside-villa, materials,
- * townhouse, s1 and s6; s7's two walls in line step at the end they share; s8's two walls drawn on each other stop
- * flush. In the other 14 the outline is the same, and only the line where one wall hands over to the next moved.
+ * RM9.288 (approved on PR #2349): garden-house, hillside-villa, townhouse, turning-stair and two-storey move. A stair's newels and handrail stand inside the
+ * opening of the slab above instead of in the slab. Putting back the old railings, those of the voids beside them
+ * and their `void-rail-trimmed-at-stair` rows gives the old values.
+ *
+ * RM9.547: courtyard-family moves. The assumed flat roof is open over its patio; no other node changes.
+ * RM8.6c (2026-12-25): relational and two-bed move. A passage named after its two rooms (`open between a and b` with
+ * no `id`) has its lining and casing, as one with an `id` had, except at an end where none of its wall is left. Taking
+ * those nodes and their ledger rows away, with the old `opening-trim-omitted` rows back, gives the old values.
  */
 export const NO_GROUND_GLBS: Readonly<Record<string, string>> = {
   "accessible.arch": "dd40ce66d84b073ea86a0c488c074917fae024829975633d49eafd84a5ed51a3",
-  "aquarium.arch": "5b61f722f6c4d2fdaa4e78dd7c65af62d8f17975fff6b83798be07d375132644",
-  "attached.arch": "9cb94a7fee8a1d1be2bb9c14de1beb661550ce66f05f42407bab42db85003193",
-  "bungalow.arch": "5d09b4a58c84bff34b3696c1008ab6893979b72ff1027106d99369e52c961ee4",
-  "classroom-block.arch": "f1ae26e409e789dc32d979d8758694c2b9fb82e83e9730c140dc92b8b5f99927",
-  "clinic.arch": "df524b98e5f810606b52e0f7c0f6e7b88f0432dc7ef0fe2bb7cb1d280410d6cf",
+  "aquarium.arch": "f103f1d7d81c56ca18e4ed10857be27feb251f3bd464fe7cc63244c700f06b4b",
+  "attached.arch": "532b189b51b5f3c579a764918ada54a68a5f92114cb6a34d3f41a08b634d894d",
+  "bungalow.arch": "826f83457593a69f1e4480eb9eca46c7b9963f85891ae4bf247d761c40af7c2f",
+  "classroom-block.arch": "1fadc91d41efe3e3abd97f1567c1ab6a1ba9821abae6f97a97ab3ef98ef8c94f", // RM9.510: a free wall end stops on its last point (was 1d249027). RM9.542: classroom-block's first pupil pan stands 25 mm along its wall (was 2dc8654e)
+  "clinic.arch": "a1a61eda7454e74c416b859e334c5ff1e78e52d05a5012357edd48ee9d0ca108",
   "corner-cafe.arch": "91e81f0e8f0a5b890e64a53988e9f007e776b8146d899d1e0e877174e1fa5a42",
-  "courtyard-family.arch": "9f9ce615864a9060eb5b74c23d88a0c30685e7e3f9620e8dad6f8ee07b741f7a",
+  "courtyard-family.arch": "61ea6b60a1b821268e45a6a4ea98c8e5f5b42781dff835eccd97f6cc1bd3f915",
   "courtyard-house.arch": "8b326609c7b787bdb0c5639bb1ee503a4b1e11d922f0d0494821936a39cbfffb",
-  "furnished-flat.arch": "116bcf32ed19bb155fbf2978d1ec4f5b8f7a4626b41f6246afc23ae41ba520a8",
-  "gallery-l.arch": "1f4c8f41d03c5aaa465c660c9ac90e66e30f6684afe34d211f9b7b516d4dec7d",
-  "garden-house.arch": "d9b4a7202721fb9dcf25eb258233d3a6df5ba4b534212f06194db88e2277b885",
-  "garden-loft.arch": "ced5e9028dff57043347a7769e1327ff00342144d2a841a4a6d7c365bcfdc283", // RM9.438: example source edited (was 35df1af3)
-  "hexagon-pavilion.arch": "e9cb58d9d7a5a29025abaafb660bce44edef5ad295a851907266862df08d75a0",
-  "hillside-villa.arch": "2a9ce4b6f1dc5f3c3d9ddbfd1e1bece2526f03145642a01ca7cb2870ee89b931",
+  "furnished-flat.arch": "1ceff6b5164f3798e4309ffb3c767a2401da7ce26f243677bbb1ea64f3b714b2",
+  "gallery-l.arch": "1e2dd5fb5c4decdf00cb876d91ca8baabc3ead09f0af5622f465e5634bd5c388",
+  "garden-house.arch": "c3177cf21a11a71d27c895a552e0678f27d213d61df2b82a18ae0c97d36e86d6",
+  "garden-loft.arch": "f6b17aa0c5a8ba04df80051749060ef73f1620e1024c9e9326136df566d087e9", // RM9.438: example source edited (was 35df1af3)
+  "hexagon-pavilion.arch": "e9cb58d9d7a5a29025abaafb660bce44edef5ad295a851907266862df08d75a0", // RM9.510: a free wall end stops on its last point (was 20ae57d7).
+  "hillside-villa.arch": "c85de94ae192f1ac1fbb6b7e1b6e6edbae246d1b59512fe34eec327b4a4fe8c7",
   "imports.arch": "302dd35e4b6f071c1472946eff0272bf2dbe1dba541bb7774f92d0a1b075c7e8",
-  "knob-flat.arch": "5d42b3119eb1d63a8a6860e9341b201b03f1536d2c4d62d78c1cfd8276ecfa97",
-  "laneway-house.arch": "6672e4937833d32e9eba25e9777251f7f3d7990b566d10e4998ad4273b86fdce",
-  "library.arch": "b19f85930e1bf2dc397fe325420dfd709ca2b55f83ed1501189fa60e56749981",
-  "materials.arch": "a4491ef71ba20709f9f970632881d648695100c88df40c34a68ee70ed43525f4", // RM9.424: the corner of two walls is mitred (was 32608081)
+  "knob-flat.arch": "f8855f0e7088d2e1bc895cfb9ef6094faa8da1f87f0f4dbea970f772c641c2a0",
+  "laneway-house.arch": "12ef84dd515e8b0db179943b6f7431f16c28d8aea444d34984d1aa391699d62d",
+  "library.arch": "db67f3e659a180cee99d2e37617ab3f3227322f8b6ed67ace62326c0d3040c4d",
+  "materials.arch": "94ff41ba4130e889f97a3a162020925fdb9306082306cbb13119d60988a16ff1", // RM9.424: the corner of two walls is mitred (was 32608081)
   "museum-wing.arch": "a9143e0a7950b7e2fc4fee74c0d7e29ddf2f99ada0f55d4e64802c44d0c9f83c",
   "museum-wings.arch": "895de6b8c64c1783ed8a03ee4a144663bdb9de6c790f0b011b307ad575177c58",
   "museum.arch": "28614f5fd5bd9c86a035eb7f0758fb548cb18e1cc828cf46c9f4ffd0b21e4ee3",
   "one-room.arch": "a179754c8a7e4c39d6b23f35a02a82444a72fa732d7360ac3ca77ee3a024a052",
   "parametric.arch": "9fc9e63fa39fb24101ab2a430201741f36b271515adf65b822d02fd120a78c58",
   "practice-office.arch": "4ceda5de140c5c2495f6f9bfe8fb8ce34f7c24ae0530bcdad49cf6d1ace848e7",
-  "relational.arch": "754a109d0859c816bdab186a035ce9b20bbcf6b8c90a38154f4fd0999446b40e",
+  "relational.arch": "7e362d0c2bde8853d98be440524a460321ceca62d4a4eaafee277ba5577f4d6b", // RM8.6c: a passage has its lining and casing (was 1ff31ff0)
   "remodel.arch": "3b06753d01a7a80a7cc81be03bbbb5df4c3179f66ae2ee6ec67aafe9e88a0b5e",
   "sheet-notes.arch": "8fb5ebf9aca6be8b8dbe9433b64633539026ed11e169ed5eff7132aaefdc1b0d",
   "studio.arch": "7a18485af7a7bdd29d138428b5519a8b2b17a4c97ceafc123a822d2f236b1642",
-  "terrace-row.arch": "fbe73d1c12ad158ef3fd752f3eeacec850f4e7db038c452067854734cd2c1f99",
+  "terrace-row.arch": "a5112a6c45246c0277e3f973ab62301a143bd0bd1468a6ea04d8393726a8cc1a",
   "themed.arch": "fac44c4b63f2bf89b3cb119d1fe9b481be55a7f3f6fc567e547caa427a3afb80",
-  "tiny-house.arch": "88b34b104cc1a266589c51f934ff6a15511461f570406c3a7947890bb125f8d2", // RM9.438: example source edited (was 5ea8711e)
-  "townhouse.arch": "3c18159edbeb9f0d6568911f54fe1e0379a1965fbae2004666ded8edbfb42cf7",
+  "tiny-house.arch": "38daab5fa05cfa64bed4b554ccbbe4f98445d7b6262cb160334ddeaa68ee99c4", // RM9.438: example source edited (was 5ea8711e)
+  "townhouse.arch": "3ce046e3cd09550fe7246c96dc1d28ea557c9c93385043ff782c0ac913ff7d73",
   "transit-hall.arch": "ed8dbb96bfd2033bd0890b1c7197d2757e98b9a5de0252b5ffd40adfc24a07a1",
-  "turning-stair.arch": "5b843d6aa80467c667afeb6cd05371d2571a6943333809c77c8aaba3d6afd900",
-  "two-bed.arch": "ab417a478bc85b77dee7e67bc43b2893472e4f3dee7f3c089bcf3b4cc24b1132",
-  "two-storey.arch": "15c1b539c1ae96715efccd4f954e892374102f712c01fa423c39564a2f5f8243", // RM9.438: example source edited (was 93340a48)
-  "s1-t-junction": "1cd87492f670e2f16ace6689b42a72f74a85b93da722596f1d3ece72ba26ec53",
-  "s10-angled-door": "9696edcc9b9347707b9efa4c83eeab4b255f67ba09ca0a31753804ba8dfa029d",
-  "s11-mixed-thick-low": "c94a990cc85dc2109e3f31072f7fffa34803cbb9fa17d0108a3cc0d6c9d2907e",
-  "s2-cross": "69a45d89d0fea16ed9ef86df67419312583c32c338fbf5efd8d1907c04831389",
-  "s3-y-60deg": "5ddaab3303d77e4ea2305a1cd7b2efc5b8098f178e407f35ae49b6f40e079a0b",
+  "turning-stair.arch": "d1bb98f3300230584fbe3d8ba6af358e46211de2d710462d7461e552c1fe3f6f",
+  "two-bed.arch": "2ada28ed627f99864f9c068e94e731e5460f5a5df27f9c85e2c65fbea1e61dd8", // RM8.6c: a passage has its lining and casing (was cee1fb23)
+  "two-storey.arch": "ec981e16f64c866360a43f074c668df83f66d14486ef4b178031a7a1f31090f3", // RM9.438: example source edited (was 93340a48)
+  "s1-t-junction": "9e7b6fa9b9dfe6020719fa53137f4af7aa1242e41f725c35f4eb2d92e39a784b",
+  "s10-angled-door": "9696edcc9b9347707b9efa4c83eeab4b255f67ba09ca0a31753804ba8dfa029d", // RM9.510: a free wall end stops on its last point (was 4e7e3b95).
+  "s11-mixed-thick-low": "c94a990cc85dc2109e3f31072f7fffa34803cbb9fa17d0108a3cc0d6c9d2907e", // RM9.510: a free wall end stops on its last point (was 8b9b2f4d).
+  "s2-cross": "69a45d89d0fea16ed9ef86df67419312583c32c338fbf5efd8d1907c04831389", // RM9.510: a free wall end stops on its last point (was 53c80421).
+  "s3-y-60deg": "727a27a08f0a2ee1e55aab81cd47118dc2ab84d212bcffe199069e2d0344a9e9", // RM9.510: a free wall end stops on its last point (was 49d836ed).
   "s4-mixed-height": "e89966048224de4570b946583e8a11ff0f834b497256782ac892a70b3f0f2f1a",
   "s5-door-on-arc": "0378e085cb1d29bbcdbd722639817259bf7eb494a0185845304ad3bb153f83bf",
-  "s6-acute-20deg": "ac71feb3019809b83a916b33e6541b2c35807cd9fbf98f6c01e695c2c751a9a7",
-  "s7-collinear-diff-thickness": "c0108dfc51ef858f81c752de988e00345a215d1e05f3ffb66302633a49fdd95f",
-  "s8-duplicate-overlap": "c60e256e3cf2baf192703d5465b338ba731723b660ed489463197eec2ca25b22",
-  "s9-sliver-parallel": "18ce8ce4f6f690f691eb660e719a72e7be0c002430b724058aabd9767477a50c",
+  "s6-acute-20deg": "d24b30e03b4c44e325475110da02ce2d8bb1842478bd6b83306c918ac26bef45", // RM9.510: a free wall end stops on its last point (was 0ead6b09).
+  "s7-collinear-diff-thickness": "cb683583ebcf0899425f0bd151d46f760199f6d667b8ad37afddd287ca1ee5a2", // RM9.510: a free wall end stops on its last point (was 7618b17b).
+  "s8-duplicate-overlap": "c60e256e3cf2baf192703d5465b338ba731723b660ed489463197eec2ca25b22", // RM9.510: a free wall end stops on its last point (was 1a0d2cab).
+  "s9-sliver-parallel": "b08aad24f42bd639fe03be44032537105e0b9e176bb712bbc14833ae2f56629e",
 };
 
 /**
  * The Mesh3D of every plan above and the viewer's ground plane over it (`replayPayload().ground`): the SHA-256
  * of both as JSON (card RM9.432, `test/outdoor-steps.test.ts`). None writes `steps`. Taken
  * with the package's `src/` at d26b029c4, which does not draw them; it moves as `NO_GROUND_GLBS` does.
+ *
+ * RM9.288 (approved on PR #2349): garden-house, hillside-villa, townhouse, turning-stair and two-storey move. A stair's newels and handrail stand inside the
+ * opening of the slab above instead of in the slab. Putting back the old railings, those of the voids beside them
+ * and their `void-rail-trimmed-at-stair` rows gives the old values.
+ *
+ * RM9.547: courtyard-family moves, its assumed flat roof open over the patio, and the ledger says so. library and
+ * s1-t-junction gain one ledger row each, `roof-over-no-room`; without it both give the old values.
+ * RM8.6c (2026-12-25): knob-flat, relational and two-bed move. A passage named after its two rooms (`open between a
+ * and b` with no `id`) has its lining and casing, as one with an `id` had, except at an end where none of its wall is
+ * left. Taking those nodes and their ledger rows away, with the old `opening-trim-omitted` rows back, gives the old
+ * values. knob-flat builds what it built: none of its passage's wall is left, and only its ledger row differs.
  */
 export const NO_STEPS_MESHES: Readonly<Record<string, string>> = {
   "accessible.arch": "53ba297a17834f9c11d05417d4b91bcaf059adbe89903f29b12915db534814b6",
-  "aquarium.arch": "0133bf946dcc45a5ff14fded7c52d06a5d722384a1712de328024975a1cfd736",
-  "attached.arch": "a734dc44aac26fa8e951a07ad95835f8c3ab1b3fe3087bc298fe2325e74aef2b",
-  "bungalow.arch": "d42037c695a25544054b9f8c4e083f121911a9f8bf25d9775841127589782014",
-  "classroom-block.arch": "6e602bb192104978f4dbda474e2189e508fa1f4abc41df372133997c7d95bc3e",
-  "clinic.arch": "c440f2c8cc4ee1e68685717add5f2c201eb4a18d8c93f4eb2dc09570529e3dd9",
+  "aquarium.arch": "b6cf5b6ae356d3919bc4c048142803c97af3ea86c8f77c92c35b425366535640",
+  "attached.arch": "dfc566ae8baf876afd41f765f51707fbd9f199aa4707e453a50fd23693488e44",
+  "bungalow.arch": "e2519e944c27868f458e35f43f9a216f24ca1b4d8b18e96f49803777ad5e2307",
+  "classroom-block.arch": "89316767cd8f5425c847349786c262b38f813973f8aab3954b29bb65f743b6fd", // RM9.510: a free wall end stops on its last point (was aebc1f61). RM9.542: classroom-block's first pupil pan stands 25 mm along its wall (was 3b0f7446)
+  "clinic.arch": "a7e56a353857e4d4d6ec1a19140f6b08d4464396d5eeae92d1b3587614191571",
   "corner-cafe.arch": "ca4533310c2282e53f31606663943dceb3779fbf7e9c979b74da5388b07738a1",
-  "courtyard-family.arch": "ee43bf655b136d71a5b46dd0427e9c06ee31dd30a0375b48cdefa13c003c5142",
+  "courtyard-family.arch": "fbe0063545d017ddf19bf71958b3e632ba223be4175de1c26d7470654065c83f",
   "courtyard-house.arch": "28453e95836c5cccde64b56ed60d17ca624db1dac0862424a35795d950bbab9d",
-  "furnished-flat.arch": "538595786ad064bcd60b13ade298594d426552199eebbbf519cc61c735fb81f1",
-  "gallery-l.arch": "623e9afdf81176fe8e608c00ea5470a7e7d9f5b6fd8b96f075f88dc12b38d904",
-  "garden-house.arch": "67cd67ab92e9c59cf311cae9c285987ea21d31ee1cd403e6ec7d22db14480d02",
-  "garden-loft.arch": "92343d64ad335c50d837342585b2d4bab72d53817bdd374e01605cbee8aba85e",
-  "hexagon-pavilion.arch": "3a16b4e4abae6723796588b26dda5356f4ab5d13f4e590482cfd297a0e84122a",
-  "hillside-villa.arch": "3fa73f6b8859f3b02f60607add08ea03e6d9fd8b3517866f56421723ff860d11",
+  "furnished-flat.arch": "ad2ae3c22d7da5b8b5e1f29895a9fb14a9b3c6ee649e3ae1a30dd6cb54076208",
+  "gallery-l.arch": "cbbee7b11b6c962918aa35d0d76cfe0a0d386c895930ffc1da4f9ac3b5ad71fa",
+  "garden-house.arch": "32123cb0e70131adc76de3927d40fdc0db94512d81cfec7c09019bc5c1913148",
+  "garden-loft.arch": "84dbab25285d05d779fec2dd8d17f25906a8398a2c6d3367faf30a19d9f79bba",
+  "hexagon-pavilion.arch": "3a16b4e4abae6723796588b26dda5356f4ab5d13f4e590482cfd297a0e84122a", // RM9.510: a free wall end stops on its last point (was dd7885d4).
+  "hillside-villa.arch": "215e4a914fb2b6d4d1ee8a5955e0adc198309def38ae4a5ad4a883806757f4bc",
   "imports.arch": "4f2190f700290bda98d5227f95ee358eb96fb6d3b26ac4126daaabf8ba13dbca",
-  "knob-flat.arch": "37a2096ee761086f57e32c5ba2036d0795f4eb9c427b9eefb3a5e4855242b562",
-  "laneway-house.arch": "dbf37ee6cc022fae7dd1d5916868a1a2e2921444701365ca0eb4eb2d766ae387",
-  "library.arch": "7d2c4b0a6a6920e3769d369498320cbf9bbb3b481de58d26beee3449a15dd54e",
-  "materials.arch": "ef07caf6d2fc7050bdc42cb0bf1dbf663b777d4f91c5aecb08d51307404a846b", // RM9.424: the corner of two walls is mitred (was 7921cee7)
+  "knob-flat.arch": "8e83d3debd16e4a4df16d077033352ac94998077c19e72158940ae9cc955c8bf", // RM8.6c: a ledger row alone (was b7392222)
+  "laneway-house.arch": "e78858b1b5866495f7a0a54ef132c44e3a416768abb0a150f05851c13001e89d",
+  "library.arch": "4691e8d50b197668753b48017864dcf51d4508921c62e81e2cd4fe848ffeb8ae",
+  "materials.arch": "f6726d3cf0479e35d4b7c78cec08b1188f8699944126d9dc0f9c14a731a94128", // RM9.424: the corner of two walls is mitred (was 7921cee7)
   "museum-wing.arch": "8f34648eacd50c21e9e2152bfb1ca55a3532bdcea15324285c1324f9a603c4ac",
   "museum-wings.arch": "9ccc2f318828ac41ad7cc0db763da44390ae5b893bcb30532ecd9a92c24d4165",
   "museum.arch": "d21a2d5bbfbc67ecf0c48c3061603986f21c61f02d25dc7c1c4d51ba82503fd3",
   "one-room.arch": "d676cbba1460cc52f6b998a8d9234f314f42928f754114d106ed048dc93b5f45",
   "parametric.arch": "5d335059855baab6d8bf5f623e04724892ad5dbb9fdc3c53479644b90def0323",
   "practice-office.arch": "e1852a3048fa5f992d4c0c5197f326b6394a902269037d6fd72d10f8c80a1f66",
-  "relational.arch": "f424d9c640550753a1e9f52b4e1429d781bf7d3bde973b409b453e603240d4ce",
+  "relational.arch": "dfb07b55eb0c9a9245b1b1befde97e5960ce657dfb3c0e8ea68774b3ac84ea91", // RM8.6c: a passage has its lining and casing (was 9d11c6d6)
   "remodel.arch": "ed3c657b58919b14e97e0f3c3d77330f976e98ce4ee4af40dfee95626abec83f",
   "sheet-notes.arch": "5abc4e3d09c8496d45b9d3b5a18acdd20a1f2cb7b19ea20e4c93c4ca6aa28e42",
   "studio.arch": "4bf7c9c425a909b7fba1d5194103768889c04b4da37b02b0e487a7a11de7da5d",
-  "terrace-row.arch": "77d37cc97c8a268f45ac96bc6bd633d91418735ea7c1a6570edcc1fb635dc27f",
+  "terrace-row.arch": "1f00c95aecaee640d4a2d7e8402842698e0de04089c077025aed70b7f4a0fefd",
   "themed.arch": "3ce4a1ed78d282ba29df63ec76cae5342e2ca06e660b3e5d4f0445f846d9de2e",
-  "tiny-house.arch": "7446a502e78dd3e0521fabc081542bd5b694af14c1fab50ceb3c36d8150ea8ed",
-  "townhouse.arch": "284486151f52f7ba14a2b579789fa6a11fec013cd9c76d326f7bab9fa1021cdb",
+  "tiny-house.arch": "0caa06baa51bafd26513ba6fbcd40831400c6b8caa9a7f32415607db4ff9ef02",
+  "townhouse.arch": "f0f46a6c0e59b348e04c95e82fa72f119ee1b3f13ca600e7d11b276ed86968f5",
   "transit-hall.arch": "b7f52edd310998acb44c74b318d9bc0306dc8009b6cbd4a0bfdb906cad96fca9",
-  "turning-stair.arch": "8cdbca38a733f680a2ae36465eca5f873a0d45cd3fdea6ad218c75ed0343b8f2",
-  "two-bed.arch": "bc1eef05ef01e23e9d61c025f568e6056da346496c6b4d1542a5292765f70cae",
-  "two-storey.arch": "bd74a8d60235b27b452bc2852cb35ddfec7b8e6b0d29596ec9dbad8afc209802",
-  "s1-t-junction": "c92ca231e0abfedaffbeb58696682ed9f3b92478c5895d26cf070d19790d0c86",
-  "s10-angled-door": "97c5612ab4e42484512df264e0a7c4b73980aafd62ed779e529af33e4dc70356",
-  "s11-mixed-thick-low": "f6f04cf1be8175cb1f0bd28b640004f6e24fd943bcdd716009f4df3974e7ad91",
-  "s2-cross": "accda73ff66820e2909ab69294eae158934cc568f68bfc9a633d1e3f666a5c2b",
-  "s3-y-60deg": "c7e058adca49ba52cb291446032856283fa5f4d4e605599932f24afd72a4a54e",
+  "turning-stair.arch": "135321e3a9ab6e0a00090f5b20cb13a16d080dfbff2825f6fccc6faf50d0ac58",
+  "two-bed.arch": "1f1265d2fb7f71a4d1c25484e408a458caaa5645dc7343396f1ae60d4aa70ba1", // RM8.6c: a passage has its lining and casing (was 00738913)
+  "two-storey.arch": "0f9a1048108ef3b6ddb70adb3b81371026d123bb97f8c51126f687a4499cb1d7",
+  "s1-t-junction": "50d06dc0ba8c41c7c612f268b3bd85dc617a7fcd0d696b3384c18c39a5f6a436",
+  "s10-angled-door": "97c5612ab4e42484512df264e0a7c4b73980aafd62ed779e529af33e4dc70356", // RM9.510: a free wall end stops on its last point (was 0d938f76).
+  "s11-mixed-thick-low": "f6f04cf1be8175cb1f0bd28b640004f6e24fd943bcdd716009f4df3974e7ad91", // RM9.510: a free wall end stops on its last point (was 18b13fc4).
+  "s2-cross": "accda73ff66820e2909ab69294eae158934cc568f68bfc9a633d1e3f666a5c2b", // RM9.510: a free wall end stops on its last point (was 485d6460).
+  "s3-y-60deg": "788596269dff109d8ed0181b2a6341fd95e90b47121ee78e85444ee4d4827c74", // RM9.510: a free wall end stops on its last point (was 52e92a75).
   "s4-mixed-height": "efd90e8fd24cbeea245bda6403208d2c1dd3e1116c9765e58036e3101cbe8c71",
   "s5-door-on-arc": "e9478a2721c0f806898ae61720773c76942f553a85876269d851ce1fa9f0d96f",
-  "s6-acute-20deg": "3ae925e889eb7a5295bb0927ab5b520b8ded4bd15c5519d22e84a61b3746d797",
-  "s7-collinear-diff-thickness": "231f0698ad83108fc4c32e09117cb81920228b5b3e85ea5af8f633960ddd525b",
-  "s8-duplicate-overlap": "b8931bd5c0827316da6be891d72ff475104726c24e31c3e0a7a2714b68bf545d",
-  "s9-sliver-parallel": "31c42b8b6641f812ceaf32a511c706b56d2447ec000338839baca6f84938c32d",
+  "s6-acute-20deg": "574a7c647a9502ad52c1397e0f3ff7605cb021b34511e19b14bf417cd5beeeb9", // RM9.510: a free wall end stops on its last point (was d5d235e5).
+  "s7-collinear-diff-thickness": "36512bc6b814fa8f2e3614e9e16fefb2f7de220073b916f386602f4082314703", // RM9.510: a free wall end stops on its last point (was 3f991914).
+  "s8-duplicate-overlap": "b8931bd5c0827316da6be891d72ff475104726c24e31c3e0a7a2714b68bf545d", // RM9.510: a free wall end stops on its last point (was ebac214b).
+  "s9-sliver-parallel": "661d52aae644709c9d27c266dea767286fcaea3b7b9e618f8f2c1c4990b9acd7",
 };

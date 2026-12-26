@@ -23,7 +23,7 @@ import type { Expr } from "./expr.js";
 import type { PaperSpec } from "./sheet.js";
 import type { SheetTextEntry } from "./sheet-text.js";
 import type { Theme } from "./theme.js";
-import { TITLE_FIELDS } from "./grammar/tokens.js";
+import type { REPEATED_SETTING_SLOTS } from "./setting-slots.js";
 
 export interface Point {
   x: number;
@@ -139,6 +139,13 @@ export interface WallNode extends NodeBase {
    * side (`E_RETAINING_SIDE` otherwise, and on a `between`/`around` wall).
    */
   retaining?: { side: RetainingSide; span: Span };
+  /**
+   * `load_bearing` (RM9.63): the author's annotation that this wall is load-bearing, written once
+   * between the head clauses. An annotation only, not a structural check: the compiler
+   * infers nothing from it, and `describe()` and `lint()` never read it. The wall draws a core band,
+   * the legend gains a row, and a DXF files it on its own layer on request. Absent unless written.
+   */
+  loadBearing?: true;
   /** Whether the polyline closes back to its first vertex. */
   closed: boolean;
   /**
@@ -204,7 +211,7 @@ export const AXIS_ALIGNS = Object.freeze({
 /** The cross axis each relational direction aligns ON. A horizontal relation
  *  (`right-of`/`left-of`) offsets its room vertically, so its alignment edge is a
  *  vertical one, and vice versa. Read by `elements/room.ts`'s `E_ROOM_ALIGN_AXIS`
- *  check; it mirrors the `"v"`/`"h"` argument `layout.ts`'s `place()` passes to
+ *  check; it mirrors the `"v"`/`"h"` argument `rel-place.ts`'s `relativeAt()` passes to
  *  `alignOffset`, and the two are pinned equal by test. */
 export const REL_DIR_AXIS = Object.freeze({
   "right-of": "v",
@@ -214,7 +221,7 @@ export const REL_DIR_AXIS = Object.freeze({
 } as const);
 
 /**
- * The centring edge of each axis. `layout.ts`'s `alignOffset` honours **both spellings
+ * The centring edge of each axis. `rel-place.ts`'s `alignOffset` honours **both spellings
  * on both axes** (`if (align === "middle" || align === "center")`), so a centring word
  * is never an axis mismatch — it is the one place the two rows of {@link AXIS_ALIGNS}
  * deliberately overlap, and the reason the per-direction accept-sets are 4/4 rather
@@ -322,7 +329,7 @@ export interface RoomRel {
    * (and `format.ts` can re-emit the source it was given rather than deleting it).
    *
    * Without it the parser would have to cast the word to `RelAlign` unchecked, and
-   * `align sideways` would match no branch of `layout.ts`'s `alignOffset` and fall
+   * `align sideways` would match no branch of `rel-place.ts`'s `alignOffset` and fall
    * through to the leading edge — the plan drawing itself as `align top` with **zero
    * diagnostics**, a silent wrong position.
    * Mutually exclusive with {@link align} — a legal word sets that and leaves this
@@ -363,6 +370,19 @@ export interface FloorBoards {
   originSpan?: Span;
 }
 
+/** The four edges of a rectangular room, in the order its `faces` clauses and reports name them. */
+export const ROOM_EDGES = Object.freeze(["left", "right", "top", "bottom"] as const);
+export type RoomEdge = (typeof ROOM_EDGES)[number];
+/** The two classes `walls from rooms` derives, which a `clear` room's `faces` clause names. */
+export const ROOM_FACE_CLASSES = Object.freeze(["partition", "exterior"] as const);
+export type RoomFaceClass = (typeof ROOM_FACE_CLASSES)[number];
+/** One `faces <edge> <class>` clause of a `clear` room; `span` covers it from its keyword. */
+export interface RoomFace {
+  edge: RoomEdge;
+  as: RoomFaceClass;
+  span: Span;
+}
+
 export interface RoomNode extends NodeBase {
   kind: "room";
   /** `floor tile`: a hatch over the room's floor. A drawing fact. */
@@ -397,6 +417,17 @@ export interface RoomNode extends NodeBase {
   size?: { w: Expr; h: Expr };
   /** The written `size`, for `W_GRID_SNAPPED` and `W_LENGTH_IN_METRES` (RM1.4). No semantics. */
   sizeSpan?: Span;
+  /**
+   * `clear <W>x<D>` in place of `size` (ADR 0039): the room's clear width and depth, face to
+   * face, as a tape reads them. Input only: the resolver adds half of each edge's wall and from
+   * there the room is the one `size` would have written. Absent unless written.
+   */
+  clear?: { w: Expr; h: Expr };
+  /** The written `clear` value, for its diagnostics. */
+  clearSpan?: Span;
+  /** `faces <edge> partition|exterior` clauses, in source order: the class a `clear` room takes
+   *  an edge's wall to be, where the default is wrong. Absent unless written. */
+  faces?: RoomFace[];
   /** Label as a string-interpolation template, evaluated at resolve. */
   label?: Expr;
   /** Explicit label/area anchor (`label "…" at (x,y)`) — for a concave polygon whose
@@ -499,6 +530,10 @@ export interface DoorNode extends NodeBase {
   /** `hinge near start|end` — hinge at the door-segment end nearer the wall's
    *  start/end point, independent of traversal wording. Exclusive with `hinge`. */
   hingeNear?: DoorHingeNear;
+  /** `on <stair>.landing [<n>]` — the door stands on that landing of a turning stair, not on the
+   *  floor (card RM9.478). `n` as written, counted from 1 as a person climbs; `span` is the
+   *  clause's (`E_DOOR_LANDING`). */
+  landing?: { stair: string; n?: number; span: Span };
   /** `slide left|right` — which way the panel travels to open, measured along the
    *  host wall's traversal direction exactly as `hinge` is. Sliding family only. */
   slide?: DoorSlideDir;
@@ -685,7 +720,7 @@ export interface FurnitureNode extends NodeBase {
    * (`start === end`, the end of the placement, `size` or `label`, whichever is later: a
    * clause boundary, so the inserted clause parses in any order). Recorded by the parser purely so a diagnostic
    * fix can rewrite the fixture's orientation with correct offsets
-   * ({@link import("../fix-producers.js").fixtureRotateFix}); it carries no
+   * ({@link import("../lint-fix-producers.js").fixtureRotateFix}); it carries no
    * semantics and never affects output.
    */
   rotateSpan?: Span;
@@ -774,7 +809,7 @@ export interface DimNode extends NodeBase {
    * (`start === end`, always *before* the optional trailing `text "…"`, which the
    * grammar requires to come last). Recorded by the parser purely so a diagnostic
    * fix can re-tier the dimension with correct offsets
-   * ({@link import("../fix-producers.js").dimBumpFix}); it carries no semantics and
+   * ({@link import("../lint-fix-producers.js").dimBumpFix}); it carries no semantics and
    * never affects output.
    */
   offsetSpan?: Span;
@@ -836,11 +871,15 @@ export interface StairNode extends NodeBase {
 /** The word of a last winder landing's `turn` clause: the sense of `describe`'s `turn`. */
 export type StairTurnWord = "left" | "right";
 
-/** One rectangle of a block `stair`: `flight|landing at (x,y) size WxH [winders <n> [turn left|right]]`. */
+/** One rectangle of a block `stair`: `flight at (x,y) size WxH [risers <n>]` or
+ *  `landing at (x,y) size WxH [winders <n> [turn left|right]]`. */
 export interface StairPiece {
   kind: "flight" | "landing";
   at: ExprPoint;
   size: { w: Expr; h: Expr };
+  /** On a flight only: its risers, the one onto the landing or floor at its head included, so it has
+   *  one tread fewer. Absent, its treads are drawn from its run. */
+  risers?: Expr;
   /** On a landing only: the tapered steps (winders) it is divided into, instead of a level
    *  landing. A quarter turn of `width` × `width`; a winder is never a true helix. */
   winders?: Expr;
@@ -899,6 +938,10 @@ export interface RoofNode extends NodeBase {
    * side. Absent = the outline alone, as before. Data only: they draw nothing.
    */
   slope?: RoofSlope;
+  /** `eaves <mm>` after the outline, with neither {@link slope} nor {@link edges}: a flat roof's top (card RM9.464). */
+  eaves?: Expr;
+  /** The `eaves` clause, word to value, for its `E_HEIGHT_RANGE`. */
+  eavesSpan?: Span;
   /**
    * The faces of a roof by edge (card RM9.140, `edges eave|verge|wall … pitch <deg>
    * [eaves <mm>]`): one word per written point, edge `i` running from point `i` to `i + 1`. Absent =
@@ -1247,7 +1290,7 @@ export interface StripNode extends NodeBase {
  * A plan is either single-storey (no `level` block anywhere, the historical shape) or
  * entirely made of level blocks: a drawable statement sitting beside a level block is
  * `E_LEVEL_MIX`. Plan-level *settings* ({@link PLAN_SETTING_KEYWORDS}), the plan-global scope
- * (`let`/`set`/`component`/`import`), a `keep stacked` and a plan-level-only element (the
+ * (`let`/`set`/`component`/`import`), a `keep stacked` or `keep site` and a plan-level-only element (the
  * `section` mark) stay OUTSIDE the levels and apply to every one of them — one building, one
  * sheet spec, one set of components.
  *
@@ -1530,10 +1573,13 @@ export type KeepRef =
   | { t: "axis"; label: string; span: Span }
   | { t: "el"; id: string; segment?: number; span: Span };
 
-/** The grade of a `keep` (the IFC `IfcConstraintEnum` ladder); `hard` is the default. */
+/** The grade of a `keep` (the IFC `IfcConstraintEnum` ladder); `hard` is the default, and
+ *  `advisory` for the forms that read the lot (ADR 0038; `keepGradeOf`, `src/keep.ts`). */
 export type KeepGrade = "hard" | "soft" | "advisory";
 
-/** The seven forms of a `keep`, by their measure. */
+/** The forms of a `keep`, by their measure: the seven of ADR 0033, and the three that read the lot
+ *  (ADR 0038): the author's own setbacks, site coverage (`max`, the percentage as written) and
+ *  floor area ratio. */
 export type KeepForm =
   | { form: "align"; refs: KeepRef[] }
   | { form: "equal"; measure: "width" | "depth"; refs: KeepRef[] }
@@ -1541,7 +1587,10 @@ export type KeepForm =
   | { form: "min-clear"; room: KeepRef; mm: Expr }
   | { form: "on-axis"; axis: KeepRef; wall: KeepRef }
   | { form: "stacked"; target: KeepRef; levels: Expr[] }
-  | { form: "fixed"; datum: KeepRef; mm: Expr };
+  | { form: "fixed"; datum: KeepRef; mm: Expr }
+  | { form: "site-setback"; sides: { side: "front" | "side" | "rear"; mm: Expr }[] }
+  | { form: "site-coverage"; max: Expr }
+  | { form: "site-far"; max: Expr };
 
 /**
  * `keep <form> [hard|soft|advisory]` — a declared invariant `compile()` checks and never solves
@@ -1581,8 +1630,8 @@ export type Statement =
 /**
  * Statement kinds that may sit at plan level in a MULTI-STOREY plan (beside the `level`
  * blocks): the plan-global scope only — `let` bindings, `set` defaults, an `assign`, and
- * an already-reported parse `error` — and a `keep`, which draws nothing: a `stacked` keep
- * belongs at the root, and any other form there is refused at resolve (`E_KEEP_PLACEMENT`, ADR
+ * an already-reported parse `error` — and a `keep`, which draws nothing: a `stacked` keep and
+ * the `site` forms (ADR 0038) belong at the root, and any other form there is refused at resolve (`E_KEEP_PLACEMENT`, ADR
  * 0033), once for the plan rather than per storey. Anything else draws, so it belongs to exactly one
  * storey and mixing it with levels is `E_LEVEL_MIX`. (Settings, `component`s and
  * `import`s are not body statements at all — they are plan fields — so they are always
@@ -1627,13 +1676,13 @@ export const PLAN_SETTING_KEYWORDS = Object.freeze([
 
 /**
  * What may stay beside the `level` blocks, as one phrase: the settings ({@link PLAN_SETTING_KEYWORDS}),
- * the declarations, the plan-global scope ({@link LEVEL_SHARED_KINDS}), a `keep stacked` and the
+ * the declarations, the plan-global scope ({@link LEVEL_SHARED_KINDS}), a `keep stacked` or `keep site` and the
  * plan-level-only element (the `section` mark). `E_LEVEL_MIX`'s catalogue remedy (`LEVEL_MIX_FIX`,
  * `src/level-mix-fix.ts`) reads it, and `test/levels.test.ts` fails when a plan-level form is missing from it.
  */
 export const LEVEL_MIX_STAYS_OUTSIDE =
   `settings (${PLAN_SETTING_KEYWORDS.map((k) => `\`${k}\``).join("/")}), \`component\`/\`import\` declarations, ` +
-  "the plan-global `let`/`set`, a `keep stacked` and a plan-level `section` mark";
+  "the plan-global `let`/`set`, a `keep stacked` or `keep site`, and a plan-level `section` mark";
 
 /** `component NAME(params) { body }` — a reusable parameterised sub-plan. */
 export interface ComponentDef {
@@ -1785,30 +1834,6 @@ export type Hemisphere = (typeof HEMISPHERES)[number];
 export const SITE_FIELDS = Object.freeze(["street", "hemisphere", "boundary", "ground", "datum", "terrain"] as const);
 export type SiteField = (typeof SITE_FIELDS)[number];
 
-/**
- * The settings a plan writes once, where a second statement silently overrides the first (last
- * wins): each one a second time is `W_SETTING_REPEATED` (RM-D145), spanned on the later statement
- * with the earlier one `related`. The plan-level statements by the words that start them, then every
- * field of one `site { … }` block and of one `title { … }` block (`TITLE_FIELDS`,
- * `src/grammar/tokens.ts`). What repeats legitimately (lists that append, flags that only turn on,
- * keyed maps that merge) or is refused already is not here; `test/tables/setting-repeats.ts` says
- * which, and `test/setting-repeated.test.ts` checks this list against the parser's own words.
- */
-export const REPEATED_SETTING_SLOTS = Object.freeze([
-  "units",
-  "grid",
-  "paper",
-  "scale",
-  "height",
-  "datum level",
-  "north",
-  "dims auto",
-  "title",
-  "theme",
-  "theme from",
-  ...SITE_FIELDS.map((f) => `site … ${f}` as const),
-  ...TITLE_FIELDS.map((f) => `title … ${f}` as const),
-] as const);
 export type RepeatedSettingSlot = (typeof REPEATED_SETTING_SLOTS)[number];
 
 /**
@@ -2116,6 +2141,10 @@ export interface PlanNode {
    *  ({@link import("./lexer.js").LexResult.imperial}); absent when none. Read only by a near-miss
    *  hint (UF.13). Not carried by `arch fmt`, which writes millimetres, nor by `astToJson`. */
   imperial?: number;
+  /** The suffix a refused `units ft` or `units in` (`feet`, `inches`, …) meant, and the source, whose
+   *  text at a length's span says whether it is a bare number: for the hint of `W_LENGTH_IN_METRES`
+   *  (RM9.33). Absent on every plan that parses; `astToJson` never carries it. */
+  unitMeant?: { unit: "ft" | "in"; src: string };
   /** Byte offset just past the body's opening `{` — lets the formatter tell
    *  file-header comments (before it) from in-body comments. */
   bodyStart?: number;

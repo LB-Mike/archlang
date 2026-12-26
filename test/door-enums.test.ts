@@ -38,7 +38,7 @@ import {
   enumList,
 } from "../src/grammar/tokens.js";
 import { assertClauseShapes, assertDoorVocab, renderGbnf } from "../scripts/gen-gbnf.js";
-import { ORDER_FREE_STATEMENTS } from "../src/clause-order.js";
+import { ORDER_FREE_STATEMENTS } from "../src/clause-order-lists.js";
 import { assertDoorEnumsRendered, doorKindClauses, ELEMENT_GRAMMAR } from "../scripts/gen-llm-spec.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -394,7 +394,7 @@ suite("door enums — the behaviour the table drives", () => {
             { x: 4000, y: 3000 },
             { x: 0, y: 3000 },
           ],
-          close: true,
+          closed: true,
         },
       ],
       openings: [{ kind: "door", x: 2000, y: 0, width: 900, hinge }],

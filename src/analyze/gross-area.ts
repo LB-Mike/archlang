@@ -35,13 +35,8 @@
  * shell that an exterior wall divides is refused (`exterior-ring-subdivided`), since nothing says
  * which side is the building.
  *
- * **A small gap in the shell.** The drawing stops a free wall end flush at its end point, so two ends
- * that nearly meet leave the ring open. When joining the walls with their free ends square-capped
- * (half a thickness past the end point, `joinWallSetAcrossGaps`) closes a building that the flush
- * join leaves open, the storey is read from that join: the gap is measured as if it were closed.
- * Otherwise the flush join is the reading, so a free-standing run keeps its drawn length and a wing
- * wall that stops just short of the far side does not divide the floor. A gap wider than the caps
- * is an open shell.
+ * **A small gap in the shell.** Two ends that nearly meet keep their square caps (`src/geometry/free-ends.ts`),
+ * which close a gap no wider than the two of them: it is measured as closed. A wider gap is an open shell.
  *
  * A storey with no floor that counts is `no-closed-exterior-ring` (walls-first plans whose shell
  * is an unjoined run, room-only sketches, open sites, rings with every room outside them). The
@@ -62,7 +57,9 @@
  *
  * **Where it runs.** `describe()` (its storey summary; `validateIntent` reads it there), and
  * `lint()` through {@link exteriorRuns}, the same tree read for what the figure does not add
- * (`src/analyze/open-shell.ts`). It is never computed inside `compile()`: the accessible-SVG caption (`compile(…, { accessible:
+ * (`src/analyze/open-shell.ts`). The tree both read is built in `./exterior-tree.ts`, which a plan
+ * that writes a `keep site …` also reads inside a compile handed the keeps' reader, paying for it on
+ * the step meter (`src/keep-site.ts`); this module and its figure are not on that path. The figure is never computed inside `compile()`: the accessible-SVG caption (`compile(…, { accessible:
  * true })` → `captionForPlan`, `src/describe/caption.ts`) reads only the plan name, the rooms, the
  * centreline total and the entrances, and that module does not import this one. So `compile()`'s step and drawing budgets need no charge
  * for it (`test/brief-bound-caption.test.ts` counts zero calls there). Measured on the 300-ring
@@ -78,13 +75,13 @@
  */
 
 import type { Point } from "../ast.js";
-import { segmentsOfWall } from "../geometry.js";
+import { hasClosingSegment, segmentsOfWall } from "../geometry.js";
 import { arcPointAt } from "../geometry/arc.js";
-import { type EdgeLoop, edgeMid, loopArea, loopBBox, loopWinding } from "../geometry/band.js";
+import { loopWinding } from "../geometry/band.js";
 import type { GridBox } from "../geometry/grid-index.js";
 import { roomAreaMm2, roomExtent } from "../geometry/room-ring.js";
 import type { RRoom, RWall } from "../ir.js";
-import { type JoinedWallSet, joinWallSet, joinWallSetAcrossGaps } from "../wall-lowering.js";
+import { type ExteriorTree, exteriorTree, MAX_GROSS_AREA_TESTS } from "./exterior-tree.js";
 import {
   boxesMeet,
   curvesOfLoop,
@@ -98,8 +95,9 @@ import {
   roomRegion,
   splitCurves,
 } from "./net-area.js";
-import { isOpenAir } from "./rooms.js";
-import { MAX_FACE_WALL_SEGMENTS, MAX_WALL_CONTACTS, wallContacts } from "./wall-faces.js";
+import { isOpenAir } from "./room-kinds.js";
+
+export { exteriorTree, MAX_GROSS_AREA_TESTS } from "./exterior-tree.js";
 
 /** Why a storey has no gross internal area (see the module header). */
 export type GrossAreaReason =
@@ -120,120 +118,6 @@ export const GROSS_AREA_REASONS: readonly GrossAreaReason[] = [
 
 /** A storey's gross internal area in mm² and how many floors it sums, or why there is none. */
 export type GrossArea = { ok: true; mm2: number; floors: number } | { ok: false; reason: GrossAreaReason };
-
-/**
- * The most containment tests (outline loops × outline edges) one storey's figure may cost. The
- * exterior walls of a shipped storey join into a handful of loops; this is far above any.
- */
-export const MAX_GROSS_AREA_TESTS = 4_000_000;
-
-const segmentCount = (walls: readonly RWall[]): number =>
-  walls.reduce((n, w) => n + (w.closed && w.points.length > 2 ? w.points.length : Math.max(0, w.points.length - 1)), 0);
-
-/** The storey's exterior walls joined into nesting loops: one reading, two readers. */
-interface ExteriorTree {
-  shell: RWall[];
-  outline: EdgeLoop[];
-  /** Each loop's signed area: positive for an outer loop, negative for a hole. */
-  signed: number[];
-  boxes: GridBox[];
-  /** Each loop's parent in {@link outline}, `-1` for an outermost loop. */
-  parent: number[];
-  children: number[][];
-  /** The edges of {@link outline}, the count the containment tests are charged by. */
-  edges: number;
-}
-
-/**
- * One storey's tree, kept for the two readers of one `ir.walls`: `describe()` asks for the figure and
- * for what it leaves out, and the joinery need not run twice. That array is never written after resolve.
- */
-const TREES = new WeakMap<readonly RWall[], ExteriorTree | "too-much-work" | null>();
-
-/** {@link buildExteriorTree}, once per storey's walls. */
-function exteriorTree(walls: readonly RWall[]): ExteriorTree | "too-much-work" | null {
-  if (!TREES.has(walls)) TREES.set(walls, buildExteriorTree(walls));
-  return TREES.get(walls) ?? null;
-}
-
-/** The exterior outline as a tree (see the module header): `null` when the storey has no exterior
- *  band at all, `"too-much-work"` past a cap. */
-function buildExteriorTree(walls: readonly RWall[]): ExteriorTree | "too-much-work" | null {
-  const shell = walls.filter((w) => w.category === "exterior" && w.thickness > 0);
-  if (shell.length === 0) return null;
-  // Charged before the joinery, with the walled-face rules' own counts.
-  if (segmentCount(shell) > MAX_FACE_WALL_SEGMENTS) return "too-much-work";
-  if (wallContacts(shell, MAX_WALL_CONTACTS) > MAX_WALL_CONTACTS) return "too-much-work";
-  // The band before any opening is cut: a door in the shell leaves the enclosure closed.
-  const solid = shell.map((w) => ({ ...w, openings: [] }));
-  const flush = treeOf(shell, joinWallSet(solid, []));
-  // Closed walls alone have no free end to carry across a gap.
-  if (flush === null || flush === "too-much-work" || shell.every((w) => w.closed)) return flush;
-  const across = treeOf(shell, joinWallSetAcrossGaps(solid));
-  if (across === null || across === "too-much-work") return flush;
-  return closedBuildings(across) > closedBuildings(flush) ? across : flush;
-}
-
-/** How many outermost loops enclose anything. */
-const closedBuildings = ({ parent, children }: ExteriorTree): number =>
-  parent.filter((p, i) => p === -1 && children[i]!.length > 0).length;
-
-/** One join's outline, nested into a tree. */
-function treeOf(shell: RWall[], joined: JoinedWallSet | null): ExteriorTree | "too-much-work" | null {
-  if (!joined) return null;
-  const outline = joined.result.outline.filter((l) => l.length > 0);
-  const edges = outline.reduce((n, l) => n + l.length, 0);
-  // Charged before the containment pass: each loop is tested against every larger loop.
-  if (outline.length * edges > MAX_GROSS_AREA_TESTS) return "too-much-work";
-
-  const signed = outline.map(loopArea);
-  const boxes = outline.map(loopBBox);
-  // Smallest first, so the first larger loop that winds round a point is its parent.
-  const rank = outline.map((_, i) => i).sort((a, b) => Math.abs(signed[a]!) - Math.abs(signed[b]!) || a - b);
-  const rankOf = new Array<number>(outline.length);
-  rank.forEach((i, r) => {
-    rankOf[i] = r;
-  });
-  // A loop's parent: the smallest other loop around the middle of its first edge. The loops
-  // never cross, so every point of a loop has the same parent.
-  const parent = outline.map((l, i) => {
-    const p = edgeMid(l[0]!);
-    for (let r = rankOf[i]! + 1; r < rank.length; r++) {
-      const j = rank[r]!;
-      const b = boxes[j]!;
-      if (p.x < b.minX || p.x > b.maxX || p.y < b.minY || p.y > b.maxY) continue;
-      if (loopWinding(outline[j]!, p) !== 0) return j;
-    }
-    return -1;
-  });
-  const children = outline.map(() => [] as number[]);
-  parent.forEach((pj, i) => {
-    if (pj >= 0) children[pj]!.push(i);
-  });
-  return { shell, outline, signed, boxes, parent, children, edges };
-}
-
-/** Outer faces of closed buildings, including the faces looking into a courtyard.
- * A detached run encloses nothing. A pavilion nested in a court is a building again. */
-export function buildingOutlines(walls: readonly RWall[]): EdgeLoop[] | "too-much-work" {
-  const tree = exteriorTree(walls);
-  if (tree === "too-much-work") return tree;
-  if (!tree) return [];
-  const { outline, parent, children } = tree;
-  const buildings = outline.flatMap((_, i) => (parent[i] === -1 ? [i] : []));
-  const loops: EdgeLoop[] = [];
-  for (const building of buildings) {
-    if (!children[building]!.length) continue;
-    loops.push(outline[building]!);
-    for (const floor of children[building]!)
-      for (const island of children[floor]!)
-        for (const court of children[island]!) {
-          loops.push(outline[court]!);
-          for (const nested of children[court]!) buildings.push(nested);
-        }
-  }
-  return loops;
-}
 
 /** The holes of an outermost loop: the floors that building encloses, one unless something divides it. */
 const floorsOf = ({ signed, parent, children }: ExteriorTree, building: number): number[] =>
@@ -410,7 +294,7 @@ export function exteriorRuns(walls: readonly RWall[]): ExteriorRuns | "too-much-
   if (tree === "too-much-work") return tree;
   const { shell, outline, signed, boxes, parent, children, edges } = tree;
   const outer = outline.flatMap((_, i) => (parent[i] === -1 && signed[i]! > 0 ? [i] : []));
-  if (outer.length === 0 || shell.every((w) => w.closed)) return none;
+  if (outer.length === 0 || shell.every(hasClosingSegment)) return none;
   // Charged before the walk: a wall is tested against each loop until one holds it.
   if (shell.length * edges > MAX_GROSS_AREA_TESTS) return "too-much-work";
   const runs = new Map<number, RWall[]>(outer.map((i) => [i, []]));

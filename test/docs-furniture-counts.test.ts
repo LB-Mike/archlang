@@ -3,21 +3,18 @@
  * symbol catalogue, the outdoor families, the handed families, and the families the furnished example uses.
  */
 
+import { resolve } from "../src/resolve-full.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { describe as describeSource } from "../src/index.js";
-import {
-  CANONICAL_FIXTURES,
-  FIXTURE_CATEGORIES,
-  canonicalFixture,
-  fixtureGlyph,
-} from "../src/elements/fixtures-glyphs.js";
+import { FIXTURE_CATEGORIES, fixtureGlyph } from "../src/elements/fixtures-glyphs.js";
+import { CANONICAL_FIXTURES } from "../src/elements/fixture-families.js";
+import { canonicalFixture } from "../src/elements/fixture-families.js";
 import * as outdoorModule from "../src/elements/glyphs-outdoor.js";
 import { marksEqual, mirrorNode } from "../src/elements/glyph-chirality.js";
 import { defaultFootprint } from "../src/fixtures-catalog.js";
 import { parse } from "../src/parser.js";
-import { resolve } from "../src/ir.js";
-import { toScene } from "../src/scene-build.js";
+import { toScene } from "../src/scene-plain.js";
 import type { RenderSizes } from "../src/scene.js";
 import { DEFAULT_THEME } from "../src/theme.js";
 

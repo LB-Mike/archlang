@@ -8,9 +8,9 @@
  * lattice of its own: nothing here reads the resolver's own idea of a flight to check itself.
  */
 
+import { resolvePlan } from "../src/resolve-full.js";
 import { describe, expect, it } from "vitest";
-import { resolvePlan } from "../src/analyze.js";
-import { statementExprs } from "../src/cursor.js";
+import { statementExprs } from "../src/cursor-walk.js";
 import { exprSpan } from "../src/expr.js";
 import {
   compile,
@@ -32,23 +32,16 @@ import type { RRoom, RStair } from "../src/ir.js";
 import { MAX_ELEMENTS } from "../src/ir.js";
 import { LINT_RULES } from "../src/lint.js";
 import { buildLintContext } from "../src/lint/context.js";
+import { roofsAbove } from "../src/lint/roofs-above.js";
 import { resolveRuleset } from "../src/lint/ruleset.js";
 import { lintStoreys } from "../src/lint/storeys.js";
 import { parse } from "../src/parser.js";
 import { BUILTIN_REGISTRY } from "../src/registry.js";
+import { NO_WALLS } from "../src/wall-band.js";
 import type { SceneNode } from "../src/scene.js";
-import {
-  boardedFlight,
-  entryEdges,
-  flightsOf,
-  piecesOf,
-  roomOfVertical,
-  runAxis,
-  tailEdge,
-  verticalObstacles,
-  verticalRect,
-  verticalsOf,
-} from "../src/vertical.js";
+import { boardedFlight, flightsOf, piecesOf, runAxis, tailEdge, verticalRect, verticalsOf } from "../src/vertical.js";
+import { entryEdges } from "../src/vertical-entry.js";
+import { roomOfVertical, verticalObstacles } from "../src/vertical-links.js";
 import {
   BLOCK_STAIRS,
   type BlockStair,
@@ -525,7 +518,7 @@ describe("no surface falls over on the form", () => {
     expect(facts.verticals?.length).toBe(1);
     expect(lintWithCoverage(src).diagnostics.length).toBeGreaterThanOrEqual(0);
     expect(taste(src).score).toBeDefined();
-    // Plan JSON has no stair, and says the statement is dropped.
+    // Plan JSON lists the stair to be read and cannot write it back, so the statement is dropped.
     expect(planToJson(src).dropped).toContainEqual({ clause: "stair", count: 1, ids: ["s"] });
     // `finish` keeps its furniture off every piece, through the same zones lint reads.
     const done = finish(src).source;
@@ -737,8 +730,11 @@ describe("every reader of the footprint reads the pieces, not the box", () => {
     const s = stairOf(src);
     const box = { x: s.at.x + s.size.w / 2, y: s.at.y + s.size.h / 2 };
     expect(box.x).toBeLessThan(3000 + 500);
-    expect(roomOfVertical(s, rooms)).toBe("b");
-    expect(roomOfVertical({ ...s, dir: "down", _tail: "left" }, rooms)).toBe("a");
+    expect(roomOfVertical(s, rooms, NO_WALLS)).toBe("b");
+    // Coming down, it is boarded at the head of the last flight, in the first room. Resolved from
+    // `dir down` as written (RM9.567): the room is read beyond the boarded flight's own tail, which a
+    // `dir` swapped on the resolved `dir up` stair would leave at the landing.
+    expect(roomOfVertical(stairOf(src.replace("dir up", "dir down")), rooms, NO_WALLS)).toBe("a");
   });
 
   it("furniture in the notch is on nothing, on a piece it is on the stair", () => {
@@ -747,7 +743,10 @@ describe("every reader of the footprint reads the pieces, not the box", () => {
     const on = (src: string) => lint(src).filter((d) => d.code === "W_FURNITURE_ON_STAIR").length;
     expect(on(with_("sofa", "(1500,1500)"))).toBe(0);
     expect(on(with_("sofa", "(200,200)"))).toBe(1);
-    expect(on(with_("sofa", "(1800,200)"))).toBe(1);
+    // At 2000 mm of the 3000 mm rise, the 6 + 7 risers put the cutoff on the second flight
+    // at x = 1100 + 1800 × (13 × 2/3 − 6) / 7 ≈ 1786 mm. The sofa at x 1800 clears it.
+    expect(on(with_("sofa", "(1700,200)"))).toBe(1);
+    expect(on(with_("sofa", "(1800,200)"))).toBe(0);
     expect(on(with_("sofa", "(200,1400)"))).toBe(1);
   });
 
@@ -759,10 +758,10 @@ describe("every reader of the footprint reads the pieces, not the box", () => {
       "door id=ds at (3000,500) width 800 wall mid swing into hall",
     ).replace("units mm", "units mm\n  height 2200");
     expect(codes(over)).toEqual([]);
-    // The leaf reaches x 2200. A 2100 mm head of 2200 mm is 3055 of the 3200 mm of flights: 1655 of
-    // the last, which runs east from x 1100, so that flight is in the way up to x 2755.
+    // The leaf reaches x 2200. A 2100 mm head of 2200 mm is 12.4 of the 6 + 7 risers: 6.4 of the last
+    // 7, which run 1800 mm east from x 1100, so that flight is in the way up to x 2748.
     expect(swings(over)).toBe(1);
-    // Of the default 3000 mm it is 2240: up to x 1940. The leaf passes under the high end.
+    // Of the default 3000 mm it is 9.1 risers: up to x 1897. The leaf passes under the high end.
     expect(swings(over.replace("  height 2200\n", ""))).toBe(0);
   });
 
@@ -1297,7 +1296,8 @@ ${extra}
     expect(codes(src)).toEqual([]); // so that an empty answer is about the rule, not a broken plan
     const { ir, levels: stops } = resolvePlan(src);
     const rules = resolveRuleset();
-    return lintStoreys(ir!, stops, rules.tolMm).flatMap((st) => {
+    // With the roof reader, as `lint()` builds them: a stair's hint is read under the roof of the storey below too.
+    return lintStoreys(ir!, stops, rules.tolMm, { roofs: roofsAbove }).flatMap((st) => {
       let filed = false;
       const sink = (reason: string): void => {
         if (reason === "block-stair") filed = true;

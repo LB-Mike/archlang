@@ -8,9 +8,11 @@
 import type { Point } from "../ast.js";
 import type { RDoor, ROpening, RWindow } from "../ir.js";
 import { relationText } from "../opening-relation.js";
-import { arcWindowRoom, connectorConnection, roomsAtPoint, type RoomBox } from "../analyze.js";
+import { connectorConnection, roomsAtPoint, type RoomBox } from "../analyze.js";
+import { arcWindowRoom } from "../analyze/connector-facts.js";
 import type { WallSegment } from "../geometry.js";
 import { windowFacingPage, toCompass } from "../site.js";
+import { atMicron } from "../datum.js";
 import { fmt3 } from "../num-format.js";
 import type { DoorSummary, OpeningSummary, WindowSummary } from "./types.js";
 
@@ -19,12 +21,14 @@ function centrelineAt(o: RDoor | ROpening): { centreline_at?: Point } {
   return o._relation?.between ? { centreline_at: { x: Number(fmt3(o.at.x)), y: Number(fmt3(o.at.y)) } } : {};
 }
 
-/** One summary per door. `heights` is the plan's vertical-datum gate (`ir._heightsAuthored`). */
+/** One summary per door. `heights` is the plan's vertical-datum gate (`ir._heightsAuthored`), `floor` the
+ *  storey's level, as the `stairs` fact measures it. */
 export function doorSummaries(
   doorEls: readonly RDoor[],
   roomRects: Map<string, RoomBox>,
   tol: number,
   heights: boolean | undefined,
+  floor: number,
 ): DoorSummary[] {
   return doorEls.map((d) => {
     const { between, straddles } = connectorConnection(d, roomRects, tol);
@@ -37,7 +41,12 @@ export function doorSummaries(
       ...(d._relation ? { relation: relationText(d._relation) } : {}),
       ...(d.doorKind !== undefined ? { kind: d.doorKind } : {}),
       ...(d.slide === "both" ? { slide: "both" as const } : {}),
-      ...(heights ? { head: d.head } : {}),
+      ...(d.on ? { on: { ...d.on } } : {}),
+      ...(heights && d.sill !== undefined
+        ? { sill: atMicron(d.sill), head: atMicron(d.head), level: atMicron(floor + d.sill) }
+        : heights
+          ? { head: d.head }
+          : {}),
       ...centrelineAt(d),
     };
   });
@@ -79,7 +88,7 @@ export function windowSummaries(
       ...(w._corner?.with !== undefined ? { corner_with: w._corner.with } : {}),
       facing: toCompass(facingPage, northTurns),
       ...(northTurns !== 0 ? { facingPage } : {}),
-      ...(heights ? { sill: w.sill, head: w.head } : {}),
+      ...(heights ? { sill: w.sill, ...(w._sillAuthored ? {} : { sill_default: true as const }), head: w.head } : {}),
     };
   });
 }

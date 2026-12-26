@@ -10,7 +10,7 @@ say what it enforces; this file does not inventory them.
 
 | Command | Notes |
 |---|---|
-| `npm run check:quick` | the local pre-push check: Biome, the typecheck the changes need, `check:drift` and the nearest tests (by import distance, `--max` 20) for the files the branch changed, plus extras outside `--max`: the five cheap whole-tree guards every change runs (`ALWAYS_GUARDS`, at most 10 recorded seconds), the source-tree scanners a change wakes, the tests named after a changed module and the cheapest corpus pins (`--pins`), each under its own cap, and the text guards `lint-fix-texts`, `opaque-literal-guard` and `docs-flags`, uncapped, each only on its own inputs: the guard-read and fix-text triggers derived from the files' text, the catalogue, fix-producers, IndexNow and `.gitleaksignore` triggers named paths (`docs/agents/commands.md` § Non-obvious scripts). Usually a few minutes (`lint-fix-texts` alone takes about a minute); not merge evidence |
+| `npm run check:quick` | the local pre-push check: Biome, the typecheck the changes need, `check:drift` and the nearest tests (by import distance, `--max` 20) for the files the branch changed, plus extras outside `--max`: the five cheap whole-tree guards every change runs (`ALWAYS_GUARDS`, at most 10 recorded seconds), the source-tree scanners a change wakes, the tests named after a changed module and the reachable corpus pins (`--pins`, representatives of distinct checks first, cheapest first within each group), each under its own cap, the tests that `src/manifest.ts`, the catalogue, a lint rule, a stair's reading, a `describe` fact, a browser test file, the package root, the error value's files or the MCP servers' text has reddened in CI (`WAKE_RULES`, uncapped), and the text guards `lint-fix-texts`, `opaque-literal-guard` and `docs-flags`, uncapped, each only on its own inputs: the guard-read and fix-text triggers derived from the files' text, the catalogue, fix-producers, IndexNow and `.gitleaksignore` triggers named paths (`docs/agents/commands.md` § Non-obvious scripts); and the tests with hand-written expectations the change reaches (`handTests`: each changed module's nearest named test always, then at most 60 recorded seconds of the others; the rest are named at the end as not run). It also names each added line the nightly secret scan is likely to report, a name with `access`, `key` or `token` beside 64 hex digits, and fails nothing on it (`scripts/digest-rows.mjs`). A change under `src/` also runs the offline golden gate, `eval:ci` (about 3 s; it writes nothing here). A test file the branch changed fails it when one of its tests takes over 1.5 s under the default limit (`scripts/slow-tests-reporter.mjs`). Every step runs even when an earlier one failed, and the failures are listed together. `-- --only <test file>...` runs just those files, to show a new test red without its fix; it is not the gate. Usually a few minutes (`lint-fix-texts` alone takes about a minute); not merge evidence |
 | `npm run check` | typecheck (`src/` only) + Biome + `check:test-wiring` + `npm test`. CI's floor; not run locally |
 | `npm run check:drift` | every generator re-run and byte-compared. Separate from `check`; its own CI gate |
 | `npm run typecheck:all` | the only typecheck of `test/`, `eval/`, `dataset/`, `scripts/`, `bench/` and the workspaces. `npm run build` first |
@@ -38,6 +38,30 @@ range; a pattern HATCH by name alone on the one page that may hold one, though i
 range; a pattern HATCH with no 370 of its own; a pattern HATCH a thousand times too fine; an entity on
 an undeclared layer; no layer `0`; `$LWDISPLAY` 0; a lost and a moved INSERT), and each must be refused
 with its own message.
+
+**DXF measurements.** The reader checks each storey's model space before audit. Both the file and
+ezdxf must report AC1015 and millimetres (`$INSUNITS` 4). The AC1027 test changes the header to
+detect a version change. It makes no claim about opening or saving newer drawings in a CAD program.
+`scripts/dxf-expectations.ts` takes written dimensions from the resolved plan. It reads automatic
+dimensions from the final strokes and text, then checks the layout that supplies the CAD parts
+against those marks. The reader matches repeated dimensions at their stations and measures
+along the dimension line. A positive span whose endpoints coincide at four decimals is counted
+but reported as unchecked for length.
+
+With `roomAreas`, match each closed `A-AREA` loop to its room in `describe()` by id and label.
+Check that the loop lies in the model XY plane with the normal pointing up. Compare the vertices
+in order, reversing Y for CAD. Check each arc's radius and signed sweep.
+A circle has two semicircles. The loop area must differ by less than 0.1% from the unrounded
+area, including the circular segments or the full circle. Divide mm² by 1,000,000 for the
+separate check against the rounded `area_m2`.
+The stamp has its own precision and basis. In `scripts/dxf-receiver/partition.arch`, the left outline
+is 36 m², its net area is 33.93 m² and the stamp reads 33.9 m². A star marks an outline fallback.
+
+For that drawing, `check:dxf` reads 18 editable dimensions, two loops and one basis note from the
+original Scene. Object spread and structured cloning keep only the note of those three. A JSON round
+trip loses all three. To recover the geometry, recompile the source and pass the original page Scene
+to `toDxf(scene, { roomAreas: true })`. An empty plan has no loops. If the export runs out of steps,
+it omits the entire layer, including earlier rooms.
 
 No pattern HATCH may draw more than `MAX_HATCH_SEGMENTS` short lines (`src/export/dxf-patterns.ts`),
 counted the writer's way from the file: the lines of each family across the boundary times the dashes
@@ -114,7 +138,7 @@ diff's bounding box lands where the geometry changed.
 | MCP baked resources | `packages/mcp/scripts/check-dist-resources.mjs` | `npm run mcp:build` (`gen:all` first if the repo artifact is stale) |
 | VS Code bundle freshness | `editors/vscode/test/stdio.test.ts` | `npm run vscode:build:only` |
 | Docs tripwires | `docs-table-pipes`, `docs-fences`, `docs-flags`, `readme-permalink`, `docs-examples-figures`, `docs-page-meta`, `playground-examples-rows` | fix the prose from the tool's answer, never the plan to suit the prose; never widen a killed-claim regex; regenerate a permalink with `scripts/gen-permalink.mjs` |
-| Byte-identity digests | `roof-void-byte-identity`, `height-byte-identity`, `iso-byte-identity` (baseline `test/byte-identity-baseline.ts`), `site`, `doors` | a finding to explain before anything is re-measured (see below) |
+| Byte-identity digests | `roof-void-byte-identity`, `height-byte-identity`, `iso-byte-identity` (baseline `test/byte-identity-baseline.ts`), `site`, `doors`; the digests several laws read are in `test/corpus-digests/` | a finding to explain before anything is re-measured (see below) |
 | The weak `keep` law (K1) | `keep-byte-identity` (baseline `test/keep-byte-identity-baseline.ts`) | a finding to explain. A PR that legitimately moves a hashed output and touches no keep code re-takes the whole table with `npx tsx test/keep-weak-law-gen.ts "<why, on which commit>"`, never by hand, and lists the moved files in its commit message (plan-soundness D24) |
 | Work counts | `work-counts` (table `test/tables/work-counts.json`: evaluation steps and drawing units per example and bench plan) | a moved count is an algorithmic change to explain; re-take the table with `npx tsx test/work-counts-gen.ts "<why>"`, never by hand |
 | CLI flag matrix / envelope table | `cli-flag-matrix` (table `test/tables/cli-flags-exercised.ts`), `cli-contract` (table `test/tables/cli-envelopes.json`) | a flag without an exercising test, or an envelope that lost a key, is a finding; add the flag's row (the test that passes it, or a `TODO` with the reason), and regenerate the envelope table with `npx tsx test/cli-envelopes-gen.ts "<why>"` (it refuses to drop a key) |
@@ -125,10 +149,18 @@ diff's bounding box lands where the geometry changed.
 | Model-vs-truth gates | `circulation-hand-derived`, `nav-grid-residual`, `joinery-oracle`, `joinery-pipeline` | a real defect. Never re-bless a number, add a tolerance, enlarge a radius or drop an example |
 | Fixture symbol snapshots | `fixture-byte-identity` | group 1 (PERMANENT) red is always a bug; groups 2–4 are re-blessable only with each diff explained (scope `-u`, see `docs/agents/gotchas.md`) |
 | Handedness and symmetry of the drawing | `glyph-chirality` (the `HANDED` record, the survey `HANDED_ON_MAIN`, the grid `test/handedness-grid-baseline.ts`, the `symmetric` pilots), the D4 sweeps in `glyphs-living`, `glyphs-outdoor` and `glyphs-misc`, `equivariance-scene` | a symbol that GAINED handedness, or a pinned `symmetric` family that stopped mapping onto itself, is a drawing defect: fix the glyph. A handed mark removed as decoration goes in `LOST_HANDEDNESS` with its reason. Never re-measure to green (see below) |
-| Playwright flaky | `scripts/playwright-flaky.mjs` (`test/playwright-flaky.test.ts`), the `Flaky tests` step of `e2e-playground-chromium`, `e2e-playground-engines`, `e2e-docs` and nightly `e2e-prod` | a passed-on-retry case is annotated on the PR and fails nightly; fix the test or the page, never raise `retries` |
+| Playwright flaky | `scripts/playwright-flaky.mjs` (`test/playwright-flaky.test.ts`), the `Flaky tests` step of `e2e-playground-chromium`, `e2e-playground-engines`, `e2e-docs` and nightly `e2e-prod` | a passed-on-retry case is annotated on the PR and fails nightly; fix the test or the page, never raise `retries`. Seen once and not pinned: `docs-site/e2e/homepage-links.spec.ts` "a sheet shows and opens the SAME plan" timed out twice on #771 (`60601be6`) with `main` green; if it does so again, pin the race first (`docs/agents/gotchas.md`) |
 | Property/fuzz | `escape-fuzz`, `fuzz`, `security`, `dataset` | a shrunk counterexample is pinned as a regression case; never delete a pin |
 | Public surface | `public-surface` | re-export the named type from `src/index.ts` |
 | Release compatibility | `release-compat` | a removed/narrowed input, a widened output, a removed enum member or tagged-union variant, or a key removed from a constant keyed by a set is a breaking change (an added member, variant or key is not): either restore it or add the `BREAKING: <surface>: item` waiver and plan a MAJOR. A finding the check cannot prove compatible (a reshaped member) is for a human to read; never weaken the comparison |
+
+**Red here, green in CI: the tools' versions.** Deflate output depends on the zlib Node was built with. The
+nodejs.org builds measured (Linux x64, Node 18 to 26) agree with CI; a Node linked to the system's zlib (often a distribution package) writes other
+bytes for the same content. There `share-codec` checks its payloads against that zlib and
+`woflv-table-byte-identity` checks the PDF content under the compression; CI always holds the pins (`test/helpers/zlib-bytes.ts`). npm 12 prints
+`npm pack --json` as an object, not an array: read it through `test/helpers/npm-pack.ts`. When reporting such a
+failure, give `node -p "process.version + ' zlib ' + process.versions.zlib + ' shared ' + process.config.variables.node_shared_zlib"`,
+`npm -v`, the platform and the failed assertion.
 
 **Re-measuring a byte-identity digest.** A prose edit to an example can move its digest without a
 compiler change: a diagnostic's `span` shifts by the bytes added above it. Diff the `lint()` payloads
@@ -138,6 +170,16 @@ re-measure needs"; the file's header keeps only the rules). Anything else is a c
 the test's own `digest()` body verbatim for the baseline. A new height-authoring example goes in
 `AUTHORS_HEIGHT` only. A drawing change moves only the SVG part of a row: prove it by putting the
 old SVG back into the new payload and reproducing the old digest, then re-measure the row.
+
+**One digest, one row.** A digest that several laws assert (the same digest function over the same plan)
+is one row of `test/corpus-digests/`: a file per digest function, a row per plan, its history in the
+comment above it. A law names its rows (`WHOLE.rows([…])`), so an agreed change edits the row and every
+law follows; `npm run digest:preview` lists the lines that hold the moved rows, each with its row's name.
+A plan that `import`s and is compiled with no World has its own row (`… (no world)`). A pin only one
+law holds stays in that law, as does one whose payload differs. `test/corpus-digests.test.ts` fails
+when a law writes a shared digest out again, and keeps the blank line between rows that lets two
+branches move different plans without a conflict. After an edit to a table run `npm run digest:preview`:
+`check:quick` reaches only the 20 nearest of the laws that read it, and says so.
 
 **Re-measuring the handedness baselines** is legitimate only when the instrument changes (the
 handedness key in `src/elements/glyph-chirality.ts`), never because a glyph moved. Read both sides
@@ -165,8 +207,10 @@ table literal. Record the measured tree and the patch in the baseline's header.
   A test that needs a different set says why beside it. `test/no-duplicate-helpers.test.ts` fails a new local
   `worldFor`, `createHash("sha256")` or `readdirSync("examples")` unless it is on that file's allow-list.
 - **Where shared code lives.** Pure helpers under `test/helpers/`; data tables (plan sources, case lists, decided
-  rows) under `test/tables/`; neither is collected (only `*.test.ts` is). Byte-identity baselines stay beside the
-  tests that pin them (`test/*baseline*.ts`, risk tier high).
+  rows) under `test/tables/`; neither is collected (only `*.test.ts` is). A digest several byte-identity laws read
+  is a row of `test/corpus-digests/` (§ 3); a digest one law reads stays in that law or in the `test/*baseline*.ts`
+  beside it. `scripts/risk-tier.mjs` rates all of these medium (only a `*baseline*.json` is high), so a PR that
+  changes a value there says so itself.
 - **CLI: run it in-process** with `runArch(args, { input?, cwd? })` from `test/helpers/cli.ts`
   (`{ status, stdout, stderr }`, through `runCli` and a capturing `CliIo`): no child process, so it
   costs milliseconds and coverage sees the commands. `spawnArch` (same shape) is only for what a
@@ -189,7 +233,9 @@ table literal. Record the measured tree and the patch in the baseline's header.
   time, because beside other workers they can go red with no fault. A run by hand, where one is allowed, needs the
   same: `--grep=@alone --workers=1`.
 - **A new Playwright spec** (playground or docs site) goes in exactly one shard's `specs` list in
-  `ci.yml`; `test/e2e-shards.test.ts` fails otherwise.
+  `ci.yml`; `test/e2e-shards.test.ts` fails otherwise. The hosted MCP viewer's specs
+  (`packages/mcp-worker/e2e/`) have their own step in the same job, which runs
+  all of them; by hand, `npm run mcp-worker:build` first, then `npm run e2e:mcp-viewer`.
 - **Docs are scanned too**: every tracked `.md` by `docs-table-pipes`; published pages by
   `docs-fences`; the `DOCS` list in `docs-flags.test.ts` for `arch …` flags. Publishing a page means
   adding it to `sync-docs.mjs`'s `PAGES`, which also enrols it in the smoke test and the docs E2E.
@@ -217,16 +263,18 @@ table literal. Record the measured tree and the patch in the baseline's header.
   The "before" side is a `git archive` of the integration tip, never a rebuilt working tree; plant a
   change first, and cross-check with a differently-shaped second measurement.
 - **That corpus is not every plan a digest pins.** Inline plan tables in `test/*.ts` are outside it, and `test/import-module-lets.test.ts` keeps its own table. Evaluation steps and `compile().scene` are payloads too: K1 pins steps. Run every test that hashes output before calling a change byte-identical.
-- **`npm run digest:preview` runs the 64-hex digest pins under `test/`, without vitest (optional).** It loads
+- **`npm run digest:preview` runs the 64-hex digest pins under `test/` and `packages/archlang-3d/test/`, without vitest (optional).** It loads
   each test file whose reach (its local imports, transitively, and the JSON tables they name) holds a
   64-hex literal with `vitest` resolved to a stand-in, so the digest bodies, inline tables and pins are the
   tests' own, and lists each moved row with its pinned and new hex; a table loop reports every row, not the
   first. It does not cover snapshot-pinned laws (`fixture-byte-identity`, `snapshot`, `iso-snapshot`, …;
-  it names them) or tests outside `test/`. It took 8.7 minutes in one process (one run) and 4.6–6.0 with
-  `--jobs 2` (eight runs) on this laptop; `check:quick -- --digests` runs it last. It is a preview of CI, not a "before" side: a listed
+  it names them) or tests in any other folder. It took 8.7 minutes in one process (one run) and 4.6–6.0 with
+  `--jobs 2` (eight runs) on this laptop; `check:quick -- --digests` runs it last. When only comments, types or page text
+  changed since the merge base, it runs just the tests that can read such text and says what it left out and why
+  (`scripts/digest-preview/unmoved.ts`; `--all` runs everything). It is a preview of CI, not a "before" side: a listed
   row is still a finding to explain.
-  Its stand-in has no `vi`: a test file in that reach cannot import `vi` (spies, mocks); wrap the function by
-  hand and restore it in `finally`, or put the test in a file without digest pins.
+  Its stand-in's `vi` has `fn`, `spyOn` on an object, `hoisted` and `mocked`, but replaces no module: a test that
+  steers one (`vi.mock`) is listed as not run and stays CI's. Keep a digest pin out of such a test.
 - **Zero corpus movement is not evidence the new path ran.** Instrument it with a counter, show which
   examples reach it, then remove the counter.
 - **A clean corpus sweep still misses three kinds of guard** (the first two are not digests, so a clean
@@ -250,6 +298,14 @@ table literal. Record the measured tree and the patch in the baseline's header.
 - `test/roof.test.ts`'s PDF export (a dynamic `import("pdfkit")`) can time out under heavy parallel
   load. Do not raise the global `testTimeout` (`docs/backlog.md` 4.10). `npm run test:coverage` alone
   passes 30 s on its command line, because instrumentation slows every test (RM-D308).
+- A test that walks all of `examples/` or the corpus in one `it` takes its own limit (`}, 30_000)`, as in
+  `test/plan-json-malformed.test.ts`), however fast it is on Linux: a Windows runner is several times slower, and the
+  default 5 s was passed there first on `main`. Read each plan once when several laws walk them. No guard reads the
+  source for this, since a walk that only reads names is fast and would be named too: `check:quick` measures instead, and
+  fails a changed test file whose test takes over 1.5 s with no limit of its own (write `{ timeout: 60_000 }`). The nightly's
+  Windows summary lists tests at 70 % or more of their own limit and those on the default limit past 2.5 s.
+  Each coverage shard lists test bodies and `beforeAll`, `afterAll`, `beforeEach` and `afterEach` callbacks
+  at 50 % or more of their own limit, timed separately. Both summaries are advisory.
 - `npx vitest run --maxWorkers=N` alone errors before any test runs; add `--minWorkers=1`. Under
   heavy load visual/sheet/roof tests can time out: rerun the file alone first.
 - `playground/e2e/knobs.spec.ts`'s long-task case (Hillside Villa at 4× CPU, no task over 100 ms) goes red

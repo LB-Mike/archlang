@@ -15,6 +15,7 @@
  * card AL3b charged each named room whose label is not pinned a leader's line and dot; owner-approved
  * on 2026-11-19).
  */
+import { resolveAll } from "../src/resolve-full.js";
 import { corpusFiles } from "./helpers/corpus.js";
 import { worldFor } from "./helpers/world.js";
 import { readFileSync } from "node:fs";
@@ -22,7 +23,6 @@ import { dirname, join, resolve as resolvePath } from "node:path";
 import { describe as suite, expect, it } from "vitest";
 import { compile, describe, ERROR_CATALOG, lint } from "../src/index.js";
 import { DEFAULT_DRAW_COST, drawUnits, MAX_DRAW_UNITS, storeyPassUnits } from "../src/draw-budget.js";
-import { resolveAll } from "../src/ir.js";
 import { link } from "../src/import.js";
 import { parse } from "../src/parser.js";
 import { BUILTIN_REGISTRY } from "../src/registry.js";
@@ -230,6 +230,10 @@ suite("the estimate is an upper bound on what is drawn", () => {
       "  wall id=w exterior thickness 300 retaining left { (0,0) (9000,0) (9000,6000) (0,6000) close }\n  room id=r at (0,0) size 9000x6000",
       "  wall exterior thickness 200 retaining right { (0,0) arc (6000,0) radius 3000 (6000,4000) (0,4000) close }",
       "  wall garden thickness 200 retaining left { (0,0) (4000,0) arc (8000,0) radius 2500 (8000,3000) }",
+      // RM9.63: a `load_bearing` wall's core band, two nodes a wall, cut by openings; and its legend row.
+      "  wall id=w exterior thickness 300 load_bearing { (0,0) (9000,0) (9000,6000) (0,6000) close }\n  door at (3000,0) width 900 wall w\n  window at (9000,3000) width 1200 wall w\n  legend",
+      "  wall exterior thickness 200 load_bearing { (0,0) arc (6000,0) radius 3000 (6000,4000) (0,4000) close }",
+      "  wall id=o partition thickness 100 status demolish load_bearing { (0,0) (4000,0) }\n  wall partition thickness 100 status new load_bearing { (0,2000) (4000,2000) }\n  legend",
       `${shell}\n  furniture bed at (300,300) size 1500x2000\n  furniture upper_cabinet at (300,4000) size 3000x400\n  schedule rooms\n  legend`,
       `${shell}\n  zone a "A" { room id=z1 at (0,0) size 3000x3000 }\n  zone b "B" { room id=z2 at (3000,0) size 3000x3000 }\n  schedule rooms`,
     ];

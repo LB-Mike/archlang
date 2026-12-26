@@ -16,6 +16,14 @@
  */
 export const MAX_ATTRIBUTION_MEASURES = 2;
 
+/**
+ * The nav grids one `lint()` run may build, all storeys together, to say which furniture stands where a walk
+ * is narrowest (RM9.553): two on a storey, one to find the place and one with those pieces out of it. Past it
+ * the hint names none and the rule files `hint-budget`. A verification pass of a quoted set gets none
+ * (`BuildingContext.pinchMeasures`). Beside {@link MAX_ATTRIBUTION_MEASURES}, so it never takes a door's measure.
+ */
+export const MAX_PINCH_MEASURES = 4;
+
 /** The counters, one field per measured kind of work; every field starts at 0. */
 export interface LintWork {
   /**
@@ -60,8 +68,7 @@ export interface LintWork {
   /**
    * `W_HOB_NO_LANDING` (product roadmap RM9.6, coverage class CV11): per cooking surface it
    * judges, one test per counter on each of its two sides; per fix its hint tries, two placement
-   * checks and one test per counter (the tried two included) on each side. A hob
-   * `W_HOB_FRIDGE_GAP` reports is not judged, and charges nothing. Absent until the rule first
+   * checks and one test per counter (the tried two included) on each side. Absent until the rule first
    * charges it (read it as 0), so {@link newLintWork}, which the compiler path's modules share,
    * carries no field for it.
    */

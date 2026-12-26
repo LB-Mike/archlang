@@ -153,6 +153,11 @@ const PAGE_META = [
     "ArchLang does not read images. Your own AI assistant reads one and writes .arch; anchor the scale on a known length, confirm a few lengths, then lint and describe.",
   ],
   [
+    "/recognition-to-plan-json",
+    "Write recognition output as Plan JSON",
+    "For the author of a recogniser: write rooms, walls_from_rooms and openings as Plan JSON, compile it with --from-json, then lint the plan. ArchLang reads no image.",
+  ],
+  [
     "/edit-one-room",
     "Change one room without moving the others",
     "Use archlang impact with --lock to exit 2 if a locked room, door or window moves. Check edits with keep and convert clear widths to centrelines.",
@@ -506,6 +511,26 @@ const PAGE_META = [
     "/adr/0036-no-local-bridge-agents-reach-archlang-through-text",
     "ADR 36 — no local bridge for agents",
     "A proposed draft the owner has not ruled on: no local bridge to a browser tab, agents keep text, stateless calls and links, and a hosted DXF download is weighed.",
+  ],
+  [
+    "/adr/0037-feet-and-inches-as-a-plan-unit",
+    "ADR 37 — feet and inches as a plan unit",
+    "An imperial plan will count sixteenths of an inch, so sums are exact; millimetres cross at named seams. The notation is built; the setting is not built yet.",
+  ],
+  [
+    "/adr/0038-site-keeps",
+    "ADR 38 — site keeps",
+    "Three keep forms check the author's own setbacks, site coverage and floor area ratio against the lot and the real wall shapes; advisory by default, unknown is said.",
+  ],
+  [
+    "/adr/0039-clear-size-is-input-over-the-centreline-room",
+    "ADR 39 — a room's clear size",
+    "A room may be written by its tape-measured clear size: the compiler adds half of each edge's wall, checks each edge against the derived walls and moves nothing.",
+  ],
+  [
+    "/adr/0040-load-bearing-is-an-annotation",
+    "ADR 40 — load_bearing is an annotation",
+    "A wall's load_bearing word is the author's note, drawn as a core band with a legend row and an opt-in DXF layer; nothing is checked or inferred from it.",
   ],
 ] as const;
 
@@ -942,6 +967,7 @@ export default defineConfig({
               { text: "Use it from an agent", link: "/agents" },
               { text: "MCP server", link: "/mcp" },
               { text: "Draw a plan from an image or PDF", link: "/from-an-image" },
+              { text: "Write recognition output as Plan JSON", link: "/recognition-to-plan-json" },
               { text: "Import from a mask (experimental)", link: "/import" },
             ],
           },
@@ -1013,6 +1039,7 @@ export default defineConfig({
           { text: "Floor plans with a coding agent", link: "/floor-plan-with-a-coding-agent" },
           { text: "Floor-plan tools for AI agents", link: "/floor-plan-tools-for-ai-agents" },
           { text: "Draw a plan from an image or PDF", link: "/from-an-image" },
+          { text: "Write recognition output as Plan JSON", link: "/recognition-to-plan-json" },
           { text: "Import from a mask (experimental)", link: "/import" },
         ],
       },

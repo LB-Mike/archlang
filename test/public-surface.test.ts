@@ -44,8 +44,8 @@ const DESCRIBE = resolve(SRC, "describe/types.ts");
  * that declares it. Only these are walked; the types they reach are DERIVED below.
  */
 const SEAM_VALUES: ReadonlyArray<readonly [name: string, module: string]> = [
-  ["resolvePlan", "analyze.ts"],
-  ["joinWallSet", "wall-lowering.ts"],
+  ["resolvePlan", "resolve-full.ts"],
+  ["joinWallSet", "wall-join.ts"],
   ["loopsToPolygons", "geometry/joinery.ts"],
   ["doorSwing", "geometry.ts"],
   ["doorLeaves", "geometry.ts"],
@@ -219,7 +219,7 @@ describe("the public type surface is closed", () => {
     // the queue recurses across file boundaries — the exact depth at which three of the
     // original holes hid.
     expect([...reachable.keys()]).toContain("AccessGraph");
-    expect(reachable.get("AccessRoomNode")).toBe("src/analyze.ts");
+    expect(reachable.get("AccessRoomNode")).toBe("src/analyze/access-graph.ts");
   });
 
   it("exports the LSP code-action surface: the quickfix pair and the separate refactor pair", () => {
@@ -260,7 +260,7 @@ describe("the public type surface is closed", () => {
   // closure is a pre-existing hole ADR 0031 scopes out (it reaches the expression parser's
   // internals); every type the seam itself introduces (`JoinedCut`, `DoorLike`, `Edge`, …) is
   // walked through, so a field added to one of them later with an unexported type goes red.
-  const resolvePlanDecl = seamDecl("resolvePlan", "analyze.ts");
+  const resolvePlanDecl = seamDecl("resolvePlan", "resolve-full.ts");
   const irVocabulary = new Set(
     [...(resolvePlanDecl ? reachableNamedTypes(checker, signatureNodes(resolvePlanDecl)) : new Map()).keys()].filter(
       (n) => exportedFromIndex.has(n),

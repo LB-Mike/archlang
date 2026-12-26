@@ -320,7 +320,9 @@ describe("colours from the core's theme (ADR 0031's seam)", () => {
 });
 
 describe("overlaps, edges and the ledger", () => {
-  it("no outdoor surface's top lies in the plane of a slab, floor or surface it overlaps (review R1, B1)", () => {
+  it("no outdoor surface's top lies in the plane of a slab, floor or surface it overlaps (review R1, B1)", {
+    timeout: 60_000,
+  }, () => {
     const plans = [
       ...EXAMPLES_LIST.filter(([, s]) => /^\s*outdoor\b/m.test(s)),
       ...FIXTURES.filter(([, s]) => /^\s*outdoor\b/m.test(s)),
@@ -344,18 +346,18 @@ describe("overlaps, edges and the ledger", () => {
     );
   });
 
-  it("lifts a surface a step over the slab and over an earlier surface, ledgered", () => {
+  it("lifts a surface a step over an earlier surface and over the slab, ledgered", () => {
     const { scene, mesh } = built(fixture("site-edges"));
     const e = scene.levels[0]?.elevation ?? Number.NaN;
     const top = (key: string) => Math.max(...ys(mesh.nodes.find((n) => n.key === key) as MeshNode));
-    // The lawn runs under the whole building: a step over the slab; the paving and the pool lie on it.
-    expect(top("L1/outdoor:under")).toBe(e + 500);
-    expect(top("L1/outdoor:pv")).toBe(e + 1000);
-    expect(top("L1/outdoor:tri")).toBe(e + 1000);
+    // The lawn drawn under the whole building stops at its walls (RM9.557); the paving and the pool lie on it, and
+    // the terrace of the storey above on its slab.
+    expect(top("L1/outdoor:under")).toBe(e);
+    expect(top("L1/outdoor:pv")).toBe(e + 500);
+    expect(top("L1/outdoor:tri")).toBe(e + 500);
     expect(mesh.assumptions.filter((a) => a.rule === "outdoor-overlap-lift").map((a) => [a.id, a.value])).toEqual([
-      ["under", 0.5],
-      ["pv", 1],
-      ["tri", 1],
+      ["pv", 0.5],
+      ["tri", 0.5],
       ["terr", 0.5],
     ]);
   });

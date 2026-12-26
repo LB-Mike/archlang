@@ -61,13 +61,14 @@ import {
   KEEP_WORDS,
   KEYWORDS,
   SCHEDULE_MODIFIERS,
-  OPERATORS,
   TITLE_FIELDS,
   WALL_STATUSES,
   RETAINING_SIDES,
+  LOAD_BEARING,
   ROOF_EDGE_WORDS,
   WINDOW_KINDS,
 } from "../src/grammar/tokens.js";
+import { OPERATORS } from "../src/grammar/lexical-rules.js";
 import {
   USE_KINDS,
   FURNITURE_ANCHORS,
@@ -78,12 +79,14 @@ import {
   OUTDOOR_KINDS,
   RAIL_EDGES,
   RAIL_SIDES,
+  ROOM_EDGES,
+  ROOM_FACE_CLASSES,
 } from "../src/ast.js";
 import { BOARDS_CLAUSE_WORDS, FLOOR_MATERIALS } from "../src/hatches.js";
 import { PAPER_ORIENTATIONS, PAPER_SIZES } from "../src/sheet.js";
 import { EDGE_WORDS } from "../src/room-datums.js";
 import { SEGMENT_COMPASS_WORDS } from "../src/segment-select.js";
-import { ID_AFTER_KIND_STATEMENTS, ORDER_FREE_STATEMENTS } from "../src/clause-order.js";
+import { ID_AFTER_KIND_STATEMENTS, ORDER_FREE_STATEMENTS } from "../src/clause-order-lists.js";
 import { isDirectRun } from "./direct-run.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -303,6 +306,11 @@ function keepRules(): [string, string][] {
     "on-axis": `( number | ident ) rws keep-ref`,
     stacked: `keep-ref rws ${KEEP_WORDS.levels.map(lit).join(" rws ")} ws expr ( ws expr )+`,
     fixed: `keep-ref rws "at" ws expr`,
+    // ADR 0038: one to three sides, each once (the parser refuses a repeat); a percentage is a
+    // number, a name or a parenthesised expression, then `%`.
+    "site-setback": `keep-side ws expr ( rws keep-side ws expr ){0,2}`,
+    "site-coverage": `${lit(KEEP_WORDS.limit)} rws ( number | ident | "(" ws expr ws ")" ) ws "%"`,
+    "site-far": `${lit(KEEP_WORDS.limit)} ws expr`,
   };
   const forms = Object.entries(KEEP_WORDS.forms);
   const missing = forms.filter(([k]) => tails[k] === undefined).map(([k]) => k);
@@ -313,6 +321,7 @@ function keepRules(): [string, string][] {
     ["keep-form", forms.map(([k]) => name(k)).join(" | ")],
     ...forms.map(([k, words]): [string, string] => [name(k), `${words.map(lit).join(" rws ")} rws ${tails[k]}`]),
     ["keep-ref", `"axis" rws ( number | ident ) | ref ( rws "segment" rws number )?`],
+    ["keep-side", litAlt(KEEP_WORDS.sides)],
     ["keep-grade", litAlt(KEEP_GRADES)],
   ];
 }
@@ -365,7 +374,7 @@ function rules(): [string, string][] {
     ],
     [
       "element",
-      `wall-stmt | room-stmt | door-stmt | window-stmt | opening-stmt | furniture-stmt | dim-stmt | column-stmt | stair-stmt | elevator-stmt | escalator-stmt | roof-stmt | void-stmt | outdoor-stmt | fence-stmt | walls-stmt`,
+      `wall-stmt | room-stmt | door-stmt | window-stmt | opening-stmt | furniture-stmt | dim-stmt | column-stmt | stair-stmt | elevator-stmt | escalator-stmt | roof-stmt | roof-window-stmt | void-stmt | outdoor-stmt | fence-stmt | walls-stmt`,
     ],
 
     // ---- plan settings ---------------------------------------------------
@@ -520,7 +529,7 @@ function rules(): [string, string][] {
     // ---- elements --------------------------------------------------------
     [
       "wall-stmt",
-      `"wall" rws id-opt ident rws id-after "thickness" ws expr ( ws wall-material )? ( ws "height" ws expr )? ( ws wall-status )? ( ( ws wall-retaining )? ws wall-body | ws wall-relation )`,
+      `"wall" rws id-opt ident rws id-after "thickness" ws expr ( ws wall-material )? ( ws "height" ws expr )? ( ws wall-status )? ( ( ws wall-retaining )? ( ws "${LOAD_BEARING}" )? ws wall-body | ( ws "${LOAD_BEARING}" )? ws wall-relation )`,
     ],
     // `status existing|demolish|new` (B3a): after `height`, before the body, as the parser reads it.
     ["wall-status", `"status" rws ( ${litAlt(WALL_STATUSES)} )`],
@@ -546,8 +555,17 @@ function rules(): [string, string][] {
     // (`polygon` + >=3 points, no `size`). Both take the same trailing clauses, in any order;
     // the rectangle's `size` is one of them, once.
     ["room-stmt", `"room" rws id-opt ( room-rect | room-poly room-tail | room-circle room-tail )`],
-    ["room-rect", `room-pos ${anyOrder("room-clause", "room-size")}`],
+    // A rectangle is written by its centreline `size` or by its clear size (ADR 0039), never both:
+    // `size` beside `clear`, `faces` without `clear` and either on a ring parse, and are always
+    // `E_ROOM_CLEAR`, so the grammar does not offer them.
+    [
+      "room-rect",
+      `room-pos ( ${anyOrder("room-clause", "room-size")} | ${anyOrder("room-clear-clause", "room-clear")} )`,
+    ],
     ["room-size", `"size" ws dims`],
+    ["room-clear", `"clear" ws dims`],
+    ["room-clear-clause", `room-clause | room-faces`],
+    ["room-faces", `"faces" rws ( ${litAlt(ROOM_EDGES)} ) rws ( ${litAlt(ROOM_FACE_CLASSES)} )`],
     ["room-tail", anyOrder("room-clause")],
     ["room-clause", `room-label | room-uses | room-floor`],
     // THREE vertices minimum, not two — `parseRoom` fails outright below three
@@ -593,10 +611,16 @@ function rules(): [string, string][] {
     // also come among the clauses (backlog EV.8), once in all, which a GBNF does not count.
     [
       "door-clause",
-      [...DOOR_CLAUSES.map((c) => `${lit(c)} rws ${c}-val`), `"open" ws expr`, `"head" ws expr`, "door-kind"].join(
-        " | ",
-      ),
+      [
+        ...DOOR_CLAUSES.map((c) => `${lit(c)} rws ${c}-val`),
+        `"open" ws expr`,
+        `"head" ws expr`,
+        "on-landing",
+        "door-kind",
+      ].join(" | "),
     ],
+    // `on <stair>.landing [<n>]` after the placement: where the door stands, not which wall it is in.
+    ["on-landing", `"on" rws ident ( "." ident )* ".landing" ( rws digits )?`],
     ["door-free-clause", `door-clause | opening-wall`],
     ["hinge-val", `"near" rws ( ${litAlt(DOOR_HINGE_NEAR)} ) | ${litAlt(DOOR_ENUMS.hinge)}`],
     ["swing-val", `"into" rws ref | ${litAlt(DOOR_SWING_BUILDING)} | ${litAlt(DOOR_ENUMS.swing)}`],
@@ -711,7 +735,7 @@ function rules(): [string, string][] {
     ["stair-rail", `"rail" blank rail-edge ( ( sp "," sp | blank ) rail-edge )*`],
     [
       "stair-piece",
-      `"flight" rws "at" ws point ws "size" ws dims | "landing" rws "at" ws point ws "size" ws dims ( ws "winders" ws expr ( blank "turn" blank ( "left" | "right" ) )? )?`,
+      `"flight" rws "at" ws point ws "size" ws dims ( ws "risers" ws expr )? | "landing" rws "at" ws point ws "size" ws dims ( ws "winders" ws expr ( blank "turn" blank ( "left" | "right" ) )? )?`,
     ],
     ["elevator-stmt", `"elevator" rws id-opt "at" ws point ws "size" ws dims`],
     ["escalator-stmt", `"escalator" rws id-opt "at" ws point ws "size" ws dims ws "dir" rws vert-dir`],
@@ -730,10 +754,12 @@ function rules(): [string, string][] {
      */
     [
       "roof-stmt",
-      `"roof" rws ( roof-overhang | roof-polygon ) ( rws ( roof-edges | roof-slope ( rws roof-dormer )* ) )? ( rws wall-status )?`,
+      `"roof" rws ( roof-overhang | roof-polygon ) ( rws ( roof-edges | roof-slope ( rws roof-dormer )* | roof-level ) )? ( rws wall-status )?`,
     ],
     ["roof-overhang", `"overhang" ws expr ( rws "verge" ws expr )? ( rws "wall" rws ref )?`],
     ["roof-polygon", `"polygon" ws point ws point ws point ( ws point )*`],
+    // With no pitch, `eaves` is a flat roof's top (card RM9.464).
+    ["roof-level", `"eaves" ws expr`],
     ["roof-edges", `"edges" ( rws ( ${litAlt(ROOF_EDGE_WORDS)} ) )+ rws roof-pitch`],
     [
       "roof-slope",
@@ -752,6 +778,13 @@ function rules(): [string, string][] {
     [
       "roof-pitch",
       `"pitch" ws expr ( rws "eaves" ws expr )? ( rws "ceiling" ws expr ( rws "slope" ws expr )? ( rws "flat" ws expr )? )?`,
+    ],
+    // `id=` or `at` must follow the word (`ElementDef.contextual`), then every clause in this one order. `roof` and
+    // `status` stand on the line of the word before them (`blank`). The word after `roof` may be on the next line, and
+    // the parser takes any as the id, `overhang` and `polygon` too; no roof has such an id, so resolve refuses it.
+    [
+      "roof-window-stmt",
+      `"roof_window" rws id-opt "at" ws point ws "width" ws expr rws "length" ws expr ( blank "roof" rws ident )? ( blank wall-status )?`,
     ],
     /*
      * `void` (plan decision CR-D8): the rectangle or a ring of four points or more, each with

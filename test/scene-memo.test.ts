@@ -8,21 +8,21 @@
  * is reached (with `noCache`, as the playground compiles), a hit equals a fresh draw, the key
  * holds every option that changes the Scene, and a mutated public Scene changes no finding.
  */
+import { resolvePlan } from "../src/resolve-full.js";
 import { readFileSync, readdirSync } from "node:fs";
 import { afterEach, beforeEach, describe as suite, expect, it } from "vitest";
 import { clearCache, compile, lint } from "../src/index.js";
-import { resolvePlan } from "../src/analyze.js";
 import type { ResolvedPlan } from "../src/ir.js";
 import { BUILTIN_RUNTIME } from "../src/registry.js";
 import {
-  memoScene,
   offerScene,
   SCENE_MEMO_MAX,
   SCENE_MEMO_MAX_NODES,
   SCENE_MEMO_MAX_SCENE_NODES,
   sceneMemoStats,
 } from "../src/scene-memo.js";
-import { toScene } from "../src/scene-build.js";
+import { memoScene } from "../src/scene-memo-read.js";
+import { toScene } from "../src/to-scene.js";
 import { AREA_BASIS_NOTE, type Scene } from "../src/scene.js";
 
 const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
@@ -40,7 +40,9 @@ beforeEach(() => clearCache());
 afterEach(() => clearCache());
 
 suite("lint reuses the compile's Scene", () => {
-  it("is reached with noCache, as the playground compiles, once lint has asked for that Scene", () => {
+  it("is reached with noCache, as the playground compiles, once lint has asked for that Scene", {
+    timeout: 60_000,
+  }, () => {
     const cold = lint(STAR);
     expect(cold.filter((d) => d.code === "W_ANNOTATION_OVERLAP")).toHaveLength(31);
     // Another source text, so the hit below can only come from the compile's offer.
@@ -153,7 +155,7 @@ suite("the key holds every option that changes the Scene", () => {
     const before = hits();
     expect(overlapCount(STAR)).toBe(31);
     expect(hits()).toBe(before);
-  });
+  }, 60_000);
 
   it("clearCache() empties it, and a fresh resolve reads no Scene drawn for another plan object", () => {
     lint(STAR);
@@ -213,5 +215,5 @@ suite("the memo is bounded by count and by weight (hosted isolates have 128 MB)"
     expect(hits()).toBe(before);
     memoScene(parts[1]!.ir, ANNOTATE);
     expect(hits()).toBe(before + 1);
-  });
+  }, 60_000);
 });

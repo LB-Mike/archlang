@@ -1,5 +1,5 @@
 import type { CompletionContext } from "@codemirror/autocomplete";
-import { COMPLETION_KINDS, completion } from "archlang";
+import { COMPLETION_KINDS, compile, completion } from "archlang";
 import { describe, expect, it } from "vitest";
 import { archCompletion, archCompletionSource, KIND_TO_CM } from "../src/arch-completion.js";
 
@@ -72,12 +72,110 @@ describe("archCompletionSource", () => {
     expect(DOC.slice(result.from, AFTER_RO)).toBe("ro");
   });
 
+  it("completes the subtrahend without replacing the left operand or offering later lets", () => {
+    const doc = `plan "家" {
+      let width = 4000
+      let inset = 100
+      let usable = width-ins
+      let later = 500
+      room at (0,0) size usable x 3000 label ""
+    }`;
+    const pos = doc.indexOf("ins\n") + 3;
+    const result = archCompletionSource(stubContext({ doc, pos }))!;
+    expect(doc.slice(result.from, pos)).toBe("ins");
+    expect((result.validFor as RegExp).test("width-ins")).toBe(false);
+    const labels = result.options.map((o) => o.label);
+    expect(labels).toContain("inset");
+    expect(labels).not.toContain("usable");
+    expect(labels).not.toContain("later");
+    const accepted = doc.slice(0, result.from) + "inset" + doc.slice(result.to ?? pos);
+    expect(accepted).toContain("let usable = width-inset");
+    expect(compile(accepted).diagnostics).toEqual([]);
+  });
+
+  it("replaces just the right operand inside a label expression", () => {
+    const doc = `plan "家" {
+      let width = 4000
+      let inset = 150
+      room at (0,0) size width x 3000 label "净宽 {width-ins}"
+      let later = 200
+    }`;
+    const pos = doc.indexOf("ins}") + 3;
+    const result = archCompletionSource(stubContext({ doc, pos }))!;
+    expect(doc.slice(result.from, pos)).toBe("ins");
+    const labels = result.options.map((o) => o.label);
+    expect(labels).toContain("inset");
+    expect(labels).not.toContain("later");
+    const accepted = doc.slice(0, result.from) + "inset" + doc.slice(result.to ?? pos);
+    expect(compile(accepted).diagnostics).toEqual([]);
+  });
+
+  it.each([
+    ["w-", ""],
+    ["-wi", "wi"],
+    ["w-i-wi", "wi"],
+    ["w-right-of", "right-of"],
+    ["right-ofx", "ofx"],
+    ["top-left", "top-left"],
+    ["w-s1.l", "s1.l"],
+  ])("uses the lexer's final token for %s", (typed, prefix) => {
+    const doc = `plan "T" { let value = ${typed} }`;
+    const pos = doc.indexOf(typed, doc.indexOf("=")) + typed.length;
+    const result = archCompletionSource(stubContext({ doc, pos, explicit: true }))!;
+    expect(doc.slice(result.from, pos)).toBe(prefix);
+  });
+
   it("includes hyphenated identifiers in the matched word", () => {
     // `right-of`, `left-of`, `drawn_by` — an ArchLang identifier is not \w+.
     const doc = `plan "X" {\n  room right-of\n}`;
     const pos = doc.indexOf("right-of") + "right-of".length;
     const result = archCompletionSource(stubContext({ doc, pos }))!;
     expect(doc.slice(result.from, pos)).toBe("right-of");
+  });
+
+  it.each(["on s1.l", "on s1.", "on s1"])("replaces a dotted name whole: `%s` (RM9.561)", (typed) => {
+    // The core offers `s1.landing`; replacing only what follows the dot wrote `s1.s1.landing`.
+    const stair = "stair id=s1 at (0,0) size 1000x3000 dir up\n  landing at (0,0) size 1000x1000";
+    const doc = `plan "X" {\n  ${stair}\n  door id=d at (0,0) width 900 ${typed}\n}`;
+    const pos = doc.indexOf(typed) + typed.length;
+    const result = archCompletionSource(stubContext({ doc, pos }))!;
+    expect(doc.slice(result.from, pos)).toBe(typed.slice(3));
+    expect(result.options.map((o) => o.label)).toEqual(["s1.landing"]);
+    for (const text of ["s1", "s1.", "s1.lan"]) expect((result.validFor as RegExp).test(text)).toBe(true);
+  });
+
+  it.each(["s1.l|anding", "s1|.landing", "s1.landing|", "s1.|"])(
+    "replaces what follows the caret too: `%s`",
+    (typed) => {
+      const stair = "stair id=s1 at (0,0) size 1000x3000 dir up\n  landing at (0,0) size 1000x1000";
+      const text = `plan "X" {\n  ${stair}\n  door id=d at (0,0) width 900 on ${typed}\n}`;
+      const doc = text.replaceAll("|", "");
+      const result = archCompletionSource(stubContext({ doc, pos: text.indexOf("|") }))!;
+      expect(doc.slice(result.from, result.to)).toBe(typed.replaceAll("|", ""));
+    },
+  );
+
+  it("a plain name ends at the caret, as it did", () => {
+    const text = `plan "X" {\n  let width = 3\n  room at (0,0) size wi|dth x 3000\n}`;
+    const result = archCompletionSource(stubContext({ doc: text.replaceAll("|", ""), pos: text.indexOf("|") }))!;
+    expect(result.from).toBe(text.indexOf("wi|"));
+    expect(result.to).toBeUndefined();
+  });
+
+  it("a range's end is a word of its own (`0..wi`)", () => {
+    const doc = `plan "X" {\n  let width = 3\n  for i in 0..wi\n  for j in a..wi\n}`;
+    for (const at of [doc.indexOf("0..wi") + 5, doc.indexOf("a..wi") + 5]) {
+      const result = archCompletionSource(stubContext({ doc, pos: at }))!;
+      expect(doc.slice(result.from, at)).toBe("wi");
+    }
+  });
+
+  it("no popup in a comment or a label's own words (RM9.561)", () => {
+    const doc = `plan "X" {\n  # ro\n  room at (0,0) size 4000x3000 label "ro {ro}"\n}`;
+    expect(archCompletionSource(stubContext({ doc, pos: doc.indexOf("# ro") + 4, explicit: true }))).toBeNull();
+    expect(archCompletionSource(stubContext({ doc, pos: doc.indexOf('"ro') + 3, explicit: true }))).toBeNull();
+    const inside = archCompletionSource(stubContext({ doc, pos: doc.indexOf("{ro") + 3 }))!;
+    expect(inside.options.map((o) => o.label)).toContain("round");
   });
 
   it("returns null with no word under an unprompted cursor", () => {

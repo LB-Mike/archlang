@@ -5,7 +5,7 @@
  * compass rose, below). `section.test.ts` runs it over the corpus, and plants faults it must find.
  */
 import type { CollectedMesh } from "../src/mesh/build.js";
-import type { Mesh3D, Shell } from "../src/index.js";
+import type { Mesh3D, MeshNode, Shell } from "../src/index.js";
 import type { Scene3D } from "../src/scene3d/types.js";
 import type { Foot, Solid } from "../src/mesh/solids.js";
 import type { Band, Cell, Look, SolidClass, View } from "../src/section/envelope.js";
@@ -54,17 +54,68 @@ interface Body {
   inexact?: Array<[number, number]>;
 }
 
-function bodiesOf({ mesh, leftOut }: Pick<CollectedMesh, "mesh" | "leftOut">, view: View): Body[] {
+/** The parts of a pitched roof that are none of its planes (card RM9.453): a body each, unless the view leaves them out. */
+const ROUND_A_ROOF = new Set(["cheek", "frame", "glass"]);
+
+/** Whether a board stands along one of a dormer's sides: all of it within its own 25 mm of the side. */
+function besideDormer({ positions: p }: Shell, scene: Scene3D | undefined): boolean {
+  const corners = Array.from({ length: p.length / 3 }, (_, i) => [p[3 * i] as number, p[3 * i + 2] as number] as const);
+  return (scene?.levels ?? []).some((l) =>
+    l.roofs.some((r) =>
+      (r.planes ?? []).some(
+        (d) =>
+          d.dormer &&
+          d.edges.some((word, k) => {
+            const [a, b] = [d.ring[k], d.ring[(k + 1) % d.ring.length]] as [readonly number[], readonly number[]];
+            const [x, y] = [b[0]! - a[0]!, b[1]! - a[1]!];
+            const long = Math.hypot(x, y);
+            return (
+              word !== "join" &&
+              corners.every(([u, v]) => {
+                const along = (x * (u - a[0]!) + y * (v - a[1]!)) / long;
+                return (
+                  Math.abs(x * (v - a[1]!) - y * (u - a[0]!)) / long < 25_010 &&
+                  along > -30_000 &&
+                  along < long + 30_000
+                );
+              })
+            );
+          }),
+      ),
+    ),
+  );
+}
+
+/**
+ * `pitched` (card RM9.295, RM9.452): the pitched roofs are bodies too, off their own triangles, but those whose keys are
+ * in it; without it, as of a view that draws none, none is.
+ */
+function bodiesOf(
+  { mesh, leftOut }: Pick<CollectedMesh, "mesh" | "leftOut">,
+  view: View,
+  pitched?: ReadonlySet<string>,
+  scene?: Scene3D,
+): Body[] {
   const right = RIGHT_OF[view.look];
   const plane = view.kind === "elevation" ? 0 : toward(view.look, view.at, view.at);
+  const missing = new Map(leftOut.flatMap((l) => (l.why === "not-collected" ? [[l.key, l.shells]] : [])));
   return mesh.nodes.flatMap((n) => {
     // The mesh's stairs are open treads, stringers and rails, none of which a section draws: the check builds its
     // own closed stairs (`stairBodies`).
     if (n.kind === "stair") return [];
-    const cls = CLASS[n.kind];
-    if (!cls || n.extras.status === "demolish" || (n.kind === "roof" && n.extras.form !== "flat")) return [];
+    const round = n.kind === "roof" && ROUND_A_ROOF.has(n.part ?? "");
+    // A roof window is what fills an opening, as any other window.
+    const cls = round && n.part !== "cheek" ? "secondary" : CLASS[n.kind];
+    if (!cls || n.extras.status === "demolish") return [];
+    const slopes = n.kind === "roof" && n.extras.form !== "flat";
+    const of = `L${n.level}/roof:${n.extras.roof ?? n.id}`;
+    const key = slopes && !round ? of : n.key;
+    if (slopes && (!pitched || pitched.has(of) || (round && missing.get(n.key) === n.shells.length))) return [];
+    // Where some of a roof's boards are left out, those that stay stand at a dormer's side.
+    const some = round && missing.has(n.key);
     const stop = leftOut.find((l) => l.key === n.key && l.why === "under-slope")?.from ?? Infinity;
-    return n.shells.map((s): Body => {
+    return n.shells.flatMap((s): Body[] => {
+      if (some && !besideDormer(s, scene)) return [];
       const at = (i: number): [number, number, number] => {
         const x = s.positions[3 * i] as number;
         const up = s.positions[3 * i + 1] as number;
@@ -90,7 +141,15 @@ function bodiesOf({ mesh, leftOut }: Pick<CollectedMesh, "mesh" | "leftOut">, vi
           z[1] = Math.max(z[1], tri[k + 1] as number);
         }
       }
-      return { key: n.key, cls, tris, u, z, stop };
+      const level = (t: number[]): boolean => t[1] === t[4] && t[1] === t[7];
+      const upright = (t: number[]): boolean => {
+        const [ax, ay, bx, by] = [t[3]! - t[0]!, t[5]! - t[2]!, t[6]! - t[0]!, t[8]! - t[2]!];
+        return ax * by === ay * bx;
+      };
+      // The wedge of a slab under a carried roof, where the view leaves it out.
+      if (n.kind === "slab" && missing.has(n.key) && tris.some((t) => !level(t) && !upright(t))) return [];
+      const sloping = slopes || n.kind === "slab" ? { sloping: tris.filter((t) => !level(t) && !upright(t)) } : {};
+      return [{ key, cls, tris, u, z, stop, ...sloping }];
     });
   });
 }
@@ -293,7 +352,9 @@ function ask(
     say(`a face at ${nearest}`);
     return;
   }
-  const { depth, off } = depthOf(got, u);
+  const { depth, off: rounding } = depthOf(got, u);
+  // A sloping top moves along the sight line by more than the micrometre its height is rounded by: 0.02 mm for a roof.
+  const off = seen.some((s) => s.b.key === got.key && s.b.sloping) ? Math.max(rounding, 20) : rounding;
   if (Math.abs(depth - nearest) > off) say(`nearest at ${nearest}, not ${depth}`);
   else if (!seen.some((s) => s.d <= nearest + 2 * off && s.b.key === got.key && s.b.cls === got.cls))
     say(`nearest is ${seen.find((s) => s.d === nearest)?.b.key}`);
@@ -366,9 +427,10 @@ export function check(
   count: number,
   seed = 1,
   scene?: Scene3D,
+  pitched?: ReadonlySet<string>,
 ): Checked {
   const stairs = scene ? stairBodies(scene, of.mesh, view) : [];
-  return run([...bodiesOf(of, view), ...stairs], view, bands, count, seed);
+  return run([...bodiesOf(of, view, pitched, scene), ...stairs], view, bands, count, seed);
 }
 
 /** A stair's waist, from a step's inner corner straight down to its soffit (µm): the design's (§ 9.4), retyped. */
@@ -1160,12 +1222,136 @@ const areaOf = (s: Solid): bigint =>
     return i === 0 ? size : sum - size;
   }, 0n);
 
+/** A shell's triangles that neither stand upright nor lie level: a sloping top, or a roof's own faces. `[x, up, y] × 3`. */
+function slopingTris(s: Shell): number[][][] {
+  const out: number[][][] = [];
+  for (let t = 0; t < s.indices.length; t += 3) {
+    const [a, b, c] = s.indices.slice(t, t + 3).map((i) => s.positions.slice(3 * i, 3 * i + 3)) as [
+      number[],
+      number[],
+      number[],
+    ];
+    const by = (p: number[], k: number): bigint => BigInt((p[k] as number) - (a[k] as number));
+    const upright = by(b, 0) * by(c, 2) === by(b, 2) * by(c, 0);
+    if (!upright && !(a[1] === b[1] && b[1] === c[1])) out.push([a, b, c]);
+  }
+  return out;
+}
+
+/** Where the plan point `(x, y)` is in a sloping triangle's own plan axes: inside when `p`, `q` and `1 - p - q` are not negative. */
+function inPlan([a, b, c]: number[][], x: number, y: number): [p: number, q: number] {
+  const [bx, by, cx, cy] = [b![0]! - a![0]!, b![2]! - a![2]!, c![0]! - a![0]!, c![2]! - a![2]!];
+  const den = bx * cy - cx * by;
+  return [((x - a![0]!) * cy - cx * (y - a![2]!)) / den, (bx * (y - a![2]!) - (x - a![0]!) * by) / den];
+}
+/** The height of a sloping triangle's plane over the plan point `(x, y)`. */
+function planeAt(t: number[][], x: number, y: number): number {
+  const [p, q] = inPlan(t, x, y);
+  return t[0]![1]! + p * (t[1]![1]! - t[0]![1]!) + q * (t[2]![1]! - t[0]![1]!);
+}
+/** Whether the plan point `p` is inside the ring `r` (even-odd). */
+function inRing(r: ReadonlyArray<readonly number[]>, [x, y]: readonly [number, number]): boolean {
+  let inside = false;
+  r.forEach((a, i) => {
+    const b = r[(i + 1) % r.length] as readonly number[];
+    if (a[1]! > y !== b[1]! > y && x < a[0]! + ((y - a[1]!) * (b[0]! - a[0]!)) / (b[1]! - a[1]!)) inside = !inside;
+  });
+  return inside;
+}
+/** A mesh corner is a whole micrometre, so a top cut along a roof's face stands this near its plane at the most. */
+const ON_PLANE_UM = 4;
+
+/**
+ * The sloped roofs of a storey, where it has two or more (card RM9.295), told apart off the mesh's triangles
+ * alone: a sloping top belongs to the roof one of whose faces it lies in. `stop[k]` is where everything under
+ * roof `k` stops: the lowest point of any sloping top under it of the outer walls, failing those of any wall,
+ * failing that of any post. `undefined` for a storey with fewer, where one height serves ({@link unlikeItsShell}).
+ *
+ * A wall behind the board that closes a wing's eaves stops under the lower roof's plane, past that roof's edge and
+ * under the wing's (card RM9.558). The view draws no such board (`section-omits-roof-cheek`) and the wall up through
+ * it, so that top is read at the wing's underside (`drawn`).
+ */
+interface RoofsOf {
+  /** The roofs a sloping top lies under: those whose face it is in, or every one where it is in none. */
+  over(tri: number[][]): number[];
+  stop: number[];
+  /** The roofs over a plan point: those of the walls' sloping tops it stands under, or every one under none. */
+  at(x: number, y: number): number[];
+  /** `tri` as the view draws it: {@link roofsOf}. */
+  drawn(tri: number[][]): number[][];
+}
+function roofsOf(mesh: Mesh3D, level: number): RoofsOf | undefined {
+  const on = mesh.nodes.filter((n) => n.level === level && n.extras.status !== "demolish");
+  const faces = new Map<string, number[][][]>();
+  for (const n of on) {
+    if (n.kind !== "roof" || n.extras.form === "flat" || ROUND_A_ROOF.has(n.part ?? "")) continue;
+    const roof = String(n.extras.roof ?? n.id);
+    faces.set(roof, [...(faces.get(roof) ?? []), ...n.shells.flatMap(slopingTris)]);
+  }
+  if (faces.size < 2) return undefined;
+  const every = [...faces.keys()].map((_, k) => k);
+  const drawn = (tri: number[][]): number[][] => {
+    const [x, y] = [0, 2].map((k) => (tri[0]![k]! + tri[1]![k]! + tri[2]![k]!) / 3) as [number, number];
+    const covers = (f: number[][]): boolean => {
+      const [p, q] = inPlan(f, x, y);
+      return p >= 0 && q >= 0 && p + q <= 1;
+    };
+    const own = [...faces.values()].filter((fs) =>
+      fs.some((f) => tri.every((p) => Math.abs(planeAt(f, p[0]!, p[2]!) - p[1]!) <= ON_PLANE_UM)),
+    );
+    const above = [...faces.values()].flat().filter(covers);
+    // In a roof's plane but past every face of that roof, under another one that is higher.
+    if (own.length === 0 || own.some((fs) => fs.some(covers)) || above.length === 0) return tri;
+    const under = above.reduce((a, b) => (planeAt(b, x, y) < planeAt(a, x, y) ? b : a));
+    if (planeAt(under, x, y) <= planeAt(tri, x, y)) return tri;
+    return tri.map((p) => [p[0]!, Math.round(planeAt(under, p[0]!, p[2]!)), p[2]!]);
+  };
+  const over = (tri: number[][]): number[] => {
+    const ks = [...faces.values()].flatMap((fs, k) =>
+      fs.some((f) => tri.every((p) => Math.abs(planeAt(f, p[0]!, p[2]!) - p[1]!) <= ON_PLANE_UM)) ? [k] : [],
+    );
+    return ks.length > 0 ? ks : every;
+  };
+  const walls = on.filter((n) => n.kind === "wall");
+  const tops = (ns: readonly (typeof on)[number][]): Array<{ tri: number[][]; ks: number[] }> =>
+    ns
+      .flatMap((n) => n.shells.flatMap(slopingTris).map((t) => (n.kind === "wall" ? drawn(t) : t)))
+      .map((tri) => ({ tri, ks: over(tri) }));
+  const lows = [
+    walls.filter((n) => n.extras.category === "exterior"),
+    walls,
+    on.filter((n) => n.kind === "column"),
+  ].map(tops);
+  const stop = every.map(
+    (k) =>
+      lows
+        .map((ts) =>
+          ts.filter((t) => t.ks.includes(k)).reduce((m, t) => Math.min(m, ...t.tri.map((p) => p[1]!)), Infinity),
+        )
+        .find(Number.isFinite) ?? Infinity,
+  );
+  const wallTops = lows[1] as Array<{ tri: number[][]; ks: number[] }>;
+  const at = (x: number, y: number): number[] => {
+    const ks = new Set(
+      wallTops.flatMap(({ tri, ks }) => {
+        const [p, q] = inPlan(tri, x, y);
+        return p >= 0 && q >= 0 && p + q <= 1 ? ks : [];
+      }),
+    );
+    return ks.size > 0 ? [...ks] : every;
+  };
+  return { over, stop, at, drawn };
+}
+
 /**
  * T1: every shell of the mesh is a kept solid (upright sides, both caps the solid's own area and box) or is
- * counted as left out. Under a sloped roof (one a storey, in the plans asked about) what is left out starts at
- * the lowest point of any sloping top of the outer walls, failing those of any wall, failing that of any post,
- * or at the node's own lowest where that is lower; it ends at the node's highest, and no solid of the node
- * stands above its start. What is not so, by name.
+ * counted as left out. Under a sloped roof what is left out starts at the lowest point of any sloping top of
+ * the outer walls, failing those of any wall, failing that of any post, or at the node's own lowest where
+ * that is lower; it ends at the node's highest, and no solid of the node stands above its start.
+ *
+ * A storey with two sloped roofs or more has that height a roof ({@link roofsOf}, card RM9.295): a node starts at
+ * the lowest of the roofs its own sloping tops lie under (an opening's parts: of the roofs over its middle), and
+ * each solid of it stands no higher than the roofs over that solid stop. What is not so, by name.
  */
 export function unlikeItsShell({ mesh, solids, leftOut }: CollectedMesh): string[] {
   const out: string[] = [];
@@ -1181,10 +1367,33 @@ export function unlikeItsShell({ mesh, solids, leftOut }: CollectedMesh): string
       lows.map((ns) => least(ns.flatMap((n) => n.shells.flatMap(slopingHeights)))).find(Number.isFinite) ?? Infinity
     );
   };
+  const roofed = new Map<number, RoofsOf | undefined>();
+  const roofsOn = (level: number): RoofsOf | undefined => {
+    if (!roofed.has(level)) roofed.set(level, roofsOf(mesh, level));
+    return roofed.get(level);
+  };
+  /** The middle, in plan, of everything drawn of the thing `n` is a part of (a door with its lining and casing). */
+  const middleOf = (n: MeshNode): [number, number] => {
+    const whole = `L${n.level}/${n.kind}:${n.id}`;
+    const ps = mesh.nodes
+      .filter((m) => m.key === whole || m.key.startsWith(`${whole}:`))
+      .flatMap((m) => m.shells.map((s) => s.positions));
+    const mid = (k: 0 | 2): number => {
+      const v = ps.flatMap((p) => p.filter((_, i) => i % 3 === k));
+      return (least(v) + most(v)) / 2;
+    };
+    return [mid(0), mid(2)];
+  };
   for (const n of mesh.nodes) {
     const left = leftOut.filter((l) => l.key === n.key);
     if (left.some((l) => l.why === "under-slope")) {
-      const stop = stopOf(n.level);
+      const roofs = roofsOn(n.level);
+      const tops = n.shells.flatMap(slopingTris).map((t) => (n.kind === "wall" && roofs ? roofs.drawn(t) : t));
+      // Two roofs or more: the lowest stop of those over the node's sloping tops, or over an opening's middle.
+      const under = (ks: readonly number[]): number => least(ks.map((k) => roofs?.stop[k] as number));
+      const stop = !roofs
+        ? stopOf(n.level)
+        : under(tops.length > 0 ? tops.flatMap((t) => roofs.over(t)) : roofs.at(...middleOf(n)));
       const heights = (s: Shell): number[] => s.positions.filter((_, i) => i % 3 === 1);
       // An opening's parts are level: each above the stop is left out from there, or from its own foot.
       const own = n.shells.flatMap(slopingHeights);
@@ -1192,7 +1401,25 @@ export function unlikeItsShell({ mesh, solids, leftOut }: CollectedMesh): string
       const from = own.length > 0 ? Math.min(stop, least(own)) : least(high.map((zs) => Math.max(stop, least(zs))));
       const to = own.length > 0 ? most(own) : most(high.flat());
       if (left.length !== 1 || left[0]?.from !== from || left[0]?.to !== to) out.push(`${n.key}: not ${from} to ${to}`);
-      if ((of.get(n.key) ?? []).some((s) => s.z1 > from)) out.push(`${n.key}: a solid above ${from}`);
+      // Under two roofs or more a solid stops with the roofs its part of the node's sloping tops lies under, or with
+      // the node's lowest top under them; one that none of those tops is over may stand as high as any of them.
+      const mine = (k: number): number =>
+        least(tops.filter((t) => roofs?.over(t).includes(k)).flatMap((t) => t.map((p) => p[1] as number)));
+      const limitOf = (s: Solid): number => {
+        if (!roofs || tops.length === 0) return from;
+        const ks = new Set(
+          tops.flatMap((t) => {
+            const mid = [0, 2].map((k) => (t[0]![k]! + t[1]![k]! + t[2]![k]!) / 3) as [number, number];
+            return s.rings.filter((r) => inRing(r, mid)).length % 2 === 1 ? roofs.over(t) : [];
+          }),
+        );
+        const limits = [...(ks.size > 0 ? ks : roofs.stop.keys())].map((k) =>
+          Math.min(roofs.stop[k] as number, mine(k)),
+        );
+        return ks.size > 0 ? least(limits) : most(limits.filter(Number.isFinite));
+      };
+      const above = (of.get(n.key) ?? []).find((s) => s.z1 > limitOf(s));
+      if (above) out.push(`${n.key}: a solid above ${limitOf(above)}`);
       continue;
     }
     // A stair is drawn as its own closed solids (card DS15), not as its shells: what of it a view draws is the ray

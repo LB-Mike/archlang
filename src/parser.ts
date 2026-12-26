@@ -1,9 +1,9 @@
 /** Recursive-descent parser: tokens -> PlanNode. Registry-driven element dispatch. */
 
 import type { LexResult, Token } from "./lexer.js";
-import { lex, lexUnmemoised } from "./lexer.js";
+import { IMPERIAL_FORMS, lex, lexUnmemoised } from "./lexer.js";
 import type { Diagnostic, Span } from "./diagnostics.js";
-import { recordIdSpan } from "./id-spans.js";
+import { commitRefSpans, recordIdSpan, recordRoofClause, takeRefSpans } from "./id-spans.js";
 import { LEVEL_MIX_FIX } from "./level-mix-fix.js";
 import { capDiagnostics, isLimitClass, MAX_DIAGNOSTICS } from "./diagnostics.js";
 import type {
@@ -65,7 +65,14 @@ import { furnitureKinds } from "./elements/furniture.js";
 import { FLOOR_MATERIALS, KNOWN_MATERIALS } from "./hatches.js";
 import type { Expr } from "./expr.js";
 import type { ExprTokens } from "./expr.js";
-import { closest, exprContinuations, MAX_NEST_DEPTH, parseExpr as parseExprPratt, spelling } from "./expr.js";
+import {
+  closest,
+  exprContinuations,
+  literalOf,
+  MAX_NEST_DEPTH,
+  parseExpr as parseExprPratt,
+  spelling,
+} from "./expr.js";
 import { fixesFrom, spellingFix } from "./fix-producers.js";
 import type { Theme } from "./theme.js";
 import { isNumericThemeKey, resolveThemeKey, resolveStyleKey, THEMES } from "./theme.js";
@@ -74,9 +81,9 @@ import { isDisallowedConfigValue } from "./sanitize.js";
 import { fnv1a } from "./hash.js";
 import { idToken } from "./identity.js";
 import type { ElementDef, ParseCtx, Registry } from "./registry.js";
-import { BUILTIN_REGISTRY } from "./registry.js";
+import { BUILTIN_REGISTRY, pluginDefOf } from "./registry.js";
 import { floorClause, roomUsesExpected, roomUsesOutdoorHint } from "./elements/room.js";
-import { missingClause, readClauses, type TailClause } from "./clause-order.js";
+import { missingClause, readClauses, ROOF_CLAUSE_EXAMPLES, type TailClause } from "./clause-order.js";
 import {
   ATTRIBUTE_KEYWORDS,
   OUTDOOR_STEPS_WORDS,
@@ -91,7 +98,7 @@ import {
   type TitleField,
   UNRESERVED_KEYWORDS,
 } from "./grammar/tokens.js";
-import type { KeepGrade, KeepNode, KeepRef } from "./ast.js";
+import type { KeepForm, KeepGrade, KeepNode, KeepRef } from "./ast.js";
 import { splitDatum } from "./room-datums.js";
 import type { PaperOrientation, PaperSize } from "./grammar/tokens.js";
 import { PAPER_ORIENTATIONS, PAPER_SIZES } from "./grammar/tokens.js";
@@ -147,7 +154,7 @@ function suggestion(word: string, near: readonly string[]): { word: string; uniq
 
 /**
  * The most entries a site's own closed list gives a parse error's `expected` (AF4): a longer list
- * (the 267 `sheet text` keys) keeps its first {@link EXPECTED_PREFIX}, and `expectedMore` counts
+ * (such as the `sheet text` keys) keeps its first {@link EXPECTED_PREFIX}, and `expectedMore` counts
  * the rest. The statement position's list (about 50 words) stays whole.
  */
 const EXPECTED_MAX = 64;
@@ -160,6 +167,8 @@ interface FailAt {
   span?: Span;
   near?: readonly string[];
   expected?: readonly string[];
+  /** The hint to give in place of {@link Parser.parseHints}'s. */
+  hint?: string | undefined;
 }
 
 /** What a parse error says was expected (AF4): the list, how many entries were cut from it, and the
@@ -424,7 +433,7 @@ class Parser {
   private fail(msg: string, t = this.peek(), at: FailAt = {}): never {
     const span = at.span ?? { start: t.start, end: t.end };
     const near = at.near;
-    const hints = this.parseHints(t);
+    const hints = at.hint ? [at.hint] : this.parseHints(t);
     const live = this.reportable();
     const s = near && t.type === "ident" && live ? suggestion(t.value, near) : null;
     const site = at.expected ?? near;
@@ -655,9 +664,7 @@ class Parser {
     // A roof's plane clauses are read only on a `roof` line: elsewhere `sloped` is not rewritten to `slope`. So
     // are the words of a surface's `steps` on an `outdoor` line. `turn` belongs in a `stair` block, which reports
     // its own words, so it is offered nowhere here.
-    let k = this.pos - 1;
-    while (k > 0 && this.toks[k - 1]!.line === t.line) k--;
-    const lead = this.toks[k]!.value;
+    const { lead } = this;
     const elsewhere: readonly string[] = [
       ...(lead === "roof" ? [] : ROOF_CLAUSE_WORDS),
       ...(lead === "outdoor" ? [] : OUTDOOR_STEPS_WORDS),
@@ -670,6 +677,11 @@ class Parser {
       ...this.statementWords(scope),
     ];
   }
+
+  /** The word that began the statement last read in the block at the cursor (RM9.136), empty where the
+   *  block has none yet. A line can hold several statements (`level 1 { roof … }`), and a statement
+   *  several lines, so the first word of a line says neither. */
+  private lead = "";
 
   /** Whether a diagnostic reported now is kept ({@link report}'s own test). */
   private reportable(): boolean {
@@ -1052,6 +1064,8 @@ class Parser {
         } else {
           throw e;
         }
+      } finally {
+        this.lead = t.value;
       }
     }
     // A missing closing brace is reported but the partial plan is still returned.
@@ -1398,7 +1412,19 @@ class Parser {
     // Spanned on the unit word, the token the error's `expected` describes (AF4).
     const ut = this.eatIdent();
     const u = ut.value;
-    if (u !== "mm") this.fail(`Unsupported units "${u}" (only "mm" is supported)`, ut, { expected: ["mm"] });
+    // Feet or inches (RM9.33): each length says so itself, here and in `W_LENGTH_IN_METRES`. The last
+    // `units` line wins, as every setting's does.
+    const imperial = /^(?:(ft|feet|foot|imperial)|in|inch|inches)$/i.exec(u);
+    if (imperial) plan.unitMeant = { unit: imperial[1] ? "ft" : "in", src: this.src };
+    else delete plan.unitMeant;
+    if (u !== "mm") {
+      this.fail(`Unsupported units "${u}" (only "mm" is supported)`, ut, {
+        expected: ["mm"],
+        hint: imperial
+          ? `write \`units mm\` (or leave the line out) and give each length its unit: ${IMPERIAL_FORMS}`
+          : undefined,
+      });
+    }
     plan.units = "mm";
     this.settingWritten("units", { start: kw.start, end: ut.end });
   }
@@ -1622,8 +1648,8 @@ class Parser {
     while (!this.isType("rcurly") && !this.isType("eof")) {
       const k = this.peek();
       if (k.type !== "ident")
-        // The 267 keys are built only while the error can be reported, and `expected` keeps the first
-        // 16 (AF4, `EXPECTED_MAX`); the loop's own `}` is listed after them.
+        // Build the key list only while the error can be reported. The loop's own `}` follows
+        // the prefix kept in `expected` (AF4, `EXPECTED_PREFIX`).
         this.fail(`Expected a sheet text key but found ${describe(k)}`, k, {
           expected: this.reportable() ? sheetTextKeys() : [],
         });
@@ -2108,8 +2134,8 @@ class Parser {
   /** A size: either a `WxH` literal dimension token or `<expr> x <expr>`. */
   private parseDimensions(): { w: Expr; h: Expr } {
     if (this.isType("dimension")) {
-      const d = this.eat("dimension");
-      return { w: { t: "num", value: d.num! }, h: { t: "num", value: d.num2! } };
+      const [w, h] = dimensionSides(this.eat("dimension"));
+      return { w, h };
     }
     const w = parseExprPratt(this.ctx);
     if (this.isKeyword("x")) this.next();
@@ -2353,15 +2379,90 @@ class Parser {
       const datum = this.parseKeepRef();
       this.eatKeyword("at");
       node = { ...base, form: "fixed", datum, mm: parseExprPratt(this.ctx) };
+    } else if (this.isKeyword(forms["site-setback"][0])) {
+      this.next();
+      node = { ...base, ...this.parseKeepSite() };
     } else {
       this.fail(
-        `Expected a keep form (align, equal, offset, min clear, on axis, stacked or fixed) after "keep" but found ${describe(w)}`,
+        `Expected a keep form (align, equal, offset, min clear, on axis, stacked, fixed or site) after "keep" but found ${describe(w)}`,
         w,
         { near: Object.values(forms).map((f) => f[0]) },
       );
     }
     if (this.isType("ident") && isKeepGrade(this.peek().value)) node.grade = this.next().value as KeepGrade;
     return node;
+  }
+
+  /**
+   * `keep site setback [front <mm>] [side <mm>] [rear <mm>]`, `keep site coverage max <n>%` and
+   * `keep site far max <n>` (ADR 0038), after `site`. A setback names each side at most once and at
+   * least one. The coverage is a number, a name or a parenthesised expression, then `%`: `%` is
+   * the remainder operator inside an expression, so the percentage is never read by the expression
+   * parser bare.
+   */
+  private parseKeepSite(): KeepForm {
+    const m = this.peek();
+    const forms = KEEP_WORDS.forms;
+    const measures = [forms["site-setback"][1], forms["site-coverage"][1], forms["site-far"][1]];
+    if (this.isKeyword(forms["site-setback"][1])) {
+      this.next();
+      const sides: { side: (typeof KEEP_WORDS.sides)[number]; mm: Expr }[] = [];
+      for (;;) {
+        const t = this.peek();
+        const side = KEEP_WORDS.sides.find((s) => t.type === "ident" && t.value === s);
+        if (!side) break;
+        // On a later line, a side word before `=` or `(` begins the next statement (an assignment
+        // to a binding of that name, a component call): the clause stops. On the keep's own line
+        // `side (expr)` is still a distance.
+        if (t.line !== this.peek(-1).line && this.isTrailer(this.peek(1))) break;
+        if (sides.some((x) => x.side === side)) this.fail(`\`keep site setback\` names \`${side}\` twice`, t);
+        this.next();
+        sides.push({ side, mm: parseExprPratt(this.ctx) });
+      }
+      if (sides.length === 0) {
+        this.fail(
+          `\`keep site setback\` takes ${KEEP_WORDS.sides.join(", ")} (at least one), each with a distance in mm (found ${describe(this.peek())})`,
+          this.peek(),
+          { near: KEEP_WORDS.sides },
+        );
+      }
+      return { form: "site-setback", sides };
+    }
+    if (this.isKeyword(forms["site-coverage"][1])) {
+      this.next();
+      this.eatKeyword(KEEP_WORDS.limit);
+      let max: Expr;
+      if (this.isType("lparen")) {
+        this.next();
+        max = parseExprPratt(this.ctx);
+        this.eat("rparen");
+      } else {
+        const t = this.peek();
+        if (t.type !== "number" && t.type !== "ident") {
+          this.fail(`\`keep site coverage max\` takes a percentage such as \`40%\` (found ${describe(t)})`, t);
+        }
+        this.next();
+        max =
+          t.type === "number"
+            ? { t: "num", value: t.num! }
+            : { t: "ref", name: t.value, span: { start: t.start, end: t.end } };
+      }
+      const p = this.peek();
+      if (p.type !== "percent") {
+        this.fail(
+          `\`keep site coverage max\` takes a percentage: write \`%\` after the number (found ${describe(p)})`,
+          p,
+        );
+      }
+      this.next();
+      return { form: "site-coverage", max };
+    }
+    if (this.isKeyword(forms["site-far"][1])) {
+      this.next();
+      this.eatKeyword(KEEP_WORDS.limit);
+      return { form: "site-far", max: parseExprPratt(this.ctx) };
+    }
+    this.fail(`\`keep site\` takes ${measures.join(", ")} (found ${describe(m)})`, m, { near: measures });
   }
 
   /** Whether the next token can be one more target of a keep's list (see {@link parseKeep}). */
@@ -2516,17 +2617,36 @@ class Parser {
   }
 
   private parseInstance(): InstanceNode {
+    const at = this.pos;
     const nameTok = this.eatIdent();
-    this.eat("lparen");
+    const from = this.eat("lparen").end;
+    let to = from;
     const args: Expr[] = [];
     while (!this.isType("rparen") && !this.isType("eof")) {
       args.push(parseExprPratt(this.ctx));
+      to = this.toks[this.pos - 1]!.end;
       if (this.isType("comma")) this.next();
       else break;
     }
     this.eat("rparen");
-    return { kind: "instance", id: "", name: nameTok.value, args, line: nameTok.line };
+    const node: InstanceNode = { kind: "instance", id: "", name: nameTok.value, args, line: nameTok.line };
+    // A clause takes one value, and the calls after it on the roof's line may each be another clause.
+    if (
+      args.length === 1 &&
+      (this.lead === "roof" || this.roofCallEnd === at) &&
+      this.toks[at - 1]?.line === nameTok.line &&
+      Object.hasOwn(ROOF_CLAUSE_EXAMPLES, nameTok.value)
+    ) {
+      const value = this.src.slice(from, to).trim();
+      // A value on two lines, or one that opens a parenthesis itself, would not read as the clause.
+      recordRoofClause(node, `${nameTok.value} ${/^\(|[\n\r]/.test(value) ? "<value>" : value}`);
+      this.roofCallEnd = this.pos;
+    }
+    return node;
   }
+
+  /** Where the last call given a roof clause ended, so that the next on its line is asked too. */
+  private roofCallEnd = -1;
 
   /** `NAME = <expr>` — reassign an existing binding. */
   private parseAssign(): AssignNode {
@@ -2717,7 +2837,9 @@ class Parser {
       if (def && !this.elementOpens(def, scope)) return this.refuseElement(def, start, t);
       if (def) {
         this.lastIdSpan = undefined;
+        const outerRefs = takeRefSpans();
         node = def.parse(this.ctx);
+        commitRefSpans(node, outerRefs);
         if (this.lastIdSpan && (node as { id?: string }).id) recordIdSpan(node, this.lastIdSpan);
       }
       // An ident immediately followed by "=" is an assignment.
@@ -2781,6 +2903,7 @@ class Parser {
 
   private parseBlockBodyInner(components: Map<string, ComponentDef>, selfName?: string): Statement[] {
     this.eat("lcurly");
+    this.lead = "";
     const body: Statement[] = [];
     while (!this.isType("rcurly") && !this.isType("eof")) {
       const stmtTok = this.peek();
@@ -2800,6 +2923,8 @@ class Parser {
         } else {
           throw e;
         }
+      } finally {
+        this.lead = stmtTok.value;
       }
     }
     // A block still open at end of input keeps what it parsed: the missing `}` is
@@ -2905,8 +3030,7 @@ class Parser {
       const valueTok = this.peek();
       const value = this.parseSetValue();
       over.push({ key, value });
-      if (this.peek(-1) === valueTok && valueTok.type === "ident")
-        this.warnSetWord(targetTok.value, key, valueTok, def);
+      this.warnSetWord(targetTok.value, keyTok, valueTok, value, def);
       if (this.isType("comma")) this.next();
       else break;
     }
@@ -2936,36 +3060,34 @@ class Parser {
   }
 
   /**
-   * `W_SET_VALUE_WORD` (plan-soundness PS0.16, ruled RM-D6: a warning in 1.x, an error at 2.0): a
-   * bare word that {@link parseSetValue} took as text where the kind reads no such word, so the
-   * rule does nothing (`set door(width: W)` is the text "W", never the value of `W`). The words a
-   * kind reads come from its own `ElementDef.setWords`, never a list kept here. Every built-in
-   * declares one (`{}` when it reads none); a kind that declares none (a plugin, which may read
-   * any word from `ctx.defaults`) is never reported: only a declared table says which words a
-   * kind does not read.
+   * `W_SET_VALUE_WORD` (plan-soundness PS0.16, RM9.555): a key no element of the kind reads, or a
+   * value written out (a bare word, a string, a number) that its key does not read
+   * (`set door(swing: inward)`; a bare word is ruled a warning in 1.x, an error at 2.0: RM-D6).
+   * Either does nothing. What a kind reads comes from its own `ElementDef.setWords`, never a list
+   * kept here. A plugin kind may read any key as a value from `ctx.defaults`, so only a bare word is
+   * judged there, and only where it declares its words. A value worked out at expansion is not judged.
    */
-  private warnSetWord(kind: string, key: string, tok: Token, def: ElementDef): void {
-    const words = def.setWords;
-    if (words === undefined) return;
-    if (Object.hasOwn(words, key) && words[key]!.includes(tok.value)) return;
-    const read = Object.entries(words).map(([k, ws]) => `${k} (${ws.join(", ")})`);
+  private warnSetWord(kind: string, keyTok: Token, tok: Token, value: Expr, def: ElementDef): void {
+    const key = keyTok.value;
+    const plugin = pluginDefOf(this.registry, def.kind);
+    if (!def.setWords || (plugin && (tok.type !== "ident" || this.peek(-1) !== tok))) return;
+    const words = Object.hasOwn(def.setWords, key) ? def.setWords[key] : undefined;
+    const word = literalOf(value);
+    if (words && (word === undefined || words.includes(`${word}`))) return;
     // The word in another case (`hinge: Left`): name the one the key reads.
-    const folded = Object.hasOwn(words, key)
-      ? words[key]!.find((w) => w.toLowerCase() === tok.value.toLowerCase())
-      : undefined;
+    const folded = words?.find((w) => w === `${word}`.toLowerCase());
+    const at = words || plugin ? tok : keyTok;
+    const read = BUILTIN_REGISTRY.order.flatMap((d) =>
+      Object.entries(d.setWords ?? {}).map(([name, ws]) => `\`set ${d.keyword}(${name}: ${ws.join("|")})\``),
+    );
     this.report({
       severity: "warning",
       code: "W_SET_VALUE_WORD",
-      message: Object.hasOwn(words, key)
-        ? `\`set ${kind}(${key}: ${tok.value})\` takes \`${tok.value}\` as the text "${tok.value}", which \`${key}\` does not read, so the rule does nothing`
-        : `\`set ${kind}(${key}: ${tok.value})\` takes \`${tok.value}\` as the text "${tok.value}", not as a value, and \`set ${kind}\` reads no word for \`${key}\`, so the rule does nothing`,
-      span: { start: tok.start, end: tok.end },
+      message: `\`set ${kind}\` does not read \`${at === tok ? `${key}: ${word}` : key}\`, so it does nothing`,
+      span: { start: at.start, end: at.end },
       hints: [
-        ...(folded !== undefined ? [`Write \`set ${kind}(${key}: ${folded})\`: words match exactly.`] : []),
-        read.length > 0
-          ? `\`set ${kind}(…)\` reads a bare word only for ${read.join(" and ")}.`
-          : `\`set ${kind}(…)\` reads no bare word for any key.`,
-        "A bare word is never read as the value of a name; write the value on each element instead.",
+        ...(folded ? [`Write \`set ${kind}(${key}: ${folded})\`: words match exactly.`] : []),
+        `Built-in elements read only ${read.join(" and ")}; write any other value on each element.`,
       ],
     });
   }
@@ -3047,7 +3169,9 @@ class Parser {
   private parseStripRoom(): StripRoomChild {
     const kw = this.eatKeyword("room");
     const start = kw.start;
+    this.lastIdSpan = undefined;
     const id = this.parseIdOpt();
+    const idSpan = this.lastIdSpan;
     let main: StripRoomChild["main"] | undefined;
     let cross: StripRoomChild["cross"];
     const tail: Pick<StripRoomChild, "label" | "uses"> = {};
@@ -3066,9 +3190,7 @@ class Parser {
           let m: StripRoomChild["main"];
           let c: StripRoomChild["cross"];
           if (this.isType("dimension")) {
-            const d = this.eat("dimension");
-            m = { t: "num", value: d.num! };
-            c = { t: "num", value: d.num2! };
+            [m, c] = dimensionSides(this.eat("dimension"));
           } else {
             m = parseExprPratt(this.ctx);
             if (this.isKeyword("x")) {
@@ -3116,6 +3238,7 @@ class Parser {
     if (tail.uses !== undefined) child.uses = tail.uses;
     if (floor.floor !== undefined) child.floor = floor.floor;
     child.span = this.spanFrom(start);
+    if (idSpan && id) recordIdSpan(child, idSpan);
     return child;
   }
 }
@@ -3127,6 +3250,18 @@ const USE_SET: ReadonlySet<string> = new Set<string>(USE_KINDS);
 const SITE_DATUM_MAX_MM = 10_000_000;
 /** The longest vertical datum name a site writes (BW15.1), in code points. */
 const SITE_DATUM_NAME_MAX = 64;
+
+/**
+ * The two sides of a glued size (`4000x3000`, `4mx3m`, `12ft6x10ft`) as number literals. A side
+ * written with a unit says so (`unit`), as the same literal written apart does (`4m x 3m`): the
+ * dimension check reads it as a proven length (AF10 step 2).
+ */
+function dimensionSides(d: Token): [Expr & { t: "num" }, Expr & { t: "num" }] {
+  const x = d.value.indexOf("x");
+  const side = (value: number, text: string): Expr & { t: "num" } =>
+    /[a-z]/.test(text) ? { t: "num", value, unit: true } : { t: "num", value };
+  return [side(d.num!, d.value.slice(0, x)), side(d.num2!, d.value.slice(x + 1))];
+}
 
 /**
  * How many decimals of a millimetre a number literal writes (BW15.1's `site datum`), read off its

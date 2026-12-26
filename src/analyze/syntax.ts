@@ -39,16 +39,20 @@
  * "ringiness": 0 is a tree, each unit more is one independent ring.
  *
  * Step distances are all-pairs MIN_PLUS on the one path engine (`src/algebra/paths.ts`),
- * unit weights — exact integers. Ratios print through `fmt4`. Pure and deterministic.
+ * unit weights — exact integers. The step meter pays for building the graph and for
+ * each search's settled nodes, outgoing arcs and distances. Ratios print through `fmt4`. Pure and deterministic.
  * D_k is the one non-rational step: `Math.log2` of a small rational. V8 computes it with its
  * own fdlibm port, the same bits on every platform, and the result is rounded to 4 decimals
  * before it is reported; an engine whose `log2` differed in the last bit could move a
  * printed digit only on an exact 4-decimal tie.
  */
 
-import { accessDigraph, EXTERIOR_NODE, type AccessGraph } from "../analyze.js";
+import { EXTERIOR_NODE, type AccessGraph } from "../analyze.js";
+import { accessDigraph } from "./access-graph.js";
 import { bestPaths } from "../algebra/paths.js";
-import { BOOLEAN, MIN_PLUS } from "../algebra/semiring.js";
+import { MIN_PLUS } from "../algebra/semiring.js";
+import { BOOLEAN } from "../algebra/semiring-boolean.js";
+import { chargeSteps } from "../expr.js";
 import { fmt4 } from "../num-format.js";
 
 /** One room's space-syntax metrics; every value `null` when the room is outside the system. */
@@ -64,6 +68,8 @@ export interface SyntaxRoom {
 
 /** `describe().syntax`. */
 export interface SyntaxFacts {
+  /** When the step budget runs out, both counts are zero and the room list is empty. */
+  omitted?: "budget";
   /** Nodes in the system: `exterior` and every room it reaches. */
   k: number;
   /** E − V + C of the whole simple access graph. */
@@ -75,9 +81,25 @@ const r4 = (v: number): number => Number(fmt4(v));
 
 /** The space-syntax facts of one storey's access graph, rooms in `access.rooms` order. */
 export function syntaxFacts(access: AccessGraph): SyntaxFacts {
+  chargeSteps(1 + access.rooms.length + 2 * access.edges.length);
   const roomIds = access.rooms.map((r) => r.id);
-  const g = accessDigraph(roomIds, access.edges);
-  const nodes = g.nodes;
+  // A door onto ground closed off from the street is no step of the system: that ground is neither a
+  // room nor `exterior`, so it has no row and no depth to count (RM1.3e).
+  const graph = accessDigraph(
+    roomIds,
+    access.edges.filter((e) => e.closedGround === undefined),
+  );
+  const nodes = graph.nodes;
+  // bestPaths asks for out once per settled node, even for an isolated vertex.
+  // Count both arcs of parallel doors too, before the path engine scans them.
+  const g = {
+    nodes,
+    out(n: string) {
+      const edges = graph.out(n);
+      chargeSteps(1 + edges.length);
+      return edges;
+    },
+  };
 
   // The simple graph: distinct neighbours, in first-edge order.
   const nbrs = new Map<string, string[]>();
@@ -117,6 +139,7 @@ export function syntaxFacts(access: AccessGraph): SyntaxFacts {
       return { id: r.id, depth: null, meanDepth: null, ra: null, rra: null, integration: null, control: null };
     }
     const dist = bestPaths(g, { s: MIN_PLUS, weight: () => 1, sources: [[r.id, 0]], rank: () => 0 }).value;
+    chargeSteps(dist.size);
     let total = 0;
     for (const [n, d] of dist) if (n !== r.id) total += d;
     const md = total / (k - 1);

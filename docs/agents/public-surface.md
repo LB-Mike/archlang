@@ -21,7 +21,7 @@ Every module, not only the entry, is in the sibling [`module-map.md`](module-map
 The total counts every name the checker sees as exported, including those pulled in by
 `export type * from "./ast.js"`; a count of the names written in `index.ts`' export statements is lower.
 
-Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
+Totals: 810 exports (264 values, 546 types), 491 flagged (67 values).
 
 ## `src/algebra/d4.ts`
 
@@ -34,14 +34,17 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
+| `AnalyzeOptions` | type | none |
+
+## `src/analyze/access-graph.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
 | `AccessEdge` | type | none |
 | `AccessGraph` | type | none |
 | `AccessRoomNode` | type | none |
-| `AnalyzeOptions` | type | none |
 | `MainEntranceBasis` | type | none |
 | `MainEntranceFact` | type | none |
-| `resolvePlan` | value | `packages/archlang-3d`, `packages/mcp`, `scripts`, `test`, `tools` |
-| `roomSchedule` | value | `test` |
 
 ## `src/analyze/carried-roof.ts`
 
@@ -80,6 +83,19 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `DependsUnknown` | type | `test` |
 | `DerivedWallDepends` | type | none |
 
+## `src/analyze/egress.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `EgressExit` | type | none |
+| `EgressFacts` | type | `test` |
+| `EgressLinkKind` | type | none |
+| `EgressNode` | type | `test` |
+| `EgressNotWalked` | type | none |
+| `EgressPlaceKind` | type | none |
+| `EgressRoom` | type | `test` |
+| `EgressStep` | type | `test` |
+
 ## `src/analyze/gross-area.ts`
 
 | Export | Kind | In-repo consumers |
@@ -103,6 +119,17 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `KeepFact` | type | `test` |
 | `KeepRedundancy` | type | none |
 
+## `src/analyze/placement-written.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `DerivedWallProvenance` | type | none |
+| `InstanceProvenance` | type | none |
+| `ProvenanceEntry` | type | `test` |
+| `ProvenanceFacts` | type | `test` |
+| `ProvenanceHint` | type | `test` |
+| `ProvenanceHow` | type | none |
+
 ## `src/analyze/quantities.ts`
 
 | Export | Kind | In-repo consumers |
@@ -122,6 +149,12 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `RoofValleys` | type | `packages/archlang-3d` |
 | `dormeredSurfaces` | value | `packages/archlang-3d`, `test` |
 | `roofValleys` | value | `packages/archlang-3d`, `test` |
+
+## `src/analyze/room-schedule.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `roomSchedule` | value | `test` |
 
 ## `src/analyze/symmetry.ts`
 
@@ -148,7 +181,7 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
 | `takeoffCsv` | value | `playground`, `test` |
-| `takeoffSummary` | value | `playground` |
+| `takeoffSummary` | value | `playground`, `test` |
 
 ## `src/analyze/woflv.ts`
 
@@ -190,7 +223,7 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `EscalatorNode` | type | none |
 | `ExprPoint` | type | `tools` |
 | `FENCE_STYLES` | value | none |
-| `FURNITURE_ANCHORS` | value | none |
+| `FURNITURE_ANCHORS` | value | `playground` |
 | `FenceNode` | type | none |
 | `FenceStyle` | type | none |
 | `FloorBoards` | type | none |
@@ -230,15 +263,16 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `PLAN_SETTING_KEYWORDS` | value | none |
 | `PlaceNode` | type | none |
 | `PlaceRotate` | type | none |
-| `PlanNode` | type | `packages/archlang-3d`, `playground` |
+| `PlanNode` | type | `packages/archlang-3d`, `playground`, `test` |
 | `Point` | type | `packages/archlang-3d`, `test`, `tools` |
 | `RAIL_EDGES` | value | none |
 | `RAIL_SIDES` | value | none |
 | `REL_ALIGNS` | value | none |
 | `REL_ALIGN_CENTERS` | value | none |
-| `REL_DIRS` | value | `docs-site`, `test` |
+| `REL_DIRS` | value | `docs-site`, `playground`, `test` |
 | `REL_DIR_AXIS` | value | none |
-| `REPEATED_SETTING_SLOTS` | value | none |
+| `ROOM_EDGES` | value | none |
+| `ROOM_FACE_CLASSES` | value | none |
 | `ROUTE_KINDS` | value | none |
 | `RailEdge` | type | none |
 | `RailSide` | type | none |
@@ -251,6 +285,8 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `RoofSide` | type | none |
 | `RoofSlope` | type | none |
 | `RoofWindowNode` | type | none |
+| `RoomFace` | type | none |
+| `RoomFaceClass` | type | none |
 | `RoomNode` | type | none |
 | `RoomRel` | type | none |
 | `RouteKind` | type | none |
@@ -327,7 +363,7 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `PNG_PREVIEW_WIDTH` | value | `packages/archlang-3d`, `packages/mcp`, `src/cli` |
+| `PNG_PREVIEW_WIDTH` | value | `packages/archlang-3d`, `packages/mcp`, `src/cli`, `test` |
 
 ## `src/backends/png.ts`
 
@@ -336,7 +372,7 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `PngOptions` | type | none |
 | `isOptionalDepError` | value | `packages/mcp`, `src/cli` |
 | `renderPng` | value | `packages/archlang-3d`, `packages/mcp`, `src/cli`, `test` |
-| `renderPngFromSvg` | value | `scripts`, `src/cli` |
+| `renderPngFromSvg` | value | `scripts`, `src/cli`, `test` |
 
 ## `src/catalog-fix.ts`
 
@@ -356,13 +392,18 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `compile` | value | `bench`, `dataset`, `docs-site`, `editors`, `eval`, `packages/archlang-3d`, `packages/markdown`, `packages/mcp`, `packages/mcp-worker`, `packages/web-component`, `playground`, `scripts`, `src`, `src/cli`, `test`, `tools` |
+| `compile` | value | `bench`, `dataset`, `docs-site`, `editors`, `eval`, `packages/archlang-3d`, `packages/markdown`, `packages/mcp`, `packages/mcp-worker`, `packages/web-component`, `playground`, `scripts`, `src/cli`, `test`, `tools` |
+
+## `src/datum-heads.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `CASED_OPENING_HEAD` | value | `test` |
 
 ## `src/datum.ts`
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `CASED_OPENING_HEAD` | value | `test` |
 | `ClearHeightOmitted` | type | none |
 | `DOOR_HEAD` | value | `test` |
 | `MAX_HEIGHT` | value | `test` |
@@ -372,7 +413,7 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `elevationOf` | value | `test` |
 | `isDrawableHeight` | value | `test` |
 | `isPlacedHeight` | value | `test` |
-| `plansAuthorHeights` | value | none |
+| `plansAuthorHeights` | value | `test` |
 
 ## `src/describe-full.ts`
 
@@ -384,13 +425,31 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `DESCRIBE_FACTS` | value | `src/cli`, `test` |
+| `DESCRIBE_FACTS` | value | `packages/mcp`, `src/cli`, `test` |
 | `DescribeFact` | type | `src/cli`, `test` |
 | `DescribeOptions` | type | `playground` |
 | `MAX_WASTE_PCT` | value | `playground` |
 | `PER_STOREY_OPTIONAL_KEYS` | value | `test` |
-| `describeLevel` | value | `packages/archlang-3d`, `playground`, `src/cli`, `test` |
+| `describeLevel` | value | `packages/archlang-3d`, `packages/mcp`, `playground`, `src/cli`, `test` |
+
+## `src/describe/instance-transform.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
 | `instanceTransform` | value | `test` |
+
+## `src/describe/select-keys.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `describeKeys` | value | `src/cli`, `test` |
+| `unknownDescribeKey` | value | `src/cli` |
+
+## `src/describe/select-rooms.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `describeRooms` | value | `src/cli`, `test` |
 
 ## `src/describe/types.ts`
 
@@ -402,8 +461,8 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `DoorSummary` | type | none |
 | `FenceSummary` | type | none |
 | `FloorArcSummary` | type | none |
-| `FreedomElement` | type | `src/cli` |
-| `FreedomReport` | type | `src/cli`, `test` |
+| `FreedomElement` | type | none |
+| `FreedomReport` | type | `test` |
 | `FurnitureSummary` | type | none |
 | `HeightFacts` | type | none |
 | `InstanceSummary` | type | none |
@@ -415,7 +474,7 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `RoofWindowSummary` | type | none |
 | `RoomSummary` | type | `eval`, `playground`, `test` |
 | `RouteSummary` | type | none |
-| `SceneSummary` | type | `eval`, `playground`, `src/cli`, `test` |
+| `SceneSummary` | type | `eval`, `packages/mcp`, `playground`, `src/cli`, `test` |
 | `SectionSummary` | type | `packages/archlang-3d` |
 | `SheetSummary` | type | none |
 | `StairFlightSummary` | type | none |
@@ -423,6 +482,7 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `VerticalReport` | type | none |
 | `VerticalSummary` | type | none |
 | `VoidSummary` | type | none |
+| `WallFact` | type | `test` |
 | `WallHeightRow` | type | none |
 | `WallStatusFacts` | type | none |
 | `WindowSummary` | type | none |
@@ -444,6 +504,13 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `RuleSourceJson` | type | none |
 | `diagnosticToJson` | value | `dataset`, `eval`, `packages/mcp`, `packages/mcp-worker`, `playground`, `src/cli`, `test` |
 
+## `src/diagnostics-format.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `formatDiagnostic` | value | `src/cli`, `test`, `tools` |
+| `strictDiagnostics` | value | `packages/mcp`, `src/cli`, `test` |
+
 ## `src/diagnostics.ts`
 
 | Export | Kind | In-repo consumers |
@@ -451,13 +518,11 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `Applicability` | type | `packages/mcp`, `test` |
 | `Diagnostic` | type | `eval`, `packages/archlang-3d`, `packages/mcp`, `packages/mcp-worker`, `playground`, `scripts`, `src/cli`, `test` |
 | `FixEdit` | type | `test` |
-| `FixSuggestion` | type | `eval`, `packages/mcp`, `src/cli`, `test` |
+| `FixSuggestion` | type | `eval`, `packages/mcp`, `playground`, `src/cli`, `test` |
 | `RelatedSpan` | type | none |
 | `Severity` | type | none |
 | `Span` | type | `editors`, `test`, `tools` |
-| `formatDiagnostic` | value | `src/cli`, `test`, `tools` |
 | `offsetToLineCol` | value | `packages/markdown`, `playground`, `src/cli`, `test` |
-| `strictDiagnostics` | value | `packages/mcp`, `src/cli` |
 
 ## `src/diff-roofs.ts`
 
@@ -484,25 +549,37 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `EditRequest` | type | `test` |
-| `EditResult` | type | `test` |
-| `edit` | value | `packages/mcp`, `test` |
+| `EditRequest` | type | `src/cli`, `test` |
+| `EditResult` | type | `src/cli`, `test` |
+| `edit` | value | `packages/mcp`, `src/cli`, `test` |
+
+## `src/element-docs.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `BUILTIN_REGISTRY` | value | `test` |
+| `createRegistry` | value | `test` |
+
+## `src/elements/fixture-families.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `FIXTURE_MATERIALS` | value | `test` |
+| `familyMaterials` | value | `test` |
 
 ## `src/elements/fixtures-glyphs.ts`
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
 | `FIXTURE_FAMILY_MATERIALS` | value | `test` |
-| `FIXTURE_MATERIALS` | value | `test` |
 | `FamilyMaterials` | type | none |
 | `FixtureMaterial` | type | none |
-| `familyMaterials` | value | `test` |
 
 ## `src/elements/vertical-glyphs.ts`
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `treadCount` | value | `packages/archlang-3d` |
+| `treadCount` | value | `packages/archlang-3d`, `test` |
 
 ## `src/error-catalog.ts`
 
@@ -517,13 +594,15 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `toDxf` | value | `playground`, `scripts`, `src/cli`, `test` |
+| `toDxf` | value | `packages/mcp-worker`, `packages/web-component`, `playground`, `scripts`, `src/cli`, `test` |
 
 ## `src/export/pdf.ts`
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `toPdf` | value | `src/cli` |
+| `PdfHost` | type | none |
+| `PdfOptions` | type | none |
+| `toPdf` | value | `src/cli`, `test` |
 
 ## `src/finish.ts`
 
@@ -554,7 +633,7 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
 | `UnfixedWarning` | type | none |
-| `explainUnfixed` | value | `packages/mcp`, `src/cli` |
+| `explainUnfixed` | value | `packages/mcp`, `src/cli`, `test` |
 
 ## `src/fixture-orientation.ts`
 
@@ -655,8 +734,8 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
 | `HatchSpec` | type | none |
-| `hatchKey` | value | `packages/archlang-3d` |
-| `hatchOf` | value | `packages/archlang-3d` |
+| `hatchKey` | value | `packages/archlang-3d`, `test` |
+| `hatchOf` | value | `packages/archlang-3d`, `test` |
 
 ## `src/id-deltas.ts`
 
@@ -685,7 +764,7 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `ImpactKeeps` | type | none |
 | `ImpactLet` | type | none |
 | `ImpactOptions` | type | `test` |
-| `ImpactReport` | type | `test` |
+| `ImpactReport` | type | `packages/mcp`, `src/cli`, `test` |
 | `ImpactStep` | type | none |
 | `ImpactTotals` | type | none |
 | `ImpactUnknown` | type | `test` |
@@ -693,7 +772,7 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `LetOverride` | type | none |
 | `MAX_WHY_DEPTH` | value | `test` |
 | `applyLetOverride` | value | `packages/mcp`, `playground`, `src/cli`, `test`, `tools` |
-| `impact` | value | `packages/mcp`, `playground`, `src/cli`, `test`, `tools` |
+| `impact` | value | `packages/mcp`, `packages/web-component`, `playground`, `src/cli`, `test`, `tools` |
 
 ## `src/import/openplan3d-model.ts`
 
@@ -718,14 +797,14 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `clearCache` | value | `test` |
-| `parse` | value | `docs-site`, `packages/archlang-3d`, `packages/mcp`, `playground`, `test` |
+| `clearCache` | value | `playground`, `test` |
+| `parse` | value | `docs-site`, `packages/archlang-3d`, `packages/mcp`, `playground`, `src/cli`, `test`, `tools` |
 
 ## `src/input-limit.ts`
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `inputTooLarge` | value | `packages/mcp-worker`, `playground`, `test` |
+| `inputTooLarge` | value | `packages/mcp`, `packages/mcp-worker`, `playground`, `test` |
 | `rateLimited` | value | `packages/mcp-worker`, `playground`, `test` |
 | `utf8ByteLength` | value | `packages/archlang-3d`, `test` |
 
@@ -736,7 +815,7 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `CONCEPTS` | value | none |
 | `Concept` | type | none |
 | `SYNONYMS_VERSION` | value | none |
-| `isCirculationRoom` | value | none |
+| `isCirculationRoom` | value | `test` |
 | `isKnownConcept` | value | `test` |
 | `roomsMatchingConcept` | value | `test` |
 
@@ -767,15 +846,13 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `intentFromJson` | value | `packages/mcp`, `playground`, `src/cli`, `test` |
 | `intentScope` | value | `packages/mcp`, `src/cli`, `test` |
 | `projectSubscores` | value | none |
-| `validateIntent` | value | `dataset`, `packages/mcp`, `playground`, `src/cli`, `test`, `tools` |
+| `validateIntent` | value | `dataset`, `packages/mcp`, `packages/web-component`, `playground`, `src/cli`, `test`, `tools` |
 
 ## `src/ir.ts`
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
 | `levelBlocks` | value | `packages/archlang-3d`, `test` |
-| `resolve` | value | `test` |
-| `resolveAll` | value | `test` |
 
 ## `src/ir/types.ts`
 
@@ -805,7 +882,7 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `RRoom` | type | `packages/archlang-3d`, `test` |
 | `RRoute` | type | none |
 | `RSection` | type | none |
-| `RStair` | type | `packages/archlang-3d` |
+| `RStair` | type | `packages/archlang-3d`, `test` |
 | `RStairPiece` | type | `packages/archlang-3d`, `test` |
 | `RVoid` | type | `packages/archlang-3d` |
 | `RWall` | type | `packages/archlang-3d` |
@@ -828,6 +905,7 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
+| `LINT_CODE_CATEGORIES` | value | `packages/mcp`, `src/cli` |
 | `LINT_CODE_LAYERS` | value | `test` |
 | `LINT_CODE_STAGES` | value | `test` |
 | `lint` | value | `dataset`, `docs-site`, `editors`, `eval`, `packages/archlang-3d`, `packages/mcp`, `packages/web-component`, `playground`, `scripts`, `src/cli`, `test`, `tools` |
@@ -857,6 +935,9 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
+| `LINT_CATEGORIES` | value | `packages/mcp`, `test` |
+| `LINT_CATEGORY_MEANINGS` | value | `packages/mcp`, `src/cli`, `test` |
+| `LintCategory` | type | none |
 | `LintLayer` | type | none |
 | `LintStage` | type | none |
 
@@ -896,11 +977,18 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `DEFAULT_RULESET` | value | `test` |
+| `DEFAULT_RULESET` | value | `packages/archlang-3d`, `test` |
 | `LINT_PROFILES` | value | `test` |
 | `LINT_PROFILE_NAMES` | value | `packages/mcp`, `packages/mcp-worker`, `playground`, `src/cli`, `test` |
 | `LintOptions` | type | `playground` |
 | `LintRuleset` | type | `test` |
+
+## `src/lint/shaft-climbs.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `StairClimb` | type | none |
+| `stairClimbs` | value | `packages/archlang-3d` |
 
 ## `src/lint/stair-step-facts.ts`
 
@@ -924,6 +1012,12 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `checkLocks` | value | none |
 | `parseLockList` | value | `src/cli`, `test` |
 
+## `src/lsp-ids.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `RenameOutcome` | type | none |
+
 ## `src/lsp.ts`
 
 | Export | Kind | In-repo consumers |
@@ -942,6 +1036,7 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `hover` | value | `editors`, `test` |
 | `refactorActions` | value | `editors`, `test` |
 | `rename` | value | `editors`, `test` |
+| `renameOutcome` | value | `editors`, `test` |
 | `signatureHelp` | value | `editors`, `test` |
 
 ## `src/manifest.ts`
@@ -991,6 +1086,7 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
+| `AmbiguousRoom` | type | none |
 | `GraphCheck` | type | `src/cli` |
 | `checkGraph` | value | `packages/mcp`, `src/cli`, `test` |
 
@@ -1005,18 +1101,23 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `buildInputGraph` | value | none |
+| `buildInputGraph` | value | `test` |
 
-## `src/plan-json/room-types.ts`
+## `src/plan-json/room-type-uses.ts`
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
 | `ROOM_TYPES` | value | `test` |
 | `ROOM_TYPE_TO_USE` | value | `test` |
+| `usesForRoomType` | value | `test` |
+
+## `src/plan-json/room-types.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
 | `RoomType` | type | none |
 | `USE_TO_ROOM_TYPE` | value | `test` |
 | `roomTypeForUses` | value | `test` |
-| `usesForRoomType` | value | `test` |
 
 ## `src/plan-json/schema.ts`
 
@@ -1031,8 +1132,8 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `PlanJsonDropped` | type | `src/cli`, `test` |
 | `PlanJsonDroppedClause` | type | `src/cli`, `test` |
 | `PlanJsonPage` | type | none |
-| `planToJson` | value | `packages/archlang-3d`, `packages/mcp`, `src/cli`, `test` |
-| `resolvedToJson` | value | none |
+| `planToJson` | value | `packages/archlang-3d`, `packages/mcp`, `scripts`, `src/cli`, `test` |
+| `resolvedToJson` | value | `test` |
 
 ## `src/plan-json/types.ts`
 
@@ -1052,16 +1153,42 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `PointJson` | type | none |
 | `RoomJson` | type | none |
 | `TitleJson` | type | none |
+| `VerticalJson` | type | none |
+| `VoidJson` | type | none |
 | `WallArcJson` | type | none |
 | `WallJson` | type | none |
 | `WallPointJson` | type | none |
 | `WallsFromRoomsJson` | type | none |
 
+## `src/refactor.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `REFACTOR_FORMS` | value | `test` |
+| `RefactorDifference` | type | none |
+| `RefactorDone` | type | none |
+| `RefactorEdit` | type | none |
+| `RefactorPlace` | type | none |
+| `RefactorReason` | type | none |
+| `RefactorRefusal` | type | none |
+| `RefactorRequest` | type | `test` |
+| `RefactorResult` | type | `test` |
+| `parseRefactor` | value | `src/cli`, `test` |
+| `refactor` | value | `src/cli`, `test` |
+
+## `src/registry-register.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `registerBackend` | value | none |
+| `registerElement` | value | `test`, `tools` |
+| `registerHatch` | value | none |
+| `registerTheme` | value | `test` |
+
 ## `src/registry.ts`
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `BUILTIN_REGISTRY` | value | `test` |
 | `ElementDef` | type | `test`, `tools` |
 | `ElementReads` | type | `test` |
 | `HatchMetaInput` | type | none |
@@ -1073,11 +1200,6 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `Runtime` | type | none |
 | `ThemePlugin` | type | none |
 | `TransformCtx` | type | `test`, `tools` |
-| `createRegistry` | value | `test` |
-| `registerBackend` | value | none |
-| `registerElement` | value | `test`, `tools` |
-| `registerHatch` | value | none |
-| `registerTheme` | value | `test` |
 
 ## `src/repair.ts`
 
@@ -1085,7 +1207,7 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | --- | --- | --- |
 | `RepairChange` | type | `dataset` |
 | `RepairNote` | type | `dataset` |
-| `RepairResult` | type | none |
+| `RepairResult` | type | `playground` |
 | `repair` | value | `dataset`, `docs-site`, `eval`, `packages/mcp`, `playground`, `src/cli`, `test` |
 
 ## `src/reroll.ts`
@@ -1098,18 +1220,25 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `reroll` | value | `editors`, `test` |
 | `rerollChecked` | value | `packages/mcp`, `src/cli`, `test` |
 
+## `src/resolve-full.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `resolve` | value | `test` |
+| `resolveAll` | value | `test` |
+| `resolvePlan` | value | `packages/archlang-3d`, `packages/mcp`, `scripts`, `src/cli`, `test`, `tools` |
+
+## `src/sanitize-config.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `sanitizeConfig` | value | `test` |
+
 ## `src/sanitize.ts`
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
 | `isDisallowedConfigValue` | value | `test` |
-| `sanitizeConfig` | value | `test` |
-
-## `src/scene-build.ts`
-
-| Export | Kind | In-repo consumers |
-| --- | --- | --- |
-| `toScene` | value | `packages/archlang-3d`, `test` |
 
 ## `src/scene.ts`
 
@@ -1131,6 +1260,18 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `ScenePrim` | type | `test` |
 | `SceneSheet` | type | none |
 | `SceneWall` | type | none |
+
+## `src/setting-slots.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `REPEATED_SETTING_SLOTS` | value | none |
+
+## `src/sheet-spec.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `resolveSheetSpec` | value | none |
 
 ## `src/sheet-tables.ts`
 
@@ -1163,7 +1304,6 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `chooseScaleDenominator` | value | none |
 | `fitsOnSheet` | value | none |
 | `paperMm` | value | `packages/archlang-3d` |
-| `resolveSheetSpec` | value | none |
 | `scaleDenominator` | value | none |
 | `sizesFromPaper` | value | none |
 | `usablePlanMm` | value | none |
@@ -1174,7 +1314,6 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | --- | --- | --- |
 | `CompassLetter` | type | none |
 | `FACINGS` | value | none |
-| `SYMBOLIC_FACINGS` | value | none |
 | `SiteFacts` | type | none |
 | `SiteLotFacts` | type | none |
 | `SymbolicFacing` | type | none |
@@ -1182,8 +1321,7 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `deriveSite` | value | none |
 | `equatorSide` | value | none |
 | `oppositeLetter` | value | none |
-| `planCenterOfRooms` | value | none |
-| `resolveSymbolicFacing` | value | none |
+| `planCenterOfRooms` | value | `test` |
 | `toCompass` | value | `test` |
 | `windowFacingPage` | value | none |
 
@@ -1203,7 +1341,10 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
 | `MAX_REFERENCE_TOPICS` | value | `packages/mcp` |
+| `SignatureForm` | type | none |
+| `SignatureParam` | type | none |
 | `SpecTopic` | type | none |
+| `TopicSignature` | type | none |
 
 ## `src/stages.ts`
 
@@ -1219,10 +1360,10 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `StageView` | type | none |
 | `atStage` | value | none |
 | `codeStage` | value | `test` |
-| `diagnosticStage` | value | none |
+| `diagnosticStage` | value | `test` |
 | `isAuthoringStage` | value | `test` |
 | `keepStage` | value | `test` |
-| `kindsOf` | value | none |
+| `kindsOf` | value | `test` |
 | `predicateStage` | value | none |
 | `stageAtMost` | value | `test` |
 
@@ -1234,6 +1375,13 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `Suggestion` | type | `playground` |
 | `SuggestionCandidate` | type | none |
 | `suggestTopology` | value | `packages/mcp`, `playground`, `test` |
+
+## `src/symbolic-facing.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `SYMBOLIC_FACINGS` | value | none |
+| `resolveSymbolicFacing` | value | none |
 
 ## `src/taste/advice.ts`
 
@@ -1290,13 +1438,19 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `hslToHex` | value | `test` |
 | `mergeTheme` | value | none |
 
+## `src/to-scene.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `toScene` | value | `packages/archlang-3d`, `test` |
+
 ## `src/types.ts`
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
 | `CompileError` | type | none |
 | `CompileOptions` | type | `playground`, `test` |
-| `CompilePage` | type | none |
+| `CompilePage` | type | `src/cli` |
 | `CompileResult` | type | `scripts`, `test` |
 | `CompileWarning` | type | none |
 
@@ -1306,26 +1460,36 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | --- | --- | --- |
 | `unifiedDiff` | value | `dataset`, `src/cli`, `test`, `tools` |
 
+## `src/vertical-entry.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `entryEdges` | value | `packages/archlang-3d`, `test` |
+
+## `src/vertical-links.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `StoreyRoomReach` | type | `test` |
+| `StoreySeeds` | type | none |
+| `VerticalConnection` | type | none |
+| `VerticalLevelInput` | type | `test` |
+| `VerticalObstacle` | type | none |
+| `VerticalReach` | type | `test` |
+| `VerticalStop` | type | none |
+| `verticalConnections` | value | `test` |
+| `verticalReach` | value | `test` |
+
 ## `src/vertical.ts`
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
 | `RVertical` | type | none |
 | `StairTurn` | type | none |
-| `StoreyRoomReach` | type | `test` |
-| `StoreySeeds` | type | none |
 | `VERTICAL_KINDS` | value | `test` |
-| `VerticalConnection` | type | none |
 | `VerticalKind` | type | none |
-| `VerticalLevelInput` | type | `test` |
-| `VerticalObstacle` | type | none |
-| `VerticalReach` | type | `test` |
-| `VerticalStop` | type | none |
-| `entryEdges` | value | `packages/archlang-3d`, `test` |
 | `flightAxis` | value | `test` |
-| `isVertical` | value | none |
-| `verticalConnections` | value | `test` |
-| `verticalReach` | value | `test` |
+| `isVertical` | value | `test` |
 | `verticalsOf` | value | `test` |
 | `winderTreads` | value | `packages/archlang-3d`, `test` |
 
@@ -1346,7 +1510,7 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `toIso` | value | none |
+| `toIso` | value | `test` |
 
 ## `src/view/paint.ts`
 
@@ -1355,6 +1519,12 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `VIEW_LAYERS` | value | none |
 | `VIEW_LAYER_NAMES` | value | none |
 
+## `src/wall-join.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `joinWallSet` | value | `packages/archlang-3d`, `test` |
+
 ## `src/wall-lowering.ts`
 
 | Export | Kind | In-repo consumers |
@@ -1362,7 +1532,12 @@ Totals: 760 exports (250 values, 510 types), 474 flagged (75 values).
 | `JoinableWall` | type | none |
 | `JoinedCut` | type | `packages/archlang-3d` |
 | `JoinedWallSet` | type | none |
-| `joinWallSet` | value | `packages/archlang-3d`, `test` |
+
+## `src/while-fix.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `proveWhileFixes` | value | `packages/mcp`, `test` |
 
 ## `src/world.ts`
 

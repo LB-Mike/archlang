@@ -118,7 +118,7 @@ Without a fix the warning still prints the line's coordinates, so nobody has to 
 
 1. A free end **reaches** a 0 m line when both hold. Along the line, it lies within the line's extent, widened at each end by half the thickness of the lower storey's wall. Across it, it lies past the line, or inside it by no more than half its own wall's thickness (the drawn cap) plus 100 mm.
 2. Each end that stops inside is **carried on** to the line. An end past the line also counts where its wall crosses the line, so a return along the eaves does not hide the gable. Then the line between the outermost of these counts as wall, less the stretches that open-air ground covers.
-3. Gaps between such ends are dropped only if the exterior walls and those pieces together leave **no room out** (`roomsLeftOut`, `src/analyze/open-shell.ts`, the reading the rule already uses). Otherwise every warning stays. With the storey closed, a gap between two ends of a cross wall goes too when both ends lie strictly inside the shared edge of two rectangular rooms and no open-air ground lies on that wall's line, anywhere along it, or within 100 mm of its faces.
+3. Gaps between such ends are dropped only if the exterior walls and those pieces together leave **no room out** (`roomsLeftOut`, `src/analyze/open-shell.ts`, the reading the rule already uses). Otherwise every warning stays. With the storey closed, a gap between two ends of a cross wall goes too when both ends lie strictly inside the shared edge of two rectangular rooms and no open-air ground lies on that wall's line or within 100 mm of its faces. Ground further along the line does not count (RM9.332) where one room on each side covers the whole gap and both walls' caps, every piece of ground on the line breaks a roof line and lies outside the ring step 2 closes, and each other free end on the line meets a roof or is inside in the same way.
 
 Step 3 is for the whole storey, so an open annex also keeps the warnings that a sound attic beside it has today (measured: gables with returns go from 2 warnings to 0 alone, and keep them beside an open annex).
 
@@ -168,7 +168,9 @@ Only the warning changes. `describe()` still says `no-closed-exterior-ring` and 
 | **Today**: ring warnings | 0 (its gables are 1500 high) | 2 | 2 | 2 |
 | **Prototype** | every figure above; ring 0 | every figure above; ring 0 | every figure above; ring 0 | every figure above; ring 0 |
 
-The net area of ex. 1 leaves out its chimney. The #1370 house is built from the reporter's section: 37°, walls 0.42 m, 7.12 m between them, eaves 1250, and his floors at +2.75 m and +5.32 m, which give `D` = 2570, the roof 1.32 m below the attic floor at the outer wall. Its length, 9000, is ours. The heights come from photographs. This column first had `D` 2550; it is worked again at 2570, with the room cut at 1542 and 5998. The prototype measured it at 2550, every figure as worked then; at 2570, `main` gives every figure above, ring 0. The test plan of that house (`test/tables/roof-storeys-plans.ts`) is still written at 2550.
+Since RM9.475 the attic of ex. 2 also reads the wing's roof where it runs into the main one: its bands are 20.42 / 23.24 m², not 19.97 / 23.68. The wing is over 1 m on 415.14 mm of width for 1068.74 mm, which is 0.44 m². The table keeps the figures of the main roof alone. Since RM9.485 `W_ROOM_PAST_ROOF` and `W_FLOOR_UNASSIGNED` read the wing's roof there as well, so the stretch is no valley to them; a wing that does not run in still is.
+
+The net area of ex. 1 leaves out its chimney. The #1370 house is built from the reporter's section: 37°, walls 0.42 m, 7.12 m between them, eaves 1250, and his floors at +2.75 m and +5.32 m, which give `D` = 2570, the roof 1.32 m below the attic floor at the outer wall. Its length, 9000, is ours. The heights come from photographs. This column first had `D` 2550; it is worked again at 2570, with the room cut at 1542 and 5998. The prototype measured it at 2550, every figure as worked then; at 2570, `main` gives every figure above, ring 0. The test plan of that house (`test/tables/roof-storeys-plans.ts`) is written at 2570 too, since RM9.584.
 
 A room written at the lower storey's size in ex. 1 is warned once, and the fix gives `at (0,1552) size 9000x3896`, the reporter's own numbers.
 
@@ -197,7 +199,7 @@ On 18 December the reporter asked not to work out 1552 and 5448 for the gable wa
 
 ## Where it meets open work
 
-- **Opening heads (RM9.76, PR #1838).** That rule compares an opening's head with the roofs of its own storey, so an attic's gable window is not judged. Once both are merged, a small card can hand it the carried record. Until then it stays silent there, which is safe.
+- **Opening heads (RM9.76, PR #1838).** That rule compares an opening's head with the roofs of its own storey, so an attic's gable window is not judged. Once both are merged, a small card can hand it the carried record. Until then it stays silent there, which is safe. (Done by RM9.290: a storey with no planes of its own reads the carried record.)
 - **The ridge (PR #1823, merged since this baseline).** It draws a roof's ridge on the roof's own storey. This design does not repeat it on the attic page; PR 1 adds the 0 m lines to what a ridge and its labels avoid. RM9.300 later drew it on each storey the roof is carried onto too, over the rooms read under it.
 - **3D (RM9.77).** The core exports the carried record (roof, its storey, the storeys it covers, `D`). 3D reads that and works out no planes of its own.
 - **Contradicting roofs on one ring (RM9.208).** Both carry and give `overlapping-ceilings`.

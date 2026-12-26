@@ -6,10 +6,11 @@
  * openings. It charges nothing to the step meter.
  */
 
-import { wallPhraseOf } from "../wall-ref.js";
+import type { resolvePlan } from "../resolve-full.js";
+import { keepHalfOf } from "../keep-summary.js";
+import { courtyardsOf, diffWallNameOf } from "../wall-phrase-diff.js";
 import type { RDoor, RWindow, ROpening, RWall as RWallFact } from "../ir.js";
 import type { Point } from "../ast.js";
-import type { resolvePlan } from "../analyze.js";
 
 /**
  * @internal One wall as `diffPlans` compares it, read from the same resolve as the summary
@@ -23,6 +24,10 @@ export interface DiffWallFact {
   name: string;
   /** The wall's id when it is an authored statement; absent on a derived wall. */
   id?: string;
+  /** An authored wall with no `id=`: its id is a number that shifts when one is written ahead of it. */
+  auto?: true;
+  /** The `place`d instance it was made in. */
+  instance?: string;
   category: string;
   thickness: number;
   closed: boolean;
@@ -42,6 +47,8 @@ export interface DiffHostFact {
   relation?: string;
   /** How a person names the opening when its id cannot be typed (a derived `open between`). */
   name?: string;
+  /** Where such an opening stands, its centre and width on the 0.001 mm lattice. */
+  place?: string;
 }
 
 /** @internal The fabric `describe()` does not report, carried beside it for `diffPlans`. */
@@ -72,13 +79,12 @@ export function diffFabricOf(ir: ReturnType<typeof resolvePlan>["ir"]): DiffFabr
   const hosts = new Map<string, DiffHostFact>();
   if (!ir) return { walls, hosts };
   const byId = new Map<string, Array<{ w: RWallFact; key: string }>>();
+  const courtyards = courtyardsOf(ir.walls);
   for (const w of ir.walls) {
     const group = byId.get(w.id) ?? [];
     if (group.length === 0) byId.set(w.id, group);
     const key = group.length === 0 ? w.id : `${w.id}@${group.length + 1}`;
     group.push({ w, key });
-    // A run an authored wall split off a derived wall is `<name>~<k>`: same relation, run k.
-    const run = w._derived ? /~(\d+)$/.exec(w.id) : null;
     const rel = w._relation;
     const follows: DiffWallFact["follows"] = w._derived
       ? w._derived.between
@@ -91,8 +97,10 @@ export function diffFabricOf(ir: ReturnType<typeof resolvePlan>["ir"]): DiffFabr
           : undefined;
     walls.push({
       key,
-      name: `${wallPhraseOf(w)}${run ? ` (run ${run[1]})` : ""}`,
-      ...(w._derived ? {} : { id: w.id }),
+      // A run an authored wall split off a derived wall is `<name>~<k>`: same relation, run k.
+      name: diffWallNameOf(w, courtyards),
+      ...(w._derived ? {} : { id: w.id, ...(w._idAuthored ? {} : { auto: true as const }) }),
+      ...(w._instance !== undefined ? { instance: w._instance } : {}),
       category: w.category,
       thickness: w.thickness,
       closed: w.closed,
@@ -116,7 +124,12 @@ export function diffFabricOf(ir: ReturnType<typeof resolvePlan>["ir"]): DiffFabr
     // An `open between` opening derived with no `id=` has an id no one can type (`A|B:open`).
     const d = o.kind === "opening" ? (o as ROpening)._derived : undefined;
     const name = d && !d.idAuthored ? `opening between ${d.between[0]} and ${d.between[1]}` : undefined;
-    hosts.set(o.id, { wall, ...(relation !== undefined ? { relation } : {}), ...(name !== undefined ? { name } : {}) });
+    const place = JSON.stringify([o.at.x, o.at.y, o.width].map(keepHalfOf));
+    hosts.set(o.id, {
+      wall,
+      ...(relation !== undefined ? { relation } : {}),
+      ...(name !== undefined ? { name, place } : {}),
+    });
   }
   return { walls, hosts };
 }

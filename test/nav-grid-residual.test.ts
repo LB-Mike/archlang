@@ -1,7 +1,9 @@
 /** G.11 — the nav grid's walls agree with the drawn walls; C.1 — a wall thinner than a cell still blocks (the centreline cover). */
 
+import { resolvePlan } from "../src/resolve-full.js";
 import { describe, expect, it } from "vitest";
-import { buildDoorAccessGraph, DEFAULT_TOL, resolvePlan } from "../src/analyze.js";
+import { DEFAULT_TOL } from "../src/analyze.js";
+import { buildDoorAccessGraph } from "../src/analyze/access-graph.js";
 import { computeCirculationOverlay } from "../src/analyze/circulation-overlay.js";
 import type { RDoor, RFurniture, ROpening, RRoom } from "../src/ir.js";
 import { describe as describePlan } from "../src/index.js";
@@ -66,8 +68,8 @@ import { censusOf, EPS_MM, shippedStoreys, type Census } from "./helpers/wall-so
  * admits. It is wrong in general too, because `d` is a EUCLIDEAN distance to a segment or an
  * arc: near an endpoint, and anywhere on an angled or curved wall, the centres land at 70.71 /
  * 111.80 / 158.11 and are nowhere near multiples of 50. Measured, rather than reasoned:
- * `test/circulation-hand-derived.test.ts` moves 16500 -> 16400 and this file goes red on 33
- * storeys at 299.4 mm. **Scale a plant to the CELL, never to the thickness — and check the
+ * `test/circulation-hand-derived.test.ts` moves 16300 -> 16200 and this file goes red on 40
+ * of today's 44 storeys at 299.4 mm. **Scale a plant to the CELL, never to the thickness — and check the
  * arithmetic of a stated cause before building on it.**
  *
  * And `d <= half + 1` — one millimetre — is invisible to the CORPUS but not to this gate. A
@@ -193,6 +195,19 @@ describe("C.1 — a wall thinner than a cell still blocks (the centreline cover)
     expect(censusOf({ name: "split-100", storey: 0, ir: resolvePlan(SPLIT(100)).ir! })!.centrelineCover).toBe(0);
   });
 
+  it("does not add a straight chord across a single arc marked close", () => {
+    const src = `plan "Arc" {
+  units mm
+  wall id=shell exterior thickness 200 { (0,0) (6000,0) (6000,6000) (0,6000) close }
+  wall id=arcwall partition thickness 80 { (1000,3000) arc (5000,3000) radius 2000 close }
+  room id=hall at (0,0) size 6000x6000 label "Hall"
+  door id=d at (0,3000) width 900 wall shell
+}`;
+    const open = src.replace("2000 close", "2000");
+    expect(describePlan(open).circulation?.rooms[0]?.walkDistanceMm).toBe(3000);
+    expect(describePlan(src).circulation).toEqual(describePlan(open).circulation);
+  });
+
   it("a thin CURVED wall blocks too: a closed 80 mm drum keeps the walk out of its interior", () => {
     // A hall with a closed drum (two 2000 mm-radius arcs, no door) round its own centre. The
     // expectation is geometric, not the rasteriser's: if the drum blocks, the hall is measured
@@ -227,5 +242,45 @@ describe("C.1 — a wall thinner than a cell still blocks (the centreline cover)
 
   it("adds no covered cell anywhere in the shipped corpus", () => {
     expect(measured.reduce((n, c) => n + c.centrelineCover, 0)).toBe(0);
+  });
+});
+
+describe("RM9.600 — the mask stops at a free wall end, as the drawing does", () => {
+  /** Lone walls standing free in a 6 m room, turned by whole and by 3-4-5 angles, thick enough to cover cells. */
+  const PLANTED: Record<string, string> = {
+    straight: "partition thickness 500 { (3000,1000) (3000,4000) }",
+    backwards: "partition thickness 500 { (3000,4000) (3000,1000) }",
+    oblique: "partition thickness 500 { (1000,1000) (4000,5000) }",
+    curve: "partition thickness 500 { (1500,3000) arc (4500,3000) radius 1800 }",
+    "three quarters of a circle": "partition thickness 400 { (3000,1500) arc (1500,3000) radius 1500 major }",
+    "a vertex before the end": "partition thickness 500 { (3000,1000) (3000,3850) (3000,4000) }",
+    "an end written twice": "partition thickness 500 { (3000,1000) (3000,4000) (3000,4000) }",
+    "a curve and a short last piece": "partition thickness 600 { (1000,3000) arc (3000,3000) radius 1000 (3000,2950) }",
+    "a short first piece and a curve":
+      "partition thickness 600 { (3000,2950) (3000,3000) arc (1000,3000) radius 1000 cw }",
+    "a straight run and a short last curve":
+      "partition thickness 600 { (1000,3000) (3000,3000) arc (3100,3010) radius 505 cw }",
+    bent: "partition thickness 300 { (1000,1000) (4000,1000) (4000,4500) }",
+  };
+  const planOf = (wall: string): string => `plan "Free" {
+  units mm
+  wall id=shell exterior thickness 200 { (0,0) (6000,0) (6000,6000) (0,6000) close }
+  wall id=w ${wall}
+  room id=hall at (0,0) size 6000x6000 label "Hall"
+}`;
+
+  for (const [name, wall] of Object.entries(PLANTED)) {
+    it(name, () => {
+      const { ir, diagnostics } = resolvePlan(planOf(wall));
+      expect(diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+      const c = censusOf({ name, storey: 0, ir: ir! })!;
+      // Both ends are compared, not left out as a vertex is.
+      expect(c.freeEnds).toBe(2);
+      expect(c.inexplicable).toEqual([]);
+    });
+  }
+
+  it("free ends are compared in the shipped examples too", () => {
+    expect(measured.reduce((n, c) => n + c.freeEnds, 0)).toBeGreaterThan(0);
   });
 });

@@ -156,7 +156,7 @@ describe("issue #2067's attic", () => {
   });
 
   it("each side is closed between the two roofs from the wall's face in, and open under the overhang", () => {
-    // Over the wall's own thickness the front stands there itself; from its inner face on, a board does.
+    // A board from the wall's outer face on; over the wall's own thickness the front ends behind it (card RM9.584).
     const front = nodeOf(mesh, "L1/wall:shell").shells;
     const boards = nodeOf(mesh, "L1/roof:roof_1:cheek").shells;
     const closed = (by: typeof boards, x: number, y: number, z: number) =>
@@ -164,8 +164,12 @@ describe("issue #2067's attic", () => {
     // Midway between the two undersides.
     const at = (y: number) => (1720 + (y + 150) * tan(40) + 2600 + (y + 150) * tan(10)) / 2 - 150;
     const xs = [1988, 2012, 5988, 6012];
-    for (const y of [200, 600, 1000]) expect(xs.filter((x) => closed(boards, x, y, at(y)))).toEqual([2012, 5988]);
-    for (const y of [-100, 100]) expect(xs.filter((x) => closed(front, x, y, at(y)))).toEqual([2012, 5988]);
+    for (const y of [-100, 100, 200, 600, 1000])
+      expect(xs.filter((x) => closed(boards, x, y, at(y)))).toEqual([2012, 5988]);
+    for (const y of [-100, 100]) {
+      expect(xs.filter((x) => closed(front, x, y, at(y)))).toEqual([]);
+      expect([2026, 5974].filter((x) => closed(front, x, y, at(y)))).toEqual([2026, 5974]);
+    }
     for (const y of [-600, -300, -200])
       expect(xs.filter((x) => closed([...boards, ...front], x, y, at(y)))).toEqual([]);
     expect(rows(mesh, "roof-cheek-board-default")).toHaveLength(1);
@@ -578,8 +582,9 @@ describe("an attic whose floor a dormer rises through", () => {
           (y) => y < 3500 === front,
         ),
       );
-    // The dormer's underside, 2650 at the outer face, is 63 over the floor at the wall's centreline: the wall stands to its end.
-    expect(Math.min(...low("L2/wall:in", true))).toBeCloseTo(0, 0);
+    // The dormer's underside, 2650 at the outer face, is 63 over the floor at the wall's centreline: the wall stands to its end,
+    // half its thickness past that.
+    expect(Math.min(...low("L2/wall:in", true))).toBeCloseTo(-50, 0);
     // The main roof's underside meets the floor (2600 - 1570) / tan 40° in from the outer face.
     expect(Math.min(...low("L2/wall:by", true))).toBeCloseTo(1030 / tan(40) - 150, 0);
     expect(Math.max(...low("L2/wall:in", false))).toBeCloseTo(7150 - 1030 / tan(40), 0);
@@ -595,8 +600,8 @@ describe("an attic whose floor a dormer rises through", () => {
     const [ours, theirs] = [SOURCE, hand].map((src) => buildMesh(sceneOf(src)));
     for (const key of ["L2/wall:west", "L2/wall:east"])
       for (const [y0, y1] of [
-        [1450, 1550],
-        [5450, 5550],
+        [1300, 1400],
+        [5600, 5700],
         [0, 7000],
       ] as const) {
         const at = (m: Mesh3D) => highest(nodeOf(m, key), (_, y) => y >= y0 && y <= y1);
