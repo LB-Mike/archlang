@@ -54,7 +54,7 @@ export const FAMILIES = digestTable("FAMILIES", [
   ["58abb823ba45800cbccbd82585312fe3bdd22cc453efaabe9ab4e1f9a218240f", "examples/hexagon-pavilion.arch"],
 
   // RM9.299: dishwasher, dryer, fridge redrawn (was e06f4a10). net room stamps and basis note (was e8ebc133); SR7.76: the island's hob plate stands a pan landing (HOB_LANDING_MM) from its end (was 3b2840c1); SR7.73: lounger drawn along its length (was af9a8542); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 61f4a6be); SR7.1 (was 41e2159a; chains stand off the building, not the ground); SR7.37 (was 4494e993; label mask); RM1.3a, see test/byte-identity-baseline.ts; RM9.2, see test/byte-identity-baseline.ts; CV14: example source edited (stairwell void added) (was a7f940b3); CV11-examples (was 24c97182): example source edited (hob landings added)
-  ["dd250c54c48a98018e96c34abace666bbcff16284bd87466501f4f3df8b07967", "examples/hillside-villa.arch"],
+  ["1dfbba4e5c0585a20f811cfcfb989aaead4d62c4a4e7260bbe644c5bdfb379f7", "examples/hillside-villa.arch"],
 
   // net room stamps and basis note (was 23e22d18); CV11-examples (was b3ed32c9): example source edited (hob landings added)
   ["df8fa2a6703d5e6ae27282ba1c4d350049b14f44848d97f70eb1adde03e5a68a", "examples/imports.arch"],
@@ -69,13 +69,13 @@ export const FAMILIES = digestTable("FAMILIES", [
   ["aa862393467b52b8560ff891143bf4a0b72d52e9a15f3cb6910e8444a764ac43", "examples/library.arch"],
 
   // net room stamps and basis note (was 5c36c400); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was f7dd7ef9); RM9.424: the corner of two walls is mitred (was 6b09e3f2); RM9.460: bbox_outer follows the drawn corner; owner agreed 2026-12-25 (was fb9e573b)
-  ["e6264431ae4a0f53dc35db74fba4360a9ec3d7da77f670a5a6529518b36b4c0f", "examples/materials.arch"],
+  ["bf37c575f854afd7942f3509f70cc8eeedf4a31903e98ba00152880e5184f4bf", "examples/materials.arch"],
 
   // net room stamps and basis note (was b82630a3)
   ["3a9a953757573d58eeb3c006f896f33f6a69492e4aad2da2edd24eae717616eb", "examples/museum-wing.arch"],
 
   // RM1.3c: museum-wings' two main leaves are one doorway (was eeed84d3). net room stamps and basis note (was 25ce0b46)
-  ["bc8da8574391e9ad637a16f33ad06e27a98b247d8f4e14a84ed6358e7b7805f2", "examples/museum-wings.arch"],
+  ["a6c3ccc2aaf3c76032c86aa6b9dd9eae4b66a56818aa21a920e7d9b13ab405de", "examples/museum-wings.arch"],
 
   // Net stamp precision (was 0d4065a8). net room stamps and basis note (was ed71bbdd); RM9.45 round 4: half-up net rounding (was d3cf2d28)
   ["0d4065a808eb9c1d3c8d01e522e054f0e213189d0b07b35f381a7fef46f96660", "examples/museum.arch"],
@@ -84,7 +84,7 @@ export const FAMILIES = digestTable("FAMILIES", [
   ["175abdf059b67f2c09058f95ab40d41e3cf0d3eee340df0c7d13ccceb962b837", "examples/one-room.arch"],
 
   // net room stamps and basis note (was bb69d8b2); RM-D228, RM9.124 (4) B (was bdfbfbe9): the example declares `paper A4 landscape`
-  ["6c09de8fba62488df8edab9a559587cc5224cddd142082e94410268ac7412c5c", "examples/parametric.arch"],
+  ["79baa9663f74c7d1908436aab00007d15eb1d3a1a0d69921edfe36b583062b94", "examples/parametric.arch"],
 
   // RM9.299: fridge redrawn (was 2c87a225). single rounding of room stamps (was 2c87a225); net room stamps and basis note (was e26378b3); SR7.37 (was 3e8f017a; tag fill); CV11-examples (was de77b7b0): example source edited (hob landings added); RM9.45 round 4: half-up net rounding (was a8270a64)
   ["0073b923804b96abdec25ee6dcc4e47b9ac20fc6e7b3778d1e69cee514632140", "examples/practice-office.arch"],
@@ -102,7 +102,7 @@ export const FAMILIES = digestTable("FAMILIES", [
   ["263188421ddea80325e226e48eff148943237baa75723d8a3b57f14736f124c5", "examples/studio.arch"],
 
   // RM1.5b: the north arrow's last decimal rounds a half away from zero (was be601957); RM9.299: fridge redrawn (was 8018826c); Net stamp precision (was 73415ca9). single rounding of room stamps (was 8018826c); net room stamps and basis note (was 8401b7ca); CV08 (was 7784e0a7): example source edited (sofa turned to face the room); CV11-examples (was c43011c1): example source edited (hob landings added)
-  ["83e0718dd30f6302f7a6b9f383a94e6cc44fcb54ca075b71b6e325b49deb1e95", "examples/terrace-row.arch"],
+  ["15f2d42e64d087ce1b8864665b6912acebc88a1030e7cc1fbef6ea2b175584a6", "examples/terrace-row.arch"],
 
   // RM1.5b: a printed negative half rounds away from zero (was 9958d0a5). net room stamps and basis note (was 69248516)
   ["2e80973fa324041d27623c1c47c493abe19d811f3bab2514c1790944be5bbc02", "examples/themed.arch"],
@@ -111,7 +111,7 @@ export const FAMILIES = digestTable("FAMILIES", [
   ["0fae2ba82d8bfe2e36b911bd5a9b962e01b536851dadfc3744c15b34fb1bdcf1", "examples/tiny-house.arch"],
 
   // RM9.299: fridge redrawn (was 5c60b7f2). net room stamps and basis note (was e175ea40); SR7.38 (was c0376570; thickness figure outside its unchained wall); RM1.3a, see test/byte-identity-baseline.ts; RM9.2, see test/byte-identity-baseline.ts; CV13 (was 3b76fb02): example source edited (chairs added); CV08 (was 067489db): example source edited (sofa turned to face the room); CV14: example source edited (stairwell void added) (was d33a7ae4); CV11-examples (was d53b3a4b): example source edited (hob landings added)
-  ["3002260c528705a30212687a1bc698e1a9aa4404fa540714ef3920e12dfdb443", "examples/townhouse.arch"],
+  ["c6de285ad8f224f614a71b636e67a5539b6c4dc8798e9a0ae47410529a963175", "examples/townhouse.arch"],
 
   // net room stamps and basis note (was 7d968036)
   ["75a5e8795ec8380af2cd726a5118d7a882f709a68e335ba9ef39fb9d5c41961d", "examples/transit-hall.arch"],

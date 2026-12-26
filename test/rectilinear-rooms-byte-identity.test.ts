@@ -196,7 +196,7 @@ const BASELINE: [string, string][] = SCENE_AND_STEPS.digestFirst([
   // net room stamps and basis note (was 911b2c77)
   ["test/fixtures/lock-window-moved.arch", "68b930457d2bd35f7ec6d6eb8bc2c9886f12ebf956c25edf4fd1910fda7e56b6"],
   // RM9.551: lint hints name a change that was tried (was 491aebc4). RM9.552: door hints offer only what fits (was 87b55cda). net room stamps and basis note (was 22c3d60b); RM1.4: the unknown-furniture search is charged to the step meter (+29 steps: `cabinet`, 234 -> 263) (was 947c91d4); AF9 (was ffa5f189): `W_DOORWAY_BLOCKED` on d_d gains a maybe-incorrect move to `at 1570` (its position alone) in lint(); SVG, describe(), the diagnostics and the steps are unchanged, and with that fix taken out the old digest returns
-  ["test/fixtures/off-path-bypass.arch", "62f0447400067d310847bd110b977d3a1005cc9cb4b63b83db9b759086cbb9ac"],
+  ["test/fixtures/off-path-bypass.arch", "2e2a46e3c88e2950b8ae09c635f025e3dfa2e7291892f81a3eeea5e85d8bcf1a"],
   // net room stamps and basis note (was 8d32d9e7); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 26996528)
   ["test/fixtures/schedule-sheet.arch", "bc388751bcace6b81657acb0f45e93caea0615361110929dde6d76c5e6468554"],
   // net room stamps and basis note (was 36752947); SR.15 (was 2f0c4e2b); #367, see test/byte-identity-baseline.ts
@@ -237,13 +237,13 @@ const BASELINE: [string, string][] = SCENE_AND_STEPS.digestFirst([
   // net room stamps and basis note (was e5860f56)
   ["plans:instances", "535d81097635a01d63ab1f1689244ce7417ab2ce7c5f38255bb4130298d36647"],
   // net room stamps and basis note (was 36fca535)
-  ["plans:coexist", "71a665f06da1095864803e950c2c6683c84eda099b1115fad01b34a39e6c3691"],
+  ["plans:coexist", "fef098b138bcb6c8f3d7ff6ba26546eb42a7ce04296b9b46744012c16a9e72cb"],
   // AF7 (RM-D69): only added related notes (was 53e9e1b6, AF7_MAIN)
   ["plans:refused", "385a68ad2ea1c52428bd8f4b6f6250736497c3b43815f677dde5c38b25640b7d"],
   // net room stamps and basis note (was cbe5747a); SR7.1c (was 2d0df20c; SVG only: the 100 thickness figure leaves the boundary `open between a and b` voids whole, which the drawing does not show, for the drawn b|c wall; with that fix off the old digest returns); SR7.38 (was d94fc53d; thickness figure outside its unchained wall); SR7.37 (was ab056633; tag fill); CV-F1 (was 0e5fbd67): only lint()'s W_ROOM_NO_FIXTURE / W_ROOM_MISSING_DEFINING hint text moved (the CV-F1 quote); with that quote turned off the old digest returns
-  ["plans:open-plan", "d935dfc3edb266cebfad8ef0cb90a53129ccb7ab5e3924117aa35f936986c5ae"],
+  ["plans:open-plan", "92ac56f4d3fdf5e77d70e0e2d35f4138eac2c2b0a4923b600d03f2e0098070ac"],
   // net room stamps and basis note (was d70c40f1); CV-F1 (was f289077b): only lint()'s W_ROOM_NO_FIXTURE / W_ROOM_MISSING_DEFINING hint text moved (the CV-F1 quote); with that quote turned off the old digest returns
-  ["plans:open-width", "3b03decb893f24f18db7dc5dc2200db621fc516c03a9867b97d209673e260df5"],
+  ["plans:open-width", "cea458b097df19b27ba8623f3f98deb9a1d70592825aecd253dca7720b884696"],
   // net room stamps and basis note (was 95a9316d); CV-F1 (was f69a63ac): only lint()'s W_ROOM_NO_FIXTURE / W_ROOM_MISSING_DEFINING hint text moved (the CV-F1 quote); with that quote turned off the old digest returns
   ["plans:open-instances", "0caa455fb6199d9bf87932008a569a3268b7b9fb137f865a1d20996c138cf32a"],
   ["plans:clauses-refused", "6d2f8ec2e8511dd5497f752dabee9f37fbf42905e5d1774dd9de64762eb131c3"],
@@ -254,7 +254,7 @@ const BASELINE: [string, string][] = SCENE_AND_STEPS.digestFirst([
   // net room stamps and basis note (was 80a6ed51)
   ["inline:except-slanted", "ca803fcb949563f4faed910a7852fb74b77bf60618f90a8a40e564713568ce4b"],
   // net room stamps and basis note (was 2347b4de); CV-F1 (was 874344a8): only lint()'s W_ROOM_NO_FIXTURE / W_ROOM_MISSING_DEFINING hint text moved (the CV-F1 quote); with that quote turned off the old digest returns
-  ["inline:clauses", "8dfe8d21633805ab086da6a06048850cf0d79e7f3ce76f608dc34649e7a6b6a6"],
+  ["inline:clauses", "c8c0fe6b9889cd5a33c3296bae9168218ed114cf56df05f351802ec4cf188fff"],
   // net room stamps and basis note (was 38cc9a40); H10: +15 ring scan, +8 overlap; `centreline_at`, see ./byte-identity-baseline.ts
   ["inline:door-beside-excepted-L", "3b1c60af3782d2f6950c344c3d2e53aed286cf7b23a5e8bc7f7ddb5714af616e"],
   // RM9.552: door hints offer only what fits (was 04f14e3b). net room stamps and basis note (was 03cb65e6); `centreline_at`, see ./byte-identity-baseline.ts; `W_SWING_OBSTRUCTED`'s hints name no `<wall>` on a derived wall (#401 residue): lint text only

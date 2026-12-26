@@ -961,8 +961,8 @@ suite("a stair with both its ends in one room is read as it was", () => {
     sha256([compile(src, { noCache: true }).svg, JSON.stringify(describe(src)), JSON.stringify(lint(src))].join(" "));
   const PINNED: ReadonlyArray<[string, string]> = [
     ["garden-house.arch", "e01686a5e4f5e98210db8e60a23d56c56abe932db7e6fb3735b9baabd8e15048"],
-    ["hillside-villa.arch", "4a4cc11a6109b5f2b61c1f928f801b91a1d97371b6a33f75c514a1a655bd09c7"],
-    ["townhouse.arch", "8e4277dcde810b51a9788e99736fbe52cbd573008381e4288f8eae136833c63c"],
+    ["hillside-villa.arch", "edb702f36a84a025f2e0a11e68c1929055cdb1082276f67d9b8c2dde3f3db437"],
+    ["townhouse.arch", "6132f8434a9d100a3770bc756d2e3f83801ba3d5fd6a102816ae1e5758845cc9"],
     ["turning-stair.arch", "9c4345e21fe35398744ee14101a90ba04aa45aabd3550a911e8f8e160fd09ca5"], // RM9.516: a default sill is marked `sill_default` (was 4e85972b)
     ["two-storey.arch", "676ef23463dd4ada8390e9344e29c7e0cfda5c45688cfc0344887a2d78dc7f05"], // RM9.516: a default sill is marked `sill_default` (was 3f2be5c3)
   ];

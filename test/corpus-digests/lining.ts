@@ -49,7 +49,7 @@ export const LINING = digestTable("LINING", [
   ["9f8a9c4ede67ca05bdce71e25c0ded2c782c71e23e3b472510d1074cf239a3fb", "examples/hexagon-pavilion.arch"],
 
   // RM9.299: dishwasher, dryer, fridge redrawn (was 7852702a)
-  ["6a32c0df14b573d53969faf6b260c627a911a5023f0344dcb5b1803dcbf89bb8", "examples/hillside-villa.arch"],
+  ["705dd282baab6614c0cd7df4c18539b81ce3cefa865e5bee7ae3f484df2fcb13", "examples/hillside-villa.arch"],
 
   ["482f8a845cc6d397ae64ea2dab999e03d0e9719eccfe4146bac65f71fc1524ce", "examples/imports.arch"],
 
@@ -62,18 +62,18 @@ export const LINING = digestTable("LINING", [
   ["9dbead9196e9411d2b2bd9680d7ceb76649502008ddce339d0c12729728fe3a4", "examples/library.arch"],
 
   // RM9.424: the corner of two walls is mitred (was 346d7bc0); RM9.460: bbox_outer follows the drawn corner; owner agreed 2026-12-25 (was f767bb99)
-  ["cd0820f0b96224207dfbf871faaf475b5cc422ba8ebc524b2aa21f36eabb54dc", "examples/materials.arch"],
+  ["39a7c571ad035a56a63b5f5e7f6620a18549d8541c5d685d9b8425630bfaccab", "examples/materials.arch"],
 
   ["65d55eba364491af7f25d6e2b1d5ec04b9ca698168566b3784ec2c1a238a7a4a", "examples/museum-wing.arch"],
 
   // RM1.3c: museum-wings' two main leaves are one doorway (was 1b2c2360)
-  ["13bb7efc134ad3ddb39b1b7fcf2e2887bd45d97834a0489eff22ccd91555e319", "examples/museum-wings.arch"],
+  ["be31713c8c83c8f3972c7ba0aadcb49af0a5e5525cc1df4e18b80d268e413b06", "examples/museum-wings.arch"],
 
   ["2e07883602444af7574435591d14585498fceb03896c37f8e052ceb86859ff03", "examples/museum.arch"],
 
   ["acea3068233d3e12346d31d042ca44773ed9b42247eed137e2249a66dc6ddf74", "examples/one-room.arch"],
 
-  ["fea07eb342057fe7f6bcd3cafe956617acf9881c69e2bb9847741614228ae9f1", "examples/parametric.arch"],
+  ["7a4a67ef28663f36d7eb53aec2ac35b06e5f9fbe1fa141ad439479b384b1eac5", "examples/parametric.arch"],
 
   // RM9.299: fridge redrawn (was 31b80a3b)
   ["eeee7d85b9698b95c2a95310bcae005c11867390818a531de4db72a4cd0eee2a", "examples/practice-office.arch"],
@@ -90,7 +90,7 @@ export const LINING = digestTable("LINING", [
   ["801ad2e1649925be60fa04c8a80d3c028c4eaaa7d06cd2551726c9916d86d03f", "examples/studio.arch"],
 
   // RM1.5b: the north arrow's last decimal rounds a half away from zero (was c3ce52b7); RM9.299: fridge redrawn (was 40188b78)
-  ["d71f0b08a0d0756d089dcda5d26ab11511f2b8ac167907615a0de77217344839", "examples/terrace-row.arch"],
+  ["be0d3674809ff3dc232d48a2bfc60d38b7f5e6796b26ae84e03c6a2155dde25a", "examples/terrace-row.arch"],
 
   // RM1.5b: a printed negative half rounds away from zero (was 08dad9b0)
   ["db40e2889ad760277e0cd5af7446f1c66bb5a1ceb8c81b99e0cc9273c3ff359b", "examples/themed.arch"],
@@ -99,7 +99,7 @@ export const LINING = digestTable("LINING", [
   ["734bc34c4508bf0a31866bfcee55e16079bdd4ecbc30d291ff9f81a7cdc2a3a8", "examples/tiny-house.arch"],
 
   // RM9.299: fridge redrawn (was 77db1a84)
-  ["7ee57d72949aa420b79e966f7198dbdada7a6a8aa432ba2ff1668e534ea4929c", "examples/townhouse.arch"],
+  ["10aa4baf27be15373a97dfd79026c58b0d76d48e1acca8775e30f888df6b3d63", "examples/townhouse.arch"],
 
   ["e18a890bfc13c69f158f962c443a28ed9be57230f6bee6e6e9fa8fd38404a73d", "examples/transit-hall.arch"],
 

@@ -485,7 +485,7 @@ describe("a curve with a corner at both its ends", () => {
   });
 
   it("cuts off the corner that reaches further round where both would carry the face past a full turn", () => {
-    /** How far round the outer face goes, in degrees: 345 and what each pointed corner adds. */
+    // The face runs straight on past a corner (`meetPastEnds`), so no corner adds to its turn: 345 in every case.
     const outerTurn = (w: WallSpec): number => {
       const [loop] = wallBand({ ...w, closed: false }, new PointInterner());
       const sweeps = loop!.map((e) => (e.t === "arc" && e.arc.r === 400 ? Math.abs(e.arc.sweep) / RAD : 0));
@@ -493,10 +493,10 @@ describe("a curve with a corner at both its ends", () => {
     };
     // A 30, 40, 50 or 60 degree corner on this face adds 4.1, 5.5, 7.1 or 8.7.
     for (const [t1, t2, turned] of [
-      [60, 30, 357.8], // room for both
-      [60, 50, 352.1], // the 50 degree one keeps its point
-      [40, 70, 350.5],
-      [60, 60, 345], // neither goes before the other
+      [60, 30, 345],
+      [60, 50, 345],
+      [40, 70, 345],
+      [60, 60, 345],
     ] as const) {
       const w = between(300, 345, t1, t2);
       for (const spec of [w, fromOtherEnd(w)]) expect(outerTurn(spec), `${t1} ${t2}`).toBeCloseTo(turned, 1);
@@ -506,8 +506,8 @@ describe("a curve with a corner at both its ends", () => {
   it("keeps a corner that was given up only for a neighbour given up as well (RM9.523)", () => {
     // Of two near-full curves in a row, the middle corner goes for one and takes a further one's reason with it.
     for (const [s1, s2, t0, t1, t2, outer] of [
-      [340, 340, 60, 80, 80, [348.7, 350.7]], // the last corner keeps its point: 340 before
-      [340, 345, 70, 70, 60, [350.4, 352.5]], // the first one does
+      [340, 340, 60, 80, 80, [340, 340]], // (as the test above: a corner adds no turn)
+      [340, 345, 70, 70, 60, [340, 345]],
     ] as const) {
       const w = walked(200, 0.4, [
         { len: 900 },

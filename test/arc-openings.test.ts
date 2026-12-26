@@ -95,7 +95,7 @@ const PINS: ReadonlyArray<readonly [string, string]> = [
   // RM9.45: net stamps and updated note (was 3d5461ed); one DXF room-area note (was 3ed1c9ef).
   // RM9.526: the text plan writes a name where the drawing does; RM9.536: DXF covers, extents and view (was 422cb988).
   // RM4.2 (J18): a cased opening is a block; with its blocks taken off it is the previous digest (`test/dxf-pin-projection.test.ts`) (was c8a7c428)
-  ["eee91eb4aa57affc096fa59af0d4afcd512e343dbcf44cac2101e0b2665cf6c8", "inline:straight-runs-of-a-curved-wall"], // net room stamps and basis note (was 3d5461ed)
+  ["5ecb6822509524ee6d151b5358312bd97f9c33785c5eeb1ed9fb72a9dd2ebd7c", "inline:straight-runs-of-a-curved-wall"], // net room stamps and basis note (was 3d5461ed)
 ];
 
 type Hosted = RDoor | RWindow | ROpening;

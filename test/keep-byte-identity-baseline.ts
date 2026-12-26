@@ -461,7 +461,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/hillside-villa.arch",
-    "8e83efd4a0fc7ba1580ff183b933cd856b0cccbaca48b9088ac91456fbd04b83",
+    "bb88c8b4b47189333c481bfba46fcc8a9a9898485a506ee02e2e0b859cb04afa",
     5404,
   ],
   [
@@ -486,7 +486,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/materials.arch",
-    "e1402ca03c1d43e96cc4dc954ee6b73eca3e41a08ea29262051b848ae407a9cc",
+    "7d4c00785a6a0a672c3e1864f217ea9164ba888ed893300d333ef7a278211c7f",
     687,
   ],
   [
@@ -496,7 +496,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/museum-wings.arch",
-    "ea2145d42abb627cdfa3581ada8f087615e5688c3bb405c3041a8c9b07373785",
+    "82b313a244f92e2494e7db8c94d1965c89d954f36a87c31ffa6cffc5571a8bfc",
     781,
   ],
   [
@@ -511,7 +511,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/parametric.arch",
-    "a2fa02101dc94dab209a45c897f2e02774dd2e47edd7a77ec66c635287d2d650",
+    "037687f3a4e7cbaa68fb0e4f3b128aca7f19323caab60f7453add8a15694e39d",
     1015,
   ],
   [
@@ -541,7 +541,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/terrace-row.arch",
-    "69a1d0b9e595214648abdd730c7b7d738d8c5d63342d8cd89bd9c88d34d20edf",
+    "aacb3ee52acf8393c1d73b57a07cccb33239d6e7c0fcfcef7928fd4284039ec9",
     5482,
   ],
   [
@@ -556,7 +556,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "examples/townhouse.arch",
-    "b5ac281e03eebfa495252fbae762bacafd6ecbf367fb66ac79b43d44d1039f60",
+    "758784b795f5e15af71b291c40b19d2fc07b768bbf0d4e54a274eab715599488",
     4226,
   ],
   [
@@ -656,7 +656,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "eval/goldens/scripting-units.arch",
-    "35f65de6987761534da1de06c80e0c14d1900e5c40c5ba85ef17a06577d89954",
+    "62c35ea3414725f064b678bc4ed1757c5accd7eed39b17175f7d4b9ff0ba8d06",
     940,
   ],
   [
@@ -906,12 +906,12 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "test/defect-corpus/circulation-privacy/wc-utility-passage.arch",
-    "33a9f2fed5fcd337e741d802c749dae345d94c06f5a9c26243983624259795f8",
+    "fe438e24f17cff18df2d87ab639f77595e895cace601caa3d27a1df1c242ed5d",
     194,
   ],
   [
     "test/defect-corpus/circulation-privacy/wc-utility-passage.clean.arch",
-    "e1a466d4b10e2804d8408d8f9d478534f4485cf06b98142eb700667a6cf50a6b",
+    "d817c41592b3ca20d7b198124a1165dc522995544500cb35e72f780397da73eb",
     194,
   ],
   [
@@ -1236,12 +1236,12 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "test/defect-corpus/daylight/living-bay-no-window.arch",
-    "93fb19ee9a7afaeed6a7b990f7efe0e13d060b644f44ad1671c6caddc859f883",
+    "fa2ec8520a7f8617024f025ece706f6de0af2e9f633ba59d5d08c4e1883d1fba",
     59,
   ],
   [
     "test/defect-corpus/daylight/living-bay-no-window.clean.arch",
-    "5461d4a5ba968f1e59ecc19610ee8b7537d044d94cf623b01f60c3601340887b",
+    "6a71d04b1b5c1661e39dbda879008a807b970c412b2581dcb8b74e5046801032",
     72,
   ],
   [
@@ -1376,12 +1376,12 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "test/defect-corpus/openings-ignore-walls/door-notches-tee-wall.arch",
-    "198f4d5a39261df2b13a08793bbd9dcd34d4b5ab3ee9136bb4ea24d196e9d945",
+    "3a72f65883e0f81a14de659b9b6ee784f95ba5ed6c010ed4de65b30f74e1a478",
     104,
   ],
   [
     "test/defect-corpus/openings-ignore-walls/door-notches-tee-wall.clean.arch",
-    "c7fd6fff2d399416f8363b779ab0561e96537b53332d57db77368ba022adc34f",
+    "379a3ec1610b2d1f978df874c46f1ca3bc70604bc9e3b3a8b1d1288daf9170d2",
     104,
   ],
   [
@@ -1506,7 +1506,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "test/defect-corpus/space-not-enclosed/bow-strip-unassigned.arch",
-    "6200dc5b6952d69165f833cb19b3707fe35370b0a77658153d4e6ffbaacf8eb4",
+    "d19f00d35e14fbbc003484d97925acd0f99a59d909dd9c96b1b39aa7fabece87",
     99,
   ],
   [
@@ -2036,7 +2036,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "test/plans/plan-soundness/audits/first-contact-plans/2026-10-26-walls-first/1-apartment.arch",
-    "299ece87f76cb96433d04ee140093e5ab0a92f4d6ffbee382525aff3ca08e4f5",
+    "c97c6e6218d655fb018a4a939a0b62c95793526b4f76c6b5e3f4e99024138e2b",
     784,
   ],
   [
@@ -2163,7 +2163,7 @@ export const KEEP_WEAK_BASELINE: readonly (readonly [string, string, number])[] 
   ],
   [
     "test/plans/plan-soundness/repro/gallery-bench-pinch.arch",
-    "e44af01d68b9591e220c2b689d03f7d11e430b1d032d06f2469afe544189abd5",
+    "b9b8004876cb588384bfc2c3a5d7def9d2ba6dc281baffaba5ef99c2bcf62463",
     2039,
   ],
   [

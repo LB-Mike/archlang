@@ -137,7 +137,7 @@ export const BASELINE: [string, string][] = [
 
   ["hexagon-pavilion", "12451434b30faa76f47f4022db795d1fc8b9ea54bfb8b2e9f551618b124d94f0"], // RM9.510: a free wall end stops on its last point (was 2cab7c6f). RM9.367: remove duplicate φ6000 (was 06a33184). net room stamps and basis note (was 74639f72); CV13 (was c9feff36): example source edited (chairs added); ARC-W1, see header
 
-  ["hillside-villa", "712ddbf9f49da60a855923928b8a2ee68ffd02b0c41eb29bdcd25de2aeeb9dff"], // RM9.299: dishwasher, dryer, fridge redrawn (was 511246a5). net room stamps and basis note (was 25e65645); SR7.76: the island's hob plate stands a pan landing (HOB_LANDING_MM) from its end (was d593f75c); SR7.73: lounger drawn along its length (was 8a4f4f27); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 870533b6); SR7.1 (was de7fa287; chains stand off the building, not the ground); SR7.37 (was b8c911bb; label mask); re-measured, see header; PS2.11e, see header; RM1.3a, see header; RM9.2, see header; CV14: example source edited (stairwell void added) (was 38fbb6c9); ARC-W1, see header; CV11-examples (was 6fddbc9d): example source edited (hob landings added)
+  ["hillside-villa", "3209fb31131763939a90305ff966480340158eabda64f060246b6a93ecc61ba9"], // RM9.299: dishwasher, dryer, fridge redrawn (was 511246a5). net room stamps and basis note (was 25e65645); SR7.76: the island's hob plate stands a pan landing (HOB_LANDING_MM) from its end (was d593f75c); SR7.73: lounger drawn along its length (was 8a4f4f27); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 870533b6); SR7.1 (was de7fa287; chains stand off the building, not the ground); SR7.37 (was b8c911bb; label mask); re-measured, see header; PS2.11e, see header; RM1.3a, see header; RM9.2, see header; CV14: example source edited (stairwell void added) (was 38fbb6c9); ARC-W1, see header; CV11-examples (was 6fddbc9d): example source edited (hob landings added)
 
   ["imports", "ff289be2b671aa3929e09f2463755f95cb90e95fae51db8d9e3ae461f1743daa"], // net room stamps and basis note (was 0a2968b6); CV11-examples (was 1de644a1): example source edited (hob landings added)
 
@@ -147,17 +147,17 @@ export const BASELINE: [string, string][] = [
 
   ["library", "4427240b8b5d963a8d0481842220f83b0c415f6f74fb778eb475f51375c371f6"], // RM9.367: remove duplicate R8000 and φ16000 (was 67543080). RM9.299: fridge redrawn (was ede8e3e7). net room stamps and basis note (was da04838e); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was bae79f2f); SR.15 (was 0da11bfe); PS2.11e, see header; ARC-W1, see header; CV11-examples (was 7e12451d): example source edited (hob landings added)
 
-  ["materials", "31206562b92cea1dfc68f0a770e20755217633d8f31ba2c04a9c551b25d085d3"], // net room stamps and basis note (was d04cdf2a); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 26e7ea45); RM9.424: the corner of two walls is mitred (was 4f7a035a); RM9.460: bbox_outer follows the drawn corner; owner agreed 2026-12-25 (was 952aafe0)
+  ["materials", "b57899922bfb10525421d113e57c43af03e6bbb5a8cbccefab831a0187edef5c"], // net room stamps and basis note (was d04cdf2a); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 26e7ea45); RM9.424: the corner of two walls is mitred (was 4f7a035a); RM9.460: bbox_outer follows the drawn corner; owner agreed 2026-12-25 (was 952aafe0)
 
   ["museum-wing", "16df2555967a92036cc2e8727028c31d31c46985ca7dfdf7489ee9e1f2c45df7"], // net room stamps and basis note (was 9cd492d6)
 
-  ["museum-wings", "fe05b979773d1da615be65f00db3dcc088aa1cfc89bcc2d5624d597027d4c7f1"], // RM1.3c: museum-wings' two main leaves are one doorway (was c09f064c). net room stamps and basis note (was 951c488f); re-measured, see header; PS2.11e, see header
+  ["museum-wings", "b51f88b1a7ffd8e1ec556fb943f697c0f78bc036a8e588bf4355bf0e7f1a1cc0"], // RM1.3c: museum-wings' two main leaves are one doorway (was c09f064c). net room stamps and basis note (was 951c488f); re-measured, see header; PS2.11e, see header
 
   ["museum", "d6bd6ef4b505b752e7bf75f58b85d16fed5a7fc137f252361a4d0f9f2a702f50"], // Net stamp precision (was d6bd6ef4). net room stamps and basis note (was e62aeec5); PS2.11e, see header; PS2.74 source edit, see header. RM9.45 round 4: half-up net rounding (was 7075258a)
 
   ["one-room", "da84766bede3959f93ca432b202bb62a745edb590cfe359f98893585339439d9"], // net room stamps and basis note (was 17b12740)
 
-  ["parametric", "4d335f920491db581b12b54b03e2e8eaded9bf4fc6c50a3ab6be9c37d400d72d"], // net room stamps and basis note (was 529cb37d); RM-D228, RM9.124 (4) B (was 3bc6c11b): the example declares `paper A4 landscape`
+  ["parametric", "78f63ee29ec726829d64713985cd5e258cbb6c11138817f3fa7da5f5844e66ef"], // net room stamps and basis note (was 529cb37d); RM-D228, RM9.124 (4) B (was 3bc6c11b): the example declares `paper A4 landscape`
 
   ["practice-office", "3c3ddc7b3fc9493b32531588c274b7ca410a0dd6adae0bae03af3bd8b16213cd"], // RM9.299: fridge redrawn (was f5feb1c6). single rounding of room stamps (was f5feb1c6); net room stamps and basis note (was c0621531); SR7.37 (was 385f1b8e; tag fill); SR.15 (was c146a7f2); added with the example, re-measured for net area, see header; PS2.11e, see header; PS2.74 source edit, see header; CV11-examples (was 2932ece4): example source edited (hob landings added). RM9.45 round 4: half-up net rounding (was 0a9682c3)
 
@@ -169,13 +169,13 @@ export const BASELINE: [string, string][] = [
 
   ["studio", "590b85bc1e34382abafec99e5ce473e5e3dac6e0365d04480773108bd8c9c21c"], // RM9.299: fridge redrawn (was 6801857b). net room stamps and basis note (was 47a9cb18); PS2.11e, see header; CV11-examples (was c1b79a49): example source edited (hob landings added)
 
-  ["terrace-row", "b527df91c9c5cfd1e00b873976d627e90464284b321f6d74732e96d1e03efbaf"], // RM1.5b: the north arrow's last decimal rounds a half away from zero (was d1632874). RM9.299: fridge redrawn (was bda639d4). Net stamp precision (was f9d2379c). single rounding of room stamps (was bda639d4); net room stamps and basis note (was 91d19e70); re-measured, see header; CV08 (was ec839a41): example source edited (sofa turned to face the room); CV11-examples (was 1a7bbcde): example source edited (hob landings added)
+  ["terrace-row", "f3f6d56025ba13f1ecaa43567b0c05823b7f8c9250ade75cf222cab3192546d4"], // RM1.5b: the north arrow's last decimal rounds a half away from zero (was d1632874). RM9.299: fridge redrawn (was bda639d4). Net stamp precision (was f9d2379c). single rounding of room stamps (was bda639d4); net room stamps and basis note (was 91d19e70); re-measured, see header; CV08 (was ec839a41): example source edited (sofa turned to face the room); CV11-examples (was 1a7bbcde): example source edited (hob landings added)
 
   ["themed", "4ddffefcf7241f49b23616b578009f94132819ea8849fe2dde38c1e8840165e5"], // RM1.5b: a printed negative half rounds away from zero (was 99bc8fd6). net room stamps and basis note (was eb979813); PS2.11e, see header
 
   ["tiny-house", "bb8cad94f67435f3b21a383fb489319062b00d5789e0f91788e29aca2e41233f"], // RM9.438: example source edited (was 52f7be13). RM9.299: fridge redrawn (was 3d4e3f0a). net room stamps and basis note (was 7b990338); PS2.11e, see header; CV11-examples (was 8236b2c8): example source edited (hob landings added)
 
-  ["townhouse", "3744503db9393221cb4e07c0d65c74e89228c69f16b7a0d6f524e6f06a7950d4"], // RM9.299: fridge redrawn (was 947fbf99). net room stamps and basis note (was 819bd818); SR7.38 (was 7222530b; thickness figure outside its unchained wall); re-measured, see header; PS2.11e, see header; RM1.3a, see header; RM9.2, see header; CV13 (was 65bb836a): example source edited (chairs added); CV08 (was 374746a1): example source edited (sofa turned to face the room); CV14: example source edited (stairwell void added) (was 63c9943b); CV11-examples (was f3904d3f): example source edited (hob landings added)
+  ["townhouse", "d0e862242e79f92d503fab9dc04cb21f1dcd74d6e11fc0feda760beec48fbc31"], // RM9.299: fridge redrawn (was 947fbf99). net room stamps and basis note (was 819bd818); SR7.38 (was 7222530b; thickness figure outside its unchained wall); re-measured, see header; PS2.11e, see header; RM1.3a, see header; RM9.2, see header; CV13 (was 65bb836a): example source edited (chairs added); CV08 (was 374746a1): example source edited (sofa turned to face the room); CV14: example source edited (stairwell void added) (was 63c9943b); CV11-examples (was f3904d3f): example source edited (hob landings added)
 
   ["transit-hall", "b6940b02e246465799c525827fe13006993a377d67145b8f82c36748b96bb5e0"], // net room stamps and basis note (was 84d3e195); PS2.11e, see header
 
@@ -223,7 +223,7 @@ export const SEMANTIC_BASELINE: [string, string][] = [
 
   ["hexagon-pavilion", "983f83516963876ef8594620aafe2a96f37e54d6adc7d9908af0ec1430d99846"], // RM9.510: a free wall end stops on its last point (was 0abe8e06). CV13 (was 435b9fb0): example source edited (chairs added); RM9.41 (was 4380bb63): the plan declares scale without paper (W_SCALE_WITHOUT_PAPER; its SCALE row reads NOT TO SCALE)
 
-  ["hillside-villa", "8fff97e19c6d417026aa16d0dc1eb24d503e2bb1c3789b4ddd2ee12cb13d884d"], // SR7.73: lounger drawn along its length (was ef680fdd); re-measured, see header; PS2.11e, see header; RM1.3a, see header; RM9.2, see header; CV14: example source edited (stairwell void added) (was 3e74b76a); CV11-examples (was 3400f557): example source edited (hob landings added)
+  ["hillside-villa", "9cb1577beb2d762b136279902ec5f14964f31ba2abe32b0e06d39976044ebcad"], // SR7.73: lounger drawn along its length (was ef680fdd); re-measured, see header; PS2.11e, see header; RM1.3a, see header; RM9.2, see header; CV14: example source edited (stairwell void added) (was 3e74b76a); CV11-examples (was 3400f557): example source edited (hob landings added)
 
   ["imports", "2a5b800f67040f2d55f9daa5ef2ac968488421df8e2fc591f960385088656763"], // CV11-examples (was 85b77c3f): example source edited (hob landings added); RM9.41 (was c1fa3562): the plan declares scale without paper (W_SCALE_WITHOUT_PAPER; its SCALE row reads NOT TO SCALE)
 
@@ -237,13 +237,13 @@ export const SEMANTIC_BASELINE: [string, string][] = [
 
   ["museum-wing", "e185d55c240c1c3df463aed1665aec2b33159838277d65d2246e984bd58aed1b"],
 
-  ["museum-wings", "3388a05ba3a4aaacadc9225a4039c4eaafb3c0c91c6177148c519eeff0c75dbf"], // RM1.3c: museum-wings' two main leaves are one doorway (was 78c6d81a). re-measured, see header; PS2.11e, see header
+  ["museum-wings", "857e2a73e065041bfdac484ba6eb19cfc2ba22382075ff383c717bf3fb3018c1"], // RM1.3c: museum-wings' two main leaves are one doorway (was 78c6d81a). re-measured, see header; PS2.11e, see header
 
   ["museum", "e01a7d9b9b26ed3d22f200ad386bd49235253b61cdc83fde90743e0df4575eeb"], // PS2.11e, see header
 
   ["one-room", "48eb98086894551bb9dddcab954a4e3f3d5a532158da11e38fd711134709605a"],
 
-  ["parametric", "f4c102aba5c0ee8ce10701597d4745b0e885a932aa24c98bde0c0b79f0444129"], // RM9.41 (was 144703a7): the plan declares scale without paper (W_SCALE_WITHOUT_PAPER; its SCALE row reads NOT TO SCALE); RM-D228, RM9.124 (4) B (was d063ee0a): the example declares `paper A4 landscape`
+  ["parametric", "cdc4f06ceed7904fc785b6caded2dbffef5c1f21e18912b1a855f85720c68bf6"], // RM9.41 (was 144703a7): the plan declares scale without paper (W_SCALE_WITHOUT_PAPER; its SCALE row reads NOT TO SCALE); RM-D228, RM9.124 (4) B (was d063ee0a): the example declares `paper A4 landscape`
 
   ["practice-office", "8f409514774f8f57488db1e1147f2a31eeface2fbd2193e3a335ce80ad5b1eba"], // added with the example, re-measured for net area, see header; CV11-examples (was bf39a9a4): example source edited (hob landings added)
 
@@ -255,7 +255,7 @@ export const SEMANTIC_BASELINE: [string, string][] = [
 
   ["studio", "6509e91238c9700df2f7f66be02dff2a62421390d53f2e28ca77a172c725dcdb"], // CV11-examples (was 8ec08c91): example source edited (hob landings added); RM9.41 (was b37613ed): the plan declares scale without paper (W_SCALE_WITHOUT_PAPER; its SCALE row reads NOT TO SCALE)
 
-  ["terrace-row", "0c6a718e41994d2dd96348ff899c63380b6b06e6c510933b6c86495dbfdf22a8"], // CV08 (was 0c37d23b): example source edited (sofa turned to face the room); CV11-examples (was 816ee27f): example source edited (hob landings added)
+  ["terrace-row", "1bba37bde3647fce8313ddaa1e95e21068b4e6be0fd341c307aea03eddf8a01d"], // CV08 (was 0c37d23b): example source edited (sofa turned to face the room); CV11-examples (was 816ee27f): example source edited (hob landings added)
 
   ["themed", "badd7da1156da0237a55a8e055c3891dba7f798c34855deab1cbc8a151e5644a"], // RM9.41 (was 7e222ca4): the plan declares scale without paper (W_SCALE_WITHOUT_PAPER; its SCALE row reads NOT TO SCALE)
 

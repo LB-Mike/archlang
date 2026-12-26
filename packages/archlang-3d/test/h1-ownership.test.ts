@@ -83,12 +83,13 @@ describe("H1 on the synthetic stress plans s1…s11", () => {
   it("splits the thinner wall where a thicker one crosses it (one solid per connected piece)", () => {
     // s1: the 150 mm p2 ends inside the 100 mm p1's band; s2: the 200 mm `a` crosses the 100 mm
     // `b`; s11: the 300 mm `lowthick` crosses the 100 mm `tall`. Each thinner wall owns two pieces.
-    expect(pieces("s1-t-junction")).toEqual({ shell: 1, p1: 2, p2: 1 });
+    // (s1: p2 is cut to a point on p1's centreline, so p1 runs past it in one piece.)
+    expect(pieces("s1-t-junction")).toEqual({ shell: 1, p1: 1, p2: 1 });
     expect(pieces("s2-cross")).toEqual({ a: 1, b: 2, c: 1 });
     expect(pieces("s11-mixed-thick-low")).toEqual({ tall: 2, lowthick: 1 });
-    // s3: three equal 200 mm walls meet at 60°; the tie goes to the first listed, and `b`'s
-    // remainder is two pieces that touch at a point (the spike's "pinch"): two solids, not one.
-    expect(pieces("s3-y-60deg")).toEqual({ a: 1, b: 2, c: 1 });
+    // s3: the ends of three equal 200 mm walls meet at 60°, each cut where its faces meet its neighbours', so
+    // none crosses another and each is one piece.
+    expect(pieces("s3-y-60deg")).toEqual({ a: 1, b: 1, c: 1 });
   });
 
   it("gives a wall that a heavier duplicate covers nothing, and loses no area", () => {

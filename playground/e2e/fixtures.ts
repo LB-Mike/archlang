@@ -80,7 +80,7 @@ export const JOINT_ON_BOTH = `plan "TB" {\n  units mm\n  height 3000\n${JOINT_ST
 export const JOINT_ON_THREE = `plan "TT" {\n  units mm\n  height 3000\n${JOINT_STOREY(1, "Ground")}${JOINT_STOREY(2, "First")}${JOINT_STOREY(3, "Second")}}\n`;
 /** The warning's own words for those plans (the walls are `s` 2000 mm and `t` 3000 mm in each). */
 export const JOINT_MESSAGE =
-  "Wall s (2000 mm high) owns 22500 mm² of the taller wall t's footprint (3000 mm), so the taller wall is notched where they meet.";
+  "Wall s (2000 mm high) owns 5625 mm² of the taller wall t's footprint (3000 mm), so the taller wall is notched where they meet.";
 
 /** Source that cannot parse at all — no fix, no render. */
 export const BROKEN_PLAN = `plan "E2E" {\n  units mm\n  romo at (0,0) size 4000x3000\n}`;

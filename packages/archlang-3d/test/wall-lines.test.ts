@@ -165,9 +165,12 @@ describe("wall outlines: junctions", () => {
 `);
     const e = level.elevation;
     const H = e + (level.walls[0]?.height ?? 0);
-    // The premise: the stem owns the crossing, so the through wall is two pieces either side of it.
-    expect(level.walls.find((w) => w.id === "w_through")?.body.length).toBe(2);
-    expect(vertexAt(nodes, 2925 * MM, 3075 * MM) && vertexAt(nodes, 3075 * MM, 3075 * MM)).toBe(true);
+    // The premise: the stem's end is cut to a point on the through wall's centreline, so the through wall is one
+    // piece notched there, and the two boxes meet along the notch.
+    expect(level.walls.find((w) => w.id === "w_through")?.body.length).toBe(1);
+    expect(vertexAt(nodes, 3000 * MM, 3000 * MM)).toBe(true);
+    // No line down the notch, nor over it at the top or the foot.
+    expect(segs.filter((s) => [s.a, s.b].some((p) => p[0] === 3000 * MM && p[2] === 3000 * MM))).toEqual([]);
     const back = segs.filter(
       (s) => s.a[0] === s.b[0] && s.a[2] === s.b[2] && s.a[2] === 3075 * MM && s.a[0] > 1000 * MM && s.a[0] < 5000 * MM,
     );
@@ -190,13 +193,19 @@ describe("wall outlines: junctions", () => {
 `);
     const e = level.elevation;
     const H = e + (level.walls[0]?.height ?? 0);
-    // The premise: one wall owns the corner square, so the other's box has a corner on the outer face.
-    const seams: Array<[number, number]> = [
+    // The premise: the two walls are mitred, so each one's box has a corner at both ends of the mitre.
+    for (const id of ["w_l1", "w_l2"]) {
+      const box = nodes.filter((n) => n.key === `L1/wall:${id}`);
+      expect(vertexAt(box, -100 * MM, 4100 * MM) && vertexAt(box, 100 * MM, 3900 * MM), id).toBe(true);
+    }
+    for (const y of [e, H])
+      expect(horizontalOn(segs, y, [-100 * MM, 4100 * MM], [100 * MM, 3900 * MM]), `the mitre, y ${y}`).toEqual([]);
+    // Nor one thickness from the corner, where a square corner would leave a seam.
+    for (const [x, y] of [
       [100, 4100],
       [-100, 3900],
-    ];
-    expect(seams.some(([x, y]) => vertexAt(nodes, x * MM, y * MM))).toBe(true);
-    for (const [x, y] of seams) expect(verticalAt(segs, x * MM, y * MM), `(${x}, ${y})`).toEqual([]);
+    ] as const)
+      expect(verticalAt(segs, x * MM, y * MM), `(${x}, ${y})`).toEqual([]);
     expect(covers(verticalAt(segs, -100 * MM, 4100 * MM), e, H), "the outer corner").toBe(true);
     expect(covers(verticalAt(segs, 100 * MM, 3900 * MM), e, H), "the inner corner").toBe(true);
   });
@@ -208,14 +217,14 @@ describe("wall outlines: junctions", () => {
     // Three seams the per-node outline drew round the junctions at (4000, 5000) and (6400, 5000):
     // each a box corner on a flat face.
     for (const [x, y] of [
-      [3950, 5050],
+      [3950, 5000],
       [4050, 4950],
-      [6450, 4950],
+      [6400, 4950],
     ] as const) {
       expect(vertexAt(nodes, x * MM, y * MM), `(${x}, ${y}): a box corner`).toBe(true);
       expect(verticalAt(segs, x * MM, y * MM), `(${x}, ${y})`).toEqual([]);
     }
-    // The open boundary's real corner, 100 mm from one of them, stays.
+    // The open boundary's real corner, 50 mm from one of them, stays.
     expect(covers(verticalAt(segs, 3950 * MM, 4950 * MM), e, H)).toBe(true);
   });
 
@@ -958,11 +967,11 @@ describe("wall outlines: the cases the first round left untested", () => {
     const { level, segs } = outlined(FIXTURES["walls of two heights in line"] as string);
     const e = level.elevation;
     for (const z of [-100, 100]) {
-      const at = verticalAt(segs, 3100 * MM, z * MM);
+      const at = verticalAt(segs, 3000 * MM, z * MM);
       expect(covers(at, e + 2000 * MM, e + 3000 * MM), `z ${z}: above the lower wall`).toBe(true);
       expect(overlaps(at, e, e + 2000 * MM), `z ${z}: where both stand`).toBe(false);
     }
-    expect(covers(horizontalOn(segs, e + 2000 * MM, [3100 * MM, 0], [3100 * MM, MM]), -100 * MM, 100 * MM)).toBe(true);
+    expect(covers(horizontalOn(segs, e + 2000 * MM, [3000 * MM, 0], [3000 * MM, MM]), -100 * MM, 100 * MM)).toBe(true);
   });
 
   it("a window up to the wall top: no lintel, its reveals run to the top and the top is cut at each jamb", () => {

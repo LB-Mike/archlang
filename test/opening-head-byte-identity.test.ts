@@ -50,19 +50,19 @@ const BASELINE: [string, string][] = [
   ["af4ed8fc0aabfab5e12139624303d818ee18a6e85c80ce8f2d0e6b0f73c2e484", "examples/garden-loft.arch"], // RM9.438: example source edited (was 89b9b1a3)
   ["6b8272b9d28b806be55ee1378021d45223d6d2d80681d01ec6c37a7780558972", "examples/hexagon-pavilion.arch"], // RM9.510: a free wall end stops on its last point (was 61e4530f). RM9.367: remove duplicate φ6000 (was 43607b69)
   // RM9.299: dishwasher, dryer, fridge redrawn (was e1f15f29)
-  ["93cf6747a45e3c4bf90821f0428480491baf9df6b32e5350ac91c0470fa5efb6", "examples/hillside-villa.arch"],
+  ["b47c0399d709f50d6373e1e0b7e08f3de2e32d138d0ffbb409eba2496b424971", "examples/hillside-villa.arch"],
   ["0fec015f7527bfe4366243eb66712399c6253f90f258689dfe24e85fbaf04ceb", "examples/imports.arch"],
   ["8c80c7447ca6d1c830b2367978c994c589465a5457fb4155e8f397b4df0e0478", "examples/knob-flat.arch"],
   // RM9.299: fridge redrawn (was ed4ae8f2)
   ["8880ac5789c22df6e1ae00b05fae1e641d9d2b84e4d3bac58e39ec388d9a014e", "examples/laneway-house.arch"], // RM1.5b: the north arrow's last decimal rounds a half away from zero (was dab7ae7f)
   // RM9.299: fridge redrawn (was 53fa1c79)
   ["9e2778e8b7ab15aced5c43cbfdc384198cb0d1f5b8d5c5503f0c9014c0dc1cc0", "examples/library.arch"], // RM9.367: remove duplicate R8000 and φ16000 (was f6dcd777)
-  ["ecacdaa294704727267665fdd4b254cae393b2bdc9629fc0667ec2edf7257be7", "examples/materials.arch"], // RM9.424: the corner of two walls is mitred (was 1554bde8); RM9.460: bbox_outer follows the drawn corner; owner agreed 2026-12-25 (was 91e0001f)
+  ["350ae8cfe71d1ecfcf3ca371b2b1a96c27eba2a13767daaf35b2ce5f5810c222", "examples/materials.arch"], // RM9.424: the corner of two walls is mitred (was 1554bde8); RM9.460: bbox_outer follows the drawn corner; owner agreed 2026-12-25 (was 91e0001f)
   ["fdaadb056c44dc78a04c1d722e90c3454e236d5581e0556116a64a585f92578f", "examples/museum-wing.arch"],
-  ["6c4fecc66e147bd398c5537937657ef6c845295b332f95881427e092770fabea", "examples/museum-wings.arch"], // RM1.3c: museum-wings' two main leaves are one doorway (was 1d221884)
+  ["543a9d3cf0e4ba861532e0c1447ee4186f73ffac89d48290ef27f387861c7bc2", "examples/museum-wings.arch"], // RM1.3c: museum-wings' two main leaves are one doorway (was 1d221884)
   ["67822294f7e7a0f1178f525800b7fedf13acb192a75b3bc2daaeedb753640aeb", "examples/museum.arch"],
   ["9fa0a69ffa5b9b940f04d99fab5dcfff72af45a53116b9c8f97549f19a7ecc86", "examples/one-room.arch"],
-  ["637585bb9685299bd45990862c4af5eb8d6e41a0a9fc9a967f3bece6dbfa3b9e", "examples/parametric.arch"],
+  ["639ea685f6fc3f9cfb0aee917844542e163e4de940fcd20d243ef48ae83e963c", "examples/parametric.arch"],
   // RM9.299: fridge redrawn (was 68de243b)
   ["2af50d1b638774fe3214f789ba3e7ee8768eda2388d482d5894f1bd08ced1ae5", "examples/practice-office.arch"],
   // RM9.299: fridge redrawn (was 5e02ae1e)
@@ -73,12 +73,12 @@ const BASELINE: [string, string][] = [
   // RM9.299: fridge redrawn (was d1a372b6)
   ["f7d33bbf1ac1341419cbccb27f7eb4798bd396060e2ccc5e4cc690ee499cb891", "examples/studio.arch"],
   // RM9.299: fridge redrawn (was 9d92daa8)
-  ["03f19e6ed9c1fd9d10415ce677a22736fcdb24721db261a0772b8931c855989b", "examples/terrace-row.arch"], // RM1.5b: the north arrow's last decimal rounds a half away from zero (was 87a4d1ab)
+  ["762a3f03f70d69e37d6180e5f8b04bc6b8eca9d248460d42c194c2fa8ae4fd02", "examples/terrace-row.arch"], // RM1.5b: the north arrow's last decimal rounds a half away from zero (was 87a4d1ab)
   ["90c98e7dc3951ba90eba8a8d88d0e9968c03c7507d10dc8d8bc7a3d448f620a4", "examples/themed.arch"], // RM1.5b: a printed negative half rounds away from zero (was 80728759)
   // RM9.299: fridge redrawn (was 0accdf67)
   ["ec10f5de8b75384742e2c6c9c64fa38a7cb15bca9d109a4daadbcd0347dc4365", "examples/tiny-house.arch"], // RM9.438: example source edited (was d508c37f)
   // RM9.299: fridge redrawn (was 8f91b7a5)
-  ["6f52194202a8c941f1d16d6f3db71ec3914bf2f2e04ac5a6058cd92e1580896c", "examples/townhouse.arch"],
+  ["de9ae2a857a3c5661a4e2325eeb6255ceea79633c2f3d683e830585fa2a45b91", "examples/townhouse.arch"],
   ["2db4b6089eae0182b5ec66642585d58dd41e04baf5c001e1bf392e609bcfdd1e", "examples/transit-hall.arch"],
   ["03c4351a02c81a41baa934be60e8bcb5b3142b35b9b1da786637075c4a6ad851", "examples/turning-stair.arch"], // RM9.516: a default sill is marked `sill_default` (was 0deabf13)
   // RM9.299: fridge redrawn (was 0d5f0f8c)

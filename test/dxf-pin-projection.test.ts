@@ -93,13 +93,13 @@ const BEFORE = {
   // RM9.299: fridge redrawn (was 4cc31ae7)
   remodelDxfFlat: "2782a3f3f4c7e102b219d4533af99c1c64249ce06d881eb278c223ef81f9dede",
   // RM9.299: fridge redrawn (was 90e952c9)
-  bayDxf: "7ddf9fd0cce8674230a17b67333374e28fee6c840e5260156edc4de3646e1e9c", // RM9.520: the opening on the bay moves 22 mm onto its arc (was 4038ac3c)
+  bayDxf: "11ef3ad168a72b1ceb56d6c5814b97a18665eeeba996d4a73fc1678befa1d7ed", // RM9.520: the opening on the bay moves 22 mm onto its arc (was 4038ac3c)
   arc: [
     "e0c7cbb66bd610e94514fe26f066a27b0d3a18382db8c98c6980b86ab68fd36a", // RM1.5b: a printed negative half rounds away from zero (was 416e2ecf)
     // RM8.8d: three openings off their slanted walls' lines now cut them right through (was 464d18af; with the cut back at the opening's own point it returns).
     "01bbd7d292bc395597a3a7ccf75317911a6c68395a9f0006650d5f4d554dcdcd", // RM9.520: three openings on slanted walls move up to 24 mm onto their lines (was b80888ef)
     "d28a2228527b3de71a4e444f6ed1284a8ad7b7f1520caa86aca550f3056764a4",
-    "bf0c0532b3ca6519cadb74ca3451f40853d13c894a0adde99d52ca491097f569",
+    "d184e5832f316eae5eba5a2638cc4f08d4490c2ce0a83542afcd2a5ead1ccaba",
   ],
 };
 
@@ -134,14 +134,14 @@ describe("RM9.45: one DXF area-basis note per stamped sheet", () => {
       // RM9.299: fridge redrawn (was 694adcf0)
       "d1255672b912a3ec40d5386dc4a1cc11093c7e706e2b17beafad80b62d0b8242",
       // RM9.299: fridge redrawn (was 34709126)
-      "6159e0dec8332638f30f7e95bede908f19ae5c03601c1cdc9338d65c94123047", // RM9.520: the opening on the bay moves 22 mm onto its arc (was 9e3a9e84)
+      "854da9ebe76b75e39766933b9bc4f069f1659a684e099417f5c99df65daca909", // RM9.520: the opening on the bay moves 22 mm onto its arc (was 9e3a9e84)
     ]);
     expect(STRAIGHT_ROWS.map(({ src }) => arcOpeningsLawDigest(arcApi(toDxf), src))).toEqual([
       "5e3b2be14636dbf6a131905b15f9f6997ce49e8ac622f8f422ac2f055c5f8f4d", // RM1.5b: a printed negative half rounds away from zero (was 2738c0e8)
       // RM8.8d: three openings off their slanted walls' lines now cut them right through (was a20604d7; with the cut back at the opening's own point it returns).
       "f5dfc27e36e7d509a0303f37a6e25d3419a8d5bf65671135443f7154e3699f58", // RM9.520: three openings on slanted walls move up to 24 mm onto their lines (was 6beaef2f)
       "6d7adf504129f0475cb76f75159e5ca3f295694614024e1eb4c80ac49031819e",
-      "3d5461ede0645e95c96ae23d23e731051cae3b88e0dd6567f479f04d943e7c20",
+      "05c1eb8a3306c556b7d1bfda86b5961dd190ae2db1f1c145c71247b6c0d5c91c",
     ]);
   });
 
@@ -159,14 +159,14 @@ describe("RM9.45: one DXF area-basis note per stamped sheet", () => {
     // RM9.299: fridge redrawn (was eef4badc)
     expect(sha256(original({ ...scene }))).toBe("3c2a8cb2c0d5224b15bf3ff7aac23c5149a0db32139c2c96235be34d354453c5");
     // RM9.299: fridge redrawn (was dc5e751f)
-    expect(sha256(original(bay))).toBe("3f88149a8f7740cf839bc0e9b26ec943bb77a7522ccefb016cc32cddefcd1e80"); // RM9.520: the opening on the bay moves 22 mm onto its arc (was 1a6936e0)
+    expect(sha256(original(bay))).toBe("e68adb507165e3a52a497cfeef194777c337612f064bbaed84daa603e717c4d4"); // RM9.520: the opening on the bay moves 22 mm onto its arc (was 1a6936e0)
     const api = arcApi(original);
     expect(STRAIGHT_ROWS.map((row) => arcOpeningsLawDigest(api, row.src))).toEqual([
       "2e4e9afa4d41286fb7943ad4ba88bcee3a24ee4cbd94b138e0ad7926c557cb56", // RM1.5b: a printed negative half rounds away from zero (was ac4dfc7e)
       // RM8.8d: three openings off their slanted walls' lines now cut them right through (was d820448b; with the cut back at the opening's own point it returns).
       "f699b5a8ae4b88b01f99915ad78c3ac786e6de2ef1e1b2d3a1d70a834fc65cd9", // RM9.520: three openings on slanted walls move up to 24 mm onto their lines (was fd4e7282)
       "68f5872f58fd73ffc305dcdde5c80dd92ee5ef00b0c9c761c584260c0ad7a41b",
-      "ed11b716c7f458816d7956e5d8e0c6eeab995eb0967377ced197468cc2c2f276",
+      "4c4be7051436af64efbd1ceae330ccc09e1010891e06a104b2eb41ab9d5e0e2e",
     ]);
   });
 
@@ -184,7 +184,7 @@ describe("RM9.45: one DXF area-basis note per stamped sheet", () => {
     );
     expect(sha256(withoutAreaBasis(toDxf(bay), OLD_NOTE))).toBe(
       // RM9.299: fridge redrawn (was 6d9f136e)
-      "1146d109a236d9292355aa0cd4f3bca231c83a98fd397bd16855cb795b0bea5a", // RM9.520: the opening on the bay moves 22 mm onto its arc (was 4270cf58)
+      "b1db4ceccd62217f53dab78b9b1eb08a282bff0708b985d08621df931184abb3", // RM9.520: the opening on the bay moves 22 mm onto its arc (was 4270cf58)
     );
   });
 
@@ -195,7 +195,7 @@ describe("RM9.45: one DXF area-basis note per stamped sheet", () => {
       // RM8.8d: three openings off their slanted walls' lines now cut them right through (was dd3c62b2; with the cut back at the opening's own point it returns).
       "6d458ef44e535c454f54f55971ebbe44ad0c3847378e0bb27c802975b65855b8", // RM9.520: three openings on slanted walls move up to 24 mm onto their lines (was 4f7e2689)
       "d5065369fbd25a54806aec9be6a370d8a37649fbc9bf70ab8938521383e1edbc",
-      "3ed1c9ef525162741f7615044430bb47aa544c25398f956692afb1b0304121e5",
+      "8c5647faafc84578073a047686aedf4c42e43a7783c156d61a0963f3c049f7cf",
     ]);
   });
 });
@@ -216,7 +216,7 @@ describe("RM4.3f: the moved DXF pins moved by the reserved blocks' layer alone",
     expect([scene, { ...scene }, bay].map((s) => sha256(toDxf(s)))).toEqual([
       "9bc9c03d142820cb74d51aab7df91333005facfe3520b3277acc535f8a8704a5",
       "c7871e4eb0c89fe87d554d5caa48f72be0ca129bf128101a5c66e53add821525",
-      "b9ec70922a587d0f5af8231987cf035c7033f1da6c2b5405f0bfc74120ac6f23", // RM9.520: the opening on the bay moves 22 mm onto its arc (was 59907e7a)
+      "7f663b43e391c0a18d2f5472a4390202ab8f78057cd9538a485061fc25274e21", // RM9.520: the opening on the bay moves 22 mm onto its arc (was 59907e7a)
     ]);
     expect(writeDxf(scene)).not.toBe(toDxf(scene));
   });
@@ -234,7 +234,7 @@ describe("RM4.3f: the moved DXF pins moved by the reserved blocks' layer alone",
       "5e5eb2c4aa0d18d3cceea372ffad1780cbb159a6b1ed5d71e4f9eb59519a4363", // RM1.5b: a printed negative half rounds away from zero (was fe66f4b2)
       "3bc16922cfce095b6490fbabbb3921a5c9cbfad51c38b2c0fb1fa900d22d5aa4", // RM9.520: three openings on slanted walls move up to 24 mm onto their lines (was ffc68175)
       "f99c1f2827606d4788dca2c3bda5f721a5e7e483a98537b0251979fb16e315ab",
-      "422cb988bd37f0a690d8dd232465611f1235c868acda18bf5689b04219fb414c",
+      "b20af7a5f6d5cb56f391c537e1ec3d9675a3e8f8125f8d8112ff8d7a6ea6ca38",
     ]);
   });
 

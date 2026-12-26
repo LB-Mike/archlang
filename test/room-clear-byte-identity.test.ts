@@ -97,7 +97,7 @@ const BASELINE: [string, string][] = SCENE_AND_STEPS.digestFirst([
   "examples/two-storey.arch",
   ["inline:two-rooms-by-size", "7240cab839b2d2c8a7e6fff0207a351437a4df74047ee57da76d65129854ea76"],
   // RM1.5b: a printed negative half rounds away from zero (was d970a356)
-  ["inline:pair-thickness-and-keep", "40d23d5a34ae96cd262897c5465bdff4e6ac4b80d8268706ff2c9abdb58cf289"],
+  ["inline:pair-thickness-and-keep", "4d396d6d598fdca1ca7e60af59c1fff45690eaf3ccb4bc1fcde32472e26002da"],
   // RM1.5b: a printed negative half rounds away from zero (was 6e0bab74)
   ["inline:the-words-as-they-were", "02acbfc87c25e1bac3d3a9ac6bbd2365b01457e8ee0e70a5d67ca7c1e795d933"],
   ["inline:the-words-on-a-room-line", "4aa3564cce6d5ced1e1b1e1d9832f464257f4a9abb0cc22dcdfab73af4414562"],

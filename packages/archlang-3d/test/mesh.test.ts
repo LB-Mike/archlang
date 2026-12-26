@@ -434,7 +434,7 @@ describe("Mesh3D determinism and budget", () => {
  * RM9.316 on 2a1f0a0b4. Previous SHA-256
  * 307d78c1522bd93d116b61cb55d919941984e2ef54fd33d428914a382954cef4
  * New SHA-256
- * 5dd84e1430e71d0c44a81a33a572474e8e59d96705b12cf4a26e9a187f84dc32
+ * cdd473733cb0b001670ddef173b97c90e4f44a8caecd0e7c248e2a229cda2d6b
  * Only the stretchers of chair_13 and chair_14 move inwards under
  * the tapered legs. Restoring both shell arrays recovers the main Mesh3D.
  *
@@ -529,4 +529,4 @@ describe("Mesh3D determinism and budget", () => {
  * the sink and the stove gain bevelled stone fronts. Restoring those seven shell
  * arrays from f100a6fd5 reproduces the old mesh (8,396 triangles, now 8,700).
  */
-const LANEWAY_MESH_SHA256 = "5dd84e1430e71d0c44a81a33a572474e8e59d96705b12cf4a26e9a187f84dc32";
+const LANEWAY_MESH_SHA256 = "cdd473733cb0b001670ddef173b97c90e4f44a8caecd0e7c248e2a229cda2d6b";

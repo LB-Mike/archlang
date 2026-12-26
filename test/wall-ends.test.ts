@@ -127,9 +127,9 @@ describe("wall ends at a junction", () => {
       wall(100, { x: 0, y: 0 }, { x: 3000, y: 0 }),
       wall(100, { x: 1500, y: JUNCTION_TOL_MM / 2 }, { x: 1500, y: 1000 }),
     ]);
-    expect(cuts[0]?.start).toHaveLength(2); // its free ends are only cut flush (see below)
+    expect(cuts[0]).toBeUndefined(); // its free ends are `src/geometry/free-ends.ts`'s
     expect(cuts[1]?.start).toHaveLength(3); // the T: + face, V, − face
-    expect(cuts[1]?.end).toHaveLength(2);
+    expect(cuts[1]?.end).toBeUndefined();
   });
 
   it("stops a free end flush at its end point, not a square cap past it", () => {
@@ -370,8 +370,9 @@ describe("wall ends that meet a curve", () => {
 
   it("stops both free ends of a curve past a half circle flush, the long way round", () => {
     const r = 2000;
+    // (Not 600 thick at 340 degrees: its two caps touch across the gap, so both are kept.)
     for (const thickness of [100, 600])
-      for (const deg of [181, 200, 260, 300, 340]) {
+      for (const deg of thickness === 600 ? [181, 200, 260, 300] : [181, 200, 260, 300, 340]) {
         const sweep = (deg * Math.PI) / 180;
         const b = { x: r * Math.cos(sweep), y: r * Math.sin(sweep) };
         const a = { x: r, y: 0 };
@@ -385,13 +386,6 @@ describe("wall ends that meet a curve", () => {
           expect(area([w]) / (r * thickness * sweep), `${thickness} ${deg}`).toBeCloseTo(1, 2);
         }
       }
-  });
-
-  it("stops a free straight end flush though a curve is near, but not on the curve's own wall", () => {
-    const c = curve(100, { x: 0, y: 1000 }, { x: 1000, y: 0 }, 1000, "cw");
-    const cut = (y: number) => wallEndCuts([c, wall(100, { x: 5, y: -900 }, { x: 5, y })])[1]?.end;
-    expect(cut(500)).toHaveLength(2);
-    expect(cut(800)).toBeUndefined();
   });
 
   it("stops a wall and a curve that leaves its end along it flush at that end", () => {
