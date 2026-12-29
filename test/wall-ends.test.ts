@@ -188,6 +188,69 @@ describe("wall ends at a junction", () => {
   });
 });
 
+describe("an end beside a corner, the corner still inside the joint", () => {
+  // A thicker wall's face can pass within a hair of the corner's own point, and leave a nick this small.
+  const NICK_MM = 3;
+  /** Every edge of the outline runs along a face or a square end of one of the walls: nothing is cut across. */
+  const crossCuts = (walls: JoinableWall[]) => {
+    const ways = walls.flatMap(({ points: ps }) =>
+      ps.slice(1).map((q, i) => Math.atan2(q.y - ps[i]!.y, q.x - ps[i]!.x)),
+    );
+    return joinWallSet(walls, [])!
+      .result.outline.map(tessellateLoop)
+      .flatMap((loop) => loop.map((p, i) => ({ p, q: loop[(i + 1) % loop.length]! })))
+      .filter(({ p, q }) => {
+        const way = Math.atan2(q.y - p.y, q.x - p.x);
+        return (
+          Math.hypot(q.x - p.x, q.y - p.y) > NICK_MM && ways.every((w) => Math.abs(Math.sin(2 * (way - w))) > 1e-3)
+        );
+      });
+  };
+  const far = (from: Point, deg: number): Point => ({
+    x: from.x + 3000 * Math.cos((deg * Math.PI) / 180),
+    y: from.y + 3000 * Math.sin((deg * Math.PI) / 180),
+  });
+
+  it("runs its face on past the corner to the other wall's face", () => {
+    const corner = { x: 0, y: 0 };
+    const end = { x: 24.338, y: 0 };
+    const walls = [
+      wall(100, { x: 4800, y: 0 }, corner),
+      wall(100, corner, { x: 0, y: 2700 }),
+      wall(100, end, { x: end.x - 2127, y: -1687 }),
+    ];
+    const pts = outline(walls);
+    // The slanted wall's lower face, where it reaches the upright's left face.
+    const l = Math.hypot(2127, 1687);
+    const y = (-1687 / 2127) * (50 + end.x) + (50 * l) / 2127;
+    expect(has(pts, { x: -50, y }, 1e-6)).toBe(true);
+    expect(crossCuts(walls)).toEqual([]);
+  });
+
+  it("whatever its lean, the corner's angle, how far off it is, or how the corner is written", () => {
+    for (const [turn, t] of [60, 90, 120].flatMap((d) => [100, 150].map((u) => [d, u] as const)))
+      for (const off of [5, 24, 45])
+        for (let lean = 100; lean <= 340; lean += 10) {
+          // Not in line with the corner's other wall, nor so sharp to a wall that the faces are past the mitre limit.
+          if ([turn, turn + 180, 180, 360].some((d) => Math.abs(lean - d) < 35)) continue;
+          const corner = { x: 0, y: 0 };
+          const end = { x: off, y: 0 };
+          const slant = wall(t, end, far(end, lean));
+          const [a, b] = [far(corner, 0), far(corner, turn)];
+          const label = `${turn} ${t} ${off} ${lean}`;
+          expect(crossCuts([wall(100, a, corner), wall(100, corner, b), slant]), label).toEqual([]);
+          expect(crossCuts([wall(100, b, corner, a), slant]), label).toEqual([]);
+        }
+  });
+
+  it("is left as it was where the wall it stands on goes on past its face", () => {
+    const through = wall(100, { x: -3000, y: 0 }, { x: 3000, y: 0 });
+    const slant = wall(100, { x: 0, y: 0 }, { x: -1500, y: -1500 });
+    const alone = wallEndCuts([through, slant])[1];
+    expect(wallEndCuts([through, slant, wall(100, { x: -3000, y: 0 }, { x: -3000, y: 2000 })])[1]).toEqual(alone);
+  });
+});
+
 describe("wall ends that meet a curve", () => {
   const V = { x: 0, y: 0 };
   const curve = (thickness: number, a: Point, b: Point, r: number, dir: "cw" | "ccw"): JoinableWall => ({

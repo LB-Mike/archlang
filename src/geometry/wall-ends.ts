@@ -32,6 +32,10 @@
  * and their inner faces meeting (Revit's "miter" join); a T's end meets the near face of the
  * wall it runs into, whatever the angle.
  *
+ * An end can stand a little to one side of a corner, on one of its two walls, with the corner still inside
+ * the joint. The wall it stands on runs out before the end's face reaches it, so that face goes on past the
+ * corner to the other wall's (`pastCorner`).
+ *
  * ## The mitre limit, and the bevel
  *
  * A meeting point is used when it lies within each cut wall's own segment and no further from
@@ -151,6 +155,8 @@ interface Ray {
   arc?: Arc;
   /** One way along a curve that goes on past the junction the other way. */
   through?: boolean;
+  /** For a straight wall that is not cut here: the segment it runs along. */
+  on?: Seg;
   /** Sort tie-break: the wall's index. */
   wall: number;
   angle: number;
@@ -205,6 +211,52 @@ export function wallEndCuts(walls: readonly JunctionWall[]): Array<WallEndCuts |
   const query = overlapIndex(boxes.map((b, j) => (flat[j]!.seg.arc ? null : b)));
   const arcs = flat.filter((f) => f.seg.arc);
 
+  /** The straight walls leaving `p`, but for the segment `not`: one ray from an end, one each way from a wall `p` is on. */
+  const leaving = (p: Point, not: Seg): Pick<Ray, "d" | "h" | "base" | "len">[] =>
+    query({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }).flatMap((j) => {
+      const { wall, seg } = flat[j]!;
+      if (seg === not) return [];
+      const d = unit2(sub2(seg.b, seg.a));
+      const L = Math.hypot(seg.b.x - seg.a.x, seg.b.y - seg.a.y);
+      const t = dot2(sub2(p, seg.a), d);
+      if (t < -JUNCTION_TOL_MM || t > L + JUNCTION_TOL_MM) return [];
+      if (Math.abs(cross2(d, sub2(p, seg.a))) > JUNCTION_TOL_MM) return [];
+      const ray = { h: walls[wall]!.thickness / 2, base: seg.a };
+      return [
+        ...(t < L - JUNCTION_TOL_MM ? [{ ...ray, d, len: L - t }] : []),
+        ...(t > JUNCTION_TOL_MM ? [{ ...ray, d: { x: -d.x, y: -d.y }, len: t }] : []),
+      ];
+    });
+  /**
+   * Where cut ray `a`'s face on `side` lands when the wall it stands on, ray `b`, runs out at a corner before
+   * that face reaches it at `M`: on the face of the next wall round that corner. `null`: `b` goes on far enough.
+   */
+  const pastCorner = (a: Ray, b: Ray, side: 1 | -1, M: Point): Point | null => {
+    if (!a.cut || a.arc || !b.on) return null;
+    const E = dot2(sub2(b.on.b, b.on.a), b.d) > 0 ? b.on.b : b.on.a;
+    if (arcs.some((o) => onCurve(o.seg.arc!, walls[o.wall]!.thickness / 2, E))) return null;
+    // The next wall round: the first one met, turning from `b`'s way back through the side `a` is on.
+    const back = { x: -b.d.x, y: -b.d.y };
+    const turn = (d: Vec2): number => {
+      const t = Math.atan2(side * cross2(back, d), dot2(back, d));
+      return t < 0 ? t + 2 * Math.PI : t;
+    };
+    const next = leaving(E, b.on).sort((p, q) => turn(p.d) - turn(q.d))[0];
+    if (!next || Math.abs(cross2(next.d, b.d)) < 1e-9) return null;
+    const face = (r: Pick<Ray, "d" | "h" | "base">, s: 1 | -1): Point => {
+      const n = perp(r.d);
+      return { x: r.base.x + s * r.h * n.x, y: r.base.y + s * r.h * n.y };
+    };
+    const other = side === 1 ? -1 : 1;
+    // `a` comes to the face on its own side of that wall, or crosses it and leaves by the far one.
+    const facing = face(next, turn(a.d) > turn(next.d) ? side : other);
+    const corner = meetLines(face(b, other), b.d, facing, next.d);
+    if (!corner || Math.hypot(corner.x - E.x, corner.y - E.y) > MITER_LIMIT * Math.max(b.h, next.h)) return null;
+    if (dot2(sub2(M, corner), b.d) <= SAME_POINT_MM) return null;
+    const P = meetLines(face(a, side), a.d, facing, next.d);
+    return P && dot2(sub2(P, E), next.d) <= next.len ? P : null;
+  };
+
   const done = new Set<number>();
   for (let e = 0; e < ends.length; e++) {
     if (done.has(e)) continue;
@@ -253,15 +305,15 @@ export function wallEndCuts(walls: readonly JunctionWall[]): Array<WallEndCuts |
       if (atA || atB) {
         // An interior polyline vertex (or a ring's vertex): one ray along this segment.
         const out = atA ? d : { x: -d.x, y: -d.y };
-        rays.push({ d: out, h, base: atA ? seg.a : seg.b, len: L, wall, angle: Math.atan2(out.y, out.x) });
+        rays.push({ d: out, h, base: atA ? seg.a : seg.b, len: L, wall, on: seg, angle: Math.atan2(out.y, out.x) });
         continue;
       }
       const t = dot2(sub2(V, seg.a), d);
       if (t <= JUNCTION_TOL_MM || t >= L - JUNCTION_TOL_MM) continue;
       if (Math.abs(cross2(d, sub2(V, seg.a))) > JUNCTION_TOL_MM) continue;
       const back = { x: -d.x, y: -d.y };
-      rays.push({ d, h, base: seg.a, len: L - t, wall, angle: Math.atan2(d.y, d.x) });
-      rays.push({ d: back, h, base: seg.a, len: t, wall, angle: Math.atan2(back.y, back.x) });
+      rays.push({ d, h, base: seg.a, len: L - t, wall, on: seg, angle: Math.atan2(d.y, d.x) });
+      rays.push({ d: back, h, base: seg.a, len: t, wall, on: seg, angle: Math.atan2(back.y, back.x) });
     }
     for (const { wall, seg } of under) {
       const arc = seg.arc!;
@@ -306,7 +358,8 @@ export function wallEndCuts(walls: readonly JunctionWall[]): Array<WallEndCuts |
       const fa = facePoint(a, 1),
         fb = facePoint(b, -1);
       const met = a.arc || b.arc ? meetCurved(a, b, V) : null;
-      const M = met ? met.p : a.arc || b.arc ? null : meetLines(fa, a.d, fb, b.d);
+      let M = met ? met.p : a.arc || b.arc ? null : meetLines(fa, a.d, fb, b.d);
+      if (M && !met) M = pastCorner(a, b, 1, M) ?? pastCorner(b, a, -1, M) ?? M;
       const [tailA, tailB] = met?.tails ?? [false, false];
       // Usable if it stays within each cut wall's own segment, and no further from V than the
       // mitre limit a polyline wall's own corner is held to (`MITER_LIMIT`, which the stroke
