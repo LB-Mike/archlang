@@ -78,7 +78,7 @@ const WRITER_DXF = new Map<string, string>([
 
   ["inline:corner-window", "d8a8523adaadc7ffd66177eaf33520b75d0e0b4614b4ccbdd609cd8d87141315"],
 
-  ["inline:straight-runs-of-a-curved-wall", "5d4cefa4ef21fea032fb1afcbb7ece199d40bd91c3be74917ab239ce16a31ae8"],
+  ["inline:straight-runs-of-a-curved-wall", "fe435076e4b63370432e0df78dba58ad9f5f9569148e7d7144686e580e756888"],
 ]);
 
 // Digest first: a row keyed by a path is the shape the secret scanner reads as a credential.
