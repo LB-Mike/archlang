@@ -177,6 +177,64 @@ suite("the issue's plan, by hand", () => {
 });
 
 suite("a stair and its void", () => {
+  it("checks the whole overlapping opening, independent of a cell cut level with the stair", () => {
+    const src = (hole: string) => `plan "Roof" {
+  level -1 height 2500 {
+    wall exterior thickness 200 { (0,0) (8000,0) (8000,8000) (0,8000) close }
+    roof overhang 300 ridge x pitch 45 eaves 1400
+    stair id=s at (1000,2000) size 3000x1000 dir up
+  }
+  level 1 {
+    stair id=s at (1000,2000) size 3000x1000 dir down
+    ${hole}
+  }
+}`;
+    // At 45 degrees the roof meets the floor at y = -100 + (2500 - 1400) = 1000.
+    // Both openings reach y = 500. Only the second has a cut at y = 2000.
+    const rectangle = "void at (1000,500) size 3000x2500";
+    const widened = "void polygon (1000,500) (4000,500) (4000,2000) (4500,2000) (4500,3000) (1000,3000)";
+    const height = { roof_level: -1, unlined: true, head_at_most_mm: 1000, flight_at_most_mm: 1000 };
+    for (const hole of [rectangle, widened]) {
+      expect(findings(src(hole))).toEqual([`${PAST}@s`]);
+      expect(underRoof(src(hole), 1).s).toEqual({ ...height, past_line: true, past_mm: 500 });
+    }
+    // A second roof covers just the far end of the void past the line, clear of the stair.
+    const corner = src(`void polygon (1000,500) (6000,500) (6000,1500) (4000,1500) (4000,3000) (1000,3000)
+    roof polygon (5000,300) (6500,300) (6500,1200) (5000,1200) rise down pitch 10 eaves 2000`);
+    expect(findings(corner)).toEqual([`${PAST}@s`]);
+    expect(underRoof(corner, 1).s).toEqual({ ...height, past_line: true, past_mm: 500 });
+    const warning = lint(corner).find((d) => d.code === PAST)!;
+    expect(warning.message).toContain("the void goes 500 mm past that line, where this roof gives no headroom.");
+    expect(warning.message).not.toContain("no headroom at all");
+
+    // A stair redraw hands over the same opening as separate cells.
+    const storeys = resolvePlan(src(widened)).levels.map((l) => l.ir);
+    const upper = storeys[1]!;
+    const cells = buildLintContext(upper, DEFAULT_RULESET, LINT_RULES).voids;
+    expect(cells).toHaveLength(3);
+    const arriving = stairArrivalsByStorey(storeys)[1]!;
+    const read = stairsUnderRoof(upper, carrier(storeys)(1), arriving, undefined, storeys, cells);
+    expect(read.get(arriving[0]!.v)).toMatchObject({ pastBy: "void", byVoid: [{ mm: 500 }] });
+
+    // Only the distant arm runs outside the roof. The cell over the stair is covered.
+    const arm = "void polygon (1000,2000) (9000,2000) (9000,4000) (5000,4000) (5000,3000) (1000,3000)";
+    expect(findings(src(arm))).toEqual([`${LOW}@s`]);
+    expect(underRoof(src(arm), 1).s).toEqual(height);
+    // The cell that overlaps the stair itself runs outside the roof in this version.
+    const partial = "void at (1000,2000) size 8000x1000";
+    expect(underRoof(src(partial), 1).s).toEqual({ omitted: "partly-uncovered" });
+    expect(findings(src(partial))).toEqual([]);
+
+    // A separate low opening, and an L whose box overlaps but whose cells only touch.
+    for (const hole of [
+      "void at (1000,2000) size 3000x1000\n    void at (1000,500) size 3000x1400",
+      "void polygon (1000,500) (4500,500) (4500,3000) (4000,3000) (4000,2000) (1000,2000)",
+    ]) {
+      expect(findings(src(hole))).toEqual([`${LOW}@s`]);
+      expect(underRoof(src(hole), 1).s).toEqual(height);
+    }
+  });
+
   it("are one finding, whichever of them goes past the line, and the message names only what does", () => {
     const LINE = "the roof of level 2 meets this floor on the line y 907.61 (x 0 to 9000)";
     const STAIR = 'the stair in "Attic" on level 3';
@@ -999,6 +1057,52 @@ suite("the paths the issue's plan does not take", () => {
     expect(findings(CAPPED)).toEqual([]);
   });
 
+  it("limits a carried roof at the written height only below another floor, unless clear is known", () => {
+    const src = CAPPED.replace("height 2000 slab 220", "height 2000");
+    const capped = (height: number) => ({
+      a: { roof_level: 2, unlined: true, head_at_most_mm: height, flight_at_most_mm: height },
+    });
+    expect(underRoof(src, 3)).toEqual(capped(2100));
+    expect(underRoof(src.replace("height 2100 slab 220", "height 2100 slab 220 clear 1900"), 3)).toEqual(capped(1900));
+    expect(underRoof(only("a"), 3)).toEqual(capped(r3(above(3050))));
+    expect(findings(src.replace("height 2100", "height 1900"))).toEqual([]);
+
+    const thick = CAPPED.replace("height 2000 slab 220", "height 2000 slab 2100");
+    const stairs = describe(thick, { facts: ["stairs"] }).levels!.find((l) => l.level === 3)!.stairs!;
+    expect(stairs.map((s) => [s.id, s.clear_height_omitted, "under_roof" in s])).toEqual([
+      ["a", "slab-above-too-thick", false],
+    ]);
+    expect(underRoof(thick.replace("height 2100 slab 220", "height 2100 slab 220 clear 950"), 3)).toEqual(capped(950));
+  });
+
+  it("limits a stair under its own gable or hip roof, without assuming the default height", () => {
+    const src = OWN_ROOF.replace("height 2400 slab 220", "height 1800 slab 220").replace(
+      "  }\n}\n",
+      "  }\n  level 4 height 3000 { room id=l at (0,0) size 5000x4500 }\n}\n",
+    );
+    for (const plan of [src, src.replace("ridge x pitch 45", "edges eave eave eave eave pitch 45")]) {
+      expect(underRoof(plan, 3)).toEqual({
+        b: { roof_level: 3, unlined: true, head_at_most_mm: 1800, flight_at_most_mm: 1800 },
+      });
+      expect(underRoof(plan.replace("height 1800 ", ""), 3)).toEqual({
+        b: { roof_level: 3, unlined: true, head_at_most_mm: 3400, flight_at_most_mm: 3400 },
+      });
+      expect(findings(plan)).toEqual([]);
+    }
+  });
+
+  it("prints the written cap for a low roof but still judges the roof when a slab precludes measurement", () => {
+    const src = LINED_CAPPED.replace("height 620", "height 400").replace("height 2000 slab 220", "height 2000");
+    expect(underRoof(src, 3)).toEqual({ a: { roof_level: 2, head_mm: 400, flight_mm: 400 } });
+    expect(ofCodes(src)).toMatchObject([{ code: LOW, message: expect.stringContaining("400 mm of headroom") }]);
+    const thick = src.replace("height 2000", "height 2000 slab 401");
+    const stairs = describe(thick, { facts: ["stairs"] }).levels!.find((l) => l.level === 3)!.stairs!;
+    expect(stairs.map((s) => [s.id, s.clear_height_omitted, "under_roof" in s])).toEqual([
+      ["a", "slab-above-too-thick", false],
+    ]);
+    expect(ofCodes(thick)).toMatchObject([{ code: LOW, message: expect.stringContaining("430 mm of headroom") }]);
+  });
+
   it("where the roof is below the limit and the cap lower still, the warning prints the capped headroom, as the fact", () => {
     // The lining is 430 mm over a's head; the attic's clear height under the loft's slab is 620 − 220 = 400 mm.
     expect(underRoof(LINED_CAPPED, 3)).toEqual({ a: { roof_level: 2, head_mm: 400, flight_mm: 400 } });
@@ -1265,5 +1369,58 @@ suite("the step meter", () => {
     expect(withStepMeter(MAX_EVAL_STEPS - 1, () => stairsUnderRoof(storeys[1]!, layers, arriving))).toHaveProperty(
       "signal",
     );
+  });
+});
+
+suite("headroom on either slope at the exact limit (RM9.645)", () => {
+  it.each([false, true])("uses unrounded millimetres, far eave %s", (far) => {
+    for (const delta of [-0.001, 0, 0.001]) {
+      // At 45° the rise from y = -100 or 8100 to the nearer corner is 2750 + delta.
+      const near = 2650 + delta;
+      const y = far ? 8000 - near - 500 : near;
+      const run = `stair id=s at (1000,${y}) size 3000x500 dir`;
+      const src = `plan "Limit" {
+  level -1 height 2500 {
+    wall exterior thickness 200 { (0,0) (8000,0) (8000,8000) (0,8000) close }
+    roof overhang 300 ridge x pitch 45 eaves 1750
+    ${run} up
+  }
+  level 1 { ${run} down }
+}`;
+      expect(compile(src).diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+      expect(underRoof(src, 1).s).toMatchObject({ head_at_most_mm: 2000 + delta });
+      expect(ofCodes(src).map((d) => d.code)).toEqual(delta < 0 ? [LOW] : []);
+    }
+  });
+});
+
+suite("the headroom needed for a move or turn (RM9.645)", () => {
+  // 1750 + 4100 - 2500 = 3350 mm at the ridge, 3100 across a centred 500 mm head.
+  const plan = (y: number, size: string) => `plan "Move" {
+  level 0 height 2500 {
+    wall exterior thickness 200 { (0,0) (8000,0) (8000,8000) (0,8000) close }
+    roof overhang 300 ridge x pitch 45 eaves 1750
+    stair id=s at (1000,${y}) size ${size} dir up
+  }
+  level 1 { stair id=s at (1000,${y}) size ${size} dir down }
+}`;
+
+  it.each([
+    ["3000x500", 3100, "Move `s`", 3750, "3000x500"],
+    ["3000x500", 3350, "Turn it", 4000, "500x3000"],
+    ["500x3000", 3350, "Move `s`", 4000, "500x3000"],
+  ] as const)("reaches the limit for %s at %i mm", (size, limit, action, y, turned) => {
+    const src = plan(2650, size);
+    const fixed = plan(y, turned);
+    for (const s of [src, fixed]) expect(compile(s).diagnostics).toEqual([]);
+    // The same dust must count the same way in the advice and after following it.
+    const opts = { ruleset: { stairHeadroomMm: limit + 1e-9 } };
+    const ds = lint(src, opts);
+    expect(ds.map((d) => d.code)).toEqual([LOW]);
+    expect(ds[0]!.hints![0]).toContain(action);
+    expect(lint(fixed, opts)).toEqual([]);
+    const higher = { ruleset: { stairHeadroomMm: limit + 0.001 } };
+    expect(ofCodes(src, higher)[0]!.hints![0]).not.toContain(action);
+    expect(findings(fixed, higher)).toEqual([`${LOW}@s`]);
   });
 });

@@ -10,15 +10,15 @@
  * extent, a vertex chain a reader sees) reads the exact function here instead, so a curved edge
  * is added in this module and not at every consumer.
  *
- * Every function keeps the expression, and the float order, its consumers used before the seam:
- * the corpus's SVG, `describe()`, `lint()`, Plan JSON and steps are byte-identical through it.
+ * Straight and arc-edged rooms take their shoelace products relative to the first vertex
+ * to avoid cancellation far from the model origin.
  * Pure and deterministic; charges the step meter: none. Structural over {@link RoomShape}, so a
  * resolved room, a wall-face cover and a net-area room all pass.
  */
 
 import type { Point } from "../ast.js";
 import { type Arc, fullCircleArc } from "./arc.js";
-import { type EdgeLoop, edgeStart, loopArea, loopBBox } from "./band.js";
+import { type EdgeLoop, edgeStart, loopAreaFrom, loopBBox } from "./band.js";
 import type { GridBox } from "./grid-index.js";
 import { polygonArea, rectRing } from "./polygon.js";
 import { maxOf, minOf, pushAll } from "../many.js";
@@ -68,7 +68,7 @@ export function roomCurveCount(r: RoomShape): number {
 /**
  * A room's floor area in mm² — the ONE expression every area reader shares
  * (`describe().rooms[].area_m2`, the room schedule, Plan JSON, the too-small lint, the
- * drawn area label). A rectangle keeps the exact historical product; a polygon is
+ * drawn area label). A rectangle uses its side lengths. A polygon is
  * measured by the shoelace formula, which is exact (not sampled) for any simple ring; a
  * circle by πR², exact.
  */
@@ -78,9 +78,21 @@ export function roomAreaMm2(r: Omit<RoomShape, "at">): number {
   // exact-vs-chordal note in docs/analysis.md.
   if (r.circle) return Math.PI * r.circle.r * r.circle.r;
   // An arc-edged ring: the shoelace of its vertices plus each arc's circular segment, in closed
-  // form (`loopArea`, ADR 0027's ½∮(x dy − y dx)), never its tessellation's chordal figure.
-  if (r.edges) return Math.abs(loopArea(r.edges));
-  return r.poly ? polygonArea(r.poly) : r.size.w * r.size.h;
+  // form (`loopAreaFrom`, ADR 0027's ½∮(x dy − y dx)), never its tessellation's chordal figure.
+  if (r.edges) {
+    if (!r.edges.length) return 0;
+    const origin = edgeStart(r.edges[0]!);
+    return Math.abs(loopAreaFrom(r.edges, origin.x, origin.y));
+  }
+  if (r.poly) return polygonArea(r.poly);
+  // Recover whole mm² from integer tenths of a millimetre: 6250 * 4458.4
+  // falls just below 27,865,000 in binary. Keep the original product for
+  // finer lengths, unsafe products and fractional mm² (including lint ties).
+  const { w, h } = r.size;
+  const x = w * 10;
+  const y = h * 10;
+  const product = x * y;
+  return x % 1 || y % 1 || product % 100 || !Number.isSafeInteger(product) ? w * h : product / 100;
 }
 
 /** The floor's exact extent: a circle's centre ± radius, the ring's extreme coordinates, or `at`/`size`. */

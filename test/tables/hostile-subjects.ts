@@ -68,6 +68,8 @@ export const READERS: Readonly<Record<string, Reader>> = {
   describe: (s) => core.describe(s),
   lint: (s) => core.lint(s),
   lintCoverage: (s) => core.lintCoverage(s),
+  lintForValidation: (s) =>
+    core.lintForValidation(s, { profile: "uk-residential-advisory", taste: "us-residential-advisory" }),
   lintWithCoverage: (s) => core.lintWithCoverage(s),
   lintReport: (s) => core.lintReport(s),
   taste: (s) => core.taste(s),
@@ -254,6 +256,10 @@ export const NOT_READERS: readonly { why: string; names: readonly string[] }[] =
   {
     why: "measures or hashes text as bytes, whatever the text is: a moved plan is other text and rightly hashes differently",
     names: ["utf8ByteLength", "inputTooLarge", "fnv1a"],
+  },
+  {
+    why: "formats one decoded string in isolation. test/expected-warnings.test.ts covers control characters and long reasons",
+    names: ["displayExpectationReason"],
   },
   {
     why: "reads a brief, a config or a foreign file, never a plan: its own suites give it hostile JSON (`test/intent*.test.ts`, `test/sanitize.test.ts`, `test/openplan3d-malformed.test.ts`)",

@@ -54,9 +54,9 @@ export type NorthDir = NorthCardinal | { deg: number };
 /**
  * `dims auto [<mode>]` — which chains the automatic dimensioning pass draws. Canonical
  * order; `all` is the default when the mode word is omitted. One source for the
- * parser's accept-list and the spec's grammar line.
+ * parser's accept-list, Plan JSON and the spec. `rooms clear` keeps the rooms chain and adds clear sizes.
  */
-export const AUTO_DIMS_MODES = Object.freeze(["overall", "rooms", "walls", "all"] as const);
+export const AUTO_DIMS_MODES = Object.freeze(["overall", "rooms", "walls", "all", "rooms clear"] as const);
 /** A `dims auto <mode>` selector. */
 export type AutoDimsMode = (typeof AUTO_DIMS_MODES)[number];
 
@@ -84,6 +84,8 @@ export type ElementKind =
 
 /** Fields every element AST node carries. */
 export interface NodeBase {
+  /** Source prefix outside the element's edit span. Expanded copies share this value. */
+  expectation?: { code: string; reason: string; span: Span };
   id: string;
   line: number;
   /** Byte-offset span from the leading keyword to the last consumed token. */
@@ -926,6 +928,9 @@ export interface EscalatorNode extends NodeBase {
  * Never both: the parser takes whichever word follows `roof`.
  */
 export interface RoofNode extends NodeBase {
+  /** Ordered open paths in a roof selector, with one rename site per id. */
+  walls?: { id: string; span: Span }[];
+
   kind: "roof";
   /** Projection past the wall's OUTER face, in mm (`roof overhang <mm>`). */
   overhang?: Expr;
@@ -1349,7 +1354,8 @@ export interface LevelNode extends NodeBase {
  * It has **zero geometric semantics**. Every statement in the body resolves *exactly* as
  * if the `zone … { }` wrapper were not written — same coordinates, same ids, same
  * auto-id numbering, same `let`/`set` visibility (a zone is deliberately **not** a scope,
- * which is what makes that law total), byte-identical Scene and SVG. The only thing it
+ * which is what makes that law total), byte-identical Scene and SVG unless it writes a
+ * {@link ZoneNode.fill}, which tints ground surfaces. The only other thing it
  * adds is metadata: every element born inside it records the zone's dotted **path**, and
  * `describe().zones` reports the grouping.
  *
@@ -1368,6 +1374,11 @@ export interface ZoneNode extends NodeBase {
   // The zone's own identifier is {@link NodeBase.id} — the last segment of its path.
   /** Optional printed name (`zone west "West wing"`), a fact + a schedule group heading. */
   label?: string;
+  /** `fill "#rrggbb"` (RM9.80b), as written: the tint of the `outdoor` surfaces this zone is the innermost
+   *  written one of. Drawing only. */
+  fill?: string;
+  /** Byte span of the `fill` value (its string literal). */
+  fillSpan?: Span;
   body: Statement[];
 }
 
@@ -2044,15 +2055,16 @@ export interface PlanNode {
   /** A `site` block that writes no `street` (RM-D144); absent unless written, and never beside {@link site}. */
   siteWithoutStreet?: SiteNodeWithoutStreet;
   /**
-   * `datum level <n>` (BW11) — the storey whose finished floor is ±0: `describe().heights[].elevation`
-   * is measured from it, so the storeys below it report negative elevations. Absent unless written,
-   * and then the datum is the lowest storey, as it always was. The last one written wins, as for
-   * `height`; kept only when it names a declared `level` (`E_DATUM_LEVEL`). Like every height, it draws
-   * nothing, and the resolved storeys' own `elevation` (the 3D preview's) stays measured from the
-   * lowest floor.
+   * `datum level <n>` (BW11) sets the finished floor of a declared `level` to ±0.
+   * `describe().heights.elevation` reports the lowest storey's elevation relative to that floor.
+   * `describe().levels[i].heights.elevation` reports each declared storey's elevation on the same
+   * scale. Storeys below the datum have negative elevations. The default is the lowest storey.
+   * The last declaration wins, as for `height`. An undeclared storey raises `E_DATUM_LEVEL`.
+   * This setting draws nothing. The 3D preview still measures the resolved storeys' own
+   * `elevation` from the lowest floor.
    */
   datum?: { level: number; span: Span };
-  /** `dims auto [overall|rooms|walls|all]` — synthesize dimension strings at render. */
+  /** `dims auto [overall|rooms [clear]|walls|all]` — synthesize dimension strings at render. */
   autoDims?: AutoDimsMode;
   /** `axes { x at … y at … }` — author-declared positioning axes (定位轴线). */
   axes?: AxesNode;

@@ -7,7 +7,17 @@
 
 import { defineEntries, e, w } from "./entry.js";
 
+const cornerHint =
+  "A hint can explain why there is no suggested move. The nearest point may be a wall corner, or a room corner may fall between the jambs.";
+
 export const OPENINGS_ENTRIES = defineEntries({
+  E_ARC_DOORWAY_WIDTH: e(
+    "The doorway is too wide for the curved wall.",
+    "Parallel jambs need to cross the narrow face of the wall.",
+    "Reduce the width below twice the wall radius minus the wall thickness.",
+    "wall id=w exterior thickness 200 { (0,0) arc (2000,0) radius 1000 cw }\ndoor on w at 50% width 1800",
+    "wall id=w exterior thickness 200 { (0,0) arc (2000,0) radius 1000 cw }\ndoor on w at 50% width 1700",
+  ),
   E_DOOR_WIDTH: e(
     "Door must have a positive width.",
     "A door's width evaluated to zero or a negative number.",
@@ -53,7 +63,7 @@ export const OPENINGS_ENTRIES = defineEntries({
   E_HEIGHT_RANGE: e(
     "A height is outside the range a storey can be built at.",
     "A `height`, `slab`, `clear`, `sill` or `head` clause, or a `roof`'s `eaves`, `ceiling` or `flat`, evaluated to a number no building has: zero or negative, not finite, or above 100 m. A clause value must lie in (0, 100 m]; a roof plane's derived height must lie in [−100 m, 100 m] (the lower bound is a terrain's ground bound): a steep `pitch` over a wide span or a long `overhang` is refused at its `pitch`, and a lining that a `slope` lifts past 100 m at its `slope`. A wall or a head at zero is not a low one, it is a missing one. A window `sill` of exactly 0 is the one exception and is legal — it means a floor-length window. **The range guards the ENDS, not the units:** heights are millimetres like every other number in the language, so `height 3` is three millimetres, is inside the range, and is accepted — the compiler will not guess that three metres was meant, because that would put a number in the datum the author never wrote.",
-    "Write the height in millimetres, or drop the clause (the fix does exactly that, unless the statement draws several elements from a computed height): a `height`, `sill` or `head` then inherits its default — 3000 for a storey, 2100 for a door or window head, 900 for a window sill — and a storey without its `slab` or `clear` simply states none. A roof clause carries no automatic fix: lower the clause value, or the `pitch` or `overhang` that derives the height.",
+    "Write the height in millimetres. Dropping a `height`, `sill` or `head` clause restores its default — 3000 for a storey, 2100 for a door or window head, 900 for a window sill. For an opening, the automatic fix can drop a lone height clause if the defaults fit. A storey without its `slab` or `clear` simply states none. A roof clause carries no automatic fix. Lower the clause value or the `pitch` or `overhang` that determines it.",
     "wall id=w1 exterior thickness 200 height 0 { (0,0) (4000,0) close }   # error: a wall with no height",
     "wall id=w1 exterior thickness 200 height 2700 { (0,0) (4000,0) close }   # fixed: 2700 mm",
   ),
@@ -66,7 +76,7 @@ export const OPENINGS_ENTRIES = defineEntries({
   ),
   E_DATUM_LEVEL: e(
     "A `datum level` names no storey of the plan.",
-    "`datum level <n>` says which storey's finished floor is ±0, and `describe().heights[].elevation` is then measured from it. It must name a `level` the plan declares; a single-storey plan has no `level` blocks, and its one storey is already its datum. Like any error, it stops the compile until the line is fixed.",
+    "`datum level <n>` sets the finished floor of a declared `level` to ±0. `describe()` reports the lowest storey's elevation in `heights.elevation` and each declared storey's in `levels[i].heights.elevation`. Even a single `level` block can serve as the datum. With no `level` blocks, the only floor is already at ±0.",
     "Name a declared storey (its number, as its `level` header writes it), or delete the line.",
     'datum level 3   # error: the plan has no level 3\n  level 0 "Ground" { }\n  level 1 "Upper" { }',
     'datum level 1   # fixed: the upper storey is ±0\n  level 0 "Ground" { }\n  level 1 "Upper" { }',
@@ -95,7 +105,7 @@ export const OPENINGS_ENTRIES = defineEntries({
   E_OPENING_ABOVE_WALL: e(
     "An opening's head is above the wall it is cut in.",
     "A `door`/`window`/`opening` whose `head` exceeds its host wall's own `height` would run out through the top of the wall. The wall's height is the authored `wall … height`, else this storey's, else the 3000 mm default — so this fires on a low parapet or a short storey as readily as on a mistyped head.",
-    "Lower the `head` to the wall's height (the fix does exactly that where the statement draws one opening), or raise the wall with `wall … height`.",
+    "Keep the `head` at or below the wall top and above the `sill`, or raise the wall with `wall … height`. The automatic fix can lower a written `head` to the wall top only for a single opening with a valid sill below that height.",
     "wall id=w1 exterior thickness 200 height 2200 { (0,0) (4000,0) close }\n  door id=d on w1 at 50% width 900 head 2400   # error: head above a 2200 wall",
     "wall id=w1 exterior thickness 200 height 2200 { (0,0) (4000,0) close }\n  door id=d on w1 at 50% width 900 head 2100   # fixed: the head is under the wall top",
   ),
@@ -137,7 +147,7 @@ export const OPENINGS_ENTRIES = defineEntries({
   E_OPENING_DATUM: e(
     "An opening's position names no datum that applies to its run.",
     "A relational opening (`door|opening … between A and B`, `door|window|opening … on <room>.<edge>`) is placed along the shared edge run or the edge by `center`, `<mm> from start|end`, `<mm> from <room>.<edge>` or `axis <label>` (ADR 0028 §5). A door or a cased opening must write one (a door is held to an end or an edge, never centred by default); a plain `at <mm>` or `at <pct>%` names no datum there. `from <room>.<edge>` needs an edge perpendicular to the run through one of its ends (not a parallel edge, a centre line `cx|cy`, or an edge meeting the run elsewhere), and `axis <label>` an axis that crosses the run. On a pair that shares several edges only `from <room>.<edge>` picks one, so the code here means an edge that meets none of them at an end, and any other position is `E_OPENING_HOST_AMBIGUOUS`. On the existing `on <wall> at …` form the same datums are read where the datum line crosses the wall's straight run at exactly one point. Arithmetic on a positioning axis in any of these positions (`at axis.2 + 500`, under `from` or `%` too) is refused here as well: an axis is a plan coordinate and a position along a wall a distance along it, so the result would land on the axis only on a wall that starts at 0. The compiler refuses rather than pick a position (ADR 0005). The span points at the position or the datum.",
-    "Write a position the run can read: `at 600 from start`, `at 600 from end`, `at center`, or an edge through one end of the run (`from a.top` on a vertical run). On a pair that shares several edges only the edge will do: write the position the hint quotes. For arithmetic on an axis, write `at axis <label>` to stand on it, or the distance along the wall the hint quotes. A fix, when one is found, swaps a parallel edge for one through an end of the run (maybe-incorrect), or writes a placeholder.",
+    "Write a position the run can read: `at 600 from start`, `at 600 from end`, `at center`, or an edge through one end of the run (`from a.top` on a vertical run). On a pair that shares several edges only the edge will do: write the position the hint quotes. For arithmetic on an axis, write `at axis <label>` to stand on it, or the distance along the wall the hint quotes. A fix can add an end to a bare offset or replace a parallel edge (maybe-incorrect). Edit any placeholders.",
     "room id=a at (0,0) size 4000x3000\nroom id=b at (4000,0) size 3000x3000\nwalls from rooms exterior 200 partition 100\ndoor between a and b width 800   # error: a door needs a position",
     "room id=a at (0,0) size 4000x3000\nroom id=b at (4000,0) size 3000x3000\nwalls from rooms exterior 200 partition 100\ndoor between a and b at 1500 from start width 800   # fixed: the door has a position",
   ),
@@ -151,7 +161,7 @@ export const OPENINGS_ENTRIES = defineEntries({
   E_OPENING_NIB: e(
     "A relational opening leaves too short a nib of wall at a junction; it is refused, never moved.",
     "A relational opening's jamb must stand at least `max(100 mm, host thickness / 2)` from the face of every wall meeting its host, no meeting wall may stand inside its span, and it must lie on its run and on its host wall (ADR 0028 §5). These are the default values and the measure `W_OPENING_AT_JUNCTION` warns with for a hand-placed opening, including its exemption for a cased opening flush (0 mm) with a meeting wall's face; `compile()` reads no lint profile. An `open between` boundary voided over its whole clear span is no meeting wall, unless the host stops at it with nothing carrying on: a jamb there has no wall beside it, and the message names the boundary and, where no wall stands either, the host's free end, because nothing is drawn along it. The author asked for a derived position, so the compiler refuses rather than slide it (ADR 0004, ADR 0005), and names the nearest legal position in the hint. An opening placed `on <wall> at …` is not refused: it warns, as it always did. The span points at the clause.",
-    "Use the position the hint names, narrow the opening, or move the wall that meets the run. A fix, when one is found (maybe-incorrect), writes the nearest legal position each side.",
+    "Use the suggested position or move a meeting wall. If no position fits, check the width at this centre. A fix can move or narrow the opening (maybe-incorrect).",
     "room id=a at (0,0) size 4000x3000\nroom id=b at (4000,0) size 3000x3000\nwalls from rooms exterior 200 partition 100\ndoor between a and b at 500 from start width 800   # error: the jamb is on the ring's face, with no nib",
     "room id=a at (0,0) size 4000x3000\nroom id=b at (4000,0) size 3000x3000\nwalls from rooms exterior 200 partition 100\ndoor between a and b at 1500 from start width 800   # fixed: a nib each side",
   ),
@@ -178,19 +188,19 @@ export const OPENINGS_ENTRIES = defineEntries({
   ),
   W_DOOR_OFF_WALL: w(
     "Door does not lie on any wall.",
-    "A door's position is not within tolerance of any wall segment, so it has no host.",
+    `A door's position is not within tolerance of any wall segment, so it has no host. ${cornerHint}`,
     "Move the door onto a wall, or name its host with `wall <id|category>`. The diagnostic points at the nearest wall.",
     "door at (9999,9999) width 900   # warning: not on a wall",
   ),
   W_WINDOW_OFF_WALL: w(
     "Window does not lie on any wall.",
-    "A window's position is not within tolerance of any wall segment, so it has no host.",
+    `A window's position is not within tolerance of any wall segment, so it has no host. ${cornerHint}`,
     "Move the window onto a wall, or name its host with `wall <id|category>`. The diagnostic points at the nearest wall.",
     "window at (9999,9999) width 1200   # warning: not on a wall",
   ),
   W_OPENING_OFF_WALL: w(
     "Opening does not lie on any wall.",
-    "A cased opening's position is not within tolerance of any wall segment, so it has no host.",
+    `A cased opening's position is not within tolerance of any wall segment, so it has no host. ${cornerHint}`,
     "Move the opening onto a wall, or name its host with `wall <id|category>`. The diagnostic points at the nearest wall.",
     "opening at (9999,9999) width 1000   # warning: not on a wall",
   ),

@@ -8,14 +8,26 @@
  * One raised again from JSON has none, and is read by its text as before.
  */
 import type { Span } from "./diagnostics.js";
+import type { RoomPlacement } from "./ir/types.js";
 import type { FloorShape } from "./analyze/shared-floor.js";
 
 /** What was recorded of a diagnostic as it was raised. */
 export interface DiagnosticOwner {
+  /** Owning level when the warning appears on another floor. */
+  level?: number;
   /** The plan's id of the element it was raised on. */
   id?: string;
+  /** Authorship facts for the lint footer, without retaining the resolved element. */
+  kind?: string;
+  placement?: RoomPlacement;
+  derived?: boolean;
+  prefixed?: boolean;
+  /** The snapped clause, or the zero-based index in the written polygon, for impact. */
+  snapClause?: "at" | "width" | "radius" | "vertices" | "exterior" | "partition" | number;
   /** The id of the other element it names, for one about two (`W_ROOM_OVERLAP`). */
   other?: string;
+  /** The non-owning member of a lint pair, regardless of declaration order. */
+  pairedWith?: string;
   /** For a finding about a piece of floor, which only sits on an element beside it: that floor. */
   floor?: FloorShape;
 }
@@ -25,7 +37,9 @@ const OWNERS = new WeakMap<Span, DiagnosticOwner>();
 /** A copy of `span` that says what the diagnostic it goes into is about. */
 export function ownedSpan(span: Span, owner: DiagnosticOwner): Span {
   const own = { ...span };
-  OWNERS.set(own, owner);
+  // A snap already names its clause when the resolver adds the instance's plan id.
+  const prior = OWNERS.get(span);
+  OWNERS.set(own, prior ? { ...prior, ...owner } : owner);
   return own;
 }
 

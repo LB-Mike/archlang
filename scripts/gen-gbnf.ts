@@ -421,7 +421,7 @@ function rules(): [string, string][] {
     ["compass-dir", litAlt(COMPASS_DIRECTIONS)],
     ["hemisphere", litAlt(HEMISPHERES)],
     ["dims-stmt", `"dims" rws "auto" ( rws dims-mode )?`],
-    ["dims-mode", `"overall" | "rooms" | "walls" | "all"`],
+    ["dims-mode", `"overall" | "rooms" ( blank "clear" )? | "walls" | "all"`],
     // Sheet tables: `schedule <subject>` (subjects injected from SCHEDULE_SUBJECTS, the
     // parser's own closed list) and the `legend` flag, whose `all` adds the fixture symbols.
     ["schedule-stmt", `"schedule" rws schedule-subject`],
@@ -526,7 +526,10 @@ function rules(): [string, string][] {
     ],
 
     // ---- zone (a wing/department grouping; legal wherever a statement is) ----
-    ["zone-stmt", `"zone" rws ident ( rws string )? ws block`],
+    // `fill "#rrggbb"` (RM9.80b) after the label, on the header's own line (`blank`), once.
+    ["zone-stmt", `"zone" rws ident ( rws string )? ( blank "fill" blank zone-fill )? ws block`],
+    ["zone-fill", `"\\"#" hex6 "\\""`],
+    ["hex6", `[0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]`],
 
     // ---- elements --------------------------------------------------------
     [
@@ -761,7 +764,10 @@ function rules(): [string, string][] {
       "roof-stmt",
       `"roof" rws ( roof-overhang | roof-polygon ) ( rws ( roof-edges | roof-slope ( rws roof-dormer )* | roof-level ) )? ( rws wall-status )?`,
     ],
-    ["roof-overhang", `"overhang" ws expr ( rws "verge" ws expr )? ( rws "wall" rws ref )?`],
+    [
+      "roof-overhang",
+      `"overhang" ws expr ( rws "verge" ws expr )? ( rws "wall" rws ( ref | "(" ws ref ( ws "," ws ref )* ws ")" ) )?`,
+    ],
     ["roof-polygon", `"polygon" ws point ws point ws point ( ws point )*`],
     // With no pitch, `eaves` is a flat roof's top (card RM9.464).
     ["roof-level", `"eaves" ws expr`],

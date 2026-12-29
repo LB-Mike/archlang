@@ -65,10 +65,10 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { encodePlanHash, PLAYGROUND_EDIT_FLAG, PLAYGROUND_ORIGIN } from "../../scripts/gen-permalink.mjs";
-import { factsLine } from "../src/facts-line.js";
+import { LARGE_EXAMPLES } from "../src/large-examples.js";
 import { cardText, splitLabel } from "../src/plan-label.js";
-import { stageBox } from "../src/stage-size.js";
-import { parseViewBox, stageFrame } from "../src/stage-frame.js";
+import { parseViewBox } from "../src/stage-frame.js";
+import { prerenderSvg } from "../src/prerender-svg.js";
 import {
   exampleFile,
   playgroundLibs,
@@ -78,6 +78,7 @@ import {
   SHOWCASE_LIB_DIR,
   showcaseDigests,
 } from "./example-rows.mjs";
+import { prerenderFacts } from "./facts-html.mjs";
 import { planThumb } from "./lean-thumb.mjs";
 import { planConstructs } from "./plan-constructs.mjs";
 
@@ -1152,28 +1153,8 @@ function prerenderIndex(rows, row, thumbs) {
   const drawn = lowest ? lowest.svg : result.svg;
   const vb = parseViewBox(/^<svg\b[^>]*\sviewBox="([^"]+)"/.exec(drawn)?.[1]);
   if (!vb) fail(`${row.name}: the default example's SVG has no usable viewBox.`);
-  const { w, h } = vb;
-  // The part the first view frames, in viewBox units from the viewBox's corner: the drawing of a
-  // plan on `paper` (card SR4c), else the whole viewBox, which is the fit this page always had.
-  const frame = drawingFrame(source, result, lowest ? lowest.level : null);
-  const framed = (frame && stageFrame(vb, frame, { w, h })) ?? { x: 0, y: 0, w, h };
-  const num = (n) => Number(n.toFixed(3));
-  const caption = whole.caption ?? row.label;
-  // The size attributes are the stage's: a pixel size from the viewBox, what `adopt()` and
-  // `showSvgInStage` (src/viewer.ts) set on the live drawing, by one rule (`stageBox`,
-  // src/stage-size.js: the viewBox's shape, its longer side capped). A sheet's root carries its own
-  // paper size (`width="420mm"`); HTML would keep the first of two, so the root's own go first
-  // (card SR4c).
-  const px = stageBox(w, h);
-  const svg = drawn.replace(
-    /^<svg\b[^>]*>/,
-    (root) =>
-      `<svg data-prerendered role="img" aria-label="${escapeHtml(caption)}" width="${px.w}" height="${px.h}" ` +
-      (frame ? `data-frame="${frame.x} ${frame.y} ${frame.w} ${frame.h}" ` : "") +
-      `style="--vw: ${num(w)}; --vh: ${num(h)}; --fx: ${num(framed.x)}; --fy: ${num(framed.y)}; ` +
-      `--fw: ${num(framed.w)}; --fh: ${num(framed.h)}"` +
-      root.slice("<svg".length).replace(/\s(?:width|height)="[^"]*"/g, ""),
-  );
+  const frame = drawingFrame(source, result, level);
+  const svg = prerenderSvg(drawn, vb, frame, whole.caption ?? row.label, escapeHtml);
 
   // The groups, in first-appearance order: the order main.ts's `EXAMPLE_GROUPS` derives too.
   const groups = [];
@@ -1227,14 +1208,14 @@ function prerenderIndex(rows, row, thumbs) {
   // `data-prerendered` lets index.html's head-script class `pg-other` hide the line for a visit
   // that opens another plan, as it hides the drawing. In the JSON every `<` is escaped, so no
   // text in it can close the <script> element.
-  const facts = `<span class="facts-line" data-prerendered>${escapeHtml(factsLine(source, d, level))}</span>`;
+  const facts = prerenderFacts(source, d, level, escapeHtml);
   // (The JSON's element is index.html's own: this script writes no element of that kind.)
   // `warnings`: the count main.ts's status rests on ("ready", or "N warnings"), from this compile.
   // `pages`: the storeys (number and name) of a plan with `level` blocks, the switcher's buttons.
   const warnings = (result.diagnostics ?? []).filter((x) => x.severity === "warning").length;
-  // `builtIns`: every showcase plan's fingerprint (card SR4c, finding M1), so a link to one, or a
+  // `builtIns`: every deferred plan's fingerprint (card SR4c, finding M1), so a link to one, or a
   // draft of one, is known word for word without loading its source (src/source-digest.js).
-  const builtIns = showcaseDigests(repo, rows);
+  const builtIns = showcaseDigests(repo, rows, Object.keys(LARGE_EXAMPLES));
   const data = escapeJsonLd(
     pages ? { source, summary: d, warnings, pages, builtIns } : { source, summary: d, warnings, builtIns },
   );

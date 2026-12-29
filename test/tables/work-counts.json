@@ -145,7 +145,7 @@
       "labelLeaders": 0
     },
     "examples/courtyard-family.arch": {
-      "steps": 9450,
+      "steps": 9451,
       "drawUnits": 1747,
       "elements": 91,
       "leafDoorPairs": 0,
@@ -326,7 +326,7 @@
     },
     "examples/knob-flat.arch": {
       "steps": 1002,
-      "drawUnits": 389,
+      "drawUnits": 421,
       "elements": 21,
       "leafDoorPairs": 0,
       "boundaryRunTests": 34,
@@ -579,7 +579,7 @@
       "joinerySplitTests": 125,
       "joineryClassifyReads": 345,
       "joineryWindingReads": 1163,
-      "openingTagTests": 613,
+      "openingTagTests": 605,
       "labelRelocations": 0,
       "labelChainReads": 0,
       "labelLeaders": 0
@@ -765,7 +765,7 @@
       "labelLeaders": 0
     },
     "bench:BALANCED": {
-      "steps": 18903,
+      "steps": 19303,
       "drawUnits": 7500,
       "elements": 1000,
       "leafDoorPairs": 0,
@@ -785,7 +785,7 @@
       "labelLeaders": 0
     },
     "bench:OPENING_HEAVY": {
-      "steps": 19629,
+      "steps": 20429,
       "drawUnits": 7336,
       "elements": 1004,
       "leafDoorPairs": 0,

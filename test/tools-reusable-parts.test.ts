@@ -7,7 +7,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe as suite, expect, it } from "vitest";
-import { lint, makeVirtualWorld, parse } from "../src/index.js";
+import { lint, makeVirtualWorld, parse, resolvePlan } from "../src/index.js";
 // @ts-expect-error plain repository example outside the TypeScript program
 import { checkParts, PARTS, readPlan } from "../tools/reusable-parts/check.mjs";
 // @ts-expect-error plain repository example outside the TypeScript program
@@ -80,6 +80,27 @@ suite("the replay", () => {
       expect(running).toBe(0);
     });
   }, 30_000);
+
+  it("keeps both guest windows full width and clear of the nightstands", () => {
+    for (const width of [1400, 1600, 1800]) {
+      const src = pair[PAIR]!.replace("let bed_a = 1600", `let bed_a = ${width}`);
+      const { ir } = resolvePlan(src, { world: makeVirtualWorld(pair) });
+      if (!ir) throw new Error(`guest pair did not resolve with a ${width} mm bed`);
+      expect(ir.elements.find((e) => e.id === "sleep_a.bed")).toMatchObject({ size: { h: width } });
+      for (const unit of ["a", "b"]) {
+        const room = ir.elements.find((e) => e.id === `room_${unit}`);
+        const win = ir.elements.find((e) => e.id === `w_${unit}`);
+        if (room?.kind !== "room" || win?.kind !== "window") throw new Error(`missing room or window in ${unit}`);
+        expect(win.width).toBe(1200);
+        expect(win.at.y).toBe(unit === "a" ? room.at.y : room.at.y + room.size.h);
+        for (const name of ["near", "far"]) {
+          const stand = ir.elements.find((e) => e.id === `sleep_${unit}.${name}`);
+          if (stand?.kind !== "furniture") throw new Error(`missing ${name} nightstand in ${unit}`);
+          expect(win.at.x - win.width / 2).toBeGreaterThan(stand.at.x + stand.size.w);
+        }
+      }
+    }
+  });
 
   it("locks every named object of the start but the three the task may change", () => {
     const ids = [...pair[PAIR]!.matchAll(/^ {2}(?:room|door|window) id=(\w+)/gm)].map((m) => m[1]);
@@ -242,10 +263,22 @@ suite("what check.mjs measures", () => {
     expect(codes(thin, "cabin.arch")).toEqual(["size"]);
   });
 
+  it("lists only other components with elements, even when two placements share a definition", () => {
+    const files = plan(`  component extra(flag) { if flag { column id=c at (0,0) size 200x200 } }
+  place extra(false) as off at (0,0)
+  place extra(true) as on_col at (800,0)`);
+    const { ir } = resolvePlan(files["p.arch"]!, { world: makeVirtualWorld(files) });
+    expect(ir?.instances?.map((p) => p.name)).toEqual(["off", "on_col"]);
+    expect(ir?.elements.map((e) => e.id)).toEqual(["on_col.c"]);
+    const result = checkParts(files, "p.arch");
+    expect(result.others).toEqual(["on_col"]);
+    expect(result.findings).toEqual([{ code: "no-parts", text: "the plan places none of these parts" }]);
+  });
+
   it("reports a part that was imported under another name or drawn by a bare call", () => {
     const named = 'import "parts/wet-room.arch": wet_room';
     const size = "wet_room(W - X - p - e, Y - B - P, true)";
-    // The second takes the whole file. It draws nothing, so nothing is placed.
+    // The whole-file alias places two empty instances. Neither contributes elements to inspect.
     for (const [other, call, others] of [
       [`${named} as wr`, "wr(W - X - p - e, 1800, true)", ["bath_a", "bath_b"]],
       ['import "parts/wet-room.arch" as wr', "wr()", []],

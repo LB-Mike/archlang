@@ -14,10 +14,19 @@
  *      the core `applyFixes` contract (AGENTS.md: "a diagnostic's span is not
  *      always in the file you compiled").
  */
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import * as archlang from "@chanmeng666/archlang";
-import { CodeActionTriggerKind, CompletionItemKind, DiagnosticSeverity } from "vscode-languageserver-protocol";
-import { offsetToPosition } from "../src/diagnostics.js";
+import { TextDocument } from "vscode-languageserver-textdocument";
+import {
+  CodeActionTriggerKind,
+  CompletionItemKind,
+  DiagnosticSeverity,
+  TextEdit,
+} from "vscode-languageserver-protocol";
+// @ts-expect-error The site's .mjs helper has no type declarations.
+import { slugify } from "../../../docs-site/link-rewrite.mjs";
+import { codeDescription, offsetToPosition } from "../src/diagnostics.js";
 import { COMPLETION_KIND, createHandlers, type CoreCodeAction, type CoreLsp } from "../src/handlers.js";
 
 const { COMPLETION_KINDS } = archlang;
@@ -58,17 +67,20 @@ function stubCore(over: Partial<CoreLsp>): CoreLsp {
     throw new Error(`stub core: ${name} not stubbed`);
   };
   return {
+    ROOM_EDGES: archlang.ROOM_EDGES,
+    COMPASS_DIRECTIONS: archlang.COMPASS_DIRECTIONS,
     compile: compileReturning([]),
     hover: nope("hover"),
     completion: nope("completion"),
     definition: nope("definition"),
     rename: nope("rename"),
     renameOutcome: nope("renameOutcome"),
-    format: nope("format"),
+    formatChecked: nope("formatChecked"),
     signatureHelp: nope("signatureHelp"),
     codeActions: nope("codeActions"),
     refactorActions: nope("refactorActions"),
     lint: nope("lint"),
+    displayExpectationReason: nope("displayExpectationReason"),
     ...over,
   } as CoreLsp;
 }
@@ -84,7 +96,7 @@ describe("capabilities", () => {
     expect(c.documentFormattingProvider).toBe(true);
     expect(c.completionProvider?.triggerCharacters).toEqual([" "]);
     expect(c.signatureHelpProvider?.triggerCharacters).toEqual(["(", ","]);
-    expect(c.codeActionProvider).toEqual({ codeActionKinds: ["quickfix"] });
+    expect(c.codeActionProvider).toEqual({ codeActionKinds: ["quickfix", "refactor.rewrite"] });
   });
 });
 
@@ -93,7 +105,7 @@ describe("capabilities", () => {
 describe("formatting", () => {
   const lines = ['plan "房" {', "units mm", "} # 🏠"];
 
-  it.each(["\n", "\r\n"])("replaces the whole document with line ending %j", (eol) => {
+  it.each(["\n", "\r\n", "\r"])("replaces the whole document with line ending %j", (eol) => {
     const text = lines.join(eol);
     expect(h.formatting(text)).toEqual([
       {
@@ -103,11 +115,107 @@ describe("formatting", () => {
     ]);
   });
 
-  it.each(["\n", "\r\n"])("returns no edits for an already formatted document with line ending %j", (eol) => {
+  it.each(["\n", "\r\n", "\r"])("returns no edits for an already formatted document with line ending %j", (eol) => {
     expect(h.formatting(archlang.format(SRC).split("\n").join(eol))).toEqual([]);
   });
 
-  it.each(["\n", "\r\n"])("leaves an incomplete document with line ending %j for diagnostics", (eol) => {
+  it("leaves a CR-only document alone when the printer puts a literal CR inside a name", () => {
+    const text = ['plan "A\\\rB" {', "room at (0,0) size 3000x3000", "}"].join("\r");
+    expect(archlang.compile(text).errors).toEqual([]);
+    const { formatted } = archlang.formatChecked(text);
+    expect(formatted).toContain('"A\rB"');
+    expect(archlang.compile(formatted).errors).toEqual([]);
+    expect(h.formatting(text)).toEqual([]);
+  });
+
+  it.each(["\n", "\r\n", "\r"])("keeps comments and blank lines with %j and diagnoses the next line", (eol) => {
+    const lines = [
+      'plan "房" {',
+      'room id=bay at (0,0) size 3000x3000 label "" # side',
+      "",
+      "# middle",
+      "column at (800,800) size 200x200",
+      "}",
+      "# last",
+    ];
+    const text = lines.join(eol);
+    const doc = TextDocument.create("file:///comments.arch", "arch", 1, text);
+    const edits = h.formatting(doc);
+    expect(edits).toHaveLength(1);
+    const formatted = TextDocument.applyEdits(doc, edits);
+    expect(formatted).toBe(
+      [
+        'plan "房" {',
+        "  units mm",
+        "",
+        '  room id=bay at (0, 0) size 3000x3000 label ""  # side',
+        "",
+        "  # middle",
+        "  column at (800, 800) size 200x200",
+        "  # last",
+        "}",
+        "",
+      ].join(eol),
+    );
+    expect(h.formatting(formatted)).toEqual([]);
+    const original = archlang.compile(text);
+    expect(original.diagnostics).toEqual([]);
+    expect(original.svg).not.toBe("");
+    expect(archlang.compile(formatted).svg).toBe(original.svg);
+    lines[4] = "  @";
+    const broken = lines.join(eol);
+    expect(h.formatting(broken)).toEqual([]);
+    expect(h.diagnostics(broken, undefined, { lint: false })).toMatchObject([
+      { code: "E_PARSE", range: { start: { line: 4, character: 2 }, end: { line: 4, character: 3 } } },
+    ]);
+  });
+
+  it("keeps mixed breaks and gives inserted lines the preceding break", () => {
+    const text = 'plan "中文" {\nroom at (0,0) size 2000x3000 label "" # 甲\r\ncolumn at (100,100) size 200x200\n}';
+    const doc = TextDocument.create("file:///mixed.arch", "arch", 1, text);
+    const formatted = TextDocument.applyEdits(doc, h.formatting(doc));
+    expect(formatted).toBe(
+      'plan "中文" {\n  units mm\n\n  room at (0, 0) size 2000x3000 label ""  # 甲\r\n  column at (100, 100) size 200x200\n}\n',
+    );
+    expect(archlang.compile(formatted).errors).toEqual([]);
+    expect(archlang.compile(formatted).svg).toBe(archlang.compile(text).svg);
+    expect(h.formatting(formatted)).toEqual([]);
+  });
+
+  it("converts the retained setting run to CRLF exactly once", () => {
+    const text = [
+      'plan "P" {',
+      "component rotate(a) {column at (3000,3000) size 200x200}",
+      "furniture bed at (1000,1000) size 1500x2000",
+      "north up",
+      "grid 50",
+      "rotate(90)",
+      "}",
+    ].join("\r\n");
+    const edits = h.formatting(text);
+    expect(edits).toHaveLength(1);
+    const formatted = edits[0]!.newText;
+    expect(formatted).toContain("north up\r\ngrid 50\r\n  rotate(90)");
+    expect(formatted.replaceAll("\r\n", "")).not.toMatch(/[\r\n]/);
+    expect(h.formatting(formatted)).toEqual([]);
+    const svg = archlang.compile(text).svg;
+    expect(svg).not.toBe("");
+    expect(archlang.compile(formatted).svg).toBe(svg);
+  });
+
+  it("reports a rejected reprint even when the input has no errors to show in Problems", () => {
+    const text = [
+      'plan "P" {',
+      ...["r", "b", "show", "route", "ped"].map((id, i) => `room id=${id} at (${i * 2000},0) size 2000x3000`),
+      "keep equal width r b show",
+      "route ped",
+      "}",
+    ].join("\n");
+    expect(h.diagnostics(text).filter((d) => d.severity === DiagnosticSeverity.Error)).toEqual([]);
+    expect(() => h.formatting(text)).toThrow("Formatting would change how the plan is read");
+  });
+
+  it.each(["\n", "\r\n", "\r"])("leaves an incomplete document with line ending %j for diagnostics", (eol) => {
     const text = ['plan "P" {', "units mm"].join(eol);
     expect(h.formatting(text)).toEqual([]);
     expect(h.diagnostics(text).some((d) => d.severity === DiagnosticSeverity.Error)).toBe(true);
@@ -178,6 +286,22 @@ describe("definition", () => {
 
 describe("rename", () => {
   const uri = "file:///p.arch";
+
+  it.each(["\n", "\r\n", "\r"])("applies a rename across %j, including interpolation", (eol) => {
+    const plan = (name: string) =>
+      [`plan "户型🧭" { let ${name} = 3000`, `room at (0,0) size ${name} x 3000 label "宽🏠 {${name}}"`, "}"].join(eol);
+    const src = plan("w");
+    const doc = TextDocument.create(uri, "arch", 1, src);
+    const declaration = { start: { line: 0, character: 18 }, end: { line: 0, character: 19 } };
+    const use = { line: 1, character: 19 };
+    expect(h.definition(doc, uri, use)).toEqual({ uri, range: declaration });
+    expect(h.hover(doc, use)?.range).toEqual({ start: use, end: { line: 1, character: 20 } });
+    const edits = h.rename(doc, uri, declaration.start, "side")!.changes![uri]!;
+    expect(edits).toHaveLength(3);
+    const fixed = TextDocument.applyEdits(doc, edits);
+    expect(fixed).toBe(plan("side"));
+    expect(archlang.compile(fixed).diagnostics).toEqual([]);
+  });
 
   it("returns a WorkspaceEdit keyed by the document uri, one TextEdit per use", () => {
     const edit = h.rename(SRC, uri, pos(SRC, SRC.indexOf("let W = ") + 4), "WIDTH");
@@ -325,6 +449,134 @@ describe("completion", () => {
     expect(labels("span,inset")).toContain("inset");
   });
 
+  it("accepts a complete zone fill after a label and preserves a colour already present", () => {
+    for (const tail of ["", ' "#ABC123"']) {
+      const text = `plan "P" { zone west "西" fill${tail} { outdoor lawn at (0,0) size 1000x1000 } }`;
+      const doc = TextDocument.create("file:///zones.arch", "arch", 1, text);
+      const { fixed } = accept(doc, text.indexOf(" fi") + 3, "fill");
+      expect(fixed).toContain(`"西" fill${tail || ' "#b9d9fa"'} {`);
+    }
+  });
+
+  it("supplies the full insert text when there is no partial word", () => {
+    const text = 'plan "P" { zone west  { outdoor paving at (0,0) size 1000x1000 } }';
+    const at = text.indexOf("  {") + 1;
+    const item = h.completion(text, pos(text, at)).find((c) => c.label === "fill");
+    expect(item?.insertText).toBe('fill "#b9d9fa"');
+    expect(archlang.compile(text.slice(0, at) + item!.insertText + text.slice(at)).diagnostics).toEqual([]);
+  });
+
+  function accept(doc: TextDocument, at: number, label: string) {
+    const caret = doc.positionAt(at);
+    const edit = h.completion(doc, caret).find((i) => i.label === label)?.textEdit;
+    if (!TextEdit.is(edit)) throw new Error(`Expected a text edit for ${label}`);
+    expect(doc.offsetAt(edit.range.start)).toBeLessThanOrEqual(at);
+    expect(doc.offsetAt(edit.range.end)).toBeGreaterThanOrEqual(at);
+    const fixed = TextDocument.applyEdits(doc, [edit]);
+    expect(archlang.compile(fixed).diagnostics).toEqual([]);
+    return { fixed, edit };
+  }
+
+  it.each(["furniture chair against bay.top size 400x400", "door on bay.top at center width 800"])(
+    "keeps the edge of %s on both sides of the dot",
+    (clause) => {
+      const text = [
+        'plan "P" {',
+        "room id=bay at (0,0) size 3000x3000",
+        "wall id=n exterior thickness 200 { (0,0) (3000,0) }",
+        clause,
+        "}",
+      ].join("\n");
+      const doc = TextDocument.create("file:///edges.arch", "arch", 1, text);
+      const start = text.indexOf("bay.top");
+      for (const delta of [2, 3, 4, 5, 7]) {
+        const { fixed, edit } = accept(doc, start + delta, "bay");
+        expect(fixed).toBe(text);
+        if (delta <= 3) expect(doc.getText(edit.range)).toBe("bay");
+      }
+      const spaced = text.replace("bay.top", `${" ".repeat(250)}bay.top`);
+      const typo = TextDocument.create(doc.uri, "arch", 2, spaced.replace("bay.top", "bax.top"));
+      expect(accept(typo, spaced.indexOf("bay.top") + 2, "bay").fixed).toBe(spaced);
+      if (clause.startsWith("door")) expect(accept(doc, start + 2, "n").fixed).toBe(text.replace("bay.top", "n"));
+    },
+  );
+
+  it.each(["furniture chair against", "door on"])("drops a stale non-edge after %s", (lead) => {
+    const tail = lead === "door on" ? "at center width 800" : "size 400x400";
+    const plan = (ref: string) =>
+      [
+        'plan "P" {',
+        "room id=bay at (0,0) size 3000x3000",
+        "wall id=n exterior thickness 200 { (0,0) (3000,0) }",
+        [lead, ref, tail].join(" "),
+        "}",
+      ].join("\n");
+    for (const stale of ["old", "topper", "cx", "landing", "x".repeat(60_000)]) {
+      const ref = "bax." + stale;
+      const text = plan(ref);
+      const doc = TextDocument.create("file:///edges.arch", "arch", 1, text);
+      const start = text.indexOf(ref);
+      for (const delta of [2, 3, 4, ref.length]) {
+        const caret = doc.positionAt(start + delta);
+        const edit = h.completion(doc, caret).find((i) => i.label === "bay")?.textEdit;
+        if (!TextEdit.is(edit)) throw new Error("Expected a room edit");
+        expect(doc.getText(edit.range)).toBe(ref);
+        const fixed = TextDocument.applyEdits(doc, [edit]);
+        expect(fixed).toBe(plan("bay"));
+        // The user still chooses the side. The completion must not invent one.
+        const next = fixed.slice(0, start + 3) + ".top" + fixed.slice(start + 3);
+        expect(archlang.compile(next).diagnostics).toEqual([]);
+      }
+    }
+  });
+
+  it("retains the four edges and their compass aliases on an upper storey", () => {
+    for (const side of ["left", "right", "top", "bottom", "west", "east", "north", "south"]) {
+      const text = [
+        'plan "P" {',
+        "level 1 { room id=bay at (0,0) size 2000x2000 }",
+        "level 2 { room id=bay at (0,0) size 3000x3000",
+        "furniture chair against bax." + side + " size 400x400",
+        "} }",
+      ].join("\r");
+      const doc = TextDocument.create("file:///edges.arch", "arch", 1, text);
+      for (const delta of [2, 5])
+        expect(accept(doc, text.indexOf("bax.") + delta, "bay").fixed).toBe(text.replace("bax.", "bay."));
+    }
+  });
+
+  it.each(["\n", "\r\n", "\r"])("ends the reference slot and counts lines for rename with %j", (eol) => {
+    const head = ['plan "P" {', "room id=bay at (0,0) size 3000x3000"];
+    const partial = [...head, "furniture chair against", "  "].join(eol);
+    expect(h.completion(partial, { line: 3, character: 2 }).some((item) => item.label === "bay")).toBe(false);
+    const text = [...head, "if false { furniture chair against bay.top size 400x400 }", "}"].join(eol);
+    expect(() => h.rename(text, "file:///edges.arch", pos(text, text.indexOf("bay")), "alcove")).toThrow(
+      '"bay" is written on line 3',
+    );
+  });
+
+  it("still replaces an entire dotted expression inside an interpolation", () => {
+    const text = 'plan "P" { let n = 1 room at (0,0) size 3000x3000 label "{bay.left}" }';
+    const doc = TextDocument.create("file:///label.arch", "arch", 1, text);
+    expect(accept(doc, text.indexOf("bay.left") + 2, "n").fixed).toBe(text.replace("bay.left", "n"));
+  });
+
+  it("accepts the whole landing name on a turning stair", () => {
+    const text = `plan "X" {
+      height 2350
+      wall id=n exterior thickness 300 { (7000,150) (11000,150) }
+      room id=r at (7000,300) size 4000x6000
+      stair id=s1 dir up width 1000 {
+        flight at (8300,2000) size 1000x1300
+        landing at (8300,300) size 2260x1700
+        flight at (9560,2000) size 1000x1560
+      }
+      door id=front at (9430,150) width 1010 wall n on s1.l swing inward
+    }`;
+    const doc = TextDocument.create("file:///stair.arch", "arch", 1, text);
+    expect(accept(doc, text.indexOf("s1.l") + 4, "s1.landing").fixed).toBe(text.replace("s1.l", "s1.landing"));
+  });
+
   it("an accepted item replaces the whole dotted name typed (RM9.561)", () => {
     const stair = "stair id=s1 at (0,0) size 1000x3000 dir up\n  landing at (0,0) size 1000x1000";
     const src = `plan "X" {\n  ${stair}\n  door id=d at (0,0) width 900 on s1.l\n}`;
@@ -431,10 +683,242 @@ const QUICKFIX_SRC = [
   "}",
 ].join("\n");
 
+describe("published diagnostic metadata (AF19)", () => {
+  const uri = "file:///p.arch";
+  const linked = createHandlers(archlang, { publishDiagnostics: { codeDescriptionSupport: true } });
+
+  it("links every error and warning heading to its VitePress anchor", () => {
+    const catalog = readFileSync(new URL("../../../docs/error-codes.md", import.meta.url), "utf8");
+    const codes = [...catalog.matchAll(/^## (.+)$/gm)].map((match) => match[1]!);
+    expect(codes.length).toBeGreaterThanOrEqual(335);
+    expect(new Set(codes).size).toBe(codes.length);
+    for (const code of codes) {
+      expect(codeDescription(code, { codeDescriptionSupport: true }), code).toEqual({
+        href: `https://archlang.uk/errors#${slugify(code)}`,
+      });
+    }
+  });
+
+  it("links the published code and the quick fix to the same heading, independently of data", () => {
+    const door = linked.diagnostics(QUICKFIX_SRC, uri).find((d) => d.code === "W_DOOR_OFF_WALL")!;
+    const link = { href: "https://archlang.uk/errors#w-door-off-wall" };
+    expect(door.codeDescription).toEqual(link);
+    expect(door.data).toBeUndefined();
+    expect(linked.codeAction(QUICKFIX_SRC, uri, door.range)[0]!.diagnostics![0]!.codeDescription).toEqual(link);
+    const unknown = createHandlers(stubCore({ compile: compileReturning([{ code: "E_BAD#fragment" }, {}]) }), {
+      publishDiagnostics: { codeDescriptionSupport: true },
+    });
+    expect(unknown.diagnostics("x", uri, { lint: false }).map((d) => d.codeDescription)).toEqual([
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it.each([900, 850])("carries an applicable door edit in original UTF-16 offsets (width %i)", (width) => {
+    const text = QUICKFIX_SRC.replace('"P"', '"客厅🏠"')
+      .replace("width 900", `width ${width}`)
+      .replaceAll("\n", "\r\n");
+    const dataOnly = createHandlers(archlang, { publishDiagnostics: { dataSupport: true } });
+    const door = dataOnly.diagnostics(text, uri).find((d) => d.code === "W_DOOR_OFF_WALL")!;
+    const start = text.indexOf("door id=d");
+    const end = text.indexOf("\r\n", start);
+    expect(door.codeDescription).toBeUndefined();
+    expect(door.data).toMatchObject({
+      fixes: [
+        {
+          applicability: "machine-applicable",
+          fixId: "door-off-wall",
+          edits: [{ span: { start, end }, newText: `door id=d on w1 at 63.889% width ${width}` }],
+        },
+      ],
+    });
+    const { span, newText } = door.data!.fixes[0]!.edits[0]!;
+    const fixed = text.slice(0, span.start) + newText + text.slice(span.end);
+    expect(archlang.compile(fixed).diagnostics).toEqual([]);
+    expect(h.diagnostics(text, uri).find((d) => d.code === "W_DOOR_OFF_WALL")!.data).toBeUndefined();
+  });
+
+  it("publishes lint edits only where lint offers them, including shared source statements", () => {
+    const client = createHandlers(archlang, { publishDiagnostics: { dataSupport: true } });
+    const single = 'plan "WC" { room id=r at (0,0) size 4000x3000 label "Powder" }';
+    const alias = (text: string) => client.diagnostics(text, uri).find((d) => d.code === "W_ALIAS_MATCH")!;
+    expect(alias(single).data?.fixes[0]?.edits).toEqual([{ span: { start: 60, end: 60 }, newText: " uses wc" }]);
+    expect(client.diagnostics(single, uri, { lint: false })).toEqual([]);
+    // Only one of two rooms needs the clause. The shared statement has no safe edit.
+    const loop = `plan "L" {
+      let n = ["Powder","Kitchen"]
+      for i in 0..2 { room at (i*4000,0) size 3000x3000 label "{n[i]}" }
+    }`;
+    const twice = `plan "C" {
+      component C(x,n) { room at (x,0) size 3000x3000 label "{n}" }
+      C(0,"Powder")
+      C(4000,"Kitchen")
+    }`;
+    expect(alias(loop).data).toBeUndefined();
+    expect(alias(twice).data).toBeUndefined();
+  });
+
+  const edit = { span: { start: 0, end: 1 }, newText: "y" };
+  const fix = { title: "rename", applicability: "maybe-incorrect", edits: [edit] };
+  const publish = (...diagnostics: unknown[]) =>
+    createHandlers(stubCore({ compile: compileReturning(diagnostics) }), {
+      publishDiagnostics: { dataSupport: true },
+    }).diagnostics("x", uri, { lint: false });
+
+  it("withholds the entire set for a foreign diagnostic, foreign alternative or out-of-bounds edit", () => {
+    const data = publish(
+      { file: "lib.arch", fixes: [fix] },
+      { fixes: [fix, { ...fix, file: "lib.arch" }] },
+      { fixes: [{ ...fix, edits: [edit, { ...edit, span: { start: 0, end: 2 } }] }] },
+      { fixes: [fix] },
+    ).map((d) => d.data);
+    expect(data).toEqual([undefined, undefined, undefined, { fixes: [fix] }]);
+  });
+
+  it("charges only accepted groups, even when the last alternative is rejected", () => {
+    const ten = { fixes: [{ ...fix, edits: [{ ...edit, newText: "0123456789" }] }] };
+    const huge = { fixes: [{ ...fix, edits: [{ ...edit, newText: "x".repeat(32_769) }] }] };
+    expect(publish(huge, ten).map((d) => d.data)).toEqual([undefined, ten]);
+
+    const allItems = { fixes: [{ ...fix, edits: Array(1023).fill(edit) }] };
+    const allText = { fixes: [{ ...fix, title: "x".repeat(32_767) }] };
+    for (const last of [
+      { ...fix, edits: Array(1022).fill(edit) },
+      { ...fix, fixId: "x".repeat(32_768) },
+      { ...fix, file: "elsewhere.arch" },
+      { ...fix, edits: [edit, { ...edit, span: { start: 0, end: 2 } }] },
+    ]) {
+      const rejected = { fixes: [fix, last] };
+      expect(publish(rejected, allItems).map((d) => d.data)).toEqual([undefined, allItems]);
+      expect(publish(rejected, allText).map((d) => d.data)).toEqual([undefined, allText]);
+    }
+  });
+
+  it("limits alternatives, edits and text across one publication without truncating an edit", () => {
+    const small = { fixes: [fix] };
+    const full = { fixes: [{ ...fix, edits: Array(1023).fill(edit) }] };
+    const first = publish(full, small);
+    expect(first[0]!.data).toEqual(full);
+    expect(first[1]!.data).toBeUndefined();
+    expect(publish(small, full)[1]!.data).toBeUndefined();
+    const exact = { fixes: [{ ...fix, edits: [{ ...edit, newText: "家".repeat(32_768 - fix.title.length) }] }] };
+    expect(publish(exact)[0]!.data).toEqual(exact);
+    expect(publish(small, exact)[1]!.data).toBeUndefined();
+    const large = { fixes: [{ ...fix, edits: [{ ...edit, newText: "家".repeat(60_000) }] }] };
+    expect(publish(large)[0]!.data).toBeUndefined();
+  });
+});
+
 describe("codeAction", () => {
   const uri = "file:///p.arch";
+  it.each(["Guest use", "Gue\u202est\u2069 \u0000\u001buse"])(
+    "keeps the safe reason on a hint without any quick fix (case %#)",
+    (reason) => {
+      const text = `plan "P" { expect W_ALIAS_MATCH reason "${reason}" room at (0,0) size 3000x3000 label "Powder" }`;
+      const doc = TextDocument.create(uri, "arch", 1, text);
+      const client = createHandlers(archlang, { publishDiagnostics: { dataSupport: true } });
+      const warnings = client.diagnostics(doc, uri);
+      const marker = warnings.find((d) => d.code === "W_ALIAS_MATCH")!;
+      expect(marker.severity).toBe(DiagnosticSeverity.Hint);
+      expect(marker).not.toHaveProperty("data");
+      expect(marker.message).toContain("Expected (Guest use)");
+      expect(h.hover(doc, atText(text, "room at"))?.contents).toMatchObject({ value: expect.stringContaining("room") });
+      expect(h.hover(doc, atText(text, reason))).toBeNull();
+      expect(warnings.filter((d) => d.message.includes("Expected ("))).toHaveLength(1);
+      expect(client.codeAction(doc, uri, marker.range, ["quickfix"], CodeActionTriggerKind.Automatic)).toEqual([]);
+      // A fresh document has no cached results. Invoking the command runs lint again.
+      expect(client.codeAction(text, uri, marker.range, ["quickfix"], CodeActionTriggerKind.Invoked)).toEqual([]);
+
+      const ordinary = TextDocument.create(
+        uri,
+        "arch",
+        2,
+        text.slice(0, text.indexOf("expect")) + text.slice(text.indexOf("room at")),
+      );
+      const warning = client.diagnostics(ordinary, uri).find((d) => d.code === marker.code)!;
+      expect(warning.severity).toBe(DiagnosticSeverity.Warning);
+      expect(warning.data?.fixes).toHaveLength(1);
+      const actions = client.codeAction(ordinary, uri, warning.range, ["quickfix"], CodeActionTriggerKind.Automatic);
+      expect(actions).toMatchObject([{ diagnostics: [{ code: warning.code, message: warning.message }] }]);
+    },
+  );
   const doorAt = QUICKFIX_SRC.indexOf("door id=d");
   const doorRange = { start: pos(QUICKFIX_SRC, doorAt), end: pos(QUICKFIX_SRC, doorAt) };
+
+  it.each([
+    ["Powder", "wc"],
+    ["Foyer", "entry"],
+  ])("reuses only current lint fixes for %s", (label, use) => {
+    const text = `plan "🏠" {\rroom at (0,0) size 3000x3000 label "${label}"\r}`;
+    const doc = TextDocument.create(uri, "arch", 1, text);
+    let runs = 0;
+    const client = createHandlers(
+      {
+        ...archlang,
+        lint(src) {
+          runs++;
+          return archlang.lint(src);
+        },
+      },
+      { publishDiagnostics: { codeDescriptionSupport: true } },
+    );
+    const marker = client.diagnostics(doc, uri).find((d) => d.code === "W_ALIAS_MATCH")!;
+    const auto = () => client.codeAction(doc, uri, marker.range, undefined, CodeActionTriggerKind.Automatic);
+    const actions = auto();
+    expect(actions).toMatchObject([
+      {
+        isPreferred: true,
+        diagnostics: [
+          {
+            code: "W_ALIAS_MATCH",
+            range: marker.range,
+            message: marker.message,
+            codeDescription: marker.codeDescription,
+          },
+        ],
+      },
+    ]);
+    expect(
+      client.codeAction(doc, uri, marker.range, ["quickfix"], CodeActionTriggerKind.Invoked, { lint: false }),
+    ).toEqual([]);
+    const fixed = TextDocument.applyEdits(doc, actions[0]!.edit!.changes![uri]!);
+    expect(fixed).toBe(text.replace(`"${label}"`, `"${label}" uses ${use}`));
+    expect(archlang.compile(fixed).diagnostics).toEqual([]);
+    TextDocument.update(doc, [{ text: fixed }], 2);
+    expect(auto()).toEqual([]);
+    expect(runs).toBe(1);
+    expect(client.diagnostics(doc, uri).map((d) => d.code)).not.toContain("W_ALIAS_MATCH");
+    expect(auto()).toEqual([]);
+    expect(runs).toBe(2);
+  });
+
+  it("offers a selected fix after an earlier marker exhausted the diagnostic data allowance", () => {
+    const text = 'plan "P" { room at (0,0) size 3000x3000 label "Powder" }';
+    const doc = TextDocument.create(uri, "arch", 1, text);
+    const alias = archlang.lint(text).find((d) => d.code === "W_ALIAS_MATCH")!;
+    const early = { ...alias, span: { start: 0, end: 1 } };
+    const client = createHandlers(
+      { ...archlang, lint: () => [...Array(512).fill(early), alias] },
+      { publishDiagnostics: { dataSupport: true } },
+    );
+    const last = client.diagnostics(doc, uri)[512]!;
+    expect(last.data).toBeUndefined();
+    expect(client.codeAction(doc, uri, last.range)).toMatchObject([{ isPreferred: true }]);
+  });
+
+  it("charges only the selected lint fixes and never prefers a truncated choice", () => {
+    const text = 'plan "P" { room at (0,0) size 3000x3000 label "Powder" }';
+    const doc = TextDocument.create(uri, "arch", 1, text);
+    const alias = archlang.lint(text).find((d) => d.code === "W_ALIAS_MATCH")!;
+    const huge = { ...alias, span: { start: 0, end: 1 }, hints: ["x".repeat(60_000)] };
+    const client = createHandlers({ ...archlang, lint: () => [huge, alias] });
+    const published = client.diagnostics(doc, uri);
+    expect(client.codeAction(doc, uri, published[1]!.range)).toMatchObject([{ isPreferred: true }]);
+    const whole = { start: doc.positionAt(0), end: doc.positionAt(text.length) };
+    const choices = client.codeAction(doc, uri, whole);
+    expect(choices).toMatchObject([{ isPreferred: false }]);
+    expect(JSON.stringify(choices)).not.toContain(huge.hints[0]);
+  });
 
   it("returns a QuickFix carrying a WorkspaceEdit with LSP ranges", () => {
     const actions = h.codeAction(QUICKFIX_SRC, uri, doorRange);
@@ -472,7 +956,7 @@ describe("codeAction", () => {
 /**
  * A quickfix raised inside an `import`ed component carries spans measured in THAT
  * module. `applyFixes` refuses such a fix by design; the core's `codeActions`
- * projection drops the `file` field, so the adapter recovers it from `compile()`.
+ * projection can be stubbed without `file`, so the adapter also checks `compile()`.
  *
  * The real core cannot reach this state through `codeActions` today (see the last
  * case), so the guard itself is driven with a stub.
@@ -584,6 +1068,10 @@ describe("codeAction — gates reroll by CodeActionTriggerKind", () => {
   function spyCore(): { core: CoreLsp; calls: string[] } {
     const calls: string[] = [];
     const core = stubCore({
+      lint: () => {
+        calls.push("lint");
+        return [];
+      },
       codeActions: () => {
         calls.push("codeActions");
         return [];
@@ -614,7 +1102,7 @@ describe("codeAction — gates reroll by CodeActionTriggerKind", () => {
   it("Invoked (Ctrl+. / the refactor menu): both are called and merged, the refactor never preferred", () => {
     const { core, calls } = spyCore();
     const out = createHandlers(core).codeAction(text, uri, range, undefined, CodeActionTriggerKind.Invoked);
-    expect(calls).toEqual(["codeActions", "refactorActions"]);
+    expect(calls).toEqual(["lint", "codeActions", "refactorActions"]);
     expect(out).toHaveLength(1);
     expect(out[0]!.kind).toBe("refactor.rewrite");
     expect(out[0]!.isPreferred).toBe(false);
@@ -633,11 +1121,12 @@ describe("codeAction — gates reroll by CodeActionTriggerKind", () => {
   it('Invoked with `only: ["quickfix"]`: refactorActions is not called', () => {
     const { core, calls } = spyCore();
     createHandlers(core).codeAction(text, uri, range, ["quickfix"], CodeActionTriggerKind.Invoked);
-    expect(calls).toEqual(["codeActions"]);
+    expect(calls).toEqual(["lint", "codeActions"]);
   });
 
   it("drops a refactor whose edit runs past the end of the document", () => {
     const core = stubCore({
+      lint: () => [],
       codeActions: () => [],
       refactorActions: () => [
         {
@@ -654,6 +1143,8 @@ describe("codeAction — gates reroll by CodeActionTriggerKind", () => {
 /** The same two paths through the REAL core: a plan with an arithmetic-progression run. */
 describe("codeAction — quick fixes and the re-roll refactor, real core", () => {
   const uri = "file:///row.arch";
+  // Project d onto the empty north run. From (2500,9000) it would overlap
+  // the first door at x=2000 by 400 mm, so there would be no quick fix.
   const text = archlang.format(`plan "Row" {
   units mm
   grid 50
@@ -667,7 +1158,7 @@ describe("codeAction — quick fixes and the re-roll refactor, real core", () =>
   door at (2000,5000) width 900 wall exterior hinge left
   door at (6000,5000) width 900 wall exterior hinge left
   door at (10000,5000) width 900 wall exterior hinge left
-  door id=d at (2500,9000) width 900
+  door id=d at (2500,-4000) width 900
 }`);
   const whole = { start: pos(text, 0), end: pos(text, text.length) };
 
@@ -688,6 +1179,7 @@ describe("codeAction — quick fixes and the re-roll refactor, real core", () =>
 
   it("Invoked: the quick fix plus the three re-roll refactors, merged", () => {
     const out = h.codeAction(text, uri, whole, undefined, CodeActionTriggerKind.Invoked);
+    expect(h.capabilities.codeActionProvider).toEqual({ codeActionKinds: [...new Set(out.map((a) => a.kind))] });
     const refactors = out.filter((a) => a.kind === "refactor.rewrite");
     expect(refactors).toHaveLength(archlang.reroll(text).length);
     expect(refactors.length).toBe(3);
@@ -743,6 +1235,30 @@ describe("positions are line/character, not offsets", () => {
     };
     expect(def).not.toBeNull();
     expect(def.range.start).toEqual({ line: 1, character: 6 }); // the `W` of `let W = 3000`
+  });
+
+  it.each(['plan "P" { room at (0,0) size 1 x "', 'plan "P" { let x = "' + "\\"])(
+    "keeps the missing brace at EOF for %j",
+    (src) => {
+      const eof = { line: 0, character: src.length };
+      const diagnostics = h.diagnostics(src);
+      expect(diagnostics).toContainEqual(expect.objectContaining({ code: "E_PARSE", range: { start: eof, end: eof } }));
+      for (const d of diagnostics) expect(d.range.end.character).toBeLessThanOrEqual(src.length);
+    },
+  );
+
+  it.each(["", "a", "a\n", "a\r", "a\r\n"])("widens only within the same line in %j", (text) => {
+    const point = (at: number) => ({ span: { start: at, end: at } });
+    const client = createHandlers(stubCore({ compile: compileReturning([point(0), point(1), point(text.length)]) }));
+    const ranges = client.diagnostics(text, undefined, { lint: false }).map((d) => d.range);
+    const start = { line: 0, character: 0 };
+    const end = { line: 0, character: text ? 1 : 0 };
+    const eof = text.length > 1 ? { line: 1, character: 0 } : end;
+    expect(ranges).toEqual([
+      { start, end },
+      { start: end, end },
+      { start: eof, end: eof },
+    ]);
   });
 
   it("a diagnostic after a CJK line lands on the right line, not a byte-derived one", () => {
@@ -804,6 +1320,12 @@ describe("RM9.53 — Problems lists what `archlang validate` lists", () => {
     const got = h.diagnostics(UNREACHED);
     expect(got.map((d) => d.code)).toEqual(lint.map((d) => d.code));
     expect(got.every((d) => d.severity === DiagnosticSeverity.Warning && String(d.code).startsWith("W_"))).toBe(true);
+  });
+
+  it("keeps an unfulfilled expect prefix at Warning severity", () => {
+    const text = 'plan "P" { expect W_ROOM_TOO_SMALL reason "Meter cupboard" room at (0,0) size 5000x3000 }';
+    const miss = h.diagnostics(text).find((d) => d.code === "W_EXPECT_UNFULFILLED");
+    expect(miss?.severity).toBe(DiagnosticSeverity.Warning);
   });
 
   it("`lint: false` (the setting off) leaves only the compile's diagnostics", () => {

@@ -9,6 +9,7 @@
  */
 
 import type { Point } from "../ast.js";
+import { roomEdges, type RoomShape } from "../geometry/room-ring.js";
 import type { BBox } from "../geometry/rect.js";
 import { pointInRect } from "../geometry/rect.js";
 import { pointInPolygon, pointOnPolygonEdge, rectRing } from "../geometry/polygon.js";
@@ -24,12 +25,14 @@ export const DEFAULT_TOL = 200;
  * unchanged. The shape-aware helpers below (`roomsAdjacent`, `pointOnRoomEdge`,
  * `pointInRoomBox`) check `poly` first and fall back to the historical rect arithmetic.
  */
-export type RoomBox = BBox & { poly?: Point[] };
+export type RoomBox = BBox & { poly?: Point[]; edges?: RoomShape["edges"] };
 
-/** The {@link RoomBox} of a resolved room — bbox for a rect, bbox + ring for a polygon. */
-export function roomBox(r: { at: Point; size: { w: number; h: number }; poly?: Point[] }): RoomBox {
+/** The {@link RoomBox} of a resolved room. For a curved room, also keep the exact boundary for face contact. */
+export function roomBox(r: RoomShape & { poly?: Point[] }): RoomBox {
   const box: RoomBox = { x: r.at.x, y: r.at.y, w: r.size.w, h: r.size.h };
   if (r.poly) box.poly = r.poly;
+  // A face can be tangent to the true arc between two vertices of the floor ring.
+  if (r.circle || r.edges) box.edges = roomEdges(r);
   return box;
 }
 
@@ -88,8 +91,11 @@ export function roomsAtPoint(p: Point, roomRects: Map<string, RoomBox>, tol: num
   return out;
 }
 
+/** Outside is always first. No authored, numbered or instance-qualified room id contains a #. */
+export const EXTERIOR_NODE = "#exterior";
+
 /**
- * The one or two spaces a door connects: room ids, and/or the literal `"exterior"`
+ * The one or two spaces a door connects: room ids, and/or {@link EXTERIOR_NODE}
  * when the door sits on an outer wall with open space on one side. This is the
  * adjacency-via-doors edge that both {@link import("../describe-full.js").describe} (for its
  * `between` field) and the connectivity lint rules build their room graph from.
@@ -98,8 +104,8 @@ export function doorConnections(
   d: { at: Point; host: { category: string } | null },
   roomRects: Map<string, RoomBox>,
   tol: number,
+  touching = roomsAtPoint(d.at, roomRects, tol),
 ): string[] {
-  const touching = roomsAtPoint(d.at, roomRects, tol);
   const onExterior = d.host?.category === "exterior";
-  return touching.length >= 2 ? touching.slice(0, 2) : onExterior ? ["exterior", ...touching] : touching;
+  return touching.length >= 2 ? touching.slice(0, 2) : onExterior ? [EXTERIOR_NODE, ...touching] : touching;
 }

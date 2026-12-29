@@ -20,12 +20,12 @@
  * `shaftNeighbours`, which the context already holds) is left before the roofs are asked for: it reads, skips and
  * costs nothing, so its coverage and the steps `lint()` notes are what they were without this rule.
  *
- * The height judged is the roof's own at the head: where only the storey's clear height under a storey above is
- * below the limit (the cap `under_roof` applies), that is not the roof's doing and not this rule's to report.
- * The headroom the warning prints is the capped one, `under_roof`'s: the true headroom there, which is lower
- * than the roof's height when the cap binds, and so below the limit too. It is given in hundredths of a
- * millimetre ({@link heightWords}), or left out where no hundredth under the limit is true, so it can differ from
- * the fact, which is rounded to the nearest 0.001 mm.
+ * The rule judges the roof's own height at the head. A low storey cap alone never triggers it.
+ * The warning prints the capped headroom from `under_roof` when available. If the slab leaves no clear
+ * height, the stair carries `clear_height_omitted: "slab-above-too-thick"` in place of `under_roof`.
+ * The warning still prints the uncapped height to the roof surface.
+ * The warning uses hundredths of a millimetre ({@link heightWords}) or omits the
+ * number when rounding would hide the shortfall. The fact rounds to the nearest 0.001 mm.
  *
  * Under a roof with hips or a `roof polygon` (`src/analyze/stair-plain-roof.ts`, RM9.572) the same two findings are given in
  * words of their own: there is no one line to name, and where the stair would fit is not worked out, so no hint says it does.
@@ -59,6 +59,9 @@ function lineWords({ axis, at, runs }: FloorLine): string {
 /** How far past each line, the lines named short: `407.61 mm past the line y 907.61`. */
 const pastWords = (ps: readonly PastLine[]): string =>
   listOf(ps.map(({ line: { axis, at }, mm }) => `${fmt2(mm)} mm past the line ${axis} ${fmt2(at)}`));
+
+/** Compare the interpolated height before any display rounding. */
+const belowLimit = (height: number, limit: number): boolean => height < limit - 1e-6;
 
 /** A height within 1e-6 mm of a hundredth is that hundredth: the rest is float noise (1306.0000000000002). */
 const settled = (h: number): number => {
@@ -112,7 +115,8 @@ function pastRoof(ctx: LintContext, v: RStair, r: StairUnderRoof, level: string)
     ...ctx.at(v),
     message:
       `${opening}: the ${r.roof.unlined ? "roof" : "roof's lining"}${level} ` +
-      `meets this floor on ${several ? "the lines" : "the line"} ${listOf(r.past.map(lineWords))}, and ${which}, where there is no headroom at all.`,
+      `meets this floor on ${several ? "the lines" : "the line"} ${listOf(r.past.map(lineWords))}, and ${which}, ` +
+      (r.remoteVoid ? "where this roof gives no headroom." : "where there is no headroom at all."),
     hints: [
       `Move \`${v.id}\` and its void on every storey it is drawn on to where the roof is above this floor${r.roof.from === r.roof.onto ? "." : ", or give this `level` its own `roof` over the stair: a storey's own roof is read first."}`,
       ...(r.roof.unlined
@@ -205,9 +209,9 @@ function underPlainRoof(
       },
     ];
   }
-  if (ruleLimit === null || r.headUnderRoof >= ruleLimit) return [];
+  if (ruleLimit === null || !belowLimit(r.headUnderRoof, ruleLimit)) return [];
   const limit = atDblDig(ruleLimit);
-  const nowhere = r.highest < ruleLimit;
+  const nowhere = belowLimit(r.highest, ruleLimit);
   const it = unlined ? "roof" : "lining";
   const top = heightWords(r.highest, unlined, limit);
   const everywhere = nowhere
@@ -255,11 +259,11 @@ function headroomLow(
   const below = `less than ${plainDigits(limit)} mm`;
   const reading = readingWords(r.head, unlined, limit);
   // The roof is below the limit everywhere: moving the stair under it cannot answer the warning.
-  const nowhere = r.highest < ruleLimit;
+  const nowhere = belowLimit(r.highest, ruleLimit);
   // All flights and landings must fit. The void can stay in place or be adjusted separately.
   const opening = r.voidExtends ? " (you may need to move or resize the void)" : "";
-  const needsTurn = !nowhere && r.across > 0 && r.reach < ruleLimit;
-  const ways = r.level.filter((w) => w.height >= ruleLimit);
+  const needsTurn = !nowhere && r.across > 0 && belowLimit(r.reach, ruleLimit);
+  const ways = r.level.filter((w) => !belowLimit(w.height, ruleLimit));
   const fits = ways.length > 0;
   const climbing = ways.length < r.level.length ? `, climbing ${CLIMBS[ways[0]?.climbs ?? "up"]}` : "";
   // Its edge along the level lines already, but the run goes out past the roof before it is where the roof is high enough.
@@ -269,16 +273,16 @@ function headroomLow(
   const underDormer =
     (needsTurn || runsOut) &&
     r.dormer !== undefined &&
-    (r.dormer.moved >= ruleLimit || (!fits && r.dormer.turned >= ruleLimit));
+    (!belowLimit(r.dormer.moved, ruleLimit) || (!fits && !belowLimit(r.dormer.turned, ruleLimit)));
   const roof = unlined ? "roof" : "lining";
   // High enough only so near the walls or the roof's edge that nobody could step on or off.
-  const cramped = !fits && r.level.some((w) => w.bare >= ruleLimit);
+  const cramped = !fits && r.level.some((w) => !belowLimit(w.bare, ruleLimit));
   const noLanding = `where the ${roof} is high enough there is no room for the ${plainDigits(landing)} mm landing at each end of the stair`;
   // Where the climb goes along the slope, the place it is told to go to must have floor at both ends.
   const floor = `, with ${plainDigits(landing)} mm of floor clear past each end of the stair for its landings (extend the floor there if it stops short)`;
   const obstacle = r.wallBound ? `past the ${roof} or into a wall` : `past the ${roof}`;
   const reason =
-    needsTurn && r.bareReach >= ruleLimit
+    needsTurn && !belowLimit(r.bareReach, ruleLimit)
       ? noLanding
       : r.wider || r.wallBound
         ? `the flights and landings cannot fit between the inside wall faces under the ${roof} with ${plainDigits(limit)} mm over the head`
@@ -349,7 +353,7 @@ function readStairs(ctx: LintContext, roofs: StairRoofs, arriving: readonly Stai
     const level = ctx.building.multiStorey ? ` of level ${roofs.levelOf(r.roof)}` : "";
     if (!("past" in r)) pushAll(out, underPlainRoof(ctx, v, r, level, limit));
     else if (r.past.length > 0) out.push(pastRoof(ctx, v, r, level));
-    else if (limit !== null && r.headUnderRoof < limit)
+    else if (limit !== null && belowLimit(r.headUnderRoof, limit))
       out.push(headroomLow(ctx, v, r, level, limit, landings.get(v)!));
   }
   return out;

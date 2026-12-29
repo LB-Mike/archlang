@@ -157,7 +157,9 @@ suite("sheet text: the keys", () => {
     const keyed = new Set<string>([...Object.values(SHEET_WORDS), ...sheetTextKeys()]);
     const number = /^(?:[A-Z]\d+|\d+\.|\d+(?:\.\d+)?(?: m²(?: net)?| m)?|1:[\d.]+)$/;
     const rest = words.filter((t) => !authored.has(t) && !keyed.has(t) && !number.test(t));
-    expect(rest).toEqual(["brick x1.5 @22.5°", "casement window"]);
+    // The line of wall thicknesses is its three keys' words around the figures (card RM9.621).
+    const { wall_thickness: head, exterior, interior } = SHEET_WORDS;
+    expect(rest).toEqual([`${head}: ${exterior} 300.5 · ${interior} 100`, "brick x1.5 @22.5°", "casement window"]);
     const unknown = (t: string) => !authored.has(t) && !keyed.has(t) && !number.test(t) && !rest.includes(t);
     const cad = [
       ...dxfWords(everyWord("")),
@@ -520,9 +522,9 @@ ${entries}
         .filter((x) => x.code === "W_ANNOTATION_OVERLAP")
         .map((x) => x.message),
     ).toEqual([
-      'The radius call-out R3000.5 that `dims auto overall` draws from the arc\'s centre is printed over the area figure (26.4 m² net) of "Pavilion", so the two overprint each other on the drawing.',
+      'The radius call-out R3000.5 mm is printed over the area figure (26.4 m² net) of "Pavilion".',
       // Card SR7.74c: the call-out's line, from the centre to the arc, runs through the pinned label too.
-      'The line of the radius call-out R3000.5 that `dims auto overall` draws from the arc\'s centre runs through the name "Pavilion" and the area figure (26.4 m² net) of "Pavilion", so they overprint each other on the drawing.',
+      'The line of the radius call-out R3000.5 mm runs through the name "Pavilion" and the area figure (26.4 m² net) of "Pavilion".',
     ]);
   });
 
@@ -863,4 +865,46 @@ suite("sheet text: multi-storey", () => {
       expect(p.svg).toContain(">SUMME<");
     }
   });
+});
+
+it("counts NOTES code points for refusal while still drawing each wrapped line", () => {
+  const note = (text: string) => `plan "P" {
+    notes "${"\\n".repeat(199)}${text}"
+    room at (0,0) size 4000x3000 label ""
+  }`;
+  for (const ch of ["𠀀", "字"]) {
+    for (const n of [28, 29, 57, 58]) {
+      const c = compile(note(ch.repeat(n)));
+      expect(c.diagnostics.filter((d) => d.severity === "error").map((d) => d.code)).toEqual(
+        n > 57 ? ["E_DRAWING_LIMIT"] : [],
+      );
+    }
+  }
+  const mixed = "𠀀字".repeat(28) + "a";
+  expect(compile(note(mixed)).diagnostics).toEqual([]);
+  expect(compile(note(mixed + "b")).diagnostics.map((d) => d.code)).toEqual(["E_DRAWING_LIMIT"]);
+  // Each pair still occupies two Latin cells on the sheet, with no split surrogates.
+  expect(drawn(note("𠀀".repeat(29))).filter((s) => s.includes("𠀀"))).toEqual(["𠀀".repeat(28), "𠀀"]);
+});
+
+it("keeps full schedule names in describe while clipping them in the same order on the sheet", () => {
+  const room = "东翼图书馆亲子公共阅览空间";
+  const patio = "西院户外儿童运动休闲活动场地";
+  const src = `plan "P" {
+    schedule rooms
+    schedule outdoor
+    room id=a at (0,0) size 4000x4000 label "${room}"
+    outdoor id=p patio at (0,5000) size 2000x1000 label "${patio}"
+  }`;
+  const s = describePlan(src);
+  expect(s.ok).toBe(true);
+  expect(s.schedule).toMatchObject([{ name: room, area_m2: 16, net_area_m2: 16 }]);
+  expect(s.schedule_outdoor).toMatchObject([{ name: patio, area_m2: 2 }]);
+  const cells = drawn(src);
+  const i = cells.indexOf("东翼图书馆亲子...");
+  const j = cells.indexOf("西院户外儿童运...");
+  expect(i).toBeGreaterThan(0);
+  expect(j).toBeGreaterThan(i);
+  expect(cells.slice(i + 1, i + 3)).toEqual(["16.00", "16.00"]);
+  expect(cells.slice(j + 1, j + 3)).toEqual(["patio", "2.00"]);
 });

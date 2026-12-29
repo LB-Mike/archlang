@@ -31,8 +31,8 @@
     },
     "scale": {
       "type": "string",
-      "pattern": "^\\d+:\\d+$",
-      "description": "Drawing scale, e.g. \"1:50\". Annotation only without `paper`; with it, the operative scale of the sheet."
+      "pattern": "^\\d+(?:\\.\\d+)?:\\d+(?:\\.\\d+)?$",
+      "description": "Drawing scale, e.g. \"1:50\". Annotation only without `paper`. On paper, use a positive ratio or omit it for automatic fitting."
     },
     "paper": {
       "type": "object",
@@ -125,7 +125,8 @@
         "overall",
         "rooms",
         "walls",
-        "all"
+        "all",
+        "rooms clear"
       ],
       "description": "`dims auto <mode>` — draw automatic dimension chains: `overall` (the two exterior chains), `rooms`, `walls`, or `all`. Omit it and no chains are drawn. This is a SETTING, not the `dims` array beside it: `dims` lists explicit `dim` statements, and the two compose. It affects output — the chains grow the drawing extent — so a document that drops it renders a differently-sized sheet."
     },
@@ -532,7 +533,7 @@
           },
           "category": {
             "type": "string",
-            "description": "Free-form category, e.g. \"exterior\" or \"partition\"; also a host reference."
+            "description": "Free-form category such as \"exterior\" or \"partition\", also a host reference. The category \"id\" requires a nonempty id field."
           },
           "points": {
             "type": "array",
@@ -739,7 +740,7 @@
               "double",
               "glazed_sliding"
             ],
-            "description": "Door kind (default `hinged`, in which case this is omitted). A non-hinged kind has no swing arc; `hinge` is not accepted on one."
+            "description": "Door only. Door kind (default `hinged`, in which case this is omitted). A non-hinged kind has no swing arc; `hinge` is not accepted on one."
           },
           "window_kind": {
             "enum": [
@@ -757,7 +758,7 @@
               "right",
               "both"
             ],
-            "description": "Which way a sliding-family panel travels to open, along the wall's direction (as `hinge` is). Sliding family only."
+            "description": "Which way a sliding-family panel travels to open, along the wall's direction (as `hinge` is). Only on a door with a sliding-family `door_kind`."
           },
           "mirror": {
             "type": "boolean",
@@ -767,7 +768,7 @@
             "type": "number",
             "minimum": 0,
             "maximum": 1,
-            "description": "How far the panel is DRAWN open, 0–1 (default 0.5). A drawing fact only — no measured output reads it. Sliding family only."
+            "description": "How far the panel is DRAWN open, 0–1 (default 0.5). A drawing fact only — no measured output reads it. Only on a door with a sliding-family `door_kind`."
           },
           "lift": {
             "enum": [
@@ -814,7 +815,7 @@
           },
           "category": {
             "type": "string",
-            "description": "Furniture category, e.g. bed, sofa, wc, basin, stove."
+            "description": "Furniture category, e.g. bed, sofa, wc, basin, stove. The category `id` requires a nonempty id field."
           },
           "id": {
             "type": "string",
@@ -834,11 +835,11 @@
           },
           "width": {
             "type": "number",
-            "description": "Plan-axis width in millimetres."
+            "description": "Plan-axis width in millimetres. Give width and height together or omit both."
           },
           "height": {
             "type": "number",
-            "description": "Plan-axis height in millimetres."
+            "description": "Plan-axis height in millimetres. Give width and height together or omit both."
           },
           "rotate": {
             "enum": [
@@ -1297,7 +1298,7 @@
     },
     "components": {
       "type": "array",
-      "description": "The components the plan's placed instances were made from. Present (with `instances`, and with `instance` on every flattened instance row) on a storey that places an instance; a payload with no `place` has neither key. Each body is what one instance resolved to in the component's own frame and names (`liv`, not `west.liv`), with the same row shapes as the root: a `walls from rooms` statement as written, never the walls it derives. A component that took parameters is carried with its arguments already applied; instances that resolved to different bodies are its `variants`. planFromJson prints each as a `component`. Not representable: a nested `place` and an imported component. Such a storey is exported flattened with neither key and its `place`s reported as dropped, or refused (E_JSON_DERIVED_IN_INSTANCE) where an instance derives its walls.",
+      "description": "The components used by the placements in `instances`. The exporter includes both arrays when it can carry at least one placement on this storey and marks each flattened instance row with `instance`. Each body is what one instance resolved to in the component's own frame and names (`liv`, not `west.liv`), with the same row shapes as the root: a `walls from rooms` statement as written, never the walls it derives. A component that took parameters is carried with its arguments already applied; instances that resolved to different bodies are its `variants`. planFromJson prints each as a `component`. Not representable: a nested `place` and an imported component. Such a storey is exported flattened with neither key and its `place`s reported as dropped, or refused (E_JSON_DERIVED_IN_INSTANCE) where an instance derives its walls.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -1405,7 +1406,7 @@
     },
     "instances": {
       "type": "array",
-      "description": "The placed instances, in source order, as `describe().instances` lists them; present exactly when `components` is. planFromJson prints each as `place <component>(…) as <name> at (x,y) [rotate r] [mirror m]`, between the root statements its marked rows stand between, so the rows come back in the order the document holds them.",
+      "description": "The placements this document carries, in source order. This array is present exactly when `components` is present. `describe().instances` also lists placements that draw nothing. The exporter omits them from this array and reports them under `place` in `dropped`. planFromJson prints each as `place <component>(…) as <name> at (x,y) [rotate r] [mirror m]`, between the root statements its marked rows stand between, so the rows come back in the order the document holds them.",
       "items": {
         "type": "object",
         "additionalProperties": false,

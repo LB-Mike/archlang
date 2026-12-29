@@ -6,6 +6,7 @@ import lights from "../../packages/archlang-3d/test/fixtures/roofs/window-gable.
 import rotated from "../../packages/archlang-3d/test/fixtures/roofs/window-rotated.arch?raw";
 import slabs from "../../test/fixtures/slab-clear/levels.arch?raw";
 import riverside from "../../examples/showcase/riverside-house.arch?raw";
+import { findings } from "../src/inspect-checks.js";
 import { atSource, catalogue, distance } from "../src/inspect-data.js";
 
 function inspect(source: string) {
@@ -16,6 +17,30 @@ function inspect(source: string) {
     describeLevel(summaryOfPlan, n),
   );
 }
+
+it("keeps an expected warning labelled in 3D Checks without control characters", async () => {
+  const source =
+    'plan "P" { expect W_ROOM_TOO_SMALL reason "A\u202eB\u001b" room id=a at (0,0) size 1500x2000 walls from rooms exterior 100 partition 100 door on a.bottom at center width 800 }';
+  const { elements } = inspect(source);
+  const rows = await findings(source, elements, false, [], () => true);
+  expect(rows).toMatchObject([
+    { code: "W_ROOM_TOO_SMALL", message: "Expected (AB) — The room is only 3 m² (under 4 m²)." },
+  ]);
+});
+
+it("names the outside and the room named exterior separately in door properties", () => {
+  const { elements } = inspect(`plan "P" {
+    room id=exterior at (0,0) size 3000x4000 label "甲"
+    room id=b right-of exterior size 3000x4000 label "乙"
+    walls from rooms exterior 200 partition 100
+    door id=inner between exterior and b at center width 800
+    door id=front on b.top at center width 900
+  }`);
+  const ends = (id: string) =>
+    elements.find((e) => e.kind === "door" && e.id === id)?.rows.find((r) => r.name === "Connects")?.value;
+  expect(ends("inner")).toBe("甲 ↔ 乙");
+  expect(ends("front")).toBe("exterior ↔ 乙");
+});
 
 describe("inspection of the assembled building", () => {
   const src = riverside.replace("Riverside House", "河畔 · House");

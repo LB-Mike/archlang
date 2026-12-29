@@ -152,10 +152,13 @@ listed in the stage report (`docs/plans/plan-soundness/README.md` D18).
   says whether the plan or the renderer was wrong, and proves nothing else moved (the swap-back law in
   `test/byte-identity-baseline.ts`'s header). Every other rule still reads only the plan's facts.
   Drafting-layer codes are also excepted from `finish`'s never-worse law (`NOT_GATED_DRAFTING`, read
-  from `LINT_CODE_LAYERS`; ADR 0024 §6, ADR 0025 §7). One validity code is named instead (owner
-  ruling RM-D150): `finish` may leave `W_HOB_NO_LANDING` only in a room whose `unresolved` note names it,
-  after every layout it tries fails to land the hob (`NAMED_NOT_GATED`, `src/furnish.ts`; the
-  amendments to ADR 0024 §6 and ADR 0025 §7).
+  from `LINT_CODE_LAYERS`; ADR 0024 §6, ADR 0025 §7). Two validity warnings may increase only when
+  `finish` names the exact code in `unresolved` for the affected room on the same storey.
+  RM-D150 covers `W_HOB_NO_LANDING` when none of the kitchen layouts tried lands the hob
+  (`NAMED_NOT_GATED`, `src/furnish.ts`). RM-D455 (owner approval, 2026-12-27) lets
+  `finish` keep a bed with its head against a window and report `W_BED_HEAD_AT_WINDOW`.
+  RM-D455 covers no other code or furniture. All other diagnostic and furniture-conflict
+  checks remain in force (ADR 0024 §6 and ADR 0025 §7).
 - **The sheet-fit verdicts are excepted the same way** (owner ruling SR-D10; `planTableRows`,
   `src/sheet-tables.ts`): a drawing change that changes what the sheet draws (a table's or the legend's rows) may move `describe().sheet`'s
   `fits`, `drawing_fits` and `scale_denominator` when `scale_auto` is true (and so the top-level
@@ -196,7 +199,7 @@ listed in the stage report (`docs/plans/plan-soundness/README.md` D18).
   re-take not by that rule, stays the owner's (the embed and path-budget exceptions above aside).
 - **High-tier merges** (owner, in words): the coordinator judges whether a high-tier PR (workflows,
   root config, hooks, owner rules, policy files) can merge and merges it after a fresh-context review
-  and green CI, without asking per PR. Still owner-only: the decision to release, `eval:live`,
+  and green CI, without asking per PR. Still owner-only: `eval:live`,
   `eval:fidelity-live` and `dataset:model-authoring -- submit`, the npmjs account, anything that
   spends money. An executor never merges its own PR.
 - **Merging a PR**: the agent merges by risk tier without asking (`docs/agents/commands.md` § Merging a
@@ -204,10 +207,11 @@ listed in the stage report (`docs/plans/plan-soundness/README.md` D18).
   green CI, with no `@dependabot rebase`: Dependabot's rebasing is off, and the train or a sync brings in
   the newest `main`. A major bump waits for the owner.
 - **The release chain** (version-bump PR, tag, `release.yml`, proofs, hand publishes, listings) runs
-  end to end by the agent once the owner has decided that release: no decision, no tag, and neither a
-  schedule nor an earlier release's decision is one. The owner pauses it only for OTP/2FA, logins,
+  end to end by the coordinator on the owner's standing yes (RM-D470): it picks the moment and asks
+  nobody. It does not allow a loosened check, a raised budget, a major version or a new package's first
+  publish; the ruling has the whole list and how the yes ends. The owner is needed only for OTP/2FA, logins,
   account/token/secret creation, acceptance of terms and attestations, and native file pickers.
-  *Ratified by the owner in words:* "发布的决定归所有者；决定之后，发布链含 tag 由代理执行。"
+  *Ratified by the owner in words:* "以后发版不要再问我要同意，我授权一直同意"
 - **Listings**: an agent may drive a submission form or a publish step through the owner's logged-in
   browser or CLI when the owner has asked for that listing; the final submit of anything that
   accepts terms, and Cloudflare dashboard edits, are the owner's (`docs/seo.md` section 8).

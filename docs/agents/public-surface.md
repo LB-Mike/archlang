@@ -21,7 +21,7 @@ Every module, not only the entry, is in the sibling [`module-map.md`](module-map
 The total counts every name the checker sees as exported, including those pulled in by
 `export type * from "./ast.js"`; a count of the names written in `index.ts`' export statements is lower.
 
-Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
+Totals: 816 exports (267 values, 549 types), 485 flagged (64 values).
 
 ## `src/algebra/d4.ts`
 
@@ -206,7 +206,7 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 | `AutoDimsMode` | type | none |
 | `AxesNode` | type | none |
 | `CLEAR_ZONES` | value | none |
-| `COMPASS_DIRECTIONS` | value | none |
+| `COMPASS_DIRECTIONS` | value | `editors` |
 | `ChromeHide` | type | none |
 | `ClearZone` | type | none |
 | `ColumnNode` | type | none |
@@ -271,7 +271,7 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 | `REL_ALIGN_CENTERS` | value | none |
 | `REL_DIRS` | value | `docs-site`, `playground`, `test` |
 | `REL_DIR_AXIS` | value | none |
-| `ROOM_EDGES` | value | none |
+| `ROOM_EDGES` | value | `editors` |
 | `ROOM_FACE_CLASSES` | value | none |
 | `ROUTE_KINDS` | value | `test` |
 | `RailEdge` | type | none |
@@ -351,7 +351,7 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `renderErrorSvg` | value | `playground`, `test` |
+| `renderErrorSvg` | value | `playground`, `src/cli`, `test` |
 
 ## `src/backends/error-svg.ts`
 
@@ -436,7 +436,7 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `instanceTransform` | value | `test` |
+| `instanceTransform` | value | `test`, `tools` |
 
 ## `src/describe/select-keys.ts`
 
@@ -492,7 +492,7 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `DiagnosticJson` | type | `dataset`, `playground` |
+| `DiagnosticJson` | type | `dataset`, `playground`, `src/cli` |
 | `DiagnosticJsonOptions` | type | none |
 | `DiagnosticOverprintJson` | type | `test` |
 | `DiagnosticRuleJson` | type | none |
@@ -508,8 +508,9 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `formatDiagnostic` | value | `src/cli`, `test`, `tools` |
-| `strictDiagnostics` | value | `packages/mcp`, `src/cli`, `test` |
+| `displayExpectationReason` | value | `editors`, `playground`, `test` |
+| `formatDiagnostic` | value | `test`, `tools` |
+| `strictDiagnostics` | value | `packages/mcp`, `src/cli`, `test`, `tools` |
 
 ## `src/diagnostics.ts`
 
@@ -594,7 +595,7 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `toDxf` | value | `packages/mcp-worker`, `packages/web-component`, `playground`, `scripts`, `src/cli`, `test` |
+| `toDxf` | value | `packages/archlang-3d`, `packages/mcp-worker`, `packages/web-component`, `playground`, `scripts`, `src/cli`, `test`, `tools` |
 
 ## `src/export/pdf.ts`
 
@@ -651,9 +652,9 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `FormatResult` | type | none |
+| `FormatResult` | type | `test` |
 | `format` | value | `editors`, `playground`, `test` |
-| `formatChecked` | value | `packages/mcp`, `test` |
+| `formatChecked` | value | `editors`, `packages/mcp`, `test` |
 
 ## `src/furnish-table.ts`
 
@@ -668,7 +669,7 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
 | `DoorLike` | type | none |
-| `DoorSwing` | type | none |
+| `DoorSwing` | type | `test` |
 | `doorLeaves` | value | `packages/archlang-3d`, `test`, `tools` |
 | `doorSwing` | value | `packages/archlang-3d`, `test` |
 
@@ -804,16 +805,16 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `clearCache` | value | `playground`, `test` |
+| `clearCache` | value | `playground`, `test`, `tools` |
 | `parse` | value | `docs-site`, `packages/archlang-3d`, `packages/mcp`, `playground`, `src/cli`, `test`, `tools` |
 
 ## `src/input-limit.ts`
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `inputTooLarge` | value | `packages/mcp`, `packages/mcp-worker`, `playground`, `test` |
+| `inputTooLarge` | value | `packages/mcp`, `packages/mcp-worker`, `playground`, `src/cli`, `test` |
 | `rateLimited` | value | `packages/mcp-worker`, `playground`, `test` |
-| `utf8ByteLength` | value | `packages/archlang-3d`, `test` |
+| `utf8ByteLength` | value | `packages/archlang-3d`, `packages/mcp-worker`, `test` |
 
 ## `src/intent-concepts.ts`
 
@@ -831,7 +832,7 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
 | `AdjacencyContact` | type | none |
-| `AssertionResult` | type | none |
+| `AssertionResult` | type | `test` |
 | `INTENT_JSON_SCHEMA` | value | `test` |
 | `Intent` | type | `dataset`, `src/cli`, `test` |
 | `IntentBasis` | type | none |
@@ -892,7 +893,7 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 | `RStair` | type | `packages/archlang-3d`, `test` |
 | `RStairPiece` | type | `packages/archlang-3d`, `test` |
 | `RVoid` | type | `packages/archlang-3d` |
-| `RWall` | type | `packages/archlang-3d` |
+| `RWall` | type | `packages/archlang-3d`, `playground` |
 | `RWindow` | type | `packages/archlang-3d`, `test` |
 | `RZone` | type | none |
 | `ResolvedElement` | type | `packages/archlang-3d`, `test` |
@@ -978,7 +979,7 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 | --- | --- | --- |
 | `LintReport` | type | none |
 | `LintReportOptions` | type | none |
-| `lintReport` | value | `packages/mcp-worker`, `test` |
+| `lintReport` | value | `packages/mcp`, `packages/mcp-worker`, `test` |
 
 ## `src/lint/ruleset.ts`
 
@@ -1139,7 +1140,7 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 | `PlanJsonDropped` | type | `src/cli`, `test` |
 | `PlanJsonDroppedClause` | type | `src/cli`, `test` |
 | `PlanJsonPage` | type | none |
-| `planToJson` | value | `packages/archlang-3d`, `packages/mcp`, `scripts`, `src/cli`, `test` |
+| `planToJson` | value | `packages/archlang-3d`, `packages/mcp`, `scripts`, `src/cli`, `test`, `tools` |
 | `resolvedToJson` | value | `test` |
 
 ## `src/plan-json/types.ts`
@@ -1187,7 +1188,7 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 | `RefactorRefusal` | type | none |
 | `RefactorRequest` | type | `test` |
 | `RefactorResult` | type | `test` |
-| `parseRefactor` | value | `src/cli`, `test` |
+| `parseRefactor` | value | `test` |
 | `refactor` | value | `src/cli`, `test` |
 
 ## `src/registry-register.ts`
@@ -1240,7 +1241,7 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 | --- | --- | --- |
 | `resolve` | value | `test` |
 | `resolveAll` | value | `test` |
-| `resolvePlan` | value | `packages/archlang-3d`, `packages/mcp`, `scripts`, `src/cli`, `test`, `tools` |
+| `resolvePlan` | value | `packages/archlang-3d`, `packages/mcp`, `playground`, `scripts`, `src/cli`, `test`, `tools` |
 
 ## `src/sanitize-config.ts`
 
@@ -1410,6 +1411,7 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 | --- | --- | --- |
 | `TASTE_BUDGET` | value | `test` |
 | `TasteOptions` | type | none |
+| `lintForValidation` | value | `packages/mcp`, `src/cli`, `test` |
 | `taste` | value | `packages/mcp`, `src/cli`, `test` |
 
 ## `src/taste/profiles.ts`
@@ -1463,7 +1465,7 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
 | `CompileError` | type | none |
-| `CompileOptions` | type | `playground`, `test` |
+| `CompileOptions` | type | `playground`, `src/cli`, `test` |
 | `CompilePage` | type | `src/cli` |
 | `CompileResult` | type | `scripts`, `test` |
 | `CompileWarning` | type | none |
@@ -1560,4 +1562,4 @@ Totals: 814 exports (265 values, 549 types), 490 flagged (66 values).
 | `NULL_WORLD` | value | `test` |
 | `World` | type | `dataset`, `packages/archlang-3d`, `playground`, `src/cli`, `test` |
 | `WorldRefusal` | type | none |
-| `makeVirtualWorld` | value | `packages/archlang-3d`, `scripts`, `src/cli`, `test`, `tools` |
+| `makeVirtualWorld` | value | `packages/archlang-3d`, `packages/mcp`, `playground`, `scripts`, `src/cli`, `test`, `tools` |

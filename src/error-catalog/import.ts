@@ -13,9 +13,10 @@ import { pure } from "../pure.js";
 export const IMPORT_ENTRIES = defineEntries({
   E_IMPORT_BAD_SPEC: e(
     "Malformed import spec.",
-    "The string after `import` is not a recognizable module reference.",
-    'Use a relative path ("lib/x.arch") or a namespaced spec ("@scope/name:1.0.0").',
-    'import "???" : a   # error',
+    "The string after `import` starts with `@` but does not match a supported package spec.",
+    'Use a relative path like `"lib/x.arch"` or a local package. `"@local/name:1.0.0"` resolves to `@local/name/1.0.0/index.arch`.',
+    'import "@bad" : a   # error',
+    'import "@local/name:1.0.0" : a   # fixed: the local package exports a',
   ),
   E_IMPORT_CONFLICT: e(
     "Imported name conflicts with an existing component.",
@@ -95,7 +96,7 @@ export const IMPORT_ENTRIES = defineEntries({
   ),
   W_IMPORT_EMPTY_FILE: w(
     "Whole-file import binds an empty component.",
-    "`import \"<file>\" as <name>` turns a module's TOP-LEVEL drawable statements into one component, but that module's plan body has none (it may only declare `component`s, or only `level` blocks — a storey is a page, so levels are dropped).",
+    '`import "<file>" as <name>` turns a module\'s drawable top-level statements into one component. This module has none. A `let` binding, a `set` rule or a `component` declaration draws nothing on its own. The import leaves out `level` blocks because each storey needs its own page.',
     'Draw in the module\'s plan body, or import one of its named components with `import "<file>": <name>`.',
     'import "lib.arch" as lib   # warning when lib.arch only declares components',
   ),

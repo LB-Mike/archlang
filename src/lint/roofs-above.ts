@@ -5,6 +5,7 @@
  * import it.
  */
 
+import { followsWalls } from "../roof-support.js";
 import {
   carrier,
   floorPastRoofs,
@@ -13,6 +14,7 @@ import {
   withOwnRoofs,
   withWings,
 } from "../analyze/carried-roof.js";
+import { headroomCap } from "../analyze/headroom-cap.js";
 import { lowestPlaned, type StairArrival, stairsUnderRoof } from "../analyze/stair-headroom.js";
 import { standingRoof } from "../elements/standing-roof.js";
 import { currentSteps, MAX_EVAL_STEPS } from "../expr.js";
@@ -44,7 +46,7 @@ export const roofsAbove: RoofReader = (levels, plan) => {
       if (!roofed.has(j))
         roofed.set(
           j,
-          levels[j]!.ir.elements.some((e) => standingRoof(e) && e._follows !== undefined && !!e.surfaces),
+          levels[j]!.ir.elements.some((e) => standingRoof(e) && followsWalls(e) && !!e.surfaces),
         );
       if (roofed.get(j)) return true;
     }
@@ -54,8 +56,9 @@ export const roofsAbove: RoofReader = (levels, plan) => {
   // Keep only the last arrivals table and its reading, local to this storey and this lint call.
   const stairsOn = (i: number, layers: RoofLayers | undefined): RoofsAbove["stairs"] => {
     let last: { arrivals: readonly StairArrival[]; result: ReturnType<RoofsAbove["stairs"]> } | undefined;
+    const cap = headroomCap(irs[i]!, i + 1 < irs.length);
     const underRoof = (arrivals: readonly StairArrival[], voids?: readonly RVoid[]) =>
-      stairsUnderRoof(irs[i]!, layers, arrivals, hasPlanes(i) ? irs.slice(0, i + 1) : undefined, voids);
+      stairsUnderRoof(irs[i]!, layers, arrivals, cap, hasPlanes(i) ? irs.slice(0, i + 1) : undefined, voids);
     return (arrivals, redrawn) => {
       if (redrawn) {
         const run = meterStorey(redrawn.steps, 0, () => underRoof(arrivals, redrawn.voids));
@@ -120,8 +123,7 @@ export const roofsAbove: RoofReader = (levels, plan) => {
         const { ir } = levels[i]!;
         // The storey's own are read only where it has one with planes on a wall ring; the reading below is then left as it is.
         const layers =
-          typeof roofs === "string" ||
-          !ir.elements.some((e) => standingRoof(e) && e._follows !== undefined && e.surfaces)
+          typeof roofs === "string" || !ir.elements.some((e) => standingRoof(e) && followsWalls(e) && e.surfaces)
             ? roofs && (typeof roofs === "string" ? roofs : roofs.layers)
             : metered(() => withOwnRoofs(roofs?.layers, ir, i));
         overStairs.set(

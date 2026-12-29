@@ -269,8 +269,16 @@ export function labelBox(prim: ScenePrim): BBox | null {
   const b = primBBox(prim);
   if (!b || prim.t !== "text" || prim.rotate !== undefined) return b;
   const w = symbolExtent(prim).w;
-  return w > b.w ? { x: b.x + (b.w - w) / 2, y: b.y, w, h: b.h } : b;
+  return w > b.w ? inkOf(b, w) : b;
 }
+
+/**
+ * A drawn node as an obstacle to a label: its {@link primBBox}, but the line of wall thicknesses (card
+ * RM9.621, the one text on the dimension layer that is `marginInk`) at the width it draws, since
+ * `sheet text` may word it in Chinese, which draws past the estimate.
+ */
+export const obstacleBox = (n: SceneNode): BBox | null =>
+  n.layer === "dims" && n.marginInk ? labelBox(n.prim) : primBBox(n.prim);
 
 /** Bounding box of a point set (empty → null). */
 function bboxOfPoints(pts: readonly Point[]): BBox | null {
@@ -288,13 +296,23 @@ function bboxOfPoints(pts: readonly Point[]): BBox | null {
   return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
 
+/** Label texts in draw order, shared by wrapping, relocation and fitting. */
+export function labelTextIndices(nodes: readonly SceneNode[], g: LabelGroup): number[] {
+  const texts: number[] = [];
+  for (let i = g.from; i < g.to; i++) {
+    const n = nodes[i]!;
+    if (n.layer === "labels" && n.prim.t === "text") texts.push(i);
+  }
+  return texts;
+}
+
 /** The rect grown by `d` on every side. */
-function inflate(b: BBox, d: number): BBox {
+export function inflate(b: BBox, d: number): BBox {
   return { x: b.x - d, y: b.y - d, w: b.w + 2 * d, h: b.h + 2 * d };
 }
 
 /** The smallest rect containing both. */
-function unionBBox(a: BBox, b: BBox): BBox {
+export function unionBBox(a: BBox, b: BBox): BBox {
   const x = Math.min(a.x, b.x);
   const y = Math.min(a.y, b.y);
   return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
@@ -462,7 +480,7 @@ export class BoxSums {
 
   private index(i: number): void {
     const b = this.boxes[i]!;
-    if (gridSafe(b)) this.grid!.insert({ minX: b.x, minY: b.y, maxX: b.x + b.w, maxY: b.y + b.h }, i);
+    if (gridSafe(b)) this.grid!.insert(gridBox(b), i);
     else this.loose.push(i);
   }
 
@@ -633,7 +651,7 @@ function primReads(prim: ScenePrim): number {
 const textChars = (prim: ScenePrim): number => (prim.t === "text" ? 1 + prim.value.length : 0);
 
 /** A box as the grid reads it. */
-const gridBox = (b: BBox): GridBox => ({ minX: b.x, minY: b.y, maxX: b.x + b.w, maxY: b.y + b.h });
+export const gridBox = (b: BBox): GridBox => ({ minX: b.x, minY: b.y, maxX: b.x + b.w, maxY: b.y + b.h });
 
 /** Charge `reads` of the room-label relocation to the drawing's meter, before the work. */
 const payLabels = (reads: number): void => chargeDraw(3, reads);
@@ -834,11 +852,7 @@ export function wrapLabels(
   let bands: GridIndex<BBox> | undefined;
   for (const g of groups) {
     if (!g.wrap) continue;
-    const texts: number[] = [];
-    for (let i = g.from; i < g.to; i++) {
-      const n = nodes[i]!;
-      if (n.layer === "labels" && n.prim.t === "text") texts.push(i);
-    }
+    const texts = labelTextIndices(nodes, g);
     if (texts.length !== 2) continue;
     const nameNode = nodes[texts[0]!]!;
     const areaNode = nodes[texts[1]!]!;
@@ -857,8 +871,8 @@ export function wrapLabels(
     if (!row || textWidth(name.value, name.size) <= runLength(row)) continue;
 
     const pitch = name.size * LABEL_LINE_PITCH;
-    const areaW = textWidth(area.value, area.size);
-    const areaRow = run(area.at.y, area.size);
+    const { w: areaW, h: areaH } = textExtent(area);
+    const areaRow = run(area.at.y, areaH);
     const areaFitted = centredIn(areaRow, x, areaW);
     // The widest a line centred on the anchor can be on the one-line row: where to start counting.
     const first = Math.max(2, fewestLines(name.value, name.size, 2 * Math.min(x - row[0], row[1] - x)));
@@ -871,7 +885,7 @@ export function wrapLabels(
       );
       if (!fits) continue;
       const drop = mid * pitch;
-      const areaRun = run(area.at.y + drop, area.size);
+      const areaRun = run(area.at.y + drop, areaH);
       if (areaFitted ? !centredIn(areaRun, x, areaW) : runLength(areaRun) < runLength(areaRow)) continue;
       nodes[texts[0]!] = { ...nameNode, prim: { ...name, block: { lines, pitch } } };
       nodes[texts[1]!] = { ...areaNode, prim: { ...area, at: { x: area.at.x, y: area.at.y + drop } } };
@@ -1093,7 +1107,7 @@ function relocate(
     if (own.has(i) && !(n.layer === "furniture" && n.prim.t === "text")) continue;
     if (underLabels(n)) continue;
     pay(primReads(n.prim));
-    const b = primBBox(n.prim);
+    const b = obstacleBox(n);
     if (b) obstacleList.push(inflate(b, clear));
   }
 
@@ -1137,11 +1151,7 @@ function relocate(
   }
   for (const g of order) {
     pay(1 + Math.max(0, g.to - g.from));
-    const texts: number[] = [];
-    for (let i = g.from; i < g.to; i++) {
-      const n = nodes[i]!;
-      if (n.layer === "labels" && n.prim.t === "text") texts.push(i);
-    }
+    const texts = labelTextIndices(nodes, g);
     if (texts.length === 0) continue;
     let rect0: BBox | null = null;
     // Each text measured: here, and once more for its ink if the label is searched.

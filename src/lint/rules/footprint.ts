@@ -21,6 +21,7 @@ import { actOnQuarterTurn, inverse } from "../../algebra/d4-ops.js";
 import { symbolFrame } from "../../elements/fixture-families.js";
 import { defaultFootprint, fixtureSpec } from "../../fixtures-catalog.js";
 import { backsOntoWall } from "../../fixtures-catalog-facts.js";
+import { numericEdit } from "../../id-spans.js";
 import { fmt2 } from "../../num-format.js";
 import type { RFurniture } from "../../ir.js";
 import type { LintContext, LintRule } from "../context.js";
@@ -44,6 +45,15 @@ function judgedFootprint(category: string): { along: number; depth: number } | n
   const spec = fixtureSpec(category);
   if (spec?.fixedAspect !== true || spec.symmetric === true) return null;
   return defaultFootprint(category);
+}
+
+/** The same verdict for the orientation warning and rules that rely on a correctly drawn back. */
+export function transposedFootprint(f: RFurniture) {
+  const fp = judgedFootprint(f.category);
+  if (fp === null) return null;
+  const s = symbolFrame(f);
+  const transposed = fp.along > fp.depth ? oblong(s.h, s.w) : oblong(s.w, s.h);
+  return transposed ? fp : null;
 }
 
 /**
@@ -102,12 +112,10 @@ export const footprintTransposed: LintRule = {
   check(ctx: LintContext): Diagnostic[] {
     const out: Diagnostic[] = [];
     for (const f of ctx.furniture) {
-      const fp = judgedFootprint(f.category);
+      const fp = transposedFootprint(f);
       if (fp === null) continue;
       const s = symbolFrame(f);
-      const wide = fp.along > fp.depth; // the catalogue's long side runs along the back
-      const transposed = wide ? oblong(s.h, s.w) : oblong(s.w, s.h);
-      if (!transposed) continue;
+      const wide = fp.along > fp.depth;
       const name = pieceName(f);
       const where = inRoomPhrase(f, ctx);
       const exact = s.w === fp.depth && s.h === fp.along;
@@ -139,7 +147,7 @@ export const footprintTransposed: LintRule = {
                   title: `swap the size to \`${swap.text}\`, the ${f.category}'s catalogue footprint the right way round`,
                   applicability: "maybe-incorrect" as const,
                   fixId: "footprint-transposed",
-                  edits: [{ span: swap.span, newText: swap.text }],
+                  edits: [numericEdit(swap.span, swap.text)],
                 },
               ],
             }

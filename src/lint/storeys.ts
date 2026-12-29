@@ -14,14 +14,15 @@ import { storeyHasEntranceCandidate } from "../analyze/entrance.js";
 import { standingRoof } from "../elements/standing-roof.js";
 import type { ResolvedLevel, ResolvedPlan, RRoom } from "../ir.js";
 import { datumElevationOf } from "../ir/side-table-reads.js";
-import { storeyOverBasement } from "../terrain.js";
+import { storeyOverBasement } from "../terrain-diagnostics.js";
 import { verticalsOf } from "../vertical.js";
 import { arrivalRuns, roomsArrivedIn, verticalConnections, verticalReach } from "../vertical-links.js";
 import { levelsEnteredFromBelow } from "../vertical-reach.js";
 import { type BuildingContext, NO_BUILDING, type RoofReader } from "./context.js";
 import { MAX_LINT_PLAN_STEPS, type PlanSteps } from "./plan-steps.js";
+import { passingClimbs } from "./passing-climbs.js";
 import { shaftNeighbours } from "./shaft-neighbours.js";
-import { MAX_ATTRIBUTION_MEASURES } from "./work.js";
+import { MAX_ATTRIBUTION_MEASURES, MAX_PASSING_WORK } from "./work.js";
 
 /** One storey `lint()` folds its rules over: its resolved plan, its level (absent for a
  *  single-storey plan) and the building context it is read with (`undefined`: the inert one). */
@@ -40,6 +41,8 @@ export interface LintStorey {
 export interface LintOnly {
   plan?: PlanNode;
   roofs?: RoofReader;
+  /** Silent expectation probes draw from one allowance, even on a single floor. */
+  planSteps?: PlanSteps;
 }
 
 /** A context built without the reader knows nothing of the roofs, and must not answer that there are none. */
@@ -58,14 +61,14 @@ export function lintStoreys(
   ir: ResolvedPlan,
   levels: readonly ResolvedLevel[],
   tolMm: number,
-  { plan, roofs }: LintOnly = {},
+  { plan, roofs, planSteps }: LintOnly = {},
 ): LintStorey[] {
   const storeyIrs = levels.length > 0 ? levels.map((l) => l.ir) : [ir];
   const nonResidential =
     dwellingReading(storeyIrs.flatMap((p) => p.elements.filter((e): e is RRoom => e.kind === "room"))) ===
     "non-residential";
   if (levels.length > 0) {
-    const byLevel = buildingContexts(levels, tolMm, roofs);
+    const byLevel = buildingContexts(levels, tolMm, roofs, planSteps);
     if (nonResidential) for (const b of byLevel.values()) b.dwelling = "non-residential";
     if (plan)
       for (const [level, b] of byLevel) {
@@ -76,14 +79,15 @@ export function lintStoreys(
   }
   // A stair drawn `dir down` arrives here from a storey that is not drawn: its headroom is read under this one's roof.
   const stairs = verticalsOf(ir).some((v) => v.kind === "stair" && v.dir === "down")
-    ? roofs?.([{ level: 0, ir, diagnostics: [] }]).stairs
+    ? roofs?.([{ level: 0, ir, diagnostics: [] }], planSteps).stairs
     : undefined;
-  if (!nonResidential && !stairs) return [{ ir, building: undefined }];
+  if (!nonResidential && !stairs && !planSteps) return [{ ir, building: undefined }];
   return [
     {
       ir,
       building: {
         ...NO_BUILDING,
+        ...(planSteps ? { planSteps } : {}),
         ...(nonResidential ? { dwelling: "non-residential" as const } : {}),
         ...(stairs ? { stairRoofs: () => stairs(0) } : {}),
       },
@@ -101,6 +105,7 @@ export function buildingContexts(
   levels: readonly ResolvedLevel[],
   tolMm: number,
   roofs?: RoofReader,
+  allowance?: PlanSteps,
 ): Map<number, BuildingContext> {
   const inputs = levels.map((l) => ({ level: l.level, ir: l.ir }));
   const irOf = new Map(levels.map((l) => [l.level, l.ir] as const));
@@ -122,6 +127,10 @@ export function buildingContexts(
   });
   // Each run's neighbouring stops (PS2.11e, PS2.15).
   const neighbours = shaftNeighbours(inputs);
+  // The climbs past a storey that does not draw them, with one budget for the whole building (RM9.608).
+  const climbs = passingClimbs(inputs, neighbours);
+  const passing =
+    climbs.length > 0 ? { climbs, left: MAX_PASSING_WORK, levels: levels.map((l) => l.level) } : undefined;
   const out = new Map<number, BuildingContext>();
   const roofLit = roofLitRooms(levels.map((l) => l.ir));
   // One re-measure budget for the whole building, not one per storey.
@@ -129,7 +138,7 @@ export function buildingContexts(
   // One count of lint's own drawing for the whole building, as `compile()` sums its storeys.
   const drawn = [0, 0, 0, 0];
   // One total for the step-metered rules over the whole building, beside each storey's own meters.
-  const planSteps: PlanSteps | undefined = levels.length > 1 ? { left: MAX_LINT_PLAN_STEPS } : undefined;
+  const planSteps = allowance ?? (levels.length > 1 ? { left: MAX_LINT_PLAN_STEPS } : undefined);
   // What reading each storey's footprint once costs: its elements, its polygon rooms' corners, its walls' points.
   const footprintCost = levels.map(({ ir }) =>
     ir.walls.reduce(
@@ -176,6 +185,7 @@ export function buildingContexts(
           }
         : {}),
       shaftNeighbours: neighbours[i]!,
+      ...(passing ? { passing } : {}),
       storeyAt,
       reachableLevels: reach.reachable,
       landedShafts: reach.landed?.get(l.level) ?? new Set<string>(),

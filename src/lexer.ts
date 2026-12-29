@@ -2,7 +2,7 @@
 
 import { fnv1a } from "./hash.js";
 import { imperialToMm } from "./num-format.js";
-import { MAX_DIAGNOSTICS } from "./diagnostics.js";
+import { MAX_DIAGNOSTICS, sourceLineBreak } from "./diagnostics.js";
 
 /** `E_NUMBER_EXPONENT`'s message: what was written and how to write it. */
 export const EXPONENT_MESSAGE =
@@ -64,6 +64,13 @@ export interface Token {
   end: number;
 }
 
+/** A token as a parse error names it, including the quotes on a string. */
+export function describeToken(t: Token): string {
+  if (t.type === "eof") return "end of input";
+  if (t.type === "string") return `string ${JSON.stringify(t.value)}`;
+  return `"${t.value}"`;
+}
+
 /** A piece of trivia: a line comment, kept so the formatter is non-destructive. */
 export interface Comment {
   /** Byte span covering the comment including its leading `#` (excludes the newline). */
@@ -85,6 +92,8 @@ export interface LexError {
 export interface LexResult {
   tokens: Token[];
   errors: LexError[];
+  /** The source uses CR as its line break. Lets metered readers reuse the lexer's scan. */
+  crOnly?: true;
   /** Line comments, in source order — trivia for the formatter / tooling. */
   comments: Comment[];
   /** How many accepted imperial literals (`12ft`, `6in`; each component of a `WxH`) the source
@@ -132,7 +141,7 @@ const LEX_CACHE_MAX = 32;
 
 /** Lex a whole source; `fragment` reads a piece of one (a `{…}` interpolation), where a leading {@link BOM} is no mark. */
 export function lex(src: string, fragment = false): LexResult {
-  const key = fragment && src.startsWith(BOM) ? `${fnv1a(src)}|fragment` : fnv1a(src);
+  const key = fragment ? `${fnv1a(src)}|fragment` : fnv1a(src);
   const hit = lexCache.get(key);
   if (hit && hit.src === src) return hit.out;
   const out = lexImpl(src, fragment);
@@ -155,6 +164,9 @@ export function clearLexCache(): void {
 }
 
 export function lexImpl(src: string, fragment = false): LexResult {
+  // An interpolation may have no LF even in an LF file. Only whole sources
+  // establish CR-only line endings. Fragments retain the original LF rules.
+  const newline = fragment ? "\n" : sourceLineBreak(src);
   const tokens: Token[] = [];
   const errors: LexError[] = [];
   const comments: Comment[] = [];
@@ -172,7 +184,7 @@ export function lexImpl(src: string, fragment = false): LexResult {
   const peek = (o = 0) => src[i + o] ?? "";
   const advance = () => {
     const c = src[i++];
-    if (c === "\n") {
+    if (c === newline) {
       line++;
       col = 1;
     } else {
@@ -348,7 +360,7 @@ export function lexImpl(src: string, fragment = false): LexResult {
     // trailing CR so CRLF (or CR CR LF) sources leave no stray `\r` in the
     // comment text: `fmt` would print it, then drop it on the next pass.
     if (c === "#") {
-      while (i < src.length && peek() !== "\n") advance();
+      while (i < src.length && peek() !== newline) advance();
       let end = i;
       while (src[end - 1] === "\r") end--;
       comments.push({ span: { start: startIdx, end }, text: src.slice(startIdx, end) });
@@ -365,12 +377,13 @@ export function lexImpl(src: string, fragment = false): LexResult {
         const ch = peek();
         if (ch === "\\") {
           advance();
+          if (i === src.length) break;
           const esc = advance();
           value += esc === "n" ? "\n" : esc;
           continue;
         }
         if (ch === '"') break; // closing quote — don't consume yet
-        if (ch === "\n") break; // strings don't span lines
+        if (ch === newline) break; // strings don't span lines
         value += advance();
       }
       const raw = src.slice(rawStart, i);
@@ -625,7 +638,7 @@ export function lexImpl(src: string, fragment = false): LexResult {
     };
     // A `;` that ends its line (only blanks, a `#` comment or EOF follow) is the habit of
     // terminating a statement; say so. A `;` mid-line gets no hint.
-    if (c === ";" && /^[ \t]*(#[^\n]*)?(\r?\n|$)/.test(src.slice(startIdx + 1))) {
+    if (c === ";" && (newline === "\r" ? /^[ \t]*(#|\r|$)/ : /^[ \t]*(#|\r?\n|$)/).test(src.slice(startIdx + 1))) {
       unexpected.hints = ["statements end at the line break; delete the `;`"];
     }
     report(unexpected);
@@ -633,5 +646,11 @@ export function lexImpl(src: string, fragment = false): LexResult {
   }
 
   push("eof", "", line, col, i);
-  return { tokens, errors, comments, ...(imperialCount > 0 ? { imperial: imperialCount } : {}) };
+  return {
+    tokens,
+    errors,
+    comments,
+    ...(newline === "\r" ? { crOnly: true } : {}),
+    ...(imperialCount > 0 ? { imperial: imperialCount } : {}),
+  };
 }

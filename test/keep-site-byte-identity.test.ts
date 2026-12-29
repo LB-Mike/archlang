@@ -76,10 +76,14 @@ const BASELINE: [string, string][] = WHOLE.rows([
   "examples/turning-stair.arch",
   "examples/two-bed.arch",
   "examples/two-storey.arch",
-  ["test/keep-corpus/align-equal.arch", "ca75d51c61d1979894e301f62c898c477dec0182c9a87a306ab248d4ff65513d"],
+  // RM9.15: W_KEEP_VIOLATED suffix (was ca75d51c).
+  // RM9.667: round deducted stamps once (was ccc3502d).
+  ["test/keep-corpus/align-equal.arch", "94cc5ec2bfdc68347b97b848ac0e4e0091ece17ebaf46ed52b84b17c99f72d4b"],
   // RM1.5b: a printed negative half rounds away from zero (was c06fab09)
-  ["test/keep-corpus/grid50-cx.arch", "bd48b4a097475f8c8647c11515c939c6cb061f51313da3cfa4f7601e1578f1b1"],
-  ["test/keep-corpus/instance.arch", "6b3a4174134cf83a18cad621a0917018725bf81419a16f9e2c3b644b8f74e676"],
+  // RM9.15: W_KEEP_VIOLATED suffix (was bd48b4a0).
+  ["test/keep-corpus/grid50-cx.arch", "a8fda55fb44e63e4588529ce08923f505f8a0448233b53c016d0ff49bf83c7fd"],
+  // RM9.15: W_KEEP_VIOLATED suffix (was 6b3a4174).
+  ["test/keep-corpus/instance.arch", "b8cd708818093aa427ef449f07ae82d6b97d8be1885208631c1fcca1025b8fb8"],
   ["test/keep-corpus/loops.arch", "f58ef7e7272693575529d3598cf57bd424557a315ed10cc23e043e61f31bca6b"],
   // RM1.5b: a printed negative half rounds away from zero (was 312d45db)
   ["test/keep-corpus/min-clear-arcbbox.arch", "fd9354e0dffd72b93bee3c0b8b3c091b32220e7084598cbbb47bfd35905a7bbc"], // RM9.510: a free wall end stops on its last point (was 2ca87291).
@@ -100,8 +104,11 @@ const BASELINE: [string, string][] = WHOLE.rows([
   ["test/keep-corpus/refused-placement.arch", "d20aded34f23672cb7db1f141016cff687e6fa8e3b64a852c87fd6fe6d38eb3a"],
   ["test/keep-corpus/refused.arch", "5092101cc42915e4a5f5eca98dfafdad47c72dc9ee8836d1afa58838a40397ad"],
   ["test/keep-corpus/single-storey-stacked.arch", "910eb9dae07a03aabad774866090c9d3b50378ffb960a9e3ea5754fb6c391584"],
-  ["test/keep-corpus/widen-after.arch", "4d32a4a3c288134f2d497aa82a3bf1e51b80712c4ff0f93753cda344c936832f"],
-  ["test/keep-corpus/widen-before.arch", "29730b42f2f59ba5c368c525ad7fcad66853fafdaa883b041c4a688d79d22f4e"],
+  // RM9.15: W_KEEP_VIOLATED suffix (was 4d32a4a3).
+  // RM9.347: bed-head warning added (was 4d32a4a3).
+  ["test/keep-corpus/widen-after.arch", "1d2ca414c9f25482282ecb340bf5a00c231e010005e380246c8fb52ce79bb065"],
+  // RM9.347: bed-head warning added (was 29730b42).
+  ["test/keep-corpus/widen-before.arch", "18486306202e6c5b9e71122149e05517b38f30dc71b898ec48f123b6d3b3aab4"],
 ]);
 
 suite("keep site: a plan that writes none of the forms is unchanged", () => {

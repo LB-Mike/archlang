@@ -63,6 +63,7 @@ import {
   NEW_WORK_FILL,
 } from "./hatches.js";
 import type { ROutdoor, RFurniture, RRoom } from "./ir.js";
+import type { ZoneFillRow, ZoneFills } from "./zone-fill.js";
 import { LOAD_BEARING, WINDOW_KINDS, type WindowKind } from "./grammar/tokens.js";
 import { ROUTE_KINDS, type RouteKind } from "./ast.js";
 import { ROUTE_STYLES, routeSegmentNodes, swatchArrow } from "./elements/route.js";
@@ -75,14 +76,14 @@ import { dashedPattern } from "./elements/glyph-lib.js";
 import type { RenderSizes, SceneNode } from "./scene.js";
 import type { Theme } from "./theme.js";
 import { FAMILY_OF, FIXTURE_CATEGORIES, fixtureGlyph, hasFixtureGlyph } from "./elements/fixtures-glyphs.js";
-import { fmt2 } from "./num-format.js";
+import { fmt2, roundArea } from "./num-format.js";
 import { roomAreaMm2 } from "./analyze/rooms.js";
 import { memoRoomNetAreaMm2, storeyNetAreaBands } from "./analyze/net-area-memo.js";
 import { r2 } from "./describe/shared.js";
 import { openingCount, openingTypeRows, type OpeningRow } from "./opening-schedule.js";
 import { PLAIN_SHEET_TEXT, type SheetText } from "./sheet-text.js";
 import { CORE_RATIO, drawsCoreBand } from "./elements/wall-core-band.js";
-import { cellCount, fitEnd, hasWide, inkWidth, JOINS, textWidth, WIDE } from "./text-metrics.js";
+import { cellCount, fitEnd, hasWide, inkWidth, JOINS, textWidth } from "./text-metrics.js";
 import { rectRing } from "./geometry/polygon.js";
 import { pushAll } from "./many.js";
 import { nameOrId, writtenLabel } from "./element-name.js";
@@ -249,40 +250,36 @@ export function roomScheduleFromAreas(
       no: String(i + 1).padStart(width, "0"),
       id: r.id,
       name: nameOrId(r),
-      area_m2: r2(roomAreaMm2(r) / 1_000_000),
-      ...(net !== undefined ? { net_area_m2: r2(net / 1_000_000) } : {}),
+      area_m2: roundArea(roomAreaMm2(r)),
+      ...(net !== undefined ? { net_area_m2: roundArea(net) } : {}),
       ...(r._zone !== undefined ? { zone: r._zone } : {}),
     };
   });
   const total_m2 = outlineRoomTotal(rows, (r) => r.area_m2, unions?.all);
-  const net = netSum(rows, unions?.all);
-  if (!grouped) return { rows, total_m2, ...net.total, groups: [] };
+  const net = netRoomTotal(rows, (r) => r.net_area_m2, unions?.all);
+  const schedule: RoomSchedule = {
+    rows,
+    total_m2,
+    ...(net === undefined ? {} : { net_total_m2: net }),
+    groups: [],
+  };
+  if (!grouped) return schedule;
 
-  const groups: ScheduleGroup[] = [];
   let at = 0;
   for (const g of grouped) {
     const slice = rows.slice(at, at + g.rooms.length);
     const union = unions?.groups.get(g.path);
-    const net = netSum(slice, union);
-    groups.push({
+    const subtotal = netRoomTotal(slice, (r) => r.net_area_m2, union);
+    schedule.groups.push({
       ...(g.path !== undefined ? { path: g.path } : {}),
       name: g.name,
       count: slice.length,
       subtotal_m2: outlineRoomTotal(slice, (r) => r.area_m2, union),
-      ...(net.sum !== undefined ? { net_subtotal_m2: net.sum } : {}),
+      ...(subtotal === undefined ? {} : { net_subtotal_m2: subtotal }),
     });
     at += g.rooms.length;
   }
-  return { rows, total_m2, ...net.total, groups };
-}
-
-/** Net floor covered by the group, omitted if any contributing measurement is unavailable. */
-function netSum(
-  rows: readonly ScheduleRow[],
-  union?: MeasuredRooms,
-): { sum?: number; total: { net_total_m2?: number } } {
-  const sum = netRoomTotal(rows, (r) => r.net_area_m2, union);
-  return sum === undefined ? { total: {} } : { sum, total: { net_total_m2: sum } };
+  return schedule;
 }
 
 /** The zone facts the schedule needs — structurally `RZone` from the IR, restated here so
@@ -448,7 +445,7 @@ export function outdoorSchedule(
     id: o.id,
     name: nameOrId(o),
     kind: o.surface,
-    area_m2: r2(outdoorAreaMm2(o) / 1_000_000),
+    area_m2: roundArea(outdoorAreaMm2(o)),
     ...(o._zone !== undefined ? { zone: o._zone } : {}),
   }));
   const groups: ScheduleGroup[] = [];
@@ -476,9 +473,21 @@ export interface LegendEntry {
    *  `load_bearing` the core band of a wall annotated `load_bearing` (RM9.63), as the plan draws it;
    *  `opening` draws a window kind's or a `glazed_sliding` door's own symbol;
    *  `route` draws a shown route kind's line, as the plan draws it (RM9.79);
-   *  `boards` draws a `floor boards` field's seams, as the plan lays them. */
-  kind: "material" | "fixture" | "demolished" | "new" | "opening" | "route" | "boards" | "roof_window" | "load_bearing";
-  /** Stable identity (the hatch pattern id, the fixture category, `demolish`, `new`, or the kind word). */
+   *  `boards` draws a `floor boards` field's seams, as the plan lays them;
+   *  `zone` a flat swatch in the colour a `zone … fill` paints its ground surfaces (RM9.80b). */
+  kind:
+    | "material"
+    | "fixture"
+    | "demolished"
+    | "new"
+    | "opening"
+    | "route"
+    | "boards"
+    | "roof_window"
+    | "load_bearing"
+    | "zone";
+  /** Stable identity within its {@link LegendEntry.kind} (the hatch pattern id, the fixture category, `demolish`,
+   *  `new`, the kind word, or the zone's dotted path, which can spell any of the others). */
   key: string;
   /** The printed name. */
   name: string;
@@ -492,6 +501,8 @@ export interface LegendEntry {
   windowKind?: WindowKind;
   /** The route kind whose line fills the swatch (`route` entries only). */
   routeKind?: RouteKind;
+  /** The colour that fills the swatch, `#rrggbb` (`zone` entries only). */
+  fill?: string;
   /**
    * The pen a `demolished`, `new` or `load_bearing` swatch is drawn in, when the walls are drawn in a pen other than
    * the drawing's (`style wall { stroke }`), so the swatch is the wall as drawn. Absent, the
@@ -560,6 +571,10 @@ function hatchName(h: HatchSpec, text: SheetText): string {
  * 6. **Roof windows** — one `roof_window` row after the routes when the storey draws one (RM9.146),
  *    its swatch the dashed footprint the plan draws. A plan that writes none has no such row.
  *
+ * 7. **Zone colours** — last, one `zone` row per zone whose `fill` colours a ground surface on the storey
+ *    (`zones`, `src/zone-fill.ts`, RM9.80b), in zone declaration order, named by the zone's own label.
+ *    Equal colours or names never merge two zones. A plan that writes no `fill` has no such row.
+ *
  * `text` words each row. An opening row with an authored kind is that word alone: German compounds,
  * so a word + ` window` would be wrong, and the row's swatch already shows which it is.
  *
@@ -578,6 +593,7 @@ export function legendEntries(
   fixtures = true,
   boards: readonly BoardsLegendField[] = [],
   loadBearing = false,
+  zones: readonly ZoneFillRow[] = [],
 ): LegendEntry[] {
   const out: LegendEntry[] = [];
   for (const h of hatches) {
@@ -619,6 +635,9 @@ export function legendEntries(
   }
   if (openings.some((o) => o.kind === "roof_window" && (o as { footprint?: unknown[] }).footprint?.length))
     out.push({ kind: "roof_window", key: "roof_window", name: text.word("roof_window") });
+  // Charged for the sheet fit, which derives the rows while the plan resolves.
+  if (zones.length > 0) chargeSteps(zones.length);
+  for (const z of zones) out.push({ kind: "zone", key: z.path, name: z.name, fill: z.fill });
   return out;
 }
 
@@ -777,7 +796,7 @@ const PAD_AREA_W = 0.105;
 /** Index of the ROOM SCHEDULE's first value column (AREA); NET AREA follows it. */
 const AREA_COL = 2;
 const LEGEND_SWATCH = 0.05;
-const LEGEND_NAME = 0.22;
+export const LEGEND_NAME = 0.22;
 /** DOOR & WINDOW SCHEDULE columns, every one a FIXED width: authored text (a room's name)
  *  is clipped to its column, never allowed to widen the table — or the page. */
 const COL_TAG = 0.055;
@@ -836,9 +855,10 @@ function legendNameColumn(entries: readonly LegendEntry[]): number {
   return Math.max(LEGEND_NAME, wordsColumn(longest));
 }
 
-/** The `sheet text` key that words a legend row. */
-const legendKey = (e: LegendEntry): string =>
-  e.kind === "demolished" ? "demolished" : e.kind === "material" ? e.hatch!.material : e.key;
+/** Is a legend row worded by an authored `sheet text` key? Never a zone's, whose path can spell one (`paving`). */
+const legendWorded = (e: LegendEntry, text: SheetText): boolean =>
+  e.kind !== "zone" &&
+  text.has(e.kind === "demolished" ? "demolished" : e.kind === "material" ? e.hatch!.material : e.key);
 
 /** Latin characters per NOTES line, and per ROOM(S) cell. */
 export const NOTE_LINE_CHARS = charsIn(NOTES_TEXT);
@@ -880,7 +900,7 @@ const CUT_LOOKBACK = 4;
  * always in `(from, i + 1]`, so a cut always advances and a piece is never longer than the width
  * (bar the one-unit width that cannot hold a pair).
  */
-const cutAt = (s: string, i: number, from = 0): number => {
+export const cutAt = (s: string, i: number, from = 0): number => {
   if (i <= from || i >= s.length) return i;
   const splitsPair = (c: number): boolean => /^[\ud800-\udbff][\udc00-\udfff]/.test(s.slice(c - 1, c + 1));
   for (let c = i; c > from && c >= i - CUT_LOOKBACK; c--) if (!isMark(s[c]!) && !splitsPair(c)) return c;
@@ -1006,10 +1026,10 @@ export function noteLineCount(notes: readonly string[], limit = MAX_NOTE_LINES +
   }
   return n;
 }
-/** Are the notes past {@link MAX_NOTE_LINES}? Counted by characters, wide ones as Latin: a plan that
- *  drew before its Chinese lines were measured at their width is not refused for it. */
+/** Only the refusal counts one Latin cell per code point. Preserve word and line breaks.
+ *  The sheet still wraps and measures the original text at its drawn width. */
 export const notesRefused = (notes: readonly string[]): boolean =>
-  noteLineCount(notes.map((s) => s.replace(WIDE, "x"))) > MAX_NOTE_LINES;
+  noteLineCount(notes.map((s) => s.replaceAll(/[^ \n]/gu, "x"))) > MAX_NOTE_LINES;
 /** The NOTES table: caption plus one row per drawn line (counted to one past the cap when refused). */
 export const notesRowCount = (notes: readonly string[]): number =>
   1 + noteLineCount(notes, notesRefused(notes) ? undefined : Number.POSITIVE_INFINITY);
@@ -1070,6 +1090,8 @@ export function planTableRows(input: {
   elements?: readonly { kind: string; windowKind?: string; doorKind?: string }[];
   /** The plan's `notes`, which draw a table in the same band. */
   notes?: readonly string[] | undefined;
+  /** The storey's zone colours, whose zones add legend rows. */
+  _zoneFills?: ZoneFills | undefined;
 }): number {
   // The schedule's rows, counted without measuring a net area (no walls): the row count never
   // depended on one, and the sheet fit runs in `resolve()`, under no net-area total (U.22).
@@ -1106,6 +1128,7 @@ export function planLegend(input: {
   elements?: readonly { kind: string; windowKind?: string; doorKind?: string; routeKind?: string; _shown?: true }[];
   /** The plan's `sheet text`, which words the rows' names ({@link planTableWidth} reads them). */
   text?: SheetText;
+  _zoneFills?: ZoneFills | undefined;
 }): LegendEntry[] | null {
   // The storey as drawn (B3b): a `status demolish` wall draws no poché, and adds the legend's
   // `demolished` row; a `status new` one draws the solid wall pen and adds the `new` row
@@ -1124,6 +1147,7 @@ export function planLegend(input: {
       all,
       boardsLegendFields(input.rooms),
       drawsCoreBand(input.walls),
+      input._zoneFills?.rows,
     ),
     all,
   );
@@ -1437,7 +1461,7 @@ export function layoutSheetTables(input: SheetTablesInput): SheetTables | null {
     // and a board row's are not the row's own key.
     const swatchW = refDim * LEGEND_SWATCH;
     const nameW = legendRows.reduce(
-      (n, e) => (text.has(legendKey(e)) || hasWide(e.name) ? Math.max(n, inkWidth(e.name, fs) + fs) : n),
+      (n, e) => (legendWorded(e, text) || hasWide(e.name) ? Math.max(n, inkWidth(e.name, fs) + fs) : n),
       holds(refDim * legendNameColumn(legendRows), ["legend"]),
     );
     legend = {
@@ -1561,7 +1585,7 @@ export const BOLD = 600;
 
 /**
  * An area cell: always two decimal places, so the column reads as a column
- * (`12.00`, not `12`). Deterministic — the input is the row's already-`r2`-rounded
+ * (`12.00`, not `12`). Deterministic — the input is the row's already rounded
  * number, so fixing it to the same 2dp cannot drift (the idiom the in-plan area label
  * uses at 1dp). {@link fmt2} stays the formatter for every *geometric* number here. An
  * omitted net area (see `analyze/net-area.ts`) draws `-`, the table's ASCII "no value"
@@ -1929,6 +1953,9 @@ function legendNodes(
         paint: { fill: e.pen ?? theme.wallStroke, fillRule: "nonzero" },
       });
       d.frame(box.x, box.y, box.w, box.h);
+    } else if (e.kind === "zone") {
+      // The colour alone: the pattern over it on the plan has a row of its own.
+      d.frame(box.x, box.y, box.w, box.h, e.fill);
     }
     d.text({ x: x0 + swatchW + pad, y: top + rowH * 0.5 }, e.name, fs, "start");
   });

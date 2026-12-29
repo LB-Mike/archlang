@@ -11,8 +11,9 @@
  * `stepsSpent` records what a resolution's meter counted, and `evaluationSteps` (`./side-table-reads.ts`) reads it back.
  */
 
-import type { Point } from "../ast.js";
+import type { NodeBase, Point, ZoneNode } from "../ast.js";
 import type { Span } from "../diagnostics.js";
+import type { Standing } from "../host-spot.js";
 import type { CeilingFacts } from "../datum.js";
 import type { WallEnds } from "../geometry/band.js";
 import type { DatumTable } from "../room-datums.js";
@@ -20,6 +21,18 @@ import type { KeepRecord, KeepResult } from "../keep.js";
 import type { WallGround } from "../terrain.js";
 import type { PaperOpeningTags } from "../opening-schedule.js";
 import type { ResolvedElement, ResolvedPlan, ROutdoor, RWall } from "./types.js";
+
+/** Zone headers to explain when drawing, by written site and source file. */
+export const zoneFillHints = new WeakMap<ResolvedPlan, ReadonlyMap<ZoneNode, string | undefined>>();
+
+/** In expansion order, before demolition. No mutable match state in the resolution memo. */
+export interface ExpectedWarning {
+  element: ResolvedElement;
+  prefix: NonNullable<NodeBase["expectation"]>;
+}
+export const expectedWarnings = new WeakMap<ResolvedPlan, readonly ExpectedWarning[]>();
+/** A whole-statement deletion would leave this element's prefix behind, even on a miss. */
+export const prefixedElements = new WeakSet<ResolvedElement>();
 
 /**
  * A plugin's element the plugin froze or sealed, so it carries no `_plugin` mark (RM9.287): the
@@ -58,6 +71,13 @@ export function thawed<T extends ResolvedElement>(el: T): T {
  * `rewall` may be. A list the resolver did not hand out has none, and a caller then reads no grid.
  */
 export const gridOfWalls = new WeakMap<readonly RWall[], number>();
+
+/** Lazily read descendant openings in the frame of the group being settled.
+ * An exhausted advice budget returns undefined, never an empty wall. */
+export const instanceOpenings = new WeakMap<
+  readonly ResolvedElement[],
+  (proposed: WeakMap<ResolvedElement, Standing>) => readonly Standing[] | undefined
+>();
 
 /** What derives walls: an element's def (`ElementDef.yieldsWalls`). */
 type Deriver = { yieldsWalls?(el: ResolvedElement): readonly RWall[] } | undefined;
@@ -196,7 +216,8 @@ export interface KeepState {
 export const keepStateOfIr = new WeakMap<ResolvedPlan, KeepState>();
 /** The plan's `stacked` results, keyed by its PRIMARY (lowest) storey's IR. */
 export const stackedResultsOfIr = new WeakMap<ResolvedPlan, KeepResult[]>();
-/** Where the `stacked` pass left the step counter, keyed the same way (read by `evaluationSteps`). */
+/** Where a building's last pass (landings, then the root keeps) left the step counter, keyed the same way (read by
+ *  `evaluationSteps`, and by a second reading, which counts on from it). */
 export const stackedStepsOfIr = new WeakMap<ResolvedPlan, number>();
 
 /**
@@ -243,6 +264,13 @@ export const stepsGroundOfIr = new WeakMap<ResolvedPlan, ReadonlyMap<ROutdoor, W
 /** The surfaces with `steps` on which another flight ends (`lowerLandings`, `../steps-height.ts`): the level their own
  *  steps start from is not known. Set only on a storey that has one. */
 export const lowerLandingsOfIr = new WeakMap<ResolvedPlan, ReadonlySet<ROutdoor>>();
+
+/**
+ * The storeys of the building a storey of a multi-storey plan stands in, lowest first, itself among them: written by
+ * `resolveLevelsImpl` once every storey has resolved. Whether a walled-in region upstairs is the roof of a storey below
+ * reads it (`../analyze/walled-courts.ts`). A single-storey plan is never in it.
+ */
+export const storeysOfIr = new WeakMap<ResolvedPlan, readonly ResolvedPlan[]>();
 
 /** The steps a resolved plan's resolution left the counter at (0 for a plan from elsewhere). */
 export function stepsOf(ir: ResolvedPlan): StepsSpent {

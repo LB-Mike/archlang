@@ -5,6 +5,7 @@
  * (mechanical; behavior unchanged).
  */
 
+import { diagnosticsForDisplay } from "../diagnostics-format.js";
 import { resolvePlan } from "../resolve-full.js";
 import { readFileSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
@@ -15,7 +16,7 @@ import {
   describeRooms,
   unknownDescribeKey,
   DESCRIBE_FACTS,
-  lint,
+  lintForValidation,
   LINT_PROFILE_NAMES,
   ERROR_CODES,
   diagnosticToJson,
@@ -75,7 +76,7 @@ import {
 // Internal (not part of the public surface): parse → link → resolve without
 // rendering — validate/lint need only the diagnostics, never the SVG.
 import type { PlanNode } from "../ast.js";
-// The one human line of the lint coverage report (internal: only `lint` prints it).
+// Shared by lint and validation when a warning expectation could not be judged.
 import { coverageLine } from "../lint/coverage.js";
 // Where each ruleset number comes from (internal: only `lint --rules` reads it, never the compile path).
 import { diagnosticRule, type EffectiveRule, effectiveRuleset } from "../lint/provenance.js";
@@ -95,6 +96,7 @@ const WITH_RULE = { rule: diagnosticRule, overprint: diagnosticOverprint } as co
 // The zero-dep levenshtein behind every "did you mean" hint the CLI prints.
 import { closest } from "../expr.js";
 import { parse } from "../parser.js";
+import { closedGroundNote } from "../../site-shared/closed-ground-note.js";
 import { adjacencyOmittedNote } from "../../site-shared/adjacency-note.js";
 import { CLI_NAME } from "../manifest.js";
 import {
@@ -103,7 +105,9 @@ import {
   EXIT,
   baseDirOf,
   displayName,
+  echoList,
   emitDiagnosticsHuman,
+  emitHiddenExpected,
   emitJson,
   ioError,
   isRecord,
@@ -130,16 +134,6 @@ const csv = (v: string): string[] =>
     .split(",")
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
-
-/** How many candidates a usage error may echo before it stops being bounded itself. */
-const ECHO_CAP = 20;
-
-/** `a, b, c, … (+N more)` — an error message that lists options must stay small. */
-function echoList(items: readonly string[]): string {
-  const shown = items.slice(0, ECHO_CAP);
-  const more = items.length - shown.length;
-  return `${shown.join(", ")}${more > 0 ? `, … (+${more} more)` : ""}`;
-}
 
 /** ` (did you mean "x"?)`, or `""` when nothing is close enough. */
 function didYouMean(name: string, candidates: readonly string[]): string {
@@ -188,6 +182,7 @@ export function cmdDescribe(args: Args, io: CliIo): number {
   const wantZones = args.zone === undefined ? null : csv(args.zone);
   // `--facts` names opt-in derived facts; like `--select`, an unknown name is a usage error.
   const facts = args.facts === undefined ? [] : csv(args.facts);
+  const given = new Set<string>();
   for (const f of facts) {
     if (!(DESCRIBE_FACTS as readonly string[]).includes(f)) {
       return usageError(
@@ -195,18 +190,25 @@ export function cmdDescribe(args: Args, io: CliIo): number {
         `unknown --facts name "${f}"${didYouMean(f, DESCRIBE_FACTS)} (available: ${echoList(DESCRIBE_FACTS)})`,
       );
     }
+    given.add(f);
   }
   // An opt-in fact is absent unless computed, so selecting one without asking for it would
   // silently print nothing — a usage error with the fix, rather than an empty answer.
+  const needed = new Set<string>();
   for (const k of selected ?? []) {
-    if ((DESCRIBE_FACTS as readonly string[]).includes(k) && !facts.includes(k)) {
-      return usageError(io, `--select ${k} needs the fact computed: add --facts ${k}`);
-    }
+    if ((DESCRIBE_FACTS as readonly string[]).includes(k)) needed.add(k);
+  }
+  const missingSelection = [...needed].some((k) => !given.has(k));
+  const missingWaste = args.waste !== undefined && !given.has("quantities");
+  if (missingSelection || missingWaste) {
+    if (missingWaste) needed.add("quantities");
+    for (const f of given) needed.add(f);
+    const action = args.facts === undefined ? "add" : "replace the existing --facts list with";
+    const flag = missingSelection ? "--select" : "--waste";
+    return usageError(io, `${flag} requires more facts, ${action} --facts ${[...needed].join(",")}`);
   }
   // `--waste` feeds the quantities fact alone; asked for without it, it would silently do nothing.
   if (args.waste !== undefined) {
-    if (!facts.includes("quantities"))
-      return usageError(io, "--waste needs the quantities fact: add --facts quantities");
     const bad = wasteError(args.waste);
     if (bad) return usageError(io, bad);
   }
@@ -237,7 +239,7 @@ export function cmdDescribe(args: Args, io: CliIo): number {
           io,
           have.length === 0
             ? `--level ${args.level} was given but this plan declares no \`level\` blocks (it is single-storey) — drop --level`
-            : `unknown --level ${args.level} (plan has ${echoList(have.map(String))})`,
+            : `unknown --level ${args.level} (plan has ${echoList(have)})`,
         );
       }
       summary = describeLevel(full, args.level);
@@ -314,6 +316,7 @@ export function cmdDescribe(args: Args, io: CliIo): number {
             )}; level ${inView.level}${inView.name !== undefined ? ` "${inView.name}"` : ""}: `
           : `${summary.plan}${storey} — `;
       // With room/zone filters count only the displayed rooms, even on a selected level.
+      const ground = closedGroundNote(summary);
       const omitted = adjacencyOmittedNote(wantRooms || wantZones ? { rooms: summary.rooms } : summary, "cli");
       const lines = [
         `${head}${roomsArea(summary.totals.rooms, summary.totals.floor_area_m2)}${filtered ? ` (showing ${summary.rooms.length})` : ""}`,
@@ -322,6 +325,7 @@ export function cmdDescribe(args: Args, io: CliIo): number {
             `  ${r.id}${r.label ? ` "${r.label}"` : ""}: ${r.area_m2} m²${r.adjacent.length ? ` — adj: ${r.adjacent.join(", ")}` : ""}`,
         ),
         ...(omitted ? [omitted] : []),
+        ...(ground ? [ground] : []),
         ...(summary.levels ?? [summary]).flatMap((s) =>
           s.access.open_runs_omitted
             ? [
@@ -358,7 +362,12 @@ function factLines(s: SceneSummary): string[] {
   else if (s.syntax) out.push(`syntax: k=${s.syntax.k} cycleRank=${s.syntax.cycleRank}`);
   if (s.depends) {
     const linked = s.depends.elements.filter(
-      (e) => e.on.length > 0 || e.params.length > 0 || e.axes.length > 0 || e.hostWallId !== undefined,
+      (e) =>
+        e.on.length > 0 ||
+        e.params.length > 0 ||
+        e.axes.length > 0 ||
+        e.hostWallId !== undefined ||
+        e.hostWallIds !== undefined,
     ).length;
     // The top level repeats the lowest storey; a plan's rows run out on any of them (RM9.513).
     const storeys = s.levels ? s.levels.flatMap((l) => l.depends ?? []) : [s.depends];
@@ -609,12 +618,9 @@ interface DiagFilter {
 }
 const filterActive = (f: DiagFilter): boolean => f.codes !== undefined || f.severity !== undefined;
 
-const applyDiagFilter = (diags: Diagnostic[], f: DiagFilter): Diagnostic[] =>
-  diags.filter(
-    (d) =>
-      (f.codes === undefined || (d.code !== undefined && f.codes.has(d.code))) &&
-      (f.severity === undefined || d.severity === f.severity),
-  );
+const matchesFilter = (f: DiagFilter) => (d: Diagnostic) =>
+  (f.codes === undefined || (d.code !== undefined && f.codes.has(d.code))) &&
+  (f.severity === undefined || d.severity === f.severity);
 
 /** Parse + validate `--code`/`--severity`, or return the emitted usage exit code. */
 function parseDiagFilter(io: CliIo, args: Args): DiagFilter | CheckError {
@@ -650,7 +656,7 @@ function parseDiagFilter(io: CliIo, args: Args): DiagFilter | CheckError {
  * `filter` narrows only what is PRINTED. `e`/`w`/`ok` are computed from `diags` — the
  * unfiltered set — so a display filter can never turn a failing plan into exit 0.
  *
- * `coverage` (only `lint` passes it, and only when the rules ran) is APPENDED: a `coverage`
+ * `coverage` (for lint or an unfinished expectation check) is APPENDED: a `coverage`
  * key after `diagnostics` in JSON, and in human mode one line on stderr when something was
  * skipped, nothing otherwise. Every byte before it is what it was without it.
  */
@@ -660,17 +666,17 @@ function report(
   diags: Diagnostic[],
   args: Args,
   filter: DiagFilter = {},
-  coverage?: LintCoverage,
+  coverage?: Pick<LintCoverage, "families">,
   next?: NextItem | null,
   keeps?: readonly KeepResult[],
   staged?: Staged,
 ): number {
   const e = diags.filter((d) => d.severity === "error").length;
   const w = diags.length - e;
-  const ok = e === 0 && (!args.strict || w === 0);
+  const ok = e === 0 && (!args.strict || diags.every((d) => d.expectation));
 
   const active = filterActive(filter);
-  const shown = active ? applyDiagFilter(diags, filter) : diags;
+  const { shown, hidden } = diagnosticsForDisplay(diags, args.hideExpected, active ? matchesFilter(filter) : undefined);
   // PS7.6: the count and the codes, of the whole set like `ok`. A function of the diagnostics
   // alone, so `validate`'s `next` stays purely additive (test/cli-validate-next.test.ts).
   const summary = stagedSummary(diagnosticsSummary(diags), staged);
@@ -685,6 +691,7 @@ function report(
         strict: args.strict ?? false,
         ...(active ? { filtered: true, total_diagnostics: diags.length } : {}),
         diagnostics: shown.map((d) => withStage(diagnosticToJson(source, d, WITH_RULE), staged?.stageOf(d))),
+        hidden_expected: hidden,
         ...(coverage ? { coverage } : {}),
         // PS7.1: only under `--stage`, before `keeps` and `next`.
         ...(staged?.at ? { at_stage: atStageJson(staged.at) } : {}),
@@ -703,16 +710,19 @@ function report(
       const shownNote = active ? `  (display filter: showing ${shown.length} of ${diags.length} diagnostics)\n` : "";
       io.stderr.write(`${summary}\n${shownNote}\n`);
     }
-    emitDiagnosticsHuman(io, source, shown, args.quiet);
+    // Validate always passes stage metadata. The other caller, score, only reports errors here.
+    const example = emitDiagnosticsHuman(io, source, shown, args.quiet, !staged);
     if (!args.quiet) {
       if (active) io.stderr.write(`  (display filter: showing ${shown.length} of ${diags.length} diagnostics)\n`);
-      const skipped = coverage ? coverageLine(coverage) : null;
+      const skipped = coverage ? coverageLine({ unclassifiedRooms: [], ...coverage }) : null;
       if (skipped) io.stderr.write(`  ${skipped}\n`);
       if (next) io.stderr.write(`${nextLine(source, next)}\n`);
       if (staged?.at) io.stderr.write(`${stageLine(staged.at)}\n`);
       if (ok) io.stdout.write(`✓ ok${w ? ` (${w} warning${w === 1 ? "" : "s"})` : ""}\n`);
       else if (e === 0) io.stdout.write(`✗ ${w} warning${w === 1 ? "" : "s"} (--strict)\n`);
       else io.stdout.write(`✗ ${e} error${e === 1 ? "" : "s"}, ${w} warning${w === 1 ? "" : "s"}\n`);
+      if (example) io.stderr.write(`${example}\n`);
+      emitHiddenExpected(io, hidden);
     }
   }
   return ok ? EXIT.OK : EXIT.USER;
@@ -868,16 +878,20 @@ export function cmdValidate(args: Args, io: CliIo): number {
     const diagnostics = strictDiagnostics(withThemeWord(source, resolved.diagnostics), args.strict);
     // ADR 0033: the plan's keeps, measured by the same resolve (absent when it declares none).
     const keeps = ir ? keepResultsOf(ir, levels) : undefined;
-    const lintDiags = lint(source, { world });
     // `--profile` lints under the named advisory ruleset too, and its warnings are the ones
     // reported (as `lint --profile` reports them); the default run still ranks `next`.
-    const profileLint = args.profile !== undefined ? lint(source, { world, profile: args.profile }) : undefined;
+    const {
+      lint: lintDiags,
+      profileLint,
+      taste: tasteReport,
+      coverage,
+    } = lintForValidation(source, {
+      world,
+      profile: args.profile,
+      // Taste feeds next only. A plan with compile errors is never scored.
+      taste: resolved.diagnostics.some((d) => d.severity === "error") ? undefined : args.taste,
+    });
     const diags = [...diagnostics, ...(profileLint ?? lintDiags)];
-    // `--taste` feeds `next` its taste tier only; a plan with compile errors is never scored.
-    const tasteReport =
-      args.taste !== undefined && !resolved.diagnostics.some((d) => d.severity === "error")
-        ? taste(source, { profile: args.taste, world })
-        : undefined;
     const nextInput: NextInput = {
       diagnostics,
       lint: lintDiags,
@@ -893,19 +907,20 @@ export function cmdValidate(args: Args, io: CliIo): number {
     const stageOf = (d: Diagnostic): AuthoringStage => diagnosticStage(d, keeps, kindOf);
     if (args.graph !== undefined || args.intent !== undefined)
       return reportWithChecks(io, source, diags, args, world, filter, nextInput, keeps, {
+        coverage,
         stage,
         stageOf,
         kindOf,
         plan: resolved.plan,
       });
     if (stage === undefined)
-      return report(io, source, diags, args, filter, undefined, nextDiagnostic(nextInput), keeps, { stageOf });
+      return report(io, source, diags, args, filter, coverage, nextDiagnostic(nextInput), keeps, { stageOf });
     // `--stage`: the report, `next` and `ok` read the stage's view; errors always stay.
     const view = atStage(stage, diags, nextInput, kindOf);
     const unstated = northUnstated(stage, resolved.plan);
     const next = draftingNext(view.input, unstated);
     const at = stageAt(stage, view.held, view.input, unstated);
-    return report(io, source, view.diagnostics, args, filter, undefined, next, keeps, {
+    return report(io, source, view.diagnostics, args, filter, coverage, next, keeps, {
       stageOf,
       at,
     });
@@ -1041,6 +1056,7 @@ function reportWithChecks(
   nextInput: NextInput,
   keeps: readonly KeepResult[] | undefined,
   stages: {
+    coverage?: Pick<LintCoverage, "families">;
     stage?: AuthoringStage;
     stageOf: (d: Diagnostic) => AuthoringStage;
     kindOf: KindOf;
@@ -1085,13 +1101,13 @@ function reportWithChecks(
 
   const e = diags.filter((d) => d.severity === "error").length;
   const w = diags.length - e;
-  const diagsOk = e === 0 && (!args.strict || w === 0);
+  const diagsOk = e === 0 && (!args.strict || diags.every((d) => d.expectation));
   const graphOk = graph ? graph.ok : true;
   const intentOk = intentResult ? intentResult.ok : true;
   const ok = diagsOk && graphOk && intentOk;
 
   const active = filterActive(filter);
-  const shown = active ? applyDiagFilter(diags, filter) : diags;
+  const { shown, hidden } = diagnosticsForDisplay(diags, args.hideExpected, active ? matchesFilter(filter) : undefined);
   // Weighs everything, like `ok`: a display filter never changes what comes next.
   const next = draftingNext(
     { ...nextInput, ...(intentResult ? { intent: intentResult } : {}), ...(graph ? { graph } : {}) },
@@ -1107,6 +1123,8 @@ function reportWithChecks(
       strict: args.strict ?? false,
       ...(active ? { filtered: true, total_diagnostics: diags.length } : {}),
       diagnostics: shown.map((d) => withStage(diagnosticToJson(source, d, WITH_RULE), stages.stageOf(d))),
+      hidden_expected: hidden,
+      ...(stages.coverage ? { coverage: stages.coverage } : {}),
     };
     if (graph) {
       o.graph = {
@@ -1146,6 +1164,8 @@ function reportWithChecks(
     emitDiagnosticsHuman(io, source, shown, args.quiet);
     if (!args.quiet) {
       if (active) io.stderr.write(`  (display filter: showing ${shown.length} of ${diags.length} diagnostics)\n`);
+      const skipped = stages.coverage && coverageLine({ unclassifiedRooms: [], ...stages.coverage });
+      if (skipped) io.stderr.write(`  ${skipped}\n`);
       if (graph) {
         for (const rm of graph.missing_rooms) io.stderr.write(`  graph: room "${rm}" not found in plan\n`);
         for (const r of graph.ambiguous_rooms ?? []) io.stderr.write(`  ${ambiguousRoomLine(r)}\n`);
@@ -1176,6 +1196,7 @@ function reportWithChecks(
         if (intentResult && !intentResult.ok) parts.push("intent violated");
         io.stdout.write(`✗ ${parts.join(", ")}\n`);
       }
+      emitHiddenExpected(io, hidden);
     }
   }
   return ok ? EXIT.OK : EXIT.USER;
@@ -1293,7 +1314,11 @@ export function cmdLint(args: Args, io: CliIo): number {
     const world = makeNodeWorld(baseDirOf(io, input));
     // The resolve errors alone, or the compile's furniture and theme words then lint()'s warnings,
     // with the coverage report of the same run: the one list `POST /check` reports too (CR10).
-    const { diagnostics: diags, coverage } = lintFindings(source, { world, profile: args.profile });
+    const { diagnostics: diags, coverage } = lintFindings(source, {
+      world,
+      profile: args.profile,
+      includeExpectationReason: !args.json && !args.quiet && !args.hideExpected,
+    });
     return report(io, source, diags, args, filter, coverage);
   });
 }
@@ -1311,6 +1336,7 @@ function cmdLintRules(args: Args, io: CliIo): number {
     args.code !== undefined ? "--code" : undefined,
     args.severity !== undefined ? "--severity" : undefined,
     args.strict ? "--strict" : undefined,
+    args.hideExpected ? "--hide-expected" : undefined,
     args.importRoot !== undefined ? "--import-root" : undefined,
   ].filter((x): x is string => x !== undefined);
   if (extra.length > 0)
@@ -1358,6 +1384,8 @@ export function cmdImpact(args: Args, io: CliIo): number {
   const hasAgainst = args.against !== undefined;
   if (hasSet === hasAgainst)
     return usageErrorFor(io, "impact", "impact needs exactly one of --set NAME=value and --against <old.arch>");
+  if (args._[0] === "-" && args.against === "-")
+    return usageErrorFor(io, "impact", "only one side of impact can be read from stdin");
   let setName = "";
   let setValue = "";
   if (hasSet) {

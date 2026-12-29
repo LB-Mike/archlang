@@ -12,7 +12,7 @@ import { MIN_OUTSIDE_SHELL_M2 } from "../analyze/open-shell.js";
 import { FIXTURE_WALL_TOL_MM } from "../fixture-orientation.js";
 import { HOB_LANDING_MM } from "../fixtures-catalog.js";
 import { MODEL_RANGE_MM } from "../num-format.js";
-import { JUNCTION_NIB_DEFAULTS, POCKET_RUN_DEFAULTS } from "../opening-junctions.js";
+import { JUNCTION_NIB_DEFAULTS, MIN_DOOR_WIDTH_MM, POCKET_RUN_DEFAULTS } from "../opening-junctions.js";
 
 /** Tunable thresholds for the lint rules. All distances in mm, areas in m². */
 export interface LintRuleset {
@@ -507,6 +507,9 @@ export interface LintRuleset {
    * **Default 750:** the UK small single, the narrowest standard UK bed (Which?, as above) [M].
    */
   bedMinWidthMm: number | null;
+  /** A sill at or above this height (mm) clears a bed's headboard for `W_BED_HEAD_AT_WINDOW`.
+   *  ArchLang sets the default to 1500. `null` turns off the advisory. */
+  bedHeadSillMm: number | null;
   /**
    * The furthest (mm), measured on the drawing from the square end cap, a wall may stop short of another wall it runs straight toward before
    * `W_WALL_END_SHORT` warns (issue #346). A free end further off than this is a stub or a
@@ -527,7 +530,7 @@ export const DOUBLE_BED_MIN_WIDTH_MM = 1200;
 
 export const DEFAULT_RULESET: LintRuleset = {
   minRoomAreaM2: 4,
-  minDoorWidthMm: 700,
+  minDoorWidthMm: MIN_DOOR_WIDTH_MM,
   tolMm: DEFAULT_TOL,
   maxUnenclosedMm: 300,
   swingClearanceMm: 0,
@@ -583,6 +586,7 @@ export const DEFAULT_RULESET: LintRuleset = {
   exitApproachPullMm: null,
   bedMinLengthMm: 1900,
   bedMinWidthMm: 750,
+  bedHeadSillMm: 1500,
   wallGapMm: 100,
 };
 
@@ -808,6 +812,10 @@ export type TableKey = {
 }[keyof LintRuleset];
 
 export interface LintOptions extends AnalyzeOptions {
+  /** Add a bounded excerpt of the decoded reason to each matched prefix.
+   * Use displayExpectationReason before showing it in a human-facing view.
+   * The default report carries only its source span, even for a repeated statement. */
+  includeExpectationReason?: boolean;
   /** A named profile from {@link LINT_PROFILES} (applied before `ruleset`); `""` is none. Any other
    *  name runs no rule: `lint()` returns `E_UNKNOWN_PROFILE` (`validateProfile`,
    *  `./ruleset-values.ts`). */

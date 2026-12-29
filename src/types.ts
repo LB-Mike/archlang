@@ -15,6 +15,8 @@ export interface CompileError {
   line?: number;
   /** 1-based source column, when known. */
   col?: number;
+  /** Imported module containing this position. Omitted for the entry source. */
+  file?: string;
 }
 
 export type CompileWarning = CompileError;
@@ -49,7 +51,8 @@ export interface CompileOptions {
   noCache?: boolean;
   /**
    * When set, tag each drawn primitive that carries a source span with a
-   * `data-span="start:end"` attribute (UTF-16 code units into the source). This is an
+   * `data-span="start:end"` attribute (a half-open range in UTF-16 code units in the
+   * originating source file, which can be an imported module). This is an
    * **opt-in editor affordance** — it lets a tool map a clicked SVG element back
    * to the source that produced it. Default output is unaffected (byte-identical)
    * so shipped SVGs stay clean; see ADR 0007.

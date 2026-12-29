@@ -9,8 +9,8 @@
  * was derived from. Four sections:
  *
  * - **changed**: every element that changed between the sides (rooms, openings and walls as
- *   `diffPlans` classifies them; other kinds, and a door that slid along an unchanged wall,
- *   from their resolved position), each with `why`: the dependency chain from it back to a
+ *   `diffPlans` classifies them; other kinds, and openings whose centres or jambs moved on the
+ *   same wall, from their resolved position), each with `why`: the dependency chain from it back to a
  *   root that itself changed. The chain follows `on`, `hostWallId` (`host`), `axes` and
  *   `params`: a name (a `let` anywhere, a `for` variable, a component parameter) whose
  *   value, as the element's own scope and instance bind it, changed (`src/impact-bindings.ts`), plus
@@ -44,9 +44,11 @@
  *   statement that contains its span, in its own file and storey (`src/diagnostic-element.ts`; byte offsets move when `--set`
  *   changes the length of a value, so spans themselves never key); when the statement made several and
  *   nothing tells which, `among` lists them. The two sides are paired in passes ({@link diagnosticDelta}):
- *   by code, storey and element; then, for one that says no element, on its statement; then, when
- *   nothing on the storey changed but how it is written, on any statement that took one of its
- *   statement's pieces, for the same message ({@link furnitureSentTo}). A side that
+ *   by channel, code, storey and element. Grid snaps also distinguish the clause. Polygon vertices
+ *   pair by written coordinates first, then by index, including vertices beyond the display limit.
+ *   Other findings that name no element pair on their statement. When only the writing of
+ *   a storey changed, a finding can also follow one of its statement's pieces to a new statement
+ *   that raises the same message ({@link furnitureSentTo}). A side that
  *   does not resolve has no elements, so its diagnostics carry no element.
  *
  * **Naming.** An element is named by its id as `describe()` prints it. A wall `walls from
@@ -60,7 +62,7 @@
  *   occurrence index), span-blind, so a `for` loop's repeats are told apart by order and a
  *   `--set` never re-keys one. `broke`: broken after, and held before or its residual moved;
  *   `healed`: held after, broken before; `held`: held on both sides while a target it names
- *   changed or its residual moved (a `min clear` margin); a keep on one side only is `added` or
+ *   changed, its grade changed or its residual moved (a `min clear` margin); a keep on one side only is `added` or
  *   `removed` with the one residual it has; everything else counts in `unchanged_count`. A
  *   target's change is read on the keep's own storey (every storey, unlike `changed[]` and
  *   `held[]` below, which are the lowest storey's): its resolved
@@ -147,7 +149,8 @@
  * their nesting per diagnostic, O(E log E + D log E) (O(D·E) only when a plugin's spans cross), per
  * storey and file a diagnostic names; a diagnostic of a repeated statement reads its own text once
  * against that statement's copies, indexed once (`src/diagnostic-element.ts`); pairing the two sides
- * ({@link diagnosticDelta}) is O(D) map lookups, plus, for a finding that says its element, one set
+ * ({@link diagnosticDelta}) adds O(V) for V snapped room vertices (at most three detail reports
+ * per room per side scan the ring). It takes O(D) map lookups, plus, for a finding that says its element, one set
  * lookup per before-side statement that shares its statement key (few; at most E/2), and O(E) once
  * for the statement keys.
  * Each source is compiled once and drawn once: its lint reads the drawing the compile made.
@@ -192,17 +195,25 @@ export interface ImpactUnknown extends Omit<DependsUnknown, "reason"> {
 import { dependsFacts, indexStatements } from "./analyze/depends.js";
 import { diagnosticLocator, quotedWords } from "./diagnostic-element.js";
 import { ownerOfSpan } from "./diagnostic-owner.js";
+import type { SnapOwner, VertexSnap } from "./ir/silent-accepts.js";
 import { type FloorShape, floorKey, sharedFloor } from "./analyze/shared-floor.js";
+import { faceCover, floorMeasurement } from "./analyze/face-cover.js";
+import { holdsCircle, unassignedPieces } from "./analyze/unassigned-pieces.js";
+import { EXTERIOR_NODE } from "./analyze/rooms.js";
+import type { FacePiece } from "./analyze/wall-faces.js";
+import { roomCurveCount } from "./geometry/room-ring.js";
 import type { Diagnostic, Severity } from "./diagnostics.js";
 import {
   type AreaFact,
   areaDelta,
   type DiffAreas,
   diffSides,
+  spacesPhrase as spaces,
   removedWallKey,
   emptyAreas,
   type OpeningChange,
   type RoomChange,
+  type RoomPair,
   type StoreyDiff,
   type WallChange,
 } from "./diff.js";
@@ -235,13 +246,13 @@ import { mmNumber } from "./keep-mm.js";
 import { keepResidualNumber } from "./keep-rows.js";
 import { keepHalfOf } from "./keep-summary.js";
 import { keepRefsOf } from "./keep-refs.js";
-import { lint } from "./lint.js";
+import { DEFAULT_RULESET, lintAfterCompile } from "./lint.js";
 import { checkLocks, type ImpactLock, type ResolvedLockElement, type ResolvedLockSide, lockSpanOf } from "./lock.js";
 import { coverageLines, coverageOf, type ImpactCoverage } from "./impact-coverage.js";
 import { roomAsRewritten } from "./room-rewriting.js";
-import { asideDetail, mm, offsetPhrase, wallDetail } from "./impact-geometry.js";
+import { asideDetail, geometryChange, mm, offsetPhrase, wallDetail } from "./impact-geometry.js";
 import { liesOnLine, type RoomEdge, roomEdgeLine } from "./analyze/contacts.js";
-import { fmt6, fmtHalfLattice } from "./num-format.js";
+import { fmt6, fmtHalfLattice, roundArea } from "./num-format.js";
 import {
   idRows,
   type IdRow,
@@ -434,6 +445,8 @@ export interface ImpactDiagnostic {
   level?: number;
   /** Which pass raised it: `compile` (parse, resolve, render; a broken hard keep's `W_KEEP_VIOLATED` is raised here and reported under `keeps` instead) or `lint`. */
   channel: "compile" | "lint";
+  /** Which thickness on a `walls from rooms` statement the grid moved. */
+  clause?: "exterior" | "partition";
 }
 
 /** One keep in the `keeps` section (PS4.3 design §6). */
@@ -659,7 +672,10 @@ function sideDiagnostics(
 ): Side["diagnostics"] {
   return [
     ...compiled.map((d) => ({ d, channel: "compile" as const })),
-    ...lint(source, { world: opts.world, plugins: opts.plugins }).map((d) => ({ d, channel: "lint" as const })),
+    ...lintAfterCompile(source, { world: opts.world, plugins: opts.plugins }).map((d) => ({
+      d,
+      channel: "lint" as const,
+    })),
   ];
 }
 
@@ -770,12 +786,15 @@ function readDepends(side: Side, ir: ResolvedPlan): void {
   for (const r of deps?.elements ?? []) {
     if (r.omitted) {
       side.unknown.push({ id: r.id, kind: r.kind, reason: r.omitted });
+      if (r.hostWallIds) side.rows.set(r.id, r);
       if (r.kind === "wall" || r.kind === "furniture") side.contactsOmitted = true;
     } else side.rows.set(r.id, r);
   }
-  for (const r of deps?.derived_walls ?? [])
-    if (r.omitted) side.unknown.push({ id: r.name, kind: "wall", reason: r.omitted, derived: true });
-    else side.derivedRows.set(r.name, r);
+  for (const r of deps?.derived_walls ?? []) {
+    const key = derivedWallKey(r.name);
+    if (r.omitted) side.unknown.push({ id: key, kind: "wall", reason: r.omitted, derived: true });
+    else side.derivedRows.set(key, r);
+  }
   side.contactsTruncated = deps?.contacts_truncated === true;
   for (const a of ir.axes ?? []) side.axes.set(a.label, `${a.axis}:${a.pos}`);
 }
@@ -794,6 +813,10 @@ function storeySide(side: Side, level: number): Side {
   readDepends(out, ir);
   return out;
 }
+
+/** A derived wall's resolved id (in particular `exterior`) can also name a room.
+ * Keep it private on both sides, including when the room exists on just one. */
+const derivedWallKey = (id: string): string => `wall\u0000${id}`;
 
 /** Both lowest storeys share one plugin value budget. A failure discards
  * the partial indexes before pairing, including furniture and roof re-keying.
@@ -815,7 +838,7 @@ function indexElements(side: Side, opts: ImpactOptions, roofs = true): void {
     side.name.set(e.id, n.name);
     if (n.derived) side.derived.add(e.id);
     if (e._instance !== undefined) side.instance.set(e.id, e._instance);
-    // An opening's host segment is `diffPlans`' business (re-hosted); its own place is `at`.
+    // The diff compares host identity. After pairing, buildChanges compares the jambs on that host.
     // A plugin's element is fingerprinted by its own fields (AF27): a lock on it sees them all.
     const plugin = index?.plugin(e.kind) === true;
     if (plugin || isPluginElement(e)) reservePluginValue(e);
@@ -852,17 +875,18 @@ function indexElements(side: Side, opts: ImpactOptions, roofs = true): void {
   // repeated id stands for it.
   const rings = derivedRingsOf(ir.walls);
   for (const w of ir.walls) {
-    if (side.kind.has(w.id)) continue;
-    side.kind.set(w.id, "wall");
-    side.traced.set(w.id, w.id);
-    if (!w._derived) side.bodies.set(w.id, w);
-    side.fp.set(w.id, keepReads(w));
+    const key = w._derived ? derivedWallKey(w.id) : w.id;
+    if (side.kind.has(key)) continue;
+    side.kind.set(key, "wall");
+    side.traced.set(key, w.id);
+    if (!w._derived) side.bodies.set(key, w);
+    side.fp.set(key, keepReads(w));
     // A derived wall as `diffPlans` names it (its `DiffWallFact.name`).
-    side.name.set(w.id, w._derived ? diffWallNameOf(w, rings) : w.id);
-    if (w._instance !== undefined) side.instance.set(w.id, w._instance);
-    if (w._derived) side.derived.add(w.id);
+    side.name.set(key, w._derived ? diffWallNameOf(w, rings) : w.id);
+    if (w._instance !== undefined) side.instance.set(key, w._instance);
+    if (w._derived) side.derived.add(key);
     const s = w._derived ? undefined : index?.statement(w.span, w._file);
-    if (s) side.stmt.set(w.id, keyOf(s));
+    if (s) side.stmt.set(key, keyOf(s));
   }
   if (opts.lock) side.lock = lockSideOf(ir, levels, index);
 }
@@ -903,9 +927,7 @@ function lockSideOf(
 // Phrases (diffPlans' style: mm rounded, +y runs down the page)
 
 const EDGE_EPS_MM = 10;
-const m2 = (v: number): string => `${v.toFixed(1).replace(/\.0$/, "")} m²`;
-
-const spaces = (s: readonly string[] | undefined): string => (!s || s.length === 0 ? "nothing" : s.join(" and "));
+const m2 = (mm2: number): string => `${roundArea(mm2, 10)} m²`;
 
 /** The characters of the names {@link openingDetail} quotes. */
 const openingNames = (o: OpeningChange): number =>
@@ -916,13 +938,13 @@ const openingNames = (o: OpeningChange): number =>
     ...(o.betweenBefore ? [spaces(o.between)] : []),
   ].reduce((n, s) => n + (s?.length ?? 0), 0);
 
-function roomDetail(r: RoomChange, alsoChanged = false, label = ""): string {
+function roomDetail(r: RoomChange, pair: RoomPair, alsoChanged = false, label = ""): string {
   if (r.change === "moved") return `moved ${offsetPhrase(r.offset!)}`;
   if (r.change === "resized") {
     const edges = Object.entries(r.edges!)
       .filter(([, v]) => Math.abs(v) > EDGE_EPS_MM)
       .map(([k, v]) => `${k} edge ${v > 0 ? "+" : ""}${mm(v)}`);
-    return `resized (${m2(r.areaBeforeM2!)} → ${m2(r.areaAfterM2!)}${edges.length > 0 ? `; ${edges.join(", ")}` : ""})`;
+    return `resized (${m2(pair.beforeMm2!)} → ${m2(pair.afterMm2!)}${edges.length > 0 ? `; ${edges.join(", ")}` : ""})`;
   }
   if (r.change === "relabeled") return `relabeled ${label}${alsoChanged ? "; its other fields changed" : ""}`;
   return r.change;
@@ -1065,7 +1087,7 @@ export function impactOf(
   // report is made again, once, as it is for a side that was not read whole. The compiles are not repeated.
   if (lets?.exhausted)
     return impactOf(before, after, opts, { before: compiledOf(A), after: compiledOf(B) }, seen, true);
-  report.diagnostics = diagnosticDelta(
+  const { floorsOmitted, ...diagnostics } = diagnosticDelta(
     A,
     B,
     ok && !keepsOmitted,
@@ -1078,6 +1100,7 @@ export function impactOf(
     above ? upper : undefined,
     why,
   );
+  report.diagnostics = diagnostics;
   // After `keeps`, before `summary`, as the JSON prints it; then `totals` (RM9.46, appended)
   // and `unknown` (AF27, appended): the after side's entry for an id on both.
   const shown = compared ? unknownOf(A, B, displayIds) : [];
@@ -1098,6 +1121,7 @@ export function impactOf(
       ids: deltas !== undefined && !Array.isArray(deltas),
     }),
   };
+  if (floorsOmitted) tail.coverage.diagnostics.not_read = ["W_FLOOR_UNASSIGNED"];
   const { summary: _summary, ...head } = report;
   const out: ImpactReport = opts.lock
     ? {
@@ -1107,7 +1131,7 @@ export function impactOf(
         summary: [],
       }
     : { ...head, ...tail, summary: [] };
-  out.summary = summaryOf(out, why, roofs);
+  out.summary = summaryOf(out, why, roofs, floorsOmitted);
   return out;
 }
 
@@ -1423,6 +1447,7 @@ function rekeySide(s: Side, renames: ReadonlyMap<string, string>): void {
     s.fp,
     s.stmt,
     s.rows,
+    s.derivedRows,
     s.bodies,
     s.instance,
     s.traced,
@@ -1523,8 +1548,13 @@ function alignRoofs(
 function alignRenames(A: Side, renames: NonNullable<DiffAreas["renames"]>, displayIds: Map<string, string>): void {
   const moves = new Map<string, string>(renames.openings);
   for (const [from, to] of renames.walls) {
-    moves.set(from, to ?? removedKey(from));
-    if (to === null) displayIds.set(removedKey(from), from);
+    if (A.derived.has(derivedWallKey(from))) {
+      const key = derivedWallKey(from);
+      moves.set(key, to === null ? removedKey(key) : derivedWallKey(to));
+    } else {
+      moves.set(from, to ?? removedKey(from));
+      if (to === null) displayIds.set(removedKey(from), from);
+    }
   }
   rekeySide(A, moves);
   // The rooms it joins were renamed, which their own rows say: a new id alone is no change of the opening.
@@ -1671,24 +1701,22 @@ function buildChanges(
       if (also) alsoChanged.add(id);
       // Nor does a move or a new size say that the label changed with it (RM9.458).
       // Read from the diff's own two rooms: under a shifted number this id was another room's.
-      const renamed =
-        (r.change === "moved" || r.change === "resized" || r.change === "reshaped") && pairOf(id)?.relabeled;
+      const pair = areas.pairs.get(r)!;
+      const renamed = (r.change === "moved" || r.change === "resized" || r.change === "reshaped") && pair.relabeled;
       const fits = !(renamed || r.change === "relabeled") || quotes(id, r.label?.length ?? 0);
       const label = fits ? `"${r.label ?? ""}"` : NOT_LISTED;
-      const d = renamed ? `${roomDetail(r)}; relabeled ${label}` : roomDetail(r, also, label);
-      set(r.change, d, r.change === "moved" ? roomDetail(r) : also ? "changed" : r.change);
+      const d = renamed ? `${roomDetail(r, pair)}; relabeled ${label}` : roomDetail(r, pair, also, label);
+      set(r.change, d, r.change === "moved" ? roomDetail(r, pair) : also ? "changed" : r.change);
       continue;
     }
     if (kind === "wall") {
       // A wall changes only as `diffPlans` sees it: its points, arcs, closure or thickness
       // (and appearing or vanishing). The openings cut into it are theirs, never the wall's.
-      const derived = (inB ? B : A).derived.has(id);
-      // A removed wall's row has its own key in the diff, as a derived ring that is gone has here when
-      // its number is another ring's now (PS0.23): that ring's row is then the after one's alone.
-      const gone = derived ? displayIds.get(id) : undefined;
-      const lost = gone !== undefined && id === removedKey(gone) ? gone : !inB ? id : undefined;
-      const row = !derived ? undefined : areas.wallRows.get(lost !== undefined ? removedWallKey(lost) : id);
-      const w = derived ? row : wallByKey.get(id);
+      // The diff uses the resolved id on the reporting side, even for a removed
+      // ring whose number another ring has taken. The trace retains that id.
+      const side = inB ? B : A;
+      const wall = side.traced.get(id)!;
+      const w = side.derived.has(id) ? areas.wallRows.get(inB ? wall : removedWallKey(wall)) : wallByKey.get(id);
       if (w) set(w.change, wallDetail(w), w.change === "moved" ? wallDetail(w) : w.change);
       continue;
     }
@@ -1703,7 +1731,7 @@ function buildChanges(
           ? fits
             ? roofWindowDetail(roof, areas.roofs)
             : `${roof.change} ${NOT_LISTED}`
-          : roofDetail(roof);
+          : roofDetail(roof, areas.roofs!);
       set(roof.change, d, roof.change === "moved" ? d : roof.change);
       continue;
     }
@@ -1722,7 +1750,17 @@ function buildChanges(
       );
       continue;
     }
-    if (A.fp.get(id) === B.fp.get(id)) continue;
+    if (A.fp.get(id) === B.fp.get(id)) {
+      // The fingerprint omits the host. Its direction can still move the jambs
+      // about a fixed centre. Use the lock's handedness and lattice rules.
+      if (kind === "door" || kind === "window" || kind === "opening") {
+        const a = A.aside.get(id);
+        const b = B.aside.get(id);
+        const turn = a && b && geometryChange(a, b);
+        if (turn) set("changed", turn.detail);
+      }
+      continue;
+    }
     const pa = A.at.get(id);
     const pb = B.at.get(id);
     const sa = A.size.get(id);
@@ -1786,8 +1824,16 @@ function buildChanges(
     // an unknown element has no proven edge, so nothing it once read can hold it.
     const row = B.rows.get(key) ?? (unknownAfter.has(key) ? undefined : A.rows.get(key));
     const drow = B.derivedRows.get(key) ?? (unknownAfter.has(key) ? undefined : A.derivedRows.get(key));
-    for (const id of row?.on ?? drow?.on ?? []) if (id !== row?.hostWallId) out.push({ via: "on", key: id });
-    if (row?.hostWallId !== undefined) out.push({ via: "host", key: row.hostWallId });
+    if (row?.hostWallIds) chargeSteps(2 * row.hostWallIds.length);
+    const hosts = row?.hostWallIds && new Set(row.hostWallIds);
+    for (const id of row?.on ?? drow?.on ?? [])
+      if (id !== row?.hostWallId && !hosts?.has(id)) out.push({ via: "on", key: id });
+    if (hosts) for (const id of hosts) out.push({ via: "host", key: id });
+    if (row?.hostWallId !== undefined) {
+      const side = B.rows.has(key) ? B : A;
+      const host = derivedWallKey(row.hostWallId);
+      out.push({ via: "host", key: side.derived.has(host) ? host : row.hostWallId });
+    }
     for (const a of row?.axes ?? []) out.push({ via: "axis", key: `axis\u0000${a}` });
     // Each name as the element's own scope and instance bind it, and only where its value there changed; and
     // what the `place … at` of its instance, and of each round it, reads: that moves every element in it.
@@ -1805,7 +1851,7 @@ function buildChanges(
     const o = kind ? openingById.get(`${kind}\u0000${key}`) : undefined;
     if (o?.betweenBefore !== undefined)
       for (const r of [...new Set([...o.betweenBefore, ...(o.between ?? [])])].sort(cmp))
-        out.push({ via: "joins", key: r });
+        if (r !== EXTERIOR_NODE) out.push({ via: "joins", key: r });
     return out;
   };
   const editedMemo = new Map<string, boolean>();
@@ -2087,7 +2133,7 @@ function wallKeys(A: Side, B: Side, walls: ReadonlyMap<string, string | null>): 
 /** One diagnostic of one side, as {@link diagnosticDelta} compares it. */
 interface Finding {
   out: ImpactDiagnostic;
-  /** Channel, code and storey. */
+  /** Channel, code, storey and any grid clause. Polygon reports pair separately. */
   head: string;
   /** The element it is about, by {@link FindingKeys.piece}; `""` on no element; absent when not told. */
   piece?: string;
@@ -2116,6 +2162,7 @@ function pairFindings(
   bs: Finding[],
   keyOf: (x: Finding) => string | undefined,
   said: boolean,
+  onPair?: (x: Finding) => void,
 ): { a: Finding[]; b: Finding[]; n: number } {
   let n = 0;
   const round = (key: (x: Finding) => string | undefined): void => {
@@ -2136,6 +2183,7 @@ function pairFindings(
       if (!q || i >= q.length) return true;
       next.set(k!, i + 1);
       taken.add(q[i]!);
+      onPair?.(x);
       n++;
       return false;
     });
@@ -2150,57 +2198,143 @@ function pairFindings(
 }
 
 /**
- * Pair the findings about a piece of floor (`W_FLOOR_UNASSIGNED`) by that floor's shape: the warning sits
- * on a room beside it, and another room can come to stand there first while the floor stays. The same shape
- * in the same place first; then the floors that share the most, when that is at least half of the larger.
- * On a split or join the new wall takes some area, so even the larger piece can miss half. Count
- * disjoint pieces wholly inside the original together for that test, still pairing only one of them.
- *
- * Bound: every pair of one storey's floors (at most `MAX_ENCLOSURE_FACES` a side) costs one step, and
- * measuring a pair whose boxes meet what `sharedFloor` counts, off one `MAX_EVAL_STEPS` for the report.
- * Past it a floor is paired by the same shape alone, so one that changed is said as one of each.
+ * Would the smaller, warned-about region have been too empty with the larger region's rooms?
+ * Apply the three tests of emptyFloor (enclosure.ts) to this face: minimum area, cover share,
+ * then a standing circle in a single piece. No approximation of a curved room or wall.
  */
-function pairFloors(as: Finding[], bs: Finding[]): { a: Finding[]; b: Finding[]; n: number } {
-  const same = pairFindings(as, bs, (x) => (x.floor ? `${x.head}\u0000${floorKey(x.floor)}` : undefined), false);
-  const heads = new Map<string, Finding[]>();
-  for (const y of same.b) if (y.floor) getOrPut(heads, y.head, () => []).push(y);
+function warnsOnPart(
+  whole: FloorShape,
+  part: FloorShape,
+  admit: (n: number) => boolean,
+): boolean | "unread" | undefined {
+  const original = floorMeasurement(whole);
+  const split = floorMeasurement(part);
+  if (!original || !split) return undefined;
+  const { cover } = original;
+  // Pay for scanning the other storey's cover and building its curves. faceCover charges
+  // the curve pairs and probes, and the piece and circle tests charge their own work.
+  if (!admit(cover.length + part.curves.length)) return undefined;
+  for (const room of cover) {
+    if (!admit(roomCurveCount(room) + (room.except?.length ?? 0))) return undefined;
+    for (const cut of room.except ?? []) if (!admit(cut.length)) return undefined;
+  }
+  const pieces: FacePiece[] = [];
+  const c = faceCover(split.wf, split.fi, cover, pieces, admit);
+  if (!c || c === "unafforded") return undefined;
+  const { minUnassignedM2, minFaceCoverRatio, minStandableMm } = DEFAULT_RULESET;
+  const enough = (area: number): boolean => area / 1_000_000 >= minUnassignedM2 - 1e-6;
+  if (!enough(c.unassigned)) return false;
+  if (1 - c.unassigned / c.area < minFaceCoverRatio - 1e-6) return true;
+  const free = unassignedPieces(pieces, admit);
+  if (free === "unafforded") return undefined;
+  if (free === "unread") return free;
+  for (const piece of free) {
+    if (!enough(piece.area)) continue;
+    const fits = holdsCircle(piece, minStandableMm, admit);
+    if (fits === null) return undefined;
+    if (fits) return true;
+  }
+  return false;
+}
+
+/**
+ * Match identical walled regions without intersecting them. Otherwise pair by the largest
+ * overlap of at least half the larger region. On a split or join count wholly contained
+ * pieces together, even covered ones. Only a piece that would also warn with the original
+ * rooms can carry a warning across a split, and only one of them does.
+ *
+ * All storeys share MAX_EVAL_STEPS. Charge every pair (MAX_ENCLOSURE_FACES per side),
+ * the other faces once per original, and the work of sharedFloor and warnsOnPart.
+ * An unread contour invalidates its storey, including earlier matches. Exhausting
+ * the shared allowance invalidates the comparison across all storeys.
+ */
+function pairFloors(as: Finding[], bs: Finding[]) {
+  const unread = new Set<number | undefined>();
+  const counts = new Map<number | undefined, number>();
+  const count = ({ out: { level } }: Finding) => {
+    counts.set(level, (counts.get(level) ?? 0) + 1);
+  };
+  const same = pairFindings(as, bs, (x) => (x.floor ? `${x.head}\u0000${floorKey(x.floor)}` : undefined), false, count);
   let left = MAX_EVAL_STEPS;
   const admit = (n: number): boolean => {
     left -= n;
     return left > 0;
   };
-  const contained = new Map<Finding, number>();
+  const heads = new Map<string, Finding[]>();
+  for (const y of same.b) if (y.floor) getOrPut(heads, y.head, () => []).push(y);
+  // Allow only round-off in the boundary integral (as in net-area.ts).
+  const inside = (area: number, shared: number): boolean => area - shared <= 1e-9 * area + 1e-3;
+  const contained = new Map<Finding, { area: number; parts: Set<FloorShape>; checked?: boolean }>();
   const near: Array<{ x: Finding; y: Finding; by: number; whole?: Finding }> = [];
   for (const x of same.a) {
     if (!x.floor) continue;
     for (const y of heads.get(x.head) ?? []) {
-      if (!admit(1)) break;
+      if (!admit(1)) return undefined;
       const s = sharedFloor(x.floor, y.floor!, admit);
+      if (s === undefined) return undefined;
+      if (s <= 0) continue;
       const [p, q] = [x.floor.area, y.floor!.area];
-      if (s === undefined || s <= 0) continue;
       const by = s / (p + q - s);
-      if (2 * s >= Math.max(p, q)) near.push({ x, y, by });
-      else {
-        const small = Math.min(p, q);
-        // Allow only round-off in the boundary integral (as in net-area.ts). A crossing face
-        // contributes nothing, even if its box fits. The pair step above pays for the candidate.
-        if (small - s > 1e-9 * small + 1e-3 || !admit(1)) continue;
-        const whole = p > q ? x : y;
-        contained.set(whole, (contained.get(whole) ?? 0) + s);
-        near.push({ x, y, by, whole });
+      const whole = p > q ? x : y;
+      const part = p > q ? y.floor! : x.floor;
+      if (!inside(part.area, s)) {
+        if (2 * s >= Math.max(p, q)) near.push({ x, y, by });
+        continue;
       }
+      if (!admit(1)) return undefined;
+      const group = getOrPut(contained, whole, () => ({ area: 0, parts: new Set<FloorShape>() }));
+      group.parts.add(part);
+      group.area += s;
+      near.push({ x, y, by, whole });
     }
   }
   near.sort((m, n) => n.by - m.by);
   const taken = new Set<Finding>();
+  let omitted = 0;
   for (const { x, y, whole } of near) {
-    if (whole && 2 * contained.get(whole)! < whole.floor!.area) continue;
-    if (!taken.has(x) && !taken.has(y)) taken.add(x).add(y);
+    const level = x.out.level;
+    if (unread.has(level) || taken.has(x) || taken.has(y)) continue;
+    if (whole) {
+      const group = contained.get(whole)!;
+      const floor = whole.floor!;
+      const part = (whole === x ? y : x).floor!;
+      // A second contained piece distinguishes a split from a mere resize, even when
+      // the larger piece meets half by itself. Never count a warned-about face twice.
+      const enough = () => 2 * group.area >= floor.area && group.parts.size > 1;
+      if (!group.checked && !enough()) {
+        group.checked = true;
+        for (const face of floorMeasurement(part)?.wf.faces ?? []) {
+          if (!admit(1)) return undefined;
+          if (group.parts.has(face) || !(face.area > 0 && face.area < floor.area)) continue;
+          const s = sharedFloor(floor, face, admit);
+          if (s === undefined) return undefined;
+          if (s <= 0 || !inside(face.area, s)) continue;
+          group.parts.add(face);
+          group.area += s;
+          if (enough()) break;
+        }
+      }
+      if (2 * group.area < floor.area) continue;
+      if (group.parts.size > 1) {
+        const warned = warnsOnPart(floor, part, admit);
+        if (warned === undefined) return undefined;
+        if (warned === "unread") {
+          unread.add(level);
+          omitted += counts.get(level) ?? 0;
+          continue;
+        }
+        if (!warned) continue;
+      }
+    }
+    taken.add(x).add(y);
+    count(x);
   }
+  const remaining = (x: Finding) => !taken.has(x) && (!x.floor || !unread.has(x.out.level));
   return {
-    a: same.a.filter((x) => !taken.has(x)),
-    b: same.b.filter((y) => !taken.has(y)),
-    n: same.n + taken.size / 2,
+    a: same.a.filter(remaining),
+    b: same.b.filter(remaining),
+    n: same.n + taken.size / 2 - omitted,
+    unread,
   };
 }
 
@@ -2254,8 +2388,51 @@ function pairUntold(untold: Finding[], told: Finding[]): { untold: Finding[]; to
   return { untold: untold.filter((x) => !taken.has(x)), told: left, n: taken.size };
 }
 
+interface VertexReport {
+  finding: Finding;
+  clause: number | "vertices";
+  vertices: readonly VertexSnap[];
+}
+
 /**
- * What the edit broke and healed (RM2.3, the locating part of PS4.6; RM9.271). First the findings about a
+ * Does the snap at this written index remain after pairing equal coordinates?
+ * Match repeated coordinates in source order. Only the displayed slots on either
+ * side need this answer, so scan the paid-for lists without indexing a long ring.
+ */
+function unmatchedVertex(ring: readonly VertexSnap[], other: readonly VertexSnap[], index: number): boolean {
+  const point = ring.find((p) => p.index === index);
+  if (!point) return false;
+  let copies = 0;
+  for (const p of ring) {
+    if (p.index > index) break;
+    if (p.x === point.x && p.y === point.y) copies++;
+  }
+  for (const p of other) {
+    if (p.x === point.x && p.y === point.y && --copies === 0) return false;
+  }
+  return true;
+}
+
+/** Keep only this side's new or healed reports. A detail can pair with a hidden
+ *  vertex. A changed total belongs only on the side with more snapped vertices. */
+function vertexDelta(side: VertexReport[], other: VertexReport[], out: Finding[]): number {
+  const opposite = other[0]?.vertices ?? [];
+  let same = 0;
+  for (const { finding, vertices, clause } of side) {
+    if (clause === "vertices") {
+      if (vertices.length > opposite.length) out.push(finding);
+      else if (vertices.length === opposite.length) same++;
+    } else if (unmatchedVertex(vertices, opposite, clause) && !unmatchedVertex(opposite, vertices, clause)) {
+      // After coordinate matches, two remaining snaps at this index still pair.
+      out.push(finding);
+    } else same++;
+  }
+  return same;
+}
+
+/**
+ * What the edit broke and healed (RM2.3, the locating part of PS4.6; RM9.271). Compare the full
+ * lists of snapped vertices per room with {@link vertexDelta}. Of the rest, the findings about a
  * piece of floor pair by that floor and by nothing else ({@link pairFloors}); then three passes, each over what the one before left:
  *  1. findings that say their element pair by channel, code, storey and that element (through the pairings
  *     of `keys`, so one follows its piece through a renumbering);
@@ -2277,7 +2454,7 @@ function diagnosticDelta(
   sentTo?: ReadonlyMap<ResolvedElement, readonly string[]>,
   upper?: UpperFindings,
   budget?: WhyBudget,
-): ImpactReport["diagnostics"] {
+): ImpactReport["diagnostics"] & { floorsOmitted: "budget" | ReadonlySet<number | undefined> | undefined } {
   // A storey with no partner of its own number keeps the names, and so does the lowest when its number is not
   // the same on both sides.
   const paired = lowestOf(A) === lowestOf(B) ? keys : undefined;
@@ -2315,6 +2492,7 @@ function diagnosticDelta(
     }
     return kept;
   };
+  const polygons = new Map<string, { a: VertexReport[]; b: VertexReport[] }>();
   const project = (side: Side): Finding[] => {
     const locators = new Map<number | undefined, ReturnType<typeof diagnosticLocator>>();
     const could = new Map<readonly ResolvedElement[], ReadonlySet<string>>();
@@ -2366,7 +2544,10 @@ function diagnosticDelta(
             stmts.set(at.copies, stmt);
           }
         }
-        const floor = ownerOfSpan(d.span)?.floor;
+        // Door and window widths pair separately from positions. For a polygon the
+        // displayed vertices can change even when none of the underlying snaps do.
+        const owner: SnapOwner = ownerOfSpan(d.span) ?? {};
+        const { floor, snapClause, vertices } = owner;
         const kept = keptLabels(d.level);
         const labels: string[] = [];
         if (kept.size > 0)
@@ -2389,10 +2570,11 @@ function diagnosticDelta(
           message: d.message,
           ...(d.level !== undefined ? { level: d.level } : {}),
           channel,
+          ...(snapClause === "exterior" || snapClause === "partition" ? { clause: snapClause } : {}),
         };
-        return {
+        const finding: Finding = {
           out,
-          head: `${channel}\u0000${out.code}\u0000${d.level ?? ""}`,
+          head: `${channel}\u0000${out.code}\u0000${d.level ?? ""}\u0000${snapClause ?? ""}`,
           ...(untold ? { could: pieces! } : { piece: at.element ? pieceOf(at.element) : "" }),
           stmt,
           ...(floor ? { floor } : {}),
@@ -2400,11 +2582,28 @@ function diagnosticDelta(
           spoken: !!sentTo || (!!above && d.level !== undefined && upper!.same.has(d.level)),
           labels: labels.join("\u0000"),
         };
-      });
+        if (vertices && (typeof snapClause === "number" || snapClause === "vertices")) {
+          const room = at.element ? finding.piece : owner.id;
+          const key = `${channel}\u0000${d.level ?? ""}\u0000${room}`;
+          const pair = getOrPut(polygons, key, () => ({ a: [], b: [] }));
+          (side === A ? pair.a : pair.b).push({ finding, clause: snapClause, vertices });
+          return undefined;
+        }
+        return finding;
+      })
+      .filter((x) => x !== undefined);
   };
   // The findings with the fewest statements to go to are matched first. The sort is stable.
   const all = { a: project(A).sort((p, q) => p.to.length - q.to.length), b: project(B) };
-  const zero = pairFloors(all.a, all.b);
+  const lostVertices: Finding[] = [];
+  const newVertices: Finding[] = [];
+  let sameVertices = 0;
+  for (const { a, b } of polygons.values()) {
+    // Count unchanged public reports once, even when one side lists a previously hidden snap.
+    sameVertices += Math.min(vertexDelta(a, b, lostVertices), vertexDelta(b, a, newVertices));
+  }
+  const floors = pairFloors(all.a, all.b);
+  const zero = floors ?? { ...all, n: 0 };
   const isFloor = (x: Finding): boolean => x.floor !== undefined;
   const one = pairFindings(
     zero.a.filter((x) => !isFloor(x)),
@@ -2480,13 +2679,15 @@ function diagnosticDelta(
         return pays(budget, chars, 2) ? d : { ...d, among: [], among_omitted: "budget" as const };
       });
   // What is left of the after side is new; the errors among the rest are why neither side resolves.
-  const [gone, came] = [zero.a.filter(isFloor), zero.b.filter(isFloor)];
+  const gone = floors?.a.filter(isFloor) ?? [];
+  const came = floors?.b.filter(isFloor) ?? [];
   const fresh = new Set(broke);
   const kept = sorted(all.b.filter((x) => x.out.severity === "error" && (!fresh.has(x) || matched.has(x))));
   return {
-    broke: sorted([...broke.filter((x) => !matched.has(x)), ...came]),
-    healed: sorted([...healed, ...gone]),
-    unchanged_count: unchanged,
+    floorsOmitted: !floors ? "budget" : floors.unread.size ? floors.unread : undefined,
+    broke: sorted([...broke.filter((x) => !matched.has(x)), ...came, ...newVertices]),
+    healed: sorted([...healed, ...gone, ...lostVertices]),
+    unchanged_count: unchanged + sameVertices,
     ...(kept.length > 0 ? { unchanged_errors: kept } : {}),
   };
 }
@@ -2659,7 +2860,7 @@ function keepDelta(A: Side, B: Side, budget: WhyBudget): ImpactKeeps {
     else if (r.holds && !p.holds) out.healed.push(row(x, grade, residual, p, r));
     else if (r.holds && p.holds) {
       const k = row(x, grade, residual, p, r);
-      if (k.changed.length > 0 || k.changed_omitted || moved) out.held.push(k);
+      if (flipped || k.changed.length > 0 || k.changed_omitted || moved) out.held.push(k);
       else out.unchanged_count++;
     } else out.unchanged_count++;
   }
@@ -2785,7 +2986,12 @@ const UNKNOWN_WORD: Partial<Record<ImpactUnknown["reason"], string>> = {
   budget: "not listed (step budget exhausted)",
 };
 
-function summaryOf(r: ImpactReport, budget: WhyBudget, roofs?: RoofDiff): string[] {
+function summaryOf(
+  r: ImpactReport,
+  budget: WhyBudget,
+  roofs?: RoofDiff,
+  floorsOmitted?: "budget" | ReadonlySet<number | undefined>,
+): string[] {
   const out: string[] = [];
   /** A row's own name, which the row's JSON has already: the copy here is paid for (RM9.513). */
   const own = (name: string): string => (pays(budget, name.length, 1) ? name : NOT_LISTED);
@@ -2850,7 +3056,7 @@ function summaryOf(r: ImpactReport, budget: WhyBudget, roofs?: RoofDiff): string
   const other = <T extends RoofChange | RoofWindowChange>(rows: readonly T[] | undefined): T[] =>
     (rows ?? []).filter((x) => omitted || !roofs?.lowest?.rows.has(x));
   const above = [
-    ...other(r.roofs).map((x) => `  ${roofName("roof", x)} ${roofDetail(x)}`),
+    ...other(r.roofs).map((x) => `  ${roofName("roof", x)} ${roofDetail(x, roofs!)}`),
     ...other(r.roof_windows).map((x) => `  ${roofName("roof window", x)} ${roofWindowDetail(x, roofs)}`),
   ];
   if (above.length > 0) {
@@ -2909,6 +3115,13 @@ function summaryOf(r: ImpactReport, budget: WhyBudget, roofs?: RoofDiff): string
         `  ${d.code}${d.element !== undefined ? ` on ${d.element}` : amongPhrase(d)}${d.level !== undefined ? ` (level ${d.level})` : ""}: ${d.message}`,
       );
   };
+  if (floorsOmitted === "budget") out.push("Unassigned floors not compared (comparison budget exhausted)");
+  else if (floorsOmitted) {
+    const level = floorsOmitted.values().next().value;
+    const where =
+      floorsOmitted.size > 1 ? ` on ${floorsOmitted.size} storeys` : level === undefined ? "" : ` on level ${level}`;
+    out.push(`Unassigned floors not compared${where} (could not trace the empty floor)`);
+  }
   diag("Broke", r.diagnostics.broke);
   diag("Healed", r.diagnostics.healed);
   out.push(`Unchanged diagnostics: ${r.diagnostics.unchanged_count}`);

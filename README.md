@@ -85,6 +85,7 @@ More plans from `examples/showcase/`:
 - **Exact.** Areas and reachability are computed, not estimated; the same text gives the same drawing, byte for byte.
 - **Change one line, see what moved.** Edit a number and just what depends on it moves; `impact --lock` proves the rest didn't.
 - **It checks itself.** An unreachable room or an opening off its wall comes back as a message with a code and a fix your AI can apply; checks other than reachability and area are advisory. [The checks →](https://archlang.uk/analysis) · [Error codes →](https://archlang.uk/errors)
+- **Record a deliberate warning.** Put `expect W_ROOM_TOO_SMALL reason "Meter cupboard"` before the room. The [warning](https://archlang.uk/analysis#expected-warnings) stays visible by default and still counts in scores. Use `--hide-expected` with `lint`, `validate` or `compile` to see a count instead. Strict checks and `next` skip that one finding. In `preview --review --json`, read the warning in `marks[].message` and the reason in `marks[].expectation.reason`.
 
 **What writing it as a language gives you.** Rooms, walls, doors and windows have names, so the compiler can measure each room and check how the rooms connect; some mistakes come back as a message with a code that points at the exact place in the text, often with a fix (other checks are advisory); the same text gives the same bytes every time, and `impact` shows which parts of the drawing a change moved. [More →](https://archlang.uk/#what-a-language-gives)
 
@@ -181,6 +182,10 @@ Save as `window.mjs` and run `node window.mjs`. Expect `light 1200 mm`, then
 `1000 pass` and `1400 reject`. The minimum is your rule. Both verdicts are expected.
 A source error prints its diagnostic and exits 1. If the window cannot be attributed
 to the workshop, the check stops with `unknown`.
+
+To tell repeated units apart, read `instance` on the window, door or cased opening
+returned by `describe()`. For example, `place wing() as west at (0,0)` gives the
+wing's windows `instance: "west"`. The plan-level window below has no `instance`.
 
 ```js
 import { compile, describe, formatDiagnostic } from "@chanmeng666/archlang";
@@ -303,7 +308,9 @@ draw("plain.svg", workshop);
 
 The package omits the longer examples, sample files and installed-host check in
 [`tools/extend-without-fork`](https://github.com/ChanMeng666/archlang/tree/main/tools/extend-without-fork).
-That link needs a connection and follows the development branch.
+The [receiver examples](https://github.com/ChanMeng666/archlang/tree/main/tools/receiver)
+count furniture, check a door order and read Plan JSON and GeoJSON in Python. They compare
+the hob warning in two npm releases. Both links need a connection and follow the development branch.
 
 </details>
 

@@ -12,8 +12,8 @@
  *
  * The set is every plan of `examples/` and `test/fixtures/` that writes no `double` door and whose
  * payload the same PR left byte-identical: 23 of the 40 (28 examples and 12 fixtures) that write
- * none. The other 17 moved for the PR's lint rules, not for the kind, each named in
- * `archlang-lab/plans/plan-soundness/research/2026-10-26-ps211e-as-built.md`: 15 examples were edited to
+ * none. The other 17 moved for the PR's lint rules, not for the kind. See “Corpus movement” in
+ * `f32afcb66:docs/plans/plan-soundness/research/2026-10-26-ps211e-as-built.md`. Of those, 15 examples were edited to
  * clear `W_HOB_UNDER_WINDOW`, `W_HOB_FRIDGE_GAP` (`garden-house` and `terrace-row` at exactly
  * 300 mm, inside the cited 305), `W_LEAF_TOO_WIDE` (`transit-hall` by becoming a `sliding` door)
  * or `W_DOORWAY_BLOCKED` read from the wall's face (PS2.54); `examples/relational.arch` was too,
@@ -144,7 +144,7 @@ suite("`double` door kind — the byte-identity law", () => {
 const MAIN_SOURCES: [path: string, payload: string, source: string, undo: [branch: string, main: string][]][] = [
   [
     "examples/bungalow.arch",
-    "be586274321073af830bf97982fe55767595d85c1d48dc0f0fe2e4e4460bb566", // RM9.299: fridge redrawn (was f1bd13e9). net room stamps and basis note (was 0eb546d4); CV13 (was 4125b726): example source edited (chairs added)
+    "0d76943eb767fbf63a7fdec1b2811a7234906c79395373339329811634937cfd", // RM9.621: the wall-thickness figures leave the floor for one line of words (was be586274). RM9.299: fridge redrawn (was f1bd13e9). net room stamps and basis note (was 0eb546d4); CV13 (was 4125b726): example source edited (chairs added)
     "6d1634cdcf91a19381c6e8b36be0412cf8c379a8913b66f139d83770a2c3552d", // CV13 (was f6ba848b): example source edited (chairs added)
     [
       // CV11-examples: undo the hob-landing edits first, so the rows below rebuild the same source.
@@ -168,8 +168,9 @@ const MAIN_SOURCES: [path: string, payload: string, source: string, undo: [branc
   ],
   [
     "examples/courtyard-house.arch",
-    "bc88d30d00ca157899af03cbbd15055df46615f49c420659c08bf373cf945cc5", // RM9.299: fridge redrawn (was fd11f154). Net stamp precision (was fd11f154). net room stamps and basis note (was 67e96843); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 9dc281ff); CV13 (was 657cad4c): example source edited (chairs added). RM9.45 round 4: half-up net rounding (was d60addb8)
-    "b38deef72b83dee87b8dec17a3788f9a3a2ce11b57d6ad4c1dcbf1b96d086d5b", // CV13 (was 0bc00da7): example source edited (chairs added)
+    "8b5d4e8983381ff5ebd465ba58486dca5ec01daf350824e4c622fc0208933981", // RM9.621: the wall-thickness figures leave the floor for one line of words (was bc88d30d). RM9.299: fridge redrawn (was fd11f154). Net stamp precision (was fd11f154). net room stamps and basis note (was 67e96843); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 9dc281ff); CV13 (was 657cad4c): example source edited (chairs added). RM9.45 round 4: half-up net rounding (was d60addb8)
+    // RM9.658: the rebuilt source includes the revised zone comment (was b38deef7).
+    "50d126427a31d6e25f32345559c151d5cc09937d3dda83583b78761bf4ff85d6", // CV13 (was 0bc00da7): example source edited (chairs added)
     [
       // CV11-examples: undo the hob-landing edits first, so the rows below rebuild the same source.
       [
@@ -212,7 +213,8 @@ const MAIN_SOURCES: [path: string, payload: string, source: string, undo: [branc
   ],
   [
     "examples/garden-house.arch",
-    "62defc036ba1eacee3d62b7e6e8459e179e9e104250f32123c38a043b6e326cb", // RM9.299: dryer, fridge redrawn (was 4855945e). RM9.299: the bicycle redrawn (was 19afc573); RM9.133: balcony rail written out on its three free sides, none along the door (was ab927347); single rounding of room stamps (was ab927347); net room stamps and basis note (was 55c7e209); SR7.74h: garden-house's patio table and umbrella moved 500 mm east and 400 mm north (was 98821f3c); SR7.74a: garden-house's patio table and umbrella moved off the overall chain (was 540ea2cf); SR7.73: lounger drawn along its length (was d7ca8d18); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 2ae03606); SR7.2: level 2 draws only a balcony, no ground, so it drops the lot line and its frame (was f35b0542); plan fix: lounger moved out of the dims band (SR7.1 review M2) (was 4db42caf); SR7.1 (was 9fd6720a; chains stand off the building, not the ground); SR7.37 (was a9cf2cb3; label mask); RM1.3a, see ./byte-identity-baseline.ts; RM9.2, see ./byte-identity-baseline.ts; CV14: example source edited (stairwell void added) (was f6ce8908). RM9.45 round 4: half-up net rounding (was fea317ea)
+    // RM9.667: round deducted stamps once (was 62defc03).
+    "c1217da28ef1988a9bb0e9094fef5d26b0c057b5a5aa35a144ce30fd852c716e", // RM9.299: dryer, fridge redrawn (was 4855945e). RM9.299: the bicycle redrawn (was 19afc573); RM9.133: balcony rail written out on its three free sides, none along the door (was ab927347); single rounding of room stamps (was ab927347); net room stamps and basis note (was 55c7e209); SR7.74h: garden-house's patio table and umbrella moved 500 mm east and 400 mm north (was 98821f3c); SR7.74a: garden-house's patio table and umbrella moved off the overall chain (was 540ea2cf); SR7.73: lounger drawn along its length (was d7ca8d18); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 2ae03606); SR7.2: level 2 draws only a balcony, no ground, so it drops the lot line and its frame (was f35b0542); plan fix: lounger moved out of the dims band (SR7.1 review M2) (was 4db42caf); SR7.1 (was 9fd6720a; chains stand off the building, not the ground); SR7.37 (was a9cf2cb3; label mask); RM1.3a, see ./byte-identity-baseline.ts; RM9.2, see ./byte-identity-baseline.ts; CV14: example source edited (stairwell void added) (was f6ce8908). RM9.45 round 4: half-up net rounding (was fea317ea)
     "a2bef9d82cdb3304100505ca64e496ac7c7075ce90eee73ed44a54ef31e423d1", // RM9.138: the example's comment on the derived rail corrected at the same length, and this digest reads the source text (was 30dd1aa3). RM9.133: balcony rail written out on its three free sides, none along the door (was d0f6cb97); SR7.74h: garden-house's patio table and umbrella moved 500 mm east and 400 mm north (was e6dc169b); SR7.74a: garden-house's patio table and umbrella moved off the overall chain (was e177dbc3); SR7.73: lounger drawn along its length (was 8c8d6738); plan fix: lounger moved out of the dims band (SR7.1 review M2) (was 847c9b74); source: RM1.4 writes the four snapped sizes (same length; was 7b0be7cc); CO.1 writes its snapped `against` sizes out, here and in the undo block: less those clauses the rebuilt source is main's, and the payload is unchanged (was 6ad0c1d8); CV14: example source edited (stairwell void added) (was 52ea7948)
     [
       // CV11-examples: undo the hob-landing edits first, so the rows below rebuild the same source.
@@ -236,7 +238,7 @@ const MAIN_SOURCES: [path: string, payload: string, source: string, undo: [branc
   ],
   [
     "examples/garden-loft.arch",
-    "6cbb83a3d4d381f2d31f23115d4465f415327227ee338c4e64bab81453467c99", // RM9.299: fridge redrawn (was f007f564). net room stamps and basis note (was dc48ea98); CV13 (was 869e2d6a): example source edited (chairs added)
+    "bbad4083970424309f87e6aecbfdead523e5ef183dfca714b8e13c0a66ddc9a7", // RM9.621: the wall-thickness figures leave the floor for one line of words (was 6cbb83a3). RM9.299: fridge redrawn (was f007f564). net room stamps and basis note (was dc48ea98); CV13 (was 869e2d6a): example source edited (chairs added)
     "f38979fb0d254c94527e2bdc97b3aace3e8391e0a3e1fe929da7dc6e7df5adb4", // CV13 (was e5124b3f): example source edited (chairs added)
     [
       // RM9.438: undo the basin's move off the shower first, so the rows below rebuild the same source.
@@ -285,7 +287,7 @@ const MAIN_SOURCES: [path: string, payload: string, source: string, undo: [branc
   ],
   [
     "examples/laneway-house.arch",
-    "15633b79b843668c1af61348458cf05d0acd9ec8cd6d29ba3d4cd4421c54e44d", // RM1.5b: the north arrow's last decimal rounds a half away from zero (was e7ff193e). RM9.299: fridge redrawn (was fecee67b). net room stamps and basis note (was ab7e0a2c); CV13 (was 4d5dee59): example source edited (chairs added)
+    "ee7e3aa51f5e41e0799e369dd07019ed7253c8ccbb9ac152d1e0fce994205e87", // RM9.621: the wall-thickness figures leave the floor for one line of words (was 15633b79). RM1.5b: the north arrow's last decimal rounds a half away from zero (was e7ff193e). RM9.299: fridge redrawn (was fecee67b). net room stamps and basis note (was ab7e0a2c); CV13 (was 4d5dee59): example source edited (chairs added)
     "a86cb33a28aeb327593519251b8edef5872fe606639867cbb0cd51612a5f3d44", // CV13 (was cd383a3a): example source edited (chairs added)
     [
       // CV11-examples: undo the hob-landing edits first, so the rows below rebuild the same source.
@@ -309,7 +311,8 @@ const MAIN_SOURCES: [path: string, payload: string, source: string, undo: [branc
   ],
   [
     "examples/practice-office.arch",
-    "aa88174d1e168e5892ad9325ea264bcd73d461156d69135290f6085001d37033", // RM9.299: fridge redrawn (was 5d30a853). single rounding of room stamps (was 5d30a853); net room stamps and basis note (was 3ea0ea96); SR7.37 (was e2fb1bc8; tag fill). RM9.45 round 4: half-up net rounding (was 432ef02f)
+    // RM9.667: round deducted stamps once (was 8e46d527).
+    "6baab4835df612d38bcc306af88028e9079318f39f640bc515090a317c81322b", // RM9.621: the wall-thickness figures leave the floor for one line of words (was aa88174d). RM9.299: fridge redrawn (was 5d30a853). single rounding of room stamps (was 5d30a853); net room stamps and basis note (was 3ea0ea96); SR7.37 (was e2fb1bc8; tag fill). RM9.45 round 4: half-up net rounding (was 432ef02f)
     "a9ce310bf0cf4c4fb19e2f6601234f341ffa32daefd22e9679971bc979940a0b",
     [
       // CV11-examples: undo the hob-landing edits first, so the rows below rebuild the same source.
@@ -490,7 +493,8 @@ const MAIN_SOURCES: [path: string, payload: string, source: string, undo: [branc
   ],
   [
     "examples/transit-hall.arch",
-    "68cfbc569dd2e4387ed3e438477d92824602b323cdf345cf4deb8d8f6a5537d8", // net room stamps and basis note (was 14ed0b47)
+    // RM9.651: 65.475 m² rounds to 65.48 in the unpaid zone and adds 0.01 to both totals (was e826ac6b).
+    "81200e0ac08e73cece8fea225fedc437e9e0f98b6a21061a6c751729fbe161dd", // RM9.621: the wall-thickness figures leave the floor for one line of words, and a room's name a figure had pushed aside goes back (was 68cfbc56). net room stamps and basis note (was 14ed0b47)
     "523c0f5bac7ee09915107b0595039e1c4d8b3378b4269636527e638ed6efdb16",
     [
       [

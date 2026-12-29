@@ -39,7 +39,7 @@ import { entranceInputs, entranceWays } from "../../analyze/entrance.js";
 import { solidFurniture } from "../../fixture-layers.js";
 import { clearWorldOf, measureClear } from "../../furniture-relation.js";
 import { approachGapMm, deficitMm, distPointToRect, mm, shortfall } from "../measure.js";
-import { fmt2, fmt3, fmtMessage } from "../../num-format.js";
+import { fmt2, fmt3, fmtMessage, fmtWritten } from "../../num-format.js";
 import { cite } from "../rule-ref.js";
 import { tightestCorner } from "../door-nib.js";
 import { inLineRunOf } from "../in-line-run.js";
@@ -50,7 +50,8 @@ import { pairReads } from "../pair-steps.js";
 import { pairAllowance, type StoreyAllowance } from "../storey-allowance.js";
 import { leavesSweepStair, stairReads } from "./stairs.js";
 import { blockedApproach } from "../clearance-measure.js";
-import { junctionLookup, keepouts, moveUnit, type OnRun, openingsOnRuns } from "./openings.js";
+import { jambsFit } from "../../geometry/arc.js";
+import { junctionLookup, keepouts, moveUnit, type OnRun, onRun, openingsOnRuns } from "./openings.js";
 import { pieceName } from "../../element-name.js";
 
 /** A second cause on the same door shares the first report's remedy. Keep this beside
@@ -238,7 +239,7 @@ export const swingObstructed: LintRule = {
       const diag: Diagnostic = {
         severity: "warning",
         code: "W_SWING_OBSTRUCTED",
-        ...at(d),
+        ...at(d, undefined, otherDoor?.id),
         message: `${clearanceOnly ? "Door swing clearance" : "Door swing is obstructed"} — ${cause}.`,
         hints: [
           ...(hang.hinge
@@ -311,7 +312,7 @@ export const swingObstructed: LintRule = {
         const clash: Diagnostic = {
           severity: "warning",
           code: "W_SWING_OBSTRUCTED",
-          ...at(d),
+          ...at(d, undefined, pair.door.id),
           message: `Door swing is obstructed — ${pair.cause}.`,
           hints: [`Move one of the two doors. The door whose swing it meets is \`${pair.door.id}\`.`],
         };
@@ -821,6 +822,7 @@ function doorChanges(ctx: LintContext, purse: "hang" | "pair" = "hang"): DoorCha
       return { on, ...(seen.clash ? { clash: seen.clash } : {}) };
     },
     paired(d, width) {
+      if (d.host?.arc && !jambsFit(d.host.arc, width, d.host.thickness, d.jambs)) return { clean: false };
       const change: DoorChange = { kind: "double", width };
       const left = leftEverywhere(d, change);
       if (left === false || "reasons" in left) return { clean: false };
@@ -1174,6 +1176,18 @@ function pocketFits(ctx: LintContext, d: RDoor): boolean {
   );
 }
 
+/** A run just shy of fitting must not read as a whole millimetre short, or as a fit. */
+function pocketDeficit(need: number, have: number) {
+  const gap = need - have;
+  if (gap >= 1) return deficitMm(need, have);
+  const short = fmt3(gap);
+  return {
+    required: fmtWritten(need),
+    available: fmtWritten(have),
+    short: short === "0" || short === "1" ? "less than 1" : short,
+  };
+}
+
 /**
  * A `pocket` door with nowhere for its panel to go.
  *
@@ -1230,18 +1244,24 @@ export const pocketRun: LintRule = {
         if (have >= need) continue;
         // Only offer the reverse when it is PROVED to work — never as a guess.
         const reversed = side === "left" ? "right" : "left";
-        const reverseFits = !pair && pocketRunMm(d, seg, openings, reversed) >= need;
+        const reverse = pair ? 0 : pocketRunMm(d, seg, openings, reversed);
+        const reverseFits = !pair && reverse >= need;
+        const run = pocketDeficit(need, have);
         const move = "Or move the door along its wall (`on <wall> at <pos>`) so the pocket lands on solid wall.";
         const lengthen = "Or lengthen the wall past the jamb by the shortfall.";
         const diag: Diagnostic = {
           severity: "warning",
           code: "W_POCKET_RUN",
           ...at(d),
-          message: `Pocket door has nowhere to slide${pair ? ` its ${side} leaf` : ""} — it needs ${mm(need)} mm of clear wall past the ${side} jamb but only ${mm(have)} mm is available on ${wallNamed(ctx, seg)} (${mm(shortfall(need, have))} mm short).`,
+          message: `Pocket door has nowhere to slide${pair ? ` its ${side} leaf` : ""} — it needs ${run.required} mm of clear wall past the ${side} jamb but only ${run.available} mm is available on ${wallNamed(ctx, seg)} (${run.short} mm short).`,
           hints: pair
             ? [move, lengthen, "Or use one leaf: `slide left` or `slide right`."]
             : [
-                `Slide it the other way — \`slide ${reversed}\`${reverseFits ? " (that run is long enough)" : " — though that run is no longer"}.`,
+                reverseFits
+                  ? `Slide it the other way — \`slide ${reversed}\` (that run is long enough).`
+                  : reverse === have
+                    ? `Both runs are ${run.short} mm short. The ${reversed} side cannot help because that run is no longer than the ${side} run.`
+                    : `The ${side} run is ${run.short} mm short and the ${reversed} run is ${pocketDeficit(need, reverse).short} mm short.`,
                 move,
                 lengthen,
                 "Narrowing the door is not offered as a fix: it rewrites the width you asked for to satisfy the check, and would head toward `W_DOOR_CLEARANCE`.",
@@ -1394,14 +1414,8 @@ export const doorClearance: LintRule = {
  *
  * ## On a curve
  *
- * The remaining wall is an **arc length, not a chord**, and the jambs are **radial** — so
- * the along-run coordinate comes from `arcOpeningVoid` (`src/geometry/arc-opening.ts`), which is built on
- * `arcAngleOffset`, the one rule in the codebase for "how far round is this?". Nothing
- * tessellates: the arc's facet count is a rendering decision and a measurement must not
- * move with it (the same reason a circular room's area is exact `piR^2`). The nib is
- * quoted at the wall's **centreline** radius — the datum the straight case projects onto
- * and the one `at <pos>` walks — so a concave nib is a little shorter at its inner face
- * and a convex one a little longer.
+ * Parallel jambs leave the shortest nib at the narrow face. Measure the arc to
+ * the corner there, then convert the move back to centreline station units.
  *
  * Kind-independent: a jamb is a jamb, whether the leaf swings, slides, folds or parks
  * overhead. No machine-applicable fix is offered — every remedy rewrites a number the
@@ -1430,6 +1444,10 @@ export const doorNearCorner: LintRule = {
       const worst = tightestCorner(d, view.run, wallSegs, need, view.owns);
       if (!worst) continue;
       const short = shortfall(need, worst.have);
+      const move =
+        seg.arc && d.jambs === "parallel"
+          ? Math.ceil((need - worst.have) / (1 - seg.thickness / (2 * seg.arc.r)) / (ir.grid || 1)) * (ir.grid || 1)
+          : short;
       out.push(
         cite(rules, "minCornerNibRatio", {
           severity: "warning",
@@ -1442,10 +1460,10 @@ export const doorNearCorner: LintRule = {
             `(${mm(short)} mm short).`,
           hints: [
             d._relation
-              ? `Move the door ${mm(short)} mm further from that corner along the wall: the position in \`${relationText(d._relation)}\` is the one number to change.`
+              ? `Move the door ${mm(move)} mm further from that corner along the wall: the position in \`${relationText(d._relation)}\` is the one number to change.`
               : isDerivedWall(ir.walls, seg)
-                ? `Move the door ${mm(short)} mm further from that corner along the wall: its \`at (x,y)\` is the one position to change.`
-                : `Move the door ${mm(short)} mm further from that corner — \`on ${seg.wallId} at <pos>\` measures along the run, so the position is the one number to change.`,
+                ? `Move the door ${mm(move)} mm further from that corner along the wall: its \`at (x,y)\` is the one position to change.`
+                : `Move the door ${mm(move)} mm further from that corner — \`on ${seg.wallId} at <pos>\` measures along the run, so the position is the one number to change.`,
             isDerivedWall(ir.walls, seg)
               ? "Or move the rooms so the corner moves away from the jamb: the wall is derived from them."
               : `Or lengthen wall "${seg.wallId}" past the door, so the corner moves away from the jamb instead.`,
@@ -1580,7 +1598,7 @@ export const leafAcrossDoorway: LintRule = {
         const diag: Diagnostic = {
           severity: "warning",
           code: "W_LEAF_ACROSS_DOORWAY",
-          ...at(a),
+          ...at(a, undefined, b.id),
           message:
             `In ${ctx.nameOf(room)}, the open leaf of ${toA} parks ${mm(hit.depth)} mm in front of ${toB} ` +
             `and leaves ${mm(hit.free)} mm of its ${mm(b.width)} mm doorway clear (${mm(need)} mm needed), ` +
@@ -1738,6 +1756,7 @@ function pairWidths(ctx: LintContext): (d: RDoor) => { width?: number; clash?: s
   /** Does every door of `group`, one storey's, still fit its wall, and its approach stay clear, all of them `width`
    *  wide? The storey they are on pays. */
   const fits = ({ ctx: at, doors: group }: DoorGroup, width: number): boolean | Short => {
+    if (group.some((e) => e.host?.arc && !jambsFit(e.host.arc, width, e.host.thickness, e.jambs))) return false;
     if (group.every((e) => e.width >= width)) return true;
     // Each door reads every opening for the other leaf of its pair and for its keep-outs, before and after, the
     // walls for their corners, and every piece for its approach, before and after.
@@ -1750,6 +1769,8 @@ function pairWidths(ctx: LintContext): (d: RDoor) => { width?: number; clash?: s
     // The statement's doors grow together, so each is read against the others as wide as they will be.
     const then = all.map((o) => {
       const el = wider.get(o.el);
+      // Reproject the chord at the inner radius. Its arc does not grow linearly with width.
+      if (el && o.seg.arc) return onRun(el, o.order, o.seg)!;
       const by = el ? (el.width - o.el.width) / 2 : 0;
       return el ? { ...o, el, lo: o.lo - by, hi: o.hi + by } : o;
     });
@@ -1827,6 +1848,7 @@ export const leafTooWide: LintRule = {
       if (leaf <= max) continue;
       const name = openingName(ctx, d);
       const ref = d._idAuthored === true ? `door "${d.id}"` : name;
+      const panels = d.host?.arc ? "use " : "make it a `sliding` or `bifold` door, or ";
       const { width: pair = null, clash } = kind === "double" ? {} : pairWidth(d);
       const what =
         kind === "double"
@@ -1840,8 +1862,8 @@ export const leafTooWide: LintRule = {
           message: `${name[0]!.toUpperCase()}${name.slice(1)} is ${what}; a swinging leaf is at most ${mm(max)} mm (${mm(leaf - max)} mm over), wider than a door is made to hang and swing.`,
           hints: [
             kind === "double"
-              ? `Narrow ${ref} to ${mm(atMost(2 * max))} mm or less (\`width ${mm(atMost(2 * max))}\`), or keep the width and make it a \`sliding\` or \`bifold\` door, or a cased \`opening\` if it needs no door.`
-              : `${pair === null ? `Narrow ${ref} to` : `Make ${ref} a pair of leaves, \`door double … width ${mm(pair)}\` (each leaf ${mm(pair / 2)} mm${pair / 2 > max ? `, still over ${mm(max)}: narrow it to ${mm(atMost(2 * max))} mm or less too` : pair > d.width ? ", the least that passes a person" : ""}) with no \`hinge\`, or narrow it to`} ${mm(atMost(max))} mm or less, or make it a \`sliding\` or \`bifold\` door, or a cased \`opening\` if it needs no door.`,
+              ? `Narrow ${ref} to ${mm(atMost(2 * max))} mm or less (\`width ${mm(atMost(2 * max))}\`), or keep the width and ${panels}a cased \`opening\` if it needs no door.`
+              : `${pair === null ? `Narrow ${ref} to` : `Make ${ref} a pair of leaves, \`door double … width ${mm(pair)}\` (each leaf ${mm(pair / 2)} mm${pair / 2 > max ? `, still over ${mm(max)}: narrow it to ${mm(atMost(2 * max))} mm or less too` : pair > d.width ? ", the least that passes a person" : ""}) with no \`hinge\`, or narrow it to`} ${mm(atMost(max))} mm or less, or ${panels}a cased \`opening\` if it needs no door.`,
             ...(clash ? [`A pair of leaves would do for ${ref} alone, but ${notTogether(clash)}`] : []),
           ],
         }),
@@ -1923,27 +1945,32 @@ function exitStripOf(ctx: LintContext, d: RDoor, roomId: string, push: number, p
   return { door: d, room: roomId, strip, depth, line, half, horiz };
 }
 
-/** What {@link exitApproachBlocked} reports of a strip: the first piece of `rects` it names, and the stretch left. */
+/** What {@link exitApproachBlocked} reports of a strip: the first piece of `rects` it names, and the stretch left.
+ *  `null` for clear, `undefined` when unread columns leave the answer unknown. Furniture alone
+ *  can prove the strip too narrow even then, with its stretch an upper bound. */
 function exitBlocker(
   ctx: LintContext,
   { door: d, strip, depth }: ExitApproachStrip,
   rects: readonly BBox[],
-): { i: number; stretch: number; need: number } | null {
+): { i: number; stretch: number; need: number; column: boolean; unread: boolean } | null | undefined {
   const inStrip = rects.flatMap((r, i) => (rectsOverlap(strip, r) ? [i] : []));
   if (inStrip.length === 0) return null;
-  const block = openingBlock(
-    d,
-    depth,
-    inStrip.map((i) => rects[i]!),
-  );
+  const inside = inStrip.map((k) => rects[k]!);
+  const block = openingBlock(d, depth, inside);
+  if (!block) return null;
+  const columns = approachColumns(ctx);
+  const gap = columns.gap(d, inside);
+  const unread = columns.unread();
+  if (unread) columns.file();
+  const stretch = Math.min(block.stretch, gap ?? d.width);
   // The door's width, up to a doorway's: a wide garden door keeps a way out while a
   // doorway's width of it is clear, as a wide cased opening does (`openingBlock`).
   const need = Math.min(d.width, DOORWAY_WIDTH_MM);
-  if (!block || block.stretch >= need) return null;
+  if (stretch >= need) return unread ? undefined : null;
   // The sibling's landing, on the inside: a piece in it is `W_DOORWAY_BLOCKED`'s.
   const own = doorLandingRect(d, ctx.rules.doorwayLandingMm)!;
   const i = inStrip.find((k) => !rectsOverlap(own, rects[k]!));
-  return i === undefined ? null : { i, stretch: block.stretch, need };
+  return i === undefined ? null : { i, stretch, need, column: stretch < block.stretch, unread };
 }
 
 /** Would `alt`, a changed `d`, be reported by {@link exitApproachBlocked} where `d` is not? Only a ruleset whose pull
@@ -1956,11 +1983,15 @@ function exitNewlyBlocked(ctx: LintContext, d: RDoor, alt: RDoor): boolean {
   const room = way?.between.find((id) => id !== EXTERIOR_NODE);
   if (room === undefined) return false;
   const rects = solidFurniture(ctx.furniture).map(rectOf);
-  const blocked = (x: RDoor): boolean => {
+  const blocked = (x: RDoor) => {
     const strip = exitStripOf(ctx, x, room, push, pull);
-    return strip !== null && exitBlocker(ctx, strip, rects) !== null;
+    return strip && exitBlocker(ctx, strip, rects);
   };
-  return blocked(alt) && !blocked(d);
+  const after = blocked(alt);
+  if (after === null) return false;
+  const before = blocked(d);
+  if (after === undefined || before === undefined) return true; // No unverified change.
+  return before === null;
 }
 
 /**
@@ -2013,7 +2044,7 @@ export const exitApproachBlocked: LintRule = {
     for (const strip of exitApproachStrips(ctx, push, pull)) {
       const { door: d, depth, line, half, horiz } = strip;
       const block = exitBlocker(ctx, strip, rects);
-      if (block === null) continue;
+      if (!block) continue;
       const { i, need } = block;
       const blocker = pieces[i]!;
       const br = rects[i]!;
@@ -2031,9 +2062,10 @@ export const exitApproachBlocked: LintRule = {
           severity: "warning",
           code: "W_EXIT_APPROACH_BLOCKED",
           ...ctx.at(d),
-          message: `"${gn}" stands ${mm(gap)} mm inside ${name} and leaves ${mm(block.stretch)} mm of its ${mm(d.width)} mm width clear: a way out needs ${mm(depth)} mm of clear floor in front of it, ${d.width > need ? `${mm(need)} mm wide` : "the door's full width"}.`,
+          message: `"${gn}" stands ${mm(gap)} mm inside ${name} and${block.column ? ", with the column at the threshold," : ""} leaves ${block.unread ? "at most " : ""}${mm(block.stretch)} mm of its ${mm(d.width)} mm width clear: a way out needs ${mm(depth)} mm of clear floor in front of it, ${d.width > need ? `${mm(need)} mm wide` : "the door's full width"}.`,
           hints: [
             `Move ${ref} ${mm(short)} mm further from the wall, so it stands ${mm(depth)} mm clear of the doorway, or slide it along the wall clear of the door's span.`,
+            ...(block.column ? ["Check the remaining span between columns at the threshold too."] : []),
             `Or move ${doorRef} along its wall (\`on <wall> at <pos>\`) so the floor in front of it is clear.`,
             `The ${mm(depth)} mm is the clear landing inside an exterior door: the International Residential Code R311.3's 36 in (914 mm) by default; under \`accessibility-advisory\`, the 2010 ADA Standards' Table 404.2.4.1 front approach, 1220 mm on the push side and 1525 mm on the pull side.`,
           ],

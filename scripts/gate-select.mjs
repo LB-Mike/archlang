@@ -8,11 +8,41 @@
  * through `.claude/hooks/local-gate.mjs` (`generatedArtifacts`: the table is TypeScript, which plain Node cannot
  * import). `test/gate-select.test.ts` pins it.
  */
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { generatedArtifacts as hookArtifacts } from "../.claude/hooks/local-gate.mjs";
-import { core3dModules } from "./import-closure.mjs";
-import { CODE, isTest, QUOTED, resolveSpec, SPEC, TEST_DIRS } from "./nearest-tests.mjs";
+import { core3dModules, importClosure } from "./import-closure.mjs";
+import { CODE, isTest, QUOTED, selectionInputs, SPEC, TEST_DIRS } from "./nearest-tests.mjs";
+
+// gen:all does not refresh the 3D assets. Their manifest hashes source text
+// (comments included) and each import relative to its plan's directory.
+export function assetNote(ROOT, touched) {
+  const name = "docs-site/public/3d/manifest.json";
+  const manifest = join(ROOT, name);
+  if (!touched.some((f) => f === name || f.startsWith("examples/")) || !existsSync(manifest)) return;
+  let rows;
+  try {
+    rows = JSON.parse(readFileSync(manifest, "utf8")).assets;
+  } catch {
+    throw new Error(`Resolve errors or conflict markers in ${name} before checking 3D asset sources.`);
+  }
+  if (!Array.isArray(rows)) throw new Error(`Restore the assets array in ${name}.`);
+  const paths = new Set(touched);
+  const stale = new Set();
+  const check = (file, expected) => {
+    if (!paths.has(file)) return;
+    const path = join(ROOT, file);
+    if (!existsSync(path) || createHash("sha256").update(readFileSync(path, "utf8")).digest("hex") !== expected)
+      stale.add(file);
+  };
+  for (const { source } of rows) {
+    if (source.external) continue;
+    check(source.path, source.sha256);
+    for (const dep of source.imports ?? []) check(posix.join(posix.dirname(source.path), dep.path), dep.sha256);
+  }
+  if (stale.size) return `3D asset sources changed (${[...stale].join(", ")}). Run npm run gen:3d-assets.`;
+}
 
 // ---- the always-run guards --------------------------------------------------------------------
 /**
@@ -65,22 +95,18 @@ export function listedDirs(text, scanned = SCANNED_DIRS) {
 }
 
 /** A test (each that `wanted` keeps) and the test-folder helpers it imports, breadth first. Scan each source once per pass. */
-export function* scansViaHelpers(ROOT, files, scan, wanted = () => true) {
-  const modules = files.filter((f) => TEST_DIRS.test(f) && CODE.test(f) && existsSync(join(ROOT, f)));
-  const text = new Map(modules.map((f) => [f, readFileSync(join(ROOT, f), "utf8")]));
-  const direct = new Map(modules.map((f) => [f, scan(text.get(f), f)]));
-  for (const t of modules.filter((f) => isTest(f) && wanted(f))) {
+export function* scansViaHelpers(ROOT, files, scan, wanted = () => true, inputs = selectionInputs(ROOT)) {
+  const modules = files.filter((f) => TEST_DIRS.test(f) && CODE.test(f) && inputs.exists(f));
+  const direct = new Map(modules.map((f) => [f, scan(inputs.text(f), f)]));
+  for (const t of modules.filter((f) => isTest(f) && wanted(f, inputs.text(f)))) {
     // Breadth-first over the helpers it imports; a test file is never a helper.
     const reached = new Set([t]);
     let frontier = [t];
     while (frontier.length > 0) {
       const next = [];
       for (const f of frontier) {
-        for (const m of text.get(f).matchAll(SPEC)) {
-          // Only a test-folder helper can contribute a scan. Skip core and package imports before stat.
-          if (!m[1].startsWith(".") || !TEST_DIRS.test(posix.join(posix.dirname(f), m[1]))) continue;
-          const dep = resolveSpec(ROOT, f, m[1]);
-          if (dep && direct.has(dep) && !isTest(dep) && !reached.has(dep)) {
+        for (const dep of inputs.helpers(f)) {
+          if (direct.has(dep) && !reached.has(dep)) {
             reached.add(dep);
             next.push(dep);
           }
@@ -88,7 +114,7 @@ export function* scansViaHelpers(ROOT, files, scan, wanted = () => true) {
       }
       frontier = next;
     }
-    yield { t, source: text.get(t), reached: [...reached], direct };
+    yield { t, source: inputs.text(t), reached: [...reached], direct };
   }
 }
 
@@ -99,9 +125,22 @@ export function* scansViaHelpers(ROOT, files, scan, wanted = () => true) {
  * recorded (`test/.durations.json`, cheapest first, so the cap buys the most guards), then by name.
  * Each is `{ file, why }`. `files` is the tracked and untracked file list.
  */
-export function scanningGuards(ROOT, dirs, files, scanned = SCANNED_DIRS, durations = readDurations(ROOT)) {
+export function scanningGuards(
+  ROOT,
+  dirs,
+  files,
+  scanned = SCANNED_DIRS,
+  durations = readDurations(ROOT),
+  inputs = selectionInputs(ROOT),
+) {
   const guards = [];
-  for (const { t, source, reached, direct } of scansViaHelpers(ROOT, files, (text) => listedDirs(text, scanned))) {
+  for (const { t, source, reached, direct } of scansViaHelpers(
+    ROOT,
+    files,
+    (text) => listedDirs(text, scanned),
+    undefined,
+    inputs,
+  )) {
     const hit = reached.find((f) => dirs.some((d) => direct.get(f).has(d)));
     if (!hit) continue;
     const listed = dirs.filter((d) => reached.some((f) => direct.get(f).has(d)));
@@ -116,15 +155,11 @@ export function scanningGuards(ROOT, dirs, files, scanned = SCANNED_DIRS, durati
 // A guard that lists a SOURCE folder (`TREE_ROOTS`) and asserts over every
 // file it finds: no CLI spawn, no escaper chain, the provenance walk. No import reaches it from the file that
 // broke it, and a folder this wide cannot join `SCANNED_DIRS` (a test that lists `test/fixtures` is not one).
-// They run in addition to the `--max` cap, up to `TREE_MAX_FILES` (a safety ceiling with room for the
-// five-tree change set plus a few new sub-second scanners): every one under
-// `TREE_FREE_SECS` recorded seconds, then the others within `TREE_MAX_SECS`. The table counts a file's import
-// and collect time (`test/durations-reporter.ts`), most of a scanner's seconds, so a refresh moves a cheap
-// scanner by tenths of a second; free of the budget, that can no longer cut one. The budget covers the
-// costliest set of 1-s-and-over scanners the test-time table's 15 s used to pick, collect included, times 1.3
-// (`BUDGET_PICKS` below, checked at every table refresh).
+// They run beyond the `--max` cap. Sub-second scanners cost no seconds, but still compete for
+// one of TREE_MAX_FILES slots. The table includes import and collect time (test/durations-reporter.ts).
+// BUDGET_PICKS below records the guards the seconds budget protects across table refreshes.
 export const TREE_ROOTS = ["src", "scripts", "eval", "test", "packages", ".claude", "playground", "editors"];
-/** Roots added after the caps were set (RM9.573): they rank no scanner lower, and one only they wake comes last. */
+/** Roots added after the caps were set (RM9.573). A scan only they wake comes last in tree rank. */
 const LATE_ROOTS = ["playground", "editors"];
 /** Roots a scanner may list by a folder below them (`playground/test`): it wakes for a change in that folder. */
 const BY_SUBFOLDER = ["src", ...LATE_ROOTS];
@@ -212,28 +247,14 @@ function capByCost(ordered, maxFiles, maxSecs) {
   return out;
 }
 
-/**
- * The scanner tests a change set wakes: those scanning a tree a changed code file sits in. Every one under
- * `TREE_FREE_SECS` goes in, then the others within `maxSecs` recorded seconds, all within the `maxFiles`
- * safety ceiling. Ranked: the fewest trees scanned first (every dedicated scanner gets in before one that
- * lists several trees), then the cheapest (a test the duration record does not list yet is costed at
- * `UNKNOWN_SCAN_SECS`), then by name. A scanner that no longer fits the budget is cut, and a cheaper one
- * after it may still go in. Each is `{ file, why, secs }`, in rank order.
- */
-export function treeGuards(
-  ROOT,
-  changed,
-  files,
-  maxFiles = TREE_MAX_FILES,
-  maxSecs = TREE_MAX_SECS,
-  durations = readDurations(ROOT),
-) {
+// Discovery depends on the paths, never their prices. A table refresh can try all scales on one scan.
+function treeCandidates(ROOT, changed, files, inputs) {
   const woken = TREE_ROOTS.filter((r) => changed.some((f) => touchesTree(r, f)));
   if (woken.length === 0) return [];
   const found = [];
   const tests = files.filter((f) => f.startsWith("test/") && !ALWAYS_GUARDS.includes(f));
   const scan = (text, file) => scannedTrees(text, file, changed);
-  for (const { t, reached, direct } of scansViaHelpers(ROOT, tests, scan)) {
+  for (const { t, reached, direct } of scansViaHelpers(ROOT, tests, scan, undefined, inputs)) {
     const scanned = new Set(reached.flatMap((f) => [...direct.get(f)]));
     const roots = [...scanned].filter((r) => woken.includes(r));
     if (roots.length > 0) {
@@ -243,23 +264,52 @@ export function treeGuards(
         breadth: [...scanned].filter((r) => !LATE_ROOTS.includes(r)).length,
         late: roots.every((r) => LATE_ROOTS.includes(r)),
         why: `scans ${roots.map((r) => `${r}/`).join(" and ")}`,
-        secs: durations[t] ?? UNKNOWN_SCAN_SECS,
       });
     }
   }
+  return found;
+}
+
+function pickScanners(candidates, maxFiles, maxSecs, durations) {
+  const found = candidates.map((g) => ({ ...g, secs: durations[g.file] ?? UNKNOWN_SCAN_SECS }));
   found.sort(
     (a, b) => Number(a.late) - Number(b.late) || a.breadth - b.breadth || a.secs - b.secs || (a.file < b.file ? -1 : 1),
   );
-  const free = found.filter((g) => g.secs < TREE_FREE_SECS).slice(0, maxFiles);
-  const taken = new Set(free);
+  // A calibrated scanner keeps its file priority on both sides of the free threshold.
+  // A stable sort preserves the tree rank for ties and for all uncalibrated scanners.
+  const charge = (g) => (g.secs < TREE_FREE_SECS ? 0 : g.secs);
+  const priority = (g) => (CALIBRATED_SCANNERS.has(g.file) ? charge(g) : Number.MAX_VALUE);
+  const order = [...found].sort((a, b) => priority(a) - priority(b));
+  const taken = new Set();
   let spent = 0;
-  for (const g of found) {
+  for (const g of order) {
     if (taken.size >= maxFiles) break;
-    if (g.secs < TREE_FREE_SECS || spent + g.secs > maxSecs) continue;
+    // Only a prefix of the paid scans can run. Backfilling a cheaper paid scan when a
+    // dearer one stops fitting can bring it back as prices rise. Free scans still fit.
+    const cost = charge(g);
+    spent += cost;
+    if (cost > 0 && spent > maxSecs) continue;
     taken.add(g);
-    spent += g.secs;
   }
   return found.filter((g) => taken.has(g));
+}
+
+/**
+ * The scanners woken by changed code, in rank order (late roots last, then fewest trees, seconds,
+ * name). Missing prices use UNKNOWN_SCAN_SECS. Allocate slots to calibrated scans first by
+ * charged cost, then to the rest in rank order. The paid prefix must fit maxSecs. Free scans
+ * still compete for a slot, including slots released when a paid scan goes over budget.
+ */
+export function treeGuards(
+  ROOT,
+  changed,
+  files,
+  maxFiles = TREE_MAX_FILES,
+  maxSecs = TREE_MAX_SECS,
+  durations = readDurations(ROOT),
+  inputs,
+) {
+  return pickScanners(treeCandidates(ROOT, changed, files, inputs), maxFiles, maxSecs, durations);
 }
 
 // ---- tests named after a changed module ------------------------------------------------------
@@ -342,10 +392,10 @@ export function fingerprintPaths(text) {
 }
 
 /** The paths `.gitleaksignore` names, with `/` separators; empty when the file cannot be read. */
-export function gitleaksExcluded(ROOT) {
+export function gitleaksExcluded(ROOT, inputs = selectionInputs(ROOT)) {
   let text = "";
   try {
-    text = readFileSync(join(ROOT, ".gitleaksignore"), "utf8");
+    text = inputs.text(".gitleaksignore");
   } catch {
     return new Set();
   }
@@ -357,10 +407,10 @@ export function gitleaksExcluded(ROOT) {
  * that is a tracked file or one of `gone` (a page deleted or renamed away, which the test may still name),
  * and each `skills/<name>/SKILL.md` when it lists `skills`.
  */
-export function docsFlagsReads(ROOT, files, gone = []) {
+export function docsFlagsReads(ROOT, files, gone = [], inputs = selectionInputs(ROOT)) {
   let text = "";
   try {
-    text = readFileSync(join(ROOT, DOCS_FLAGS), "utf8");
+    text = inputs.text(DOCS_FLAGS);
   } catch {
     return new Set();
   }
@@ -377,16 +427,16 @@ export function docsFlagsReads(ROOT, files, gone = []) {
  * read out of its text. The import graph ranks a guard by distance, so the capped list can cut it even
  * for a change to the very module it imports (#867). Empty when the guard cannot be read.
  */
-export function guardImports(ROOT, guard) {
-  let text = "";
+export function guardImports(ROOT, guard, gone = null, inputs = selectionInputs(ROOT)) {
+  let specs;
   try {
-    text = readFileSync(join(ROOT, guard), "utf8");
+    specs = inputs.specs(guard);
   } catch {
     return new Set();
   }
   const out = new Set();
-  for (const m of text.matchAll(SPEC)) {
-    const dep = resolveSpec(ROOT, guard, m[1]);
+  for (const spec of specs) {
+    const dep = inputs.resolve(guard, spec, gone);
     if (dep && !isTest(dep)) out.add(dep);
   }
   return out;
@@ -404,21 +454,19 @@ const TEXT_PROP = /(?:^|[\s{,(])(message|fix|hint|hints)\??\s*:/m;
 /** A comment line (`//`, `/*`, or a doc comment's ` * ` line): prose, never a property. */
 const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*)/;
 
-const closures = new Map();
 /** Every non-test module `guard` reaches through its imports, transitively (`guardImports` per step); memoised. */
-export function guardClosure(ROOT, guard) {
-  const key = `${ROOT}\0${guard}`;
-  const hit = closures.get(key);
+export function guardClosure(ROOT, guard, gone = null, inputs = selectionInputs(ROOT)) {
+  const hit = !gone && inputs.closures.get(guard);
   if (hit) return hit;
   const seen = new Set();
-  const queue = [...guardImports(ROOT, guard)];
+  const queue = [...guardImports(ROOT, guard, gone, inputs)];
   while (queue.length > 0) {
     const f = queue.pop();
     if (seen.has(f)) continue;
     seen.add(f);
-    for (const dep of guardImports(ROOT, f)) if (!seen.has(dep)) queue.push(dep);
+    for (const dep of guardImports(ROOT, f, gone, inputs)) if (!seen.has(dep)) queue.push(dep);
   }
-  closures.set(key, seen);
+  if (!gone) inputs.closures.set(guard, seen);
   return seen;
 }
 
@@ -428,12 +476,12 @@ export function guardClosure(ROOT, guard) {
  * outside a comment line, or a leading doc comment that mentions "message" or "hint". Only `src/` code
  * inside the guard's transitive import closure (`guardClosure`); a deleted or unreadable module composes nothing.
  */
-export function composesFixText(ROOT, f) {
+export function composesFixText(ROOT, f, inputs = selectionInputs(ROOT)) {
   if (!f.startsWith("src/") || !CODE.test(f)) return undefined;
-  if (!guardClosure(ROOT, FIX_TEXTS).has(f)) return undefined;
+  if (!guardClosure(ROOT, FIX_TEXTS, null, inputs).has(f)) return undefined;
   let text = "";
   try {
-    text = readFileSync(join(ROOT, f), "utf8");
+    text = inputs.text(f);
   } catch {
     return undefined;
   }
@@ -462,7 +510,7 @@ export function textGuardTrigger(guard, f, ctx) {
   if (guard === FIX_TEXTS) {
     if (isErrorCatalogue(f)) return "the error catalogue";
     if (f === "src/fix-producers.ts" || f === "src/lint-fix-producers.ts") return "the fix producers";
-    const composes = ctx.root === undefined ? undefined : composesFixText(ctx.root, f);
+    const composes = ctx.root === undefined ? undefined : composesFixText(ctx.root, f, ctx.inputs);
     if (composes) return composes;
     // Its imports are the whole core (`src/index.ts`, `src/lint.ts`): not a trigger of their own.
     return undefined;
@@ -486,11 +534,12 @@ export function textGuardTrigger(guard, f, ctx) {
  * a deleted or renamed-away one too (`gone`); those two also by a module they import directly. Each is
  * `{ file, why }`, the why naming the trigger.
  */
-export function textGuards(ROOT, changed, files, gone = []) {
+export function textGuards(ROOT, changed, files, gone = [], inputs = selectionInputs(ROOT)) {
   const ctx = {
-    excluded: gitleaksExcluded(ROOT),
-    docs: docsFlagsReads(ROOT, files, gone),
-    imports: new Map(TEXT_GUARDS.map((g) => [g, guardImports(ROOT, g)])),
+    inputs,
+    excluded: gitleaksExcluded(ROOT, inputs),
+    docs: docsFlagsReads(ROOT, files, gone, inputs),
+    imports: new Map(TEXT_GUARDS.map((g) => [g, guardImports(ROOT, g, null, inputs)])),
     root: ROOT,
   };
   const out = [];
@@ -622,6 +671,363 @@ export function wokenTests(changed, files, rules = WAKE_RULES) {
   return out;
 }
 
+// ---- published samples -----------------------------------------------------------------------
+// Match the input a test reads, not its filename. A recipe's plan, imported parts and replay data
+// belong together. Keep separate recipes independent even when both ship an example/plan.arch.
+const SAMPLE_INPUTS = [
+  { path: /^dataset\//, reads: /["'`][./]*dataset(?:\/|["'`])/ },
+  { path: /^playground\/src\/samples\.ts$/, reads: /\/samples\.[jt]s["']/ },
+  {
+    path: /^(?:examples\/.+\.arch|playground\/src\/examples\.ts)$/,
+    reads:
+      /\b(?:readFileSync|URL|join|resolve)\([^()\n]*["'`][./]*examples(?:\/|["'`])|playground\/src\/examples\.ts|docs-site\/examples\.md/,
+  },
+  {
+    path: /^(?:src\/cli\/(?:commands-meta|context-starter|templates)\.ts|scripts\/gen-llm-spec\.ts|spec\.llm\.md)$/,
+    reads: /\bLEAD_EXAMPLE\b|\/context-starter\.js|["']starter["']/,
+  },
+  {
+    path: /^(?:docs\/lessons\/.+\.arch|docs-site\/(?:[^/]+\.mjs|install\.md)|scripts\/repair-lesson\.ts)$/,
+    reads: /["'][./]*docs-site\/|\/repair-lesson\.js/,
+  },
+];
+const RECIPE = /^tools\/[^/]+\//;
+const SAMPLE_CHECKS = ["src/lint.ts", "src/finish.ts", "src/repair.ts"];
+
+/** Full-list expectations, including a strict CLI success, a recipe replay and a page's lint count.
+ * A filtered assertion on a single warning code does not promise a clean plan. */
+function expectsClean(text) {
+  if (text.includes("/replay.mjs") && (text.includes("strict: true") || text.includes("expect(problems("))) return true;
+  if (text.includes('"lint-clean", 0')) return true;
+  if (!/\blint\s*\(|--strict/.test(text)) return false;
+  const codes = /Set\(\s*lint\s*\(/.test(text);
+  const results = new Set();
+  // Assertions and their arguments often span lines. Keep a simple local binding to
+  // the whole lint result, but never treat a filtered subset as the whole list.
+  const statements = text.split(";");
+  return statements.some((s, i) => {
+    if (/["']validate["']/.test(s) && /["']--strict["']/.test(s))
+      return /\.status\s*\)\s*\.toBe\(\s*(?:0|EXIT\.OK)\s*\)/.test(s + (statements[i + 1] ?? ""));
+    const binding = /\b(?:const|let|var)\s+([\w$]+)\s*=/.exec(s);
+    if (binding) results.delete(binding[1]);
+    if (/\.filter\s*\(/.test(s)) return false;
+    if (binding && /^\s*(?:\w+\.)?lint\s*\(/.test(s.slice(binding.index + binding[0].length))) results.add(binding[1]);
+    if (!/\.to(?:(?:Strict)?Equal\(\s*\[\s*\]|(?:HaveLength|Be)\(\s*0)\s*(?:,\s*)?\)/.test(s)) return false;
+    if (/\bexpect\s*\(\s*(?:\w+\.)?lint\s*\(/.test(s) || (codes && /\bexpect\s*\(\s*codes\s*\(/.test(s))) return true;
+    const name = /\bexpect\s*\(\s*([\w$]+)(?:\.length)?\s*[,)]/.exec(s)?.[1];
+    return results.has(name);
+  });
+}
+
+// Keep the argument of lint (and a filter inside it) separate from a filter
+// on its return value. Collapse calls to a marker so a tuple can be split at
+// commas and expect's message can be ignored. The gate also runs before npm ci.
+function sampleShape(statement) {
+  const tokens = statement.match(/"([^"\\]|\\.)*"|'([^'\\]|\\.)*'|`([^`\\]|\\.)*`|[\w$]+|\S/g) ?? [];
+  let depth = 0;
+  let shape = "";
+  for (const [i, token] of tokens.entries()) {
+    if (depth) {
+      if (token === "(") depth++;
+      if (token === ")") depth--;
+    } else if (token === "(" && /^(?:lint|compile|filter|map|flatMap)$/.test(tokens[i - 1])) {
+      depth = 1;
+      shape += "@";
+    } else shape += /^["'`]/.test(token) ? "#" : token;
+  }
+  // Normalise only the parentheses around the awaited call. A filter on
+  // that result must remain visible to the full-list check below.
+  return shape.replaceAll(/(?<![\w$])\(awaitlint@\)/g, "lint@");
+}
+
+// Additional forms run only in spare sample slots. Do not replace an existing
+// reader with a newly discovered, cheaper one.
+function boundClean(text) {
+  if (!/\blint\s*\(/.test(text) || !/\.to(?:Be|HaveLength|(?:Strict)?Equal)/.test(text)) return false;
+  const results = new Map();
+  const unfiltered = (expr) => /\blint@/.test(expr) && !expr.includes(".filter@");
+  const whole = (expr) => {
+    if (!expr.startsWith("[")) return unfiltered(expr);
+    // A combined diagnostics array may filter a sibling spread, or filter
+    // the whole array after assembling it. Only the latter drops warnings.
+    const end = expr.lastIndexOf("]");
+    return end > 0 && !expr.slice(end).includes(".filter@") && expr.slice(1, end).split(",").some(unfiltered);
+  };
+  for (const part of text.split(";")) {
+    const binding = /\b(?:const|let|var)\s+(\[[^\]]*\]|[\w$]+)\s*(?::[^=]+)?=/.exec(part);
+    if (binding) {
+      const lhs = binding[1];
+      const value = sampleShape(part.slice(binding.index + binding[0].length)).replace(/^await/, "");
+      if (lhs.startsWith("[")) {
+        const names = lhs
+          .slice(1, -1)
+          .split(",")
+          .map((n) => n.trim());
+        const tuple = /^(?:Promise\.all\()?\[([^\]]*)\]/.exec(value)?.[1]?.split(",");
+        for (const [i, name] of names.entries()) {
+          const expression = tuple ? (tuple[i] ?? "") : value;
+          const rest = name.startsWith("...");
+          const kind = tuple || rest ? "all" : "first";
+          if (tuple || i === 0) results.set(rest ? name.slice(3) : name, whole(expression) ? kind : null);
+        }
+      } else results.set(lhs, whole(value) ? "all" : null);
+    }
+    if (!part.includes("expect")) continue;
+    const s = sampleShape(part);
+    const arg = /\bexpect\((?:await)?(\[[^\]]*\][^,)]*|[^,)]*)/.exec(s)?.[1];
+    if (!arg) continue;
+    const kind = results.get(arg.replace(/\.length$/, ""));
+    if (kind === "first" && /\.toBeUndefined\(\)/.test(s)) return true;
+    if ((kind === "all" || whole(arg)) && /\.to(?:(?:Strict)?Equal\(\[\]|(?:HaveLength|Be)\(0),?\)/.test(s))
+      return true;
+  }
+  return false;
+}
+
+function sampleChange(ROOT, src, gone, inputs) {
+  // A type-only edge through describe.ts would pull in the whole public entry. Follow values for
+  // behaviour, but also resolve missing paths for a deletion, as for the public type walk.
+  let by = src.find((f) => f.startsWith("src/lint/") || SAMPLE_CHECKS.includes(f));
+  if (!by && src.length) {
+    const deps = importClosure(ROOT, SAMPLE_CHECKS, {}, { inputs });
+    by = src.find((f) => deps.has(f));
+    if (!by && gone) {
+      for (const c of SAMPLE_CHECKS) {
+        const all = guardClosure(ROOT, c, gone, inputs);
+        by = src.find((f) => gone.has(f) && all.has(f));
+        if (by) break;
+      }
+    }
+  }
+  return by;
+}
+
+function publishedSamples(ROOT, touched, files, gone, snapshot) {
+  const src = touched.filter((f) => f.startsWith("src/"));
+  // A new graph hit must not reprioritise readers already triggered by a
+  // TypeScript change, a recipe or a dataset in the same diff.
+  const by = sampleChange(
+    ROOT,
+    src.filter((f) => f.endsWith(".ts")),
+    gone,
+    snapshot,
+  );
+  const more = by
+    ? undefined
+    : sampleChange(
+        ROOT,
+        src.filter((f) => !f.endsWith(".ts")),
+        gone,
+        snapshot,
+      );
+  const inputs = SAMPLE_INPUTS.map(({ path, reads }) => ({ reads, file: by ?? touched.find((f) => path.test(f)) }));
+  const lesson = by ?? more ?? touched.find((f) => /^docs\/lessons\/.+\.arch$/.test(f));
+  const recipes = new Map();
+  for (const f of touched) {
+    const dir = RECIPE.exec(f)?.[0];
+    if (dir && /\.(?:arch|json|mjs)$/.test(f)) recipes.set(dir, f);
+  }
+  if (!by && !more && !recipes.size && !inputs.some((s) => s.file)) return [];
+  const readsSample = (text) => {
+    let extra;
+    for (const { reads, file } of inputs) {
+      if (!(file || more) || !reads.test(text)) continue;
+      if (file) return { file };
+      extra = more;
+    }
+    for (const m of text.matchAll(/["'`][./]*(tools\/[^/"'`\s]+\/)/g)) {
+      const file = by ?? recipes.get(m[1]);
+      if (file) return { file };
+      extra = more;
+    }
+    if (lesson && /["'`][./]*docs\/lessons(?:\/|["'`])/.test(text)) extra = lesson;
+    if (extra) return { file: extra, extra: true };
+  };
+  const out = [];
+  // The gate's own test contains sample checks as fixture strings.
+  const requiredBy = (t) => REQUIRED_SAMPLES.has(t) && by;
+  const additional = new Set();
+  const wanted = (t, source) => {
+    if (t === "test/gate-select.test.ts") return false;
+    if (requiredBy(t) || snapshot.derive(t, expectsClean)) return true;
+    if (!(more && REQUIRED_SAMPLES.has(t)) && !/\blint\s*\(/.test(source)) return false;
+    additional.add(t);
+    return true;
+  };
+  for (const { t, reached, direct } of scansViaHelpers(ROOT, files, readsSample, wanted, snapshot)) {
+    const hits = reached.map((f) => direct.get(f)).filter(Boolean);
+    const hit = hits.find((h) => !h.extra) ?? hits[0];
+    const required = requiredBy(t) || (REQUIRED_SAMPLES.has(t) && more);
+    const input = required || hit?.file;
+    if (!input || (!required && additional.has(t) && !snapshot.derive(t, boundClean))) continue;
+    const extra = !requiredBy(t) && (additional.has(t) || !hit || !!hit.extra);
+    out.push({ file: t, why: `published sample checks depend on ${input}`, extra });
+  }
+  return out;
+}
+
+// Prices are in worker seconds, not wall time. The five mandatory checks took 61.5 s
+// together on Linux. Allow the same 1.3x headroom as BUDGET_SCALES, rounded up.
+export const SAMPLE_SECS = 80;
+const REQUIRED_SAMPLES = new Set([
+  "playground/test/samples.test.ts",
+  "test/cli-transform.test.ts",
+  "test/tools-extend-without-fork.test.ts",
+  "test/tools-reusable-parts.test.ts",
+]);
+// Local check:quick --only measurements (RM9.656), the slower of two runs rounded
+// up to a tenth. Extend-without-fork took 37.9 s
+// here against 7.3 s in the table, so use the local measurement as a floor.
+// Offline checks reuse these prices only when no other rule has selected the test.
+const SAMPLE_TIMES = {
+  "test/cli-new-template.test.ts": 8.3,
+  "test/cli-transform.test.ts": 12.6,
+  "test/stair-room-at-edge.test.ts": 41.6,
+  "test/tools-candidate-comparison.test.ts": 13.7,
+  "test/tools-dishwasher-door.test.ts": 36.5,
+  "test/tools-reusable-parts.test.ts": 13.5,
+  // Standalone check:quick --only times for missing offline checks (RM9.680).
+  "test/tools-bed-access.test.ts": 7.1,
+  "test/tools-stair-elevations.test.ts": 3.8,
+};
+
+function samplePrice(f, durations) {
+  const secs = durations[f] ?? SAMPLE_TIMES[f] ?? UNKNOWN_SECS;
+  return f === "test/tools-extend-without-fork.test.ts" ? Math.max(secs, 37.9) : secs;
+}
+
+function pickSamples(samples, surface, durations, budget) {
+  // Work in tenths so e.g. 1.1 + 2.2 fits exactly 3.3 recorded seconds.
+  const price = (f) => samplePrice(f, durations);
+  let left = Math.round(budget * 10) - (surface ? Math.round(price(surface) * 10) : 0);
+  const take = [];
+  const rest = [];
+  for (const g of samples) {
+    const secs = price(g.file);
+    if (!g.extra && REQUIRED_SAMPLES.has(g.file)) {
+      take.push(g);
+      left -= Math.round(secs * 10);
+    } else rest.push({ ...g, secs });
+  }
+  // Spend on all original readers first. A required name discovered only
+  // by a new edge has priority within the remaining slots.
+  const rank = (g) => (!g.extra ? 0 : g.surface || REQUIRED_SAMPLES.has(g.file) ? 1 : 2);
+  rest.sort((a, b) => rank(a) - rank(b) || a.secs - b.secs || (a.file < b.file ? -1 : 1));
+  const cut = [];
+  for (const g of rest) {
+    const cost = Math.round(g.secs * 10);
+    if (cost > left) cut.push(g);
+    else {
+      left -= cost;
+      take.push(g);
+    }
+  }
+  return { take, cut, left };
+}
+
+// ---- offline checks in tools/ -----------------------------------------------------------------
+// The same suite can exercise several commands (the remodel checks share one CLI bundle).
+// Discover the programs in the index, including a path deleted or renamed away. A suite is
+// named for the tool or the command. The wiring test checks the convention against the tree.
+export function toolChecks(files, gone = new Set()) {
+  const tracked = new Set(files);
+  const checks = new Map();
+  for (const path of new Set([...files, ...gone])) {
+    const m = /^tools\/([^/]+)\/((?:[\w-]+_)?check(?:_[\w-]+)?)\.(?:mjs|py)$/.exec(path);
+    if (!m) continue;
+    const command = `test/${m[2].replaceAll("_", "-")}.test.ts`;
+    const file = m[2] !== "check" && tracked.has(command) ? command : `test/tools-${m[1]}.test.ts`;
+    if (!tracked.has(file) || gone.has(file)) continue;
+    if (!checks.has(file)) checks.set(file, { file, dir: `tools/${m[1]}/`, programs: [] });
+    checks.get(file).programs.push(path);
+  }
+  return [...checks.values()];
+}
+
+// Include paths opened at runtime, including plans named by JSON cases, relative
+// imports inside those plans and paths from the repo root in Python helpers.
+function toolData(snapshot, inputs, file, dir, known, gone) {
+  for (const path of inputs) {
+    if (gone.has(path) || (path !== file && !path.startsWith("tools/"))) continue;
+    if (!CODE.test(path) && !/\.(?:py|arch|json)$/.test(path)) continue;
+    if (!snapshot.exists(path)) continue;
+    const text = snapshot.text(path);
+    for (const m of text.matchAll(QUOTED)) {
+      const p = m[1];
+      if (!/\.(?:arch|json|txt)$/.test(p)) continue;
+      for (const f of [p, posix.join(posix.dirname(path), p), posix.join(dir, p)]) {
+        if (known.has(f)) inputs.add(f);
+      }
+      // A suite may join a separate example directory and file name.
+      if (path === file && !p.includes("/")) {
+        for (const f of known) if (f.startsWith(dir) && f.endsWith(`/${p}`)) inputs.add(f);
+      }
+    }
+  }
+}
+
+/** Follow the suite and program imports in one value graph, including esbuild entry points. */
+export function offlineChecks(ROOT, files, touched, gone = new Set(), snapshot = selectionInputs(ROOT)) {
+  const aliases = {
+    "@chanmeng666/archlang": "src/index.ts",
+    "@chanmeng666/archlang-3d": "packages/archlang-3d/src/index.ts",
+  };
+  const graph = { gone, inputs: snapshot, cache: new Map(), entries: new Set(Object.values(aliases)) };
+  // An unstaged deletion stays in the index but is absent from gone if added after the merge base.
+  const checks = toolChecks(files, gone).filter(({ file }) => snapshot.exists(file));
+  const known = new Set([...files, ...gone]);
+  for (const check of checks) {
+    const { file, dir, programs } = check;
+    const text = snapshot.text(file);
+    const roots = [file, ...programs];
+    for (const m of text.matchAll(/\bentryPoints:\s*\[([^\]]*)\]/g)) {
+      for (const q of m[1].matchAll(QUOTED)) roots.push(q[1]);
+    }
+    if (programs.some((p) => p.endsWith(".py"))) {
+      for (const f of known) if (f.startsWith(dir) && f.endsWith(".py")) roots.push(f);
+    }
+    const inputs = importClosure(ROOT, roots, aliases, graph);
+    if (touched.some((f) => !CODE.test(f))) toolData(snapshot, inputs, file, dir, known, gone);
+    const by = touched.find((f) => inputs.has(f));
+    if (by) check.why = `${programs.join(", ")} for ${by}`;
+  }
+  return checks;
+}
+
+// Keep all prior picks. Buy only missing checks, cheapest first, in the unused part
+// of the named-test and published-sample budgets. Both charge tenths of a second.
+function pickTools(checks, held, named, sampleLeft, durations) {
+  const run = [];
+  const extra = [];
+  const cut = [];
+  const pending = [];
+  for (const check of checks) {
+    if (held.has(check.file)) run.push({ ...check, budget: "already selected" });
+    else if (check.why) pending.push({ ...check, secs: samplePrice(check.file, durations) });
+  }
+  let slots = NAMED_MAX_FILES - named.length;
+  let left = NAMED_MAX_SECS * 10 - named.reduce((n, g) => n + Math.round(g.secs * 10), 0);
+  pending.sort((a, b) => a.secs - b.secs || (a.file < b.file ? -1 : 1));
+  for (const check of pending) {
+    const cost = Math.round(check.secs * 10);
+    // Use the smaller remainder that fits, keeping the larger one for a dearer check.
+    if (cost <= sampleLeft && (slots === 0 || sampleLeft <= left || cost > left)) {
+      sampleLeft -= cost;
+      check.budget = "published samples";
+    } else if (slots > 0 && cost <= left) {
+      slots--;
+      left -= cost;
+      check.budget = "named tests";
+    } else {
+      cut.push(check);
+      continue;
+    }
+    run.push(check);
+    extra.push(check);
+  }
+  return { run, extra, cut, skipped: checks.length - run.length - cut.length };
+}
+
 // ---- hand-written expectations ----------------------------------------------------------------
 /**
  * The recorded seconds of the hand-written expectations a change takes beyond every other rule (RM9.573): room for
@@ -699,16 +1105,22 @@ const NAMES_PROFILE = /\bprofile\b\s*[:,}]/;
  * Each is `{ file, why, secs }`. `own`: it runs whatever the budget is (`OWN_SECS`). `pinned`: it holds a 64-hex pin
  * or reads one from a shared table, and its name does not start with the module's, so `digest:preview` runs it and the gate only names it.
  */
-export function handTests(ROOT, changed, files, related, durations = readDurations(ROOT)) {
+export function handTests(
+  ROOT,
+  changed,
+  files,
+  related,
+  durations = readDurations(ROOT),
+  inputs = selectionInputs(ROOT),
+) {
   const modules = changed.filter((f) => CODE.test(f) && !isTest(f) && !TEST_DIRS.test(f));
   if (modules.length === 0) return [];
   const reach = new Set(related);
   const median = medianSecs(durations);
   const tests = [];
   for (const file of files) {
-    if (!isTest(file) || !existsSync(join(ROOT, file))) continue;
-    const text = readFileSync(join(ROOT, file), "utf8");
-    tests.push({ file, text, secs: durations[file] ?? median, hex: pinsDigest(text), opens: openedPaths(file, text) });
+    if (!isTest(file) || !inputs.exists(file)) continue;
+    tests.push({ ...inputs.derive(file, handFacts), secs: durations[file] ?? median });
   }
   const queueOf = (list, why) =>
     list
@@ -756,9 +1168,17 @@ export function handTests(ROOT, changed, files, related, durations = readDuratio
       out.set(t.file, { file: t.file, why: t.why, secs: t.secs, own: own.has(t.file), pinned: t.pinned });
     else if (!t.pinned) had.pinned = false;
   };
+  // #2522 changed evaluation charges without changing the AF9 openings themselves.
+  // Give this known correspondence the first turn within HAND_SECS. Cheaper import
+  // walkers used to fill the queue before it reached the hand-written refusal costs.
+  const meter = modules.find((f) => /^src\/(?:ir|ir\/side-table-reads|resolve-full|decimal-reading)\.ts$/.test(f));
+  if (meter) {
+    const af9 = tests.find((t) => t.file === "test/af9-fixes.test.ts");
+    if (af9) add({ ...af9, why: `pins refusal step costs (${meter})`, pinned: false });
+  }
   for (let i = 0; queues.some((q) => i < q.length); i++) for (const q of queues) if (i < q.length) add(q[i]);
   for (const c of callers(
-    ROOT,
+    inputs,
     modules,
     tests.filter((t) => reach.has(t.file)),
   ))
@@ -784,18 +1204,26 @@ function exportedNames(text) {
   return out;
 }
 const NAMED_IMPORT = /\bimport\s+(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from\s*["'](?:\.|archlang|@chanmeng666\/)/g;
-/** Of `tests` (`{ file, text }`), those that import each export of `modules` by its name: `{ file, name, tests }`. */
-function callers(ROOT, modules, tests) {
+function handFacts(text, file) {
+  return { file, text, hex: pinsDigest(text), opens: openedPaths(file, text) };
+}
+
+function importedNames(text) {
+  const names = new Set();
+  for (const m of text.matchAll(NAMED_IMPORT))
+    for (const p of m[1].split(",")) names.add(p.trim().split(/\s+as\s+/)[0]);
+  return names;
+}
+
+/** Of `tests`, those that import each export of `modules` by its name: `{ file, name, tests }`. */
+function callers(inputs, modules, tests) {
   const users = new Map();
   for (const t of tests) {
-    const names = new Set();
-    for (const m of t.text.matchAll(NAMED_IMPORT))
-      for (const p of m[1].split(",")) names.add(p.trim().split(/\s+as\s+/)[0]);
-    for (const n of names) users.set(n, [...(users.get(n) ?? []), t]);
+    for (const n of inputs.derive(t.file, importedNames)) users.set(n, [...(users.get(n) ?? []), t]);
   }
   return modules.flatMap((file) => {
-    if (!existsSync(join(ROOT, file))) return [];
-    return [...exportedNames(readFileSync(join(ROOT, file), "utf8"))]
+    if (!inputs.exists(file)) return [];
+    return [...inputs.derive(file, exportedNames)]
       .filter((name) => users.has(name))
       .map((name) => ({
         file,
@@ -845,30 +1273,45 @@ export function corpusPins(exampleGuards, related, budgetSecs, durations = {}) {
 
 // ---- the 3D package's pins ---------------------------------------------------------------------
 /**
- * The recorded seconds of the 3D package's pins a change to the core's geometry takes (`pins3d`; card RM9.602). It
- * runs all of them but the dearest, `drawing`, on the table it was set with, about 35 s of the gate's own time.
+ * The recorded seconds of the 3D package's pins a change to the core's geometry, or to the package's own `src/`, takes
+ * (`pins3d`; cards RM9.602, RM9.629). For the core it runs all of them but the dearest, `drawing`, on the table it was
+ * set with, about 35 s of the gate's own time; for #2512's change to the package, 14 files in 56 s on their own.
  */
 export const PINS_3D_SECS = 100;
 const TESTS_3D = "packages/archlang-3d/test/";
+const SRC_3D = "packages/archlang-3d/src/";
 
 /**
  * The 3D package's tests that hold a pinned value (a 64-hex digest or a snapshot, in their own text or in a test
  * helper they import, `pins.ts`), when a changed file decides the core geometry they are built from
  * (`core3dModules`): the import graph ranks them past every cap, and CI went red on five branches for them.
+ * A changed module of the package's own `src/` wakes those of them that import it (`related`, the import-distance
+ * order), which that order cut too (`site-ground`, #2512; RM9.629).
  * Cheapest first while `budgetSecs` lasts. `held` are the files another rule runs already: they cost nothing here.
  * Returns `{ take, cut }`, each a list of `{ file, why, secs }`.
  */
-export function pins3d(ROOT, changed, files, durations, held = new Set(), budgetSecs = PINS_3D_SECS) {
+export function pins3d(
+  ROOT,
+  changed,
+  files,
+  durations,
+  held = new Set(),
+  budgetSecs = PINS_3D_SECS,
+  related = [],
+  inputs = selectionInputs(ROOT),
+) {
   const code = changed.filter((f) => f.startsWith("src/") && CODE.test(f));
-  const core = code.length === 0 ? new Set() : core3dModules(ROOT, files);
-  const by = code.find((f) => core.has(f));
+  const core = code.length === 0 ? new Set() : core3dModules(ROOT, files, inputs);
+  const byCore = code.find((f) => core.has(f));
+  const by = byCore ?? changed.find((f) => f.startsWith(SRC_3D) && CODE.test(f));
   if (by === undefined) return { take: [], cut: [] };
+  const reach = new Set(related);
   const pins = [];
   const tree = files.filter((f) => TEST_DIRS.test(f));
   const holds = (text) => HEX64.test(text) || SNAPSHOT_MATCHER.test(text);
-  for (const { t, reached, direct } of scansViaHelpers(ROOT, tree, holds, (f) => f.startsWith(TESTS_3D))) {
+  for (const { t, reached, direct } of scansViaHelpers(ROOT, tree, holds, (f) => f.startsWith(TESTS_3D), inputs)) {
     const at = reached.find((f) => direct.get(f));
-    if (at === undefined || held.has(t)) continue;
+    if (at === undefined || held.has(t) || (byCore === undefined && !reach.has(t))) continue;
     const why = `pins 3D geometry${at === t ? "" : ` via ${posix.basename(at)}`} (${by})`;
     pins.push({ file: t, why, secs: durations[t] ?? UNKNOWN_SECS });
   }
@@ -877,17 +1320,20 @@ export function pins3d(ROOT, changed, files, durations, held = new Set(), budget
   return { take, cut: pins.slice(take.length) };
 }
 
-export function readDurations(ROOT) {
+const parseDurations = (text) => JSON.parse(text);
+export function readDurations(ROOT, inputs = selectionInputs(ROOT)) {
   try {
-    return JSON.parse(readFileSync(join(ROOT, "test", ".durations.json"), "utf8"));
+    return inputs.derive("test/.durations.json", parseDurations);
   } catch {
     return {};
   }
 }
 
 // ---- the budget calibration -------------------------------------------------------------------
-/** The table scales the picks must survive: the table itself, and one as costly as the slowest runner (1.3x). */
+/** Price reports and the non-scanner checks use the table and the slowest runner (1.3x). */
 export const BUDGET_SCALES = [1, 1.3];
+// Reaching the 1 s cutoff or skipping an expensive file can change the picks between the endpoints.
+const SCANNER_SCALES = Array.from({ length: 31 }, (_, i) => (100 + i) / 100);
 
 const CALIBRATED_PINS = {
   "keep-digests": "keep rows across describe, compile and validate",
@@ -940,9 +1386,13 @@ export const BUDGET_PICKS = {
         "lint-provenance",
         "vocabulary-equivalence",
         "no-clock-assertions",
+        "dataset",
         "docs-fences",
         "no-replace-chain-escapers",
       ],
+      // Last required scale for this pick. Together the frozen guards cost exactly 55 s at
+      // 1.26x, 55.5 s at 1.27x and 56.7 s at 1.3x. Never change the selector's actual budget.
+      { dataset: 1.26 },
     ],
   ],
   // A changed module and the costliest of its named tests 10 s picked.
@@ -966,6 +1416,8 @@ export const BUDGET_PICKS = {
 /** A pick's test file: a bare name is `test/<name>.test.ts`, a path is itself. */
 export const pickPath = (n) => (n.includes("/") ? n : `test/${n}.test.ts`);
 
+const CALIBRATED_SCANNERS = new Set(BUDGET_PICKS.scanners.flatMap(([, , required]) => required.map(pickPath)));
+
 // The other, cheaper representatives from the calibration cover different contracts too.
 // This is a rank only. Reachability, pin detection and the caller's budget still apply to each.
 export const PIN_SURFACES = new Map(
@@ -982,48 +1434,89 @@ export const PIN_SURFACES = new Map(
 export const scaleTable = (durations, k) =>
   Object.fromEntries(Object.entries(durations).map(([f, s]) => [f, Math.round(s * k * 10) / 10]));
 
+/** Consecutive hundredths share a range. Keep gaps visible if a file slot changes hands. */
+function scannerRanges(scales) {
+  const ranges = [];
+  for (const k of scales) {
+    const last = ranges.at(-1);
+    if (last && Math.round((k - last.end) * 100) === 1) last.end = k;
+    else ranges.push({ start: k, end: k });
+  }
+  return ranges.map(({ start, end }) => (start === end ? `x${start}` : `x${start}–x${end}`)).join(", ");
+}
+
+/** Print the policy even on a checkout where a historical scanner is absent. */
+export function scannerExemptions() {
+  const lines = [];
+  for (const [name, , , through = {}] of BUDGET_PICKS.scanners) {
+    for (const [n, limit] of Object.entries(through)) {
+      const exempt = SCANNER_SCALES.filter((k) => k > limit);
+      if (exempt.length) lines.push(`${name} ${pickPath(n)} at ${scannerRanges(exempt)} (required through x${limit})`);
+    }
+  }
+  return lines;
+}
+
 /**
- * Every `BUDGET_PICKS` pick that no longer fits its budget at a `BUDGET_SCALES` scale, every sub-second
- * scanner cut below the ceiling on files, and the always-run guards once they pass `ALWAYS_MAX_SECS`, each as one line naming the file, the scale and the budget; [] when
- * all fit. `related` is the import-distance order from `BUDGET_PICKS.pinsFrom` (`nearestTests`), and
- * `exampleGuards` the corpus guards (`scanningGuards` over `examples/` by default). A pick the tree no longer
+ * Every `BUDGET_PICKS` pick that no longer fits its budget (scanners at each hundredth, the others
+ * at `BUDGET_SCALES`), every sub-second scanner cut below the ceiling on files, and the always-run
+ * guards once they pass `ALWAYS_MAX_SECS`. One line per scanner and trigger lists the affected
+ * scale ranges. Returns [] when all required picks fit. `related` is the import-distance order
+ * from `BUDGET_PICKS.pinsFrom` (`nearestTests`), and `exampleGuards` the corpus guards (`scanningGuards` over `examples/` by default). A pick the tree no longer
  * offers (deleted, renamed, no longer a scanner, a named test or a reached pin) is skipped: no budget picks it.
  * The optional `report` receives each calibrated pick's price, whether it fits or not.
+ * `info` receives losses among uncalibrated scanners picked at 1x, including an all-paths sweep.
  */
-export function budgetMisses({ ROOT, files, durations, related, exampleGuards, report }) {
-  const guards = exampleGuards ?? scanningGuards(ROOT, ["examples"], files, SCANNED_DIRS, durations);
+export function budgetMisses({ ROOT, files, durations, related, exampleGuards, report, info }) {
+  const inputs = selectionInputs(ROOT);
+  const guards = exampleGuards ?? scanningGuards(ROOT, ["examples"], files, SCANNED_DIRS, durations, inputs);
   const reach = new Set(related);
   const pinCandidates = new Set(guards.filter((g) => g.pins && reach.has(g.file)).map((g) => g.file));
   const fileOf = (l) => l.map((g) => g.file);
+  const scans = BUDGET_PICKS.scanners.map(([name, changed, required, through = {}]) => {
+    const candidates = treeCandidates(ROOT, changed, files, inputs);
+    const offered = new Set(fileOf(candidates));
+    const picks = new Map();
+    for (const n of required) if (offered.has(pickPath(n))) picks.set(pickPath(n), through[n] ?? Infinity);
+    return { name, candidates, picks, cuts: new Map(), losses: new Map() };
+  });
+  // All eligible paths together can displace a scan earlier than the five-tree change.
+  // This extra trigger has no requirements and never changes the check's exit status.
+  if (info)
+    scans.push({ name: "all-paths", candidates: treeCandidates(ROOT, files, files, inputs), losses: new Map() });
   const misses = [];
-  for (const k of BUDGET_SCALES) {
+  for (const k of SCANNER_SCALES) {
     const d = scaleTable(durations, k);
     // Use each selector's actual fallback for an unrecorded file. Report successes too, so a
     // refresh shows the prices behind a cut without changing the list of failures.
     const price = (group, file, fallback) =>
       report?.(`x${k} ${group}: ${file} ${(d[file] ?? fallback).toFixed(1)} s${d[file] == null ? " (estimate)" : ""}`);
+    const endpoint = BUDGET_SCALES.includes(k);
+    for (const { name, candidates, picks, cuts, losses } of scans) {
+      const got = new Set(fileOf(pickScanners(candidates, TREE_MAX_FILES, TREE_MAX_SECS, d)));
+      const required = new Set();
+      if (picks) {
+        if (endpoint) for (const f of picks.keys()) price(`scanner ${name}`, f, UNKNOWN_SCAN_SECS);
+        for (const [file, limit] of picks) if (k <= limit) required.add(file);
+        const free = candidates.filter((g) => (d[g.file] ?? UNKNOWN_SCAN_SECS) < TREE_FREE_SECS);
+        if (free.length <= TREE_MAX_FILES) for (const { file } of free) required.add(file);
+      }
+      // Track at most TREE_MAX_FILES per trigger. A required miss is already a failure.
+      if (info && k === 1) for (const file of got) if (!CALIBRATED_SCANNERS.has(file)) losses.set(file, []);
+      for (const [file, scales] of losses) if (!got.has(file) && !required.has(file)) scales.push(k);
+      for (const file of required) {
+        if (got.has(file)) continue;
+        if (!cuts.has(file)) cuts.set(file, []);
+        cuts.get(file).push(k);
+      }
+    }
+    if (!endpoint) continue;
     for (const f of ALWAYS_GUARDS) price("always", f, UNKNOWN_SCAN_SECS);
     const always = ALWAYS_GUARDS.reduce((sum, f) => sum + (d[f] ?? UNKNOWN_SCAN_SECS), 0);
     if (always > ALWAYS_MAX_SECS)
       misses.push(
         `x${k}: the always-run guards cost ${always.toFixed(1)} s, over ALWAYS_MAX_SECS (${ALWAYS_MAX_SECS} s)`,
       );
-    for (const [name, changed, want] of BUDGET_PICKS.scanners) {
-      const got = fileOf(treeGuards(ROOT, changed, files, TREE_MAX_FILES, TREE_MAX_SECS, d));
-      const all = fileOf(treeGuards(ROOT, changed, files, Infinity, Infinity, d));
-      for (const f of want.map(pickPath)) {
-        if (!all.includes(f)) continue;
-        price(`scanner ${name}`, f, UNKNOWN_SCAN_SECS);
-        if (!got.includes(f))
-          misses.push(
-            `x${k}: ${f}, a scanner the ${name} change set wakes, no longer fits TREE_MAX_SECS (${TREE_MAX_SECS} s) within TREE_MAX_FILES (${TREE_MAX_FILES})`,
-          );
-      }
-      const free = fileOf(treeGuards(ROOT, changed, files, Infinity, 0, d));
-      if (free.length <= TREE_MAX_FILES)
-        for (const f of free)
-          if (!got.includes(f)) misses.push(`x${k}: ${f}, a sub-second scanner the ${name} change set wakes, is cut`);
-    }
     const median = medianSecs(d);
     for (const [mod, t] of BUDGET_PICKS.named) {
       const f = pickPath(t);
@@ -1034,7 +1527,7 @@ export function budgetMisses({ ROOT, files, durations, related, exampleGuards, r
           `x${k}: ${f}, named after ${mod}, no longer fits NAMED_MAX_SECS (${NAMED_MAX_SECS} s) within NAMED_MAX_FILES (${NAMED_MAX_FILES})`,
         );
     }
-    const three = pins3d(ROOT, [BUDGET_PICKS.pins3dFrom], files, d);
+    const three = pins3d(ROOT, [BUDGET_PICKS.pins3dFrom], files, d, new Set(), PINS_3D_SECS, [], inputs);
     const taken = new Set(fileOf(three.take));
     const cut = new Set(fileOf(three.cut));
     for (const f of BUDGET_PICKS.pins3d) {
@@ -1052,6 +1545,18 @@ export function budgetMisses({ ROOT, files, durations, related, exampleGuards, r
           `x${k}: ${f}, a corpus pin a ${BUDGET_PICKS.pinsFrom} change reaches, no longer fits PIN_SECS (${PIN_SECS} s)`,
         );
   }
+  for (const { name, picks, cuts, losses } of scans) {
+    for (const [file, scales] of losses) {
+      if (scales.length) info(`${name} ${file} picked at x1, omitted at ${scannerRanges(scales)}`);
+    }
+    if (!cuts) continue;
+    for (const [file, scales] of cuts) {
+      const reason = picks.has(file)
+        ? `a scanner the ${name} change set wakes, no longer fits TREE_MAX_SECS (${TREE_MAX_SECS} s) within TREE_MAX_FILES (${TREE_MAX_FILES})`
+        : `a sub-second scanner the ${name} change set wakes, is cut`;
+      misses.push(`${scannerRanges(scales)}: ${file}, ${reason}`);
+    }
+  }
   return misses;
 }
 
@@ -1062,7 +1567,7 @@ export const FIRST_SECS = 1.5;
 /**
  * What the gate would run, as a pure function of the change set. `related` is the import-distance order
  * (`nearestTests`), `files` the tracked and untracked files, `gone` the paths the branch deleted or renamed
- * away (only the text guards read them). `mine` is the subset of `changed` this branch wrote itself, when it
+ * away (read by the text guards and release compatibility check). `mine` is the subset of `changed` this branch wrote itself, when it
  * also merges another branch (a train head); all of `changed` otherwise. Two parts:
  *   - capped by `max` (`--max`), together and in this order: the changed test files, the branch's own (`mine`)
  *     first, the directory-scanning guards an `examples/` or `docs/**\/*.md` change wakes, then the nearest
@@ -1070,15 +1575,19 @@ export const FIRST_SECS = 1.5;
  *   - beyond `max`: the always-run and triggered text guards, the tests `WAKE_RULES` wakes, named tests, tree
  *     scanners, corpus pins and the 3D package's pins (`pins3d`). Each rule has its own budget so a full scanner list leaves room for corpus pins.
  * A test `WAKE_RULES` wakes is only ever added: it leaves every other pick in place, and lengthens the gate.
- * Last, the hand-written expectations (`handTests`), which displace nothing either: each changed module's own tests
+ * Then the hand-written expectations (`handTests`), which displace nothing either: each changed module's own tests
  * first of all (`OWN_SECS`), the others within `handSecs`. Those that do not fit are `unrun`, and the 3D pins
  * that do not fit theirs `unrun3d`, for `check:quick` to name.
- * Returns `{ own, authored, woken, guards, guardPick, extras, picked, first, total, unrun, unrun3d }`; each extra is
- * `{ file, why, rule }`; `first` is the cheap whole-tree and text guards, which `check:quick` runs before the rest.
+ * Public surface and published sample checks share sampleSecs outside the ordinary slots.
+ * unrunSamples names the ones no rule runs. Release compatibility runs for
+ * changes to the core type entry graph or the test's imports, beyond all caps.
+ * Offline checks use spare named and sample budgets last. `tools` reports the selected, skipped and cut suites.
+ * Each extra is `{ file, why, rule }`. The cheap guards in `first` run before the rest.
  */
 export function planTests({
   ROOT,
   changed,
+  added = undefined,
   mine = changed,
   files,
   related,
@@ -1086,13 +1595,41 @@ export function planTests({
   max = 20,
   pinSecs = PIN_SECS,
   handSecs = HAND_SECS,
+  sampleSecs = SAMPLE_SECS,
   pins3dSecs = PINS_3D_SECS,
-  durations = readDurations(ROOT),
+  inputs = selectionInputs(ROOT),
+  durations = readDurations(ROOT, inputs),
 }) {
   // Charge these once, to their own budget, before any other rule spends a slot on them.
   const always = alwaysGuards(files, ROOT);
-  const candidates = files.filter((f) => !ALWAYS_GUARDS.includes(f));
-  const nearest = related.filter((f) => !ALWAYS_GUARDS.includes(f));
+  const touched = [...changed, ...gone];
+  const goneSet = gone.length ? new Set(gone) : null;
+  // Resolve against the graph itself. It also contains JS, other TS suffixes
+  // and imported data such as the MCP Playground library.
+  const sources = touched.filter((f) => !TEST_DIRS.test(f));
+  const inputOf = (root) => {
+    if (!sources.length) return undefined;
+    const deps = guardClosure(ROOT, root, goneSet, inputs);
+    const reaches = (f) => f === root || deps.has(f);
+    return sources.find((f) => f.endsWith(".ts") && reaches(f)) ?? sources.find(reaches);
+  };
+  const publicInput = inputOf("src/index.ts");
+  const surface = "test/public-surface.test.ts";
+  const surfaceInput = touched.find((f) => f === "docs/agents/public-surface.md") ?? publicInput;
+  const checkSurface = surfaceInput && files.includes(surface) && !goneSet?.has(surface);
+  const readers = publishedSamples(ROOT, touched, files, goneSet, inputs);
+  const extraSurface = checkSurface && surfaceInput === publicInput && !publicInput.endsWith(".ts");
+  if (extraSurface)
+    readers.push({ file: surface, why: `public surface reads ${surfaceInput}`, extra: true, surface: true });
+  const samples = pickSamples(readers, checkSurface && !extraSurface && surface, durations, sampleSecs);
+  // Reserve only the original selection. Removing a new reader here can
+  // turn a family into a small named group and evict an unrelated test.
+  const reserved = new Set([...ALWAYS_GUARDS, ...samples.take.filter((s) => !s.extra).map((s) => s.file)]);
+  if (checkSurface && !extraSurface) reserved.add(surface);
+  // Keep authored tests in their own step. Even a nearby sample or a directory scanner must
+  // leave its slot to the next ordinary test when it will run unconditionally.
+  const candidates = files.filter((f) => !reserved.has(f));
+  const nearest = related.filter((f) => !reserved.has(f) || (changed.includes(f) && !ALWAYS_GUARDS.includes(f)));
   const authored = nearest.filter((f) => changed.includes(f) && mine.includes(f));
   const own = [...authored, ...nearest.filter((f) => changed.includes(f) && !mine.includes(f))];
   const woken = SCANNED_DIRS.filter((s) => changed.some(s.touches));
@@ -1104,6 +1641,7 @@ export function planTests({
           candidates,
           SCANNED_DIRS,
           durations,
+          inputs,
         ).filter((g) => !own.includes(g.file))
       : [];
   const guardPick = guards.slice(0, Math.max(0, max - own.length));
@@ -1120,23 +1658,39 @@ export function planTests({
     }
   };
   addExtras("alwaysGuards", always);
-  addExtras("textGuards", textGuards(ROOT, changed, files, gone));
-  addExtras("namedTests", namedTests(changed, candidates, durations));
+  const ignore = "test/ignore-generators.test.ts";
+  if (added && files.includes(ignore) && !goneSet?.has(ignore))
+    addExtras("wakeRules", [{ file: ignore, why: `new path ${added} may match a generated-artifact pattern` }]);
+  if (reserved.has(surface)) addExtras("wakeRules", [{ file: surface, why: `public surface reads ${surfaceInput}` }]);
+  addExtras(
+    "publishedSamples",
+    samples.take.filter((s) => !s.extra),
+  );
+  addExtras("textGuards", textGuards(ROOT, changed, files, gone, inputs));
+  const named = namedTests(changed, candidates, durations);
+  addExtras("namedTests", named);
   addExtras("wakeRules", wokenTests(changed, candidates));
-  addExtras("treeGuards", treeGuards(ROOT, changed, files, TREE_MAX_FILES, TREE_MAX_SECS, durations));
-  if (changed.some((f) => f.startsWith("src/") && CODE.test(f))) {
+  addExtras("treeGuards", treeGuards(ROOT, changed, files, TREE_MAX_FILES, TREE_MAX_SECS, durations, inputs));
+  // With no remaining import hits, corpusPins' intersection is empty. Avoid a second
+  // scan of the same test folders after discovering the published samples.
+  if (nearest.length && changed.some((f) => f.startsWith("src/") && CODE.test(f))) {
     addExtras(
       "corpusPins",
-      corpusPins(scanningGuards(ROOT, ["examples"], candidates, SCANNED_DIRS, durations), nearest, pinSecs, durations),
+      corpusPins(
+        scanningGuards(ROOT, ["examples"], candidates, SCANNED_DIRS, durations, inputs),
+        nearest,
+        pinSecs,
+        durations,
+      ),
     );
   }
   const held = new Set([...capped, ...extras.map((e) => e.file)]);
-  const threeD = pins3d(ROOT, changed, candidates, durations, held, pins3dSecs);
+  const threeD = pins3d(ROOT, changed, candidates, durations, held, pins3dSecs, nearest, inputs);
   addExtras("pins3d", threeD.take);
   for (const g of threeD.take) held.add(g.file);
   const unrun = [];
   let handSpent = 0;
-  for (const g of handTests(ROOT, changed, candidates, nearest, durations)) {
+  for (const g of handTests(ROOT, changed, candidates, nearest, durations, inputs)) {
     if (held.has(g.file)) continue;
     // A module's own test pays while there is budget, so running it never lets a dearer test in before a later one.
     const fits = handSpent + g.secs <= handSecs && (g.own || !g.pinned);
@@ -1144,16 +1698,51 @@ export function planTests({
     if (fits || g.own) addExtras("handTests", [g]);
     else unrun.push(g);
   }
+  for (const s of samples.take) if (s.extra) addExtras(s.surface ? "wakeRules" : "publishedSamples", [s]);
+  // checkPublicTypes opens src/index.ts directly. The test also imports the MCP server and error
+  // catalogue. Follow both graphs, including type-only imports and re-exports.
+  // Add it after the capped picks so the usual test batch pays for it without displacing another test.
+  const compat = "test/release-compat.test.ts";
+  if (sources.length && files.includes(compat) && !capped.includes(compat) && !extras.some((e) => e.file === compat)) {
+    const by = publicInput ?? inputOf(compat);
+    if (by) addExtras("wakeRules", [{ file: compat, why: `release compatibility reads ${by}` }]);
+  }
+  const tools = pickTools(
+    offlineChecks(ROOT, files, touched, goneSet ?? new Set(), inputs),
+    new Set([...capped, ...extras.map((e) => e.file)]),
+    named,
+    samples.left,
+    durations,
+  );
+  addExtras("offlineChecks", tools.extra);
   const cheap = (e) =>
     e.rule === "alwaysGuards" ||
     ((e.rule === "textGuards" || e.rule === "treeGuards") && (durations[e.file] ?? UNKNOWN_SCAN_SECS) < FIRST_SECS);
   const first = extras.filter(cheap).map((e) => e.file);
-  const total = new Set([...related, ...guards.map((g) => g.file), ...extras.map((e) => e.file)]).size;
   const picked = [...extras.map((e) => e.file), ...capped];
+  const cuts = [...samples.cut, ...tools.cut].map((g) => g.file);
+  const total = new Set([...related, ...guards.map((g) => g.file), ...picked, ...cuts]).size;
   // The hand-written rule may still run one the 3D budget cut, and never names one the 3D rule names.
   const unrun3d = threeD.cut.filter((g) => !picked.includes(g.file));
-  const left = unrun.filter((g) => !unrun3d.some((c) => c.file === g.file));
-  return { own, authored, woken, guards, guardPick, extras, picked, first, total, unrun: left, unrun3d };
+  const reported = new Set([...picked, ...unrun3d.map((g) => g.file), ...tools.cut.map((g) => g.file)]);
+  const unrunSamples = samples.cut.filter((g) => !reported.has(g.file));
+  for (const g of unrunSamples) reported.add(g.file);
+  const left = unrun.filter((g) => !reported.has(g.file));
+  return {
+    own,
+    authored,
+    woken,
+    guards,
+    guardPick,
+    extras,
+    picked,
+    first,
+    total,
+    unrun: left,
+    unrun3d,
+    unrunSamples,
+    tools,
+  };
 }
 
 // ---- which deterministic CI steps a change set needs -----------------------------------------

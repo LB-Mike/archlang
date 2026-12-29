@@ -2,9 +2,91 @@
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-28
+
+### Fixed
+
+- With ArchLang 1.83.0, a door, window or cased opening across a smooth join between an arc
+  and a straight run of one wall now cuts through both runs in the 3D preview.
+  On the straight run, the scene records `jambForm: "parallel"` for this cut.
+  A door there omits the lining and casing, and a cased opening omits the casing.
+- In sections and elevations, the top level now includes the lining of a full-height
+  passage. Both drawings count clipped door, window and passage heads even when set to wall
+  height. Leave the head off a passage to let it end with the wall.
+- A stair or pitched roof hidden below ground no longer adds a construction note to the view.
+- A section now gives the distance the building extends past each end of the marked line,
+  rounded to the nearest millimetre, including on curved walls. Ends that round to zero are omitted.
+- In `roof-plan`, an exposed parapet gap now has a solid line even when the roof reaches
+  the inside face of the wall.
+- When a landing door starts at or above the next floor, the wall beneath it now stops at the
+  underside of that floor's slab. It used to extend into the slab.
+- Sections and elevations of shallow dormer roofs no longer show stray dots from very short
+  sloping lines.
+- Some sections and elevations that previously omitted pitched roofs now show them.
+
+## [0.20.0] - 2026-12-28
+
 ### Added
 
-- A garage door that writes `lift` (card RM9.340, asked for in #1980) opens in the preview the way it says: the panel
+- `Roof.walls` keeps the ordered supports of `roof overhang … wall (wn,we,ws,ww)`.
+  A listed flat roof uses the same height and warnings as a `roof polygon` with the same
+  outline. A wing can meet the main roof along any listed wall.
+  The schema of 0.19.0 rejects `Roof.walls`.
+
+### Fixed
+
+- `archlang3d roof-plan` clips wall tops at upper slabs, taller walls and roofs, and places
+  the wall level on a visible edge. A passage without a lintel exposes the ridge, while a
+  high window sill can still hide it. A gap in a parapet no longer implies a missing roof
+  when the roof reaches the inside face.
+- A chimney opening in the roof now clips the ridge, verge and roof window lines, including
+  where the house wall closes the flue. A higher coincident eave hides the lower level
+  even when the lower eave consists of two collinear edges.
+- `elevation` and `section` can draw more views that previously returned `E3D_VIEW_TOO_LARGE`
+  (#2545). Each attempt still has a work limit. If a drawing omits pitched roofs, the sheet
+  says so.
+
+## [0.19.0] - 2026-12-27
+
+### Changed
+
+- `WalkFloor.outdoorFaces()` reuses its first clipping result. The optional `outdoorOmission()` returns the bounds of all candidate dry tops in µm when the locator could not draw them all.
+- A curved doorway now has parallel jambs. Its lining and casing follow the curved head,
+  and a wall meeting just one face can leave room for the jamb lining. Scene3D openings
+  may carry `jambForm` (parallel or radial) and `hostCircle` (the centre and radius for
+  a radial opening crossing arcs).
+  The schema of 0.18.0 refuses these two fields.
+
+### Fixed
+
+- `archlang3d build --storey <n>` and `view --storey <n>` now name levels skipped because
+  they contain just a hidden roof, including when the number is out of range.
+  Both commands still count levels with visible nodes from the lowest, even with `view --roof`.
+  The combined GLB keeps those roofs.
+- GLB export tries up to 18 local origins if rounding to single precision would flatten or reverse a face.
+  All nodes except furniture share one origin across storeys so adjoining walls, windows and roofs stay together.
+  If all candidates lose faces, export keeps the one with the fewest losses. Each affected node records
+  `extras.archlang.float32LostFaces`. The `V-GLTF-02` result in `build --json` and `check --json`
+  reports their sum in `facts.float32LostFaces`. `build` warns with `W3D_GLB_PRECISION` and the number of faces.
+  With `--strict` it exits 2 with `E3D_STRICT` and writes nothing. Large integer storey numbers use decimal digits in node names.
+- A void flush with a nonrectangular slab or finish leaves it in place and records the missed cut.
+  A crossing void is reported and contact from outside is ignored. Short window rails leave room for glass.
+  Overlapping roof windows keep the first opening, allowing for rounding along rotated seams.
+  Rectangular floors lift only above 100 mm² of overlap. Each warning gives the pair's height difference (RM9.644).
+- The house with a stair behind the walls and an angled picket fence in [#2545](https://github.com/ChanMeng666/archlang/issues/2545)
+  now draws from both east and west. Sections through the flight can also fit within the same drawing limit
+  by reusing the parts outside the stair's sweep. When a view still exceeds the limit, the message can
+  point to the largest contributors and suggest what to simplify. Where a hidden stair is left out, the false marks it left on slanted fences go too. Thanks to @SunboX for reporting #2545.
+
+## [0.18.0] - 2026-12-27
+
+The peer range stays `^1.76.0`. What changes though the plan does not: the facts line of a replay in a plan with halls,
+storage and the like; the Scene3D, the mesh and the GLB of a plan where a wall ends in a round one; a few lines in the
+side views of low roofs; and where the visitor stops at the site's water. The panel that follows `lift` needs core 1.80.0.
+
+### Added
+
+- A garage door that writes `lift` (asked for in #1980) opens in the preview the way it says: the panel
   goes up the wall's inner face and turns level into the room, at the head for `standard`, the written length over it
   for `high`, and not at all for `vertical`. It is built in sections about 500 mm high (24 at most on either side of
   the turn, higher ones in a panel that would need more), with a joint where it turns, so no section of an open panel
@@ -13,6 +95,10 @@
   Scene3D has a new optional field, `lift`, on such a door alone, from the core's own figures; the schema of 0.17.0
   refuses a scene that has it. A door without the clause, and every door beside core 1.79.0 or earlier, is built and
   moves as before, byte for byte.
+- When the walk has a mesh, the optional `WalkFloor.outdoorFaces()` gives a map of the walk the dry outdoor tops at
+  floor level in plan coordinates (µm). Water cuts a hole in the terrace below it. A deck above the water stays on the
+  map. A face whose cut cannot be resolved is left off the map, as are the remaining faces if the cut budget runs out.
+  The route grid and where the visitor can walk are unchanged.
 
 ### Changed
 
@@ -26,10 +112,34 @@
 
 ### Fixed
 
-- A round standing wall and a straight standing wall that ends in it share their corners (card RM9.609). Each cut the curve into chords
-  for itself, so a sliver up to 2 mm deep was left between them that no wall owned, about 200 mm² at each joint of the
-  hexagon pavilion. The Scene3D, the mesh and the GLB of a plan with such a joint change; of the shipped plans these are
-  `aquarium`, `hexagon-pavilion` and `library-pavilion`.
+- The walk crosses a corridor with no `room` that stands over the site's water: a lake drawn under the whole house, a
+  stream that comes in through a wall. Since 0.17.0 such water stopped the visitor in the corridor, as a courtyard's pool
+  does, though the preview roofs it. Water within the walls still stops the visitor in a yard, and wherever the
+  preview builds no roof or storey over the place.
+- No wall shows in the board that closes a dormer's side on the line of a wing's eaves. 0.17.0 mended the
+  dormer's other sides and left this one. The wall ends behind the board and the board goes on over it.
+- A section or an elevation draws no line in the slit that rounding leaves between two solids on one sloping plane, as a
+  dormer's roof and the board under its side are. A stray line stood there, often twice. A sloping line
+  that was drawn in fragments beside itself is drawn once, and lines under 2 µm on a sheet at 1:50 are left out.
+  On roofs of about 0.2° and less a level line of a fraction of a millimetre can remain, where heights rounded to a
+  thousandth of a millimetre make steps of their own.
+- A round standing wall and a straight wall that ends in it share their corners, whether that wall stands or has
+  `status demolish`, and so does the piece of a doorway in the round wall where another wall ends. Each cut the curve
+  into chords for itself, so a sliver up to 2 mm deep was left between them that no wall owned, about 200 mm² at each
+  joint of the hexagon pavilion. The Scene3D, the mesh and the GLB of a plan with such a joint change; of the shipped
+  plans these are `aquarium`, `hexagon-pavilion` and `library-pavilion`, and in the Scene3D of `library` the outlines of
+  three openings. A plan without such a joint keeps its bytes. Doorways laid over each other keep the chords they had,
+  and so does a storey's round wall that walls taken down would give more than 100 corners more, or that stands on a
+  surveyed terrain. Where a garden wall ends in a round wall of the house, the slab is cut at the same points; on a
+  surveyed terrain, and where the garden walls would give the slab more than 100 corners more, it is not, and its edge
+  can stand up to 2 mm from the wall's.
+- The lining and the casing of an opening, a door's leaf, the parts of fences and railings, the stringers of a stair and
+  the room test beside a chimney round half a micrometre away from zero, as the Scene3D does. In a wall 100.001 mm thick
+  they stood 1 µm off its face on one side of the axis only, so a plan and its mirror image about x = 0 differed, and a
+  room drawn to the middle of such a wall could pass for a chimney. Only a length or a coordinate that falls on half a
+  micrometre changes.
+- The README says how a yard on lower ground is walked: the preview lays a yard within the walls at the storey's floor,
+  and the walk follows it there. The entry on terraces under 0.17.0 gave this as the walk's own doing.
 
 ## [0.17.0] - 2026-12-26
 

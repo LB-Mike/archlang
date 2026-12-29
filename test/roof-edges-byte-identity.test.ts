@@ -23,6 +23,7 @@
  * A digest here moving is a finding to explain before it is a diff to re-measure.
  */
 
+import { withoutExpect } from "./helpers/without-expect.js";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe as suite, expect, it } from "vitest";
@@ -80,7 +81,9 @@ const BASELINE: [string, string][] = WHOLE.digestFirst([
   ["inline:polygon", WHOLE.of("inline:legacy-polygon")],
   ["inline:polygon-rise", "94ca7c5a7baff9ee7ce3ade1a6e19a6abbd1bbec566f2ebadac1198da1c699b0"],
   ["inline:polygon-ridge", "4388091732654fb18754765112911c72df6f4f21448e02f0928d37e9719714e1"],
-  ["inline:edge-words-as-names", "d6345bf3e31d5a8c8ffef1cc35993b7512063165b7c094b608baa8e54c343d27"],
+  // RM9.637b (was d6345bf3). The tied 15% edit spanned the Verge/Edges split at x=3000 and made Edges unreachable.
+  // RM9.675 (was 5c1596b3). Hint only for the Verge/Edges split between the jambs.
+  ["inline:edge-words-as-names", "f5394147448036903a6f6fca49c97043a63d68133f0b8bcac161113a767a891e"],
   ["inline:malformed-polygon-roof", "0ba7ac9520c0538791f1ada59975a6ffa60a0f56600db556dec8e47617a0967d"],
   ["inline:edges-reassigned-after-roof", "e8c0df8662be99885eecfd517004d11f92da09f79aca00df469af5637acf21dd"],
   ["inline:edges-called-after-roof", "a7f4067e0f25f67889e29655a1b60749c33a9b6a0933c4423644a4ce228bd150"],
@@ -91,7 +94,8 @@ const MOVED: Record<string, { now: string; was: string }> = {
   "inline:malformed-polygon-roof": {
     // RM9.146 (was b78391e5): its `expected` gains `roof_window`, a new statement keyword; taking it back out gives b78391e5.
     // roof status (was cf09742d): its `E_PARSE.expected` gains `status`, a new roof clause; taking it back out of every `expected` gives cf09742d.
-    now: "0dab8a13f7dbd3f8c2a68ebf2426651210cb06fd51ecfecd496252f08af95d65",
+    // AF12b (was 0dab8a13, now 2d83fe07): `expect` can start a plan statement here. Removing it from `E_PARSE.expected` restores the old digest.
+    now: "2d83fe0779272121d1a8e46a56cbbfd3f59cda5a45800b92f6e50b38a1139912",
     was: "0ba7ac9520c0538791f1ada59975a6ffa60a0f56600db556dec8e47617a0967d",
   },
 };
@@ -129,6 +133,15 @@ const WITHOUT_NEW_WORD: CompilerApi = (() => {
 const ROWS = new Map(roofEdgesLawRows(ROOT).map((r) => [r.name, r]));
 
 suite("roof edges — the byte-identity law", () => {
+  it.each([["inline:malformed-polygon-roof", "0dab8a13f7dbd3f8c2a68ebf2426651210cb06fd51ecfecd496252f08af95d65"]])(
+    "%s: restores the pre-expect digest",
+    (name, was) => {
+      const row = ROWS.get(name)!;
+      const opts = row.dir ? { world: makeNodeWorld(row.dir) } : {};
+      expect(allStoreysDigestWithDiagnostics(withoutExpect(API), row.src, opts)).toBe(was);
+    },
+  );
+
   it("the table and the rows are the same set", () => {
     expect(BASELINE.map(([, name]) => name)).toEqual([...ROWS.keys()]);
   });
@@ -143,7 +156,7 @@ suite("roof edges — the byte-identity law", () => {
       expect(allStoreysDigestWithDiagnostics(API, row.src, opts)).toBe(moved ? moved.now : digest);
       if (moved) {
         expect(digest).toBe(moved.was);
-        expect(allStoreysDigestWithDiagnostics(WITHOUT_NEW_WORD, row.src, opts)).toBe(moved.was);
+        expect(allStoreysDigestWithDiagnostics(withoutExpect(WITHOUT_NEW_WORD), row.src, opts)).toBe(moved.was);
       }
     },
     30_000,

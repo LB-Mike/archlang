@@ -25,6 +25,7 @@ import type { NodeKind } from "../mesh/types.js";
 import type { Pt, Um } from "../scene3d/types.js";
 import { type LeftStair, leans } from "./foot.js";
 import { footedBands, footedEnvelope, footedLooks } from "./sloped.js";
+import { nearView } from "./near.js";
 
 /** A plan direction, as the sheet shows it: `up` is -y. Never a compass word (the plan has its own north). */
 export type Look = "up" | "down" | "left" | "right";
@@ -88,7 +89,7 @@ export interface Band {
  */
 export const SNAP_UM = 2;
 /** A face is in front of another only by more than this (µm): less is the rounding of their ends. */
-const NEARER_UM = 1;
+export const NEARER_UM = 1;
 
 const DIRECTION: Readonly<Record<Look, readonly [dx: number, dy: number]>> = {
   up: [0, -1],
@@ -247,6 +248,8 @@ export interface RawBand {
   pieces: Piece[];
   /** Where a sloping foot moves the band (card DS15): the same pieces at `z1`, their faces as they are there. */
   top?: Piece[];
+  /** Where a slit was closed in the band (`closeSlits`): what each cell's start passed over, at its foot and its top. */
+  shut?: { foot: Array<[Um, Um]>; top: Array<[Um, Um]> };
 }
 export interface RawEnvelope {
   solids: ReadonlyArray<{ s: Solid; cls: SolidClass }>;
@@ -320,20 +323,47 @@ function prepare(solids: readonly Solid[], view: View): Prepared {
   return { all, faces, cuts, grid, ends, zs };
 }
 
+/** Attributable looks only. Leave shared or unknown costs unassigned. */
+export type ViewCosts = Partial<Record<NodeKind, number>>;
+
+/** The exact plan that fit, including the choice of cached stretches in each band. */
+export interface PreparedView {
+  draw?: () => RawEnvelope;
+  /**
+   * Asks for the count of `near.ts`, for a view whose first count is over the limit: the same cells, worked out only
+   * where and over what they can differ (card RM9.668). Infinite where that is over the limit too.
+   */
+  near?: boolean;
+}
+
+export function account(costs: ViewCosts | undefined, kind: NodeKind | undefined, looks: number): void {
+  if (costs && kind) costs[kind] = (costs[kind] ?? 0) + looks;
+}
+
 /**
  * How many looks the envelope of `solids` takes: each face and cut once over every breakpoint stretch it spans
  * in every height of its solid, and each breakpoint once a band. No cell is made without one, so it bounds the
  * cells too; and it is counted before the first band is worked out.
  */
-export function viewLooks(solids: readonly Solid[], view: View, limit = Number.POSITIVE_INFINITY): number {
-  if (solids.some(leans)) return footedLooks(solids, view, limit);
+export function viewLooks(
+  solids: readonly Solid[],
+  view: View,
+  limit = Number.POSITIVE_INFINITY,
+  costs?: ViewCosts,
+  prepared?: PreparedView,
+): number {
+  if (prepared) prepared.draw = undefined;
+  if (prepared?.near) return nearView(solids, view, limit, prepared) ?? Number.POSITIVE_INFINITY;
+  if (solids.some(leans)) return footedLooks(solids, view, limit, undefined, costs, prepared);
   const { all, faces, cuts, grid, zs } = prepare(solids, view);
   let looks = Math.max(0, zs.length - 1) * grid.length;
   all.forEach(({ s }, i) => {
     let across = 0;
     for (const f of faces[i] as Face[]) across += f.i1 - f.i0;
     for (const c of cuts[i] as Span[]) across += c.i1 - c.i0;
-    looks += across * (indexOf(zs, s.z1) - indexOf(zs, s.z0));
+    const stretches = across * (indexOf(zs, s.z1) - indexOf(zs, s.z0));
+    account(costs, s.kind, stretches);
+    looks += stretches;
   });
   return looks;
 }

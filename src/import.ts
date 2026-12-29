@@ -14,7 +14,8 @@
  */
 
 import type { ComponentDef, ImportNode, PlanNode, Statement } from "./ast.js";
-import type { Diagnostic, Span } from "./diagnostics.js";
+import { LEVEL_SHARED_KINDS } from "./ast.js";
+import type { Diagnostic } from "./diagnostics.js";
 import type { Registry } from "./registry.js";
 import type { World } from "./world.js";
 import { offsetToLineCol } from "./diagnostics.js";
@@ -127,7 +128,7 @@ function bindingsOf(body: Statement[], registry: Registry): Statement[] {
       case "if": {
         const then = bindingsOf(s.then, registry);
         const els = s.else ? bindingsOf(s.else, registry) : [];
-        if (then.length > 0 || els.length > 0) out.push({ ...s, then, ...(els.length > 0 ? { else: els } : {}) });
+        if (then.length > 0 || els.length > 0) out.push({ ...s, then, ...(s.else ? { else: els } : {}) });
         break;
       }
     }
@@ -141,6 +142,26 @@ const inWholeFile =
   (registry: Registry) =>
   (s: Statement): boolean =>
     s.kind !== "level" && registry.byKind.get(s.kind)?.planLevelOnly === undefined;
+
+/** Potential drawing, independent of whether a branch runs. A call may draw through a helper. */
+function canDraw(s: Statement): boolean {
+  switch (s.kind) {
+    case "error":
+      // A statement the parser could not read might have drawn something.
+      return true;
+    case "zone":
+    case "for":
+    case "while":
+      return s.body.some(canDraw);
+    case "if":
+      return s.then.some(canDraw) || (s.else?.some(canDraw) ?? false);
+    case "strip":
+      return s.rooms.length > 0;
+    default:
+      // The non-drawing statements allowed beside levels (including bindings and keeps).
+      return !LEVEL_SHARED_KINDS.includes(s.kind);
+  }
+}
 
 /** A module's top-level statements its whole-file component leaves out and no other rule says so: the
  *  plan-level-only elements, each as its author names it (`section A`). */
@@ -193,9 +214,13 @@ function reportMarksLeftOut(
 
 /** One loaded module: the components it exports, plus the whole-file body it *is*. */
 interface Module {
+  /** The source actually parsed, for legacy diagnostic positions without another World read. */
+  src: string;
   comps: CompMap;
   /** The module's own top-level statements — the body of its implicit whole-file component. */
   body: Statement[];
+  /** Checked once per linked module, however many whole-file aliases it has. */
+  drawable?: boolean;
   /** How many imperial literals the module's source holds ({@link PlanNode.imperial}). */
   imperial?: number;
 }
@@ -245,7 +270,7 @@ function loadModule(
   world: World,
   registry: Registry,
   diagnostics: Diagnostic[],
-  atSpan: Span | undefined,
+  diag: (code: string, message: string) => void,
   stack: Set<string>,
   cache: Map<string, Module | null>,
   parseModule: typeof parse,
@@ -253,12 +278,7 @@ function loadModule(
   const cached = cache.get(path);
   if (cached !== undefined) return cached;
   if (stack.has(path)) {
-    diagnostics.push({
-      severity: "error",
-      code: "E_IMPORT_CYCLE",
-      message: `Cyclic import of module "${path}"`,
-      span: atSpan,
-    });
+    diag("E_IMPORT_CYCLE", `Cyclic import of module "${path}"`);
     return null;
   }
   const src = world.read(path);
@@ -266,16 +286,8 @@ function loadModule(
     // A World that REFUSED the module (outside its root, not `.arch`, too large) says so with
     // its own catalogued code; every other miss is "not found".
     const refused = world.refusal?.(path);
-    diagnostics.push(
-      refused
-        ? { severity: "error", code: refused.code, message: refused.message, span: atSpan }
-        : {
-            severity: "error",
-            code: "E_IMPORT_NOT_FOUND",
-            message: `Cannot resolve imported module "${path}"`,
-            span: atSpan,
-          },
-    );
+    if (refused) diag(refused.code, refused.message);
+    else diag("E_IMPORT_NOT_FOUND", `Cannot resolve imported module "${path}"`);
     cache.set(path, null);
     return null;
   }
@@ -291,12 +303,7 @@ function loadModule(
       const at = d.span ? offsetToLineCol(src, d.span.start) : undefined;
       const where = at ? `${path}:${plainDigits(at.line)}:${plainDigits(at.col)}` : path;
       const code = d.code ?? "E_PARSE";
-      diagnostics.push({
-        severity: "error",
-        code: "E_IMPORT_PARSE",
-        message: `In module "${path}": ${code} at ${where} (run \`archlang explain ${code}\`)`,
-        span: atSpan,
-      });
+      diag("E_IMPORT_PARSE", `In module "${path}": ${code} at ${where} (run \`archlang explain ${code}\`)`);
     } else if (d.code === "W_WHILE_DEPRECATED" || d.code === "W_REASSIGN_DEPRECATED") {
       // W7: forwarded (unlike every other module warning) because the deprecation is
       // about the LANGUAGE FORM, not this plan's own content — an importer should still
@@ -327,12 +334,15 @@ function loadModule(
     bindingsByDef.set(linked, bindings);
     comps.set(k, linked);
   }
-  if (plan) {
-    for (const imp of plan.imports)
-      mergeImport(comps, imp, dirOf(path), world, registry, diagnostics, stack, cache, parseModule);
-  }
+  for (const imp of plan?.imports ?? [])
+    mergeImport(comps, imp, path, world, registry, diagnostics, stack, cache, parseModule);
   stack.delete(path);
-  const mod: Module = { comps, body: plan ? plan.body : [], ...(plan?.imperial ? { imperial: plan.imperial } : {}) };
+  const mod: Module = {
+    src,
+    comps,
+    body: plan?.body ?? [],
+    imperial: plan?.imperial,
+  };
   cache.set(path, mod);
   return mod;
 }
@@ -342,7 +352,7 @@ function loadModule(
 function mergeImport(
   target: CompMap,
   imp: ImportNode,
-  baseDir: string,
+  importer: string | undefined,
   world: World,
   registry: Registry,
   diagnostics: Diagnostic[],
@@ -350,60 +360,43 @@ function mergeImport(
   cache: Map<string, Module | null>,
   parseModule: typeof parse,
 ): boolean {
-  const r = resolveSpec(imp.spec, baseDir);
-  if ("error" in r) {
-    diagnostics.push({ severity: "error", code: "E_IMPORT_BAD_SPEC", message: r.error, span: imp.span });
+  // These offsets identify the statement in its importer, even if the target cannot be read.
+  const site = { span: imp.span, ...(importer !== undefined ? { file: importer } : {}) };
+  const diag = (code: string, message: string) => {
+    diagnostics.push({ severity: "error", code, message, ...site });
     return false;
-  }
-  const mod = loadModule(r.path, world, registry, diagnostics, imp.span, stack, cache, parseModule);
+  };
+  const conflict = (name: string) =>
+    diag("E_IMPORT_CONFLICT", `Imported name "${name}" conflicts with an existing component`);
+  const r = resolveSpec(imp.spec, importer === undefined ? "" : dirOf(importer));
+  if ("error" in r) return diag("E_IMPORT_BAD_SPEC", r.error);
+  const mod = loadModule(r.path, world, registry, diagnostics, diag, stack, cache, parseModule);
   if (!mod) return false;
 
   // `import "<path>" as <name>` — the whole file becomes one component (see
   // `wholeFileComponent`). A name clash is the same conflict error as a named import.
   if (imp.wholeAs !== undefined) {
-    if (target.has(imp.wholeAs)) {
-      diagnostics.push({
-        severity: "error",
-        code: "E_IMPORT_CONFLICT",
-        message: `Imported name "${imp.wholeAs}" conflicts with an existing component`,
-        span: imp.span,
-      });
-      return false;
-    }
-    if (mod.body.filter(inWholeFile(registry)).length === 0) {
+    if (target.has(imp.wholeAs)) return conflict(imp.wholeAs);
+    const component = wholeFileComponent(imp.wholeAs, r.path, mod.body, mod.comps, registry);
+    mod.drawable ??= component.body.some(canDraw);
+    if (!mod.drawable) {
       diagnostics.push({
         severity: "warning",
         code: "W_IMPORT_EMPTY_FILE",
-        message: `Module "${r.path}" has no top-level statements, so \`import … as ${imp.wholeAs}\` binds an empty component`,
-        span: imp.span,
+        message: `Module "${r.path}" has no drawable top-level statements, so \`import … as ${imp.wholeAs}\` binds an empty component`,
+        ...site,
         hints: [`draw in the module's plan body, or import a named \`component\` with \`import "…": <name>\``],
       });
     }
-    target.set(imp.wholeAs, wholeFileComponent(imp.wholeAs, r.path, mod.body, mod.comps, registry));
+    target.set(imp.wholeAs, component);
     return true;
   }
 
   const bind = (name: string, as: string): void => {
     const def = mod.comps.get(name);
-    if (!def) {
-      diagnostics.push({
-        severity: "error",
-        code: "E_IMPORT_NOT_EXPORTED",
-        message: `Module "${r.path}" has no exported component "${name}"`,
-        span: imp.span,
-      });
-      return;
-    }
-    if (target.has(as)) {
-      diagnostics.push({
-        severity: "error",
-        code: "E_IMPORT_CONFLICT",
-        message: `Imported name "${as}" conflicts with an existing component`,
-        span: imp.span,
-      });
-      return;
-    }
-    target.set(as, def);
+    if (!def) diag("E_IMPORT_NOT_EXPORTED", `Module "${r.path}" has no exported component "${name}"`);
+    else if (target.has(as)) conflict(as);
+    else target.set(as, def);
   };
 
   if (imp.star) {
@@ -424,7 +417,7 @@ export function link(
   world: World,
   registry: Registry,
   parseModule = parse,
-): { plan: PlanNode; diagnostics: Diagnostic[] } {
+): { plan: PlanNode; diagnostics: Diagnostic[]; modules?: ReadonlyMap<string, Module | null> } {
   const diagnostics: Diagnostic[] = [];
   if (plan.imports.length === 0) return { plan, diagnostics };
 
@@ -433,12 +426,12 @@ export function link(
   const stack = new Set<string>();
   const cache = new Map<string, Module | null>();
   const whole = plan.imports.filter((imp) =>
-    mergeImport(merged, imp, "", world, registry, diagnostics, stack, cache, parseModule),
+    mergeImport(merged, imp, undefined, world, registry, diagnostics, stack, cache, parseModule),
   );
   reportMarksLeftOut(plan, whole, registry, cache, diagnostics);
 
   // The imperial literals of every module loaded count with the plan's own (UF.13).
   let imperial = plan.imperial ?? 0;
   for (const m of cache.values()) imperial += m?.imperial ?? 0;
-  return { plan: { ...plan, components: merged, ...(imperial ? { imperial } : {}) }, diagnostics };
+  return { plan: { ...plan, components: merged, ...(imperial ? { imperial } : {}) }, diagnostics, modules: cache };
 }

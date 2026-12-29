@@ -109,7 +109,32 @@ export function parseStorey(value: string | true | undefined): ReplayView {
   // Past the safe integers a number is no longer the one typed, and past 1e308 it is Infinity.
   if (typeof value === "string" && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value)))
     return Number(value);
-  throw new Usage("--storey takes a storey number (1 = the lowest) or all");
+  throw new Usage("--storey takes a storey number (1 = the lowest level with visible nodes) or all");
+}
+
+/** Both commands number the replay's visible levels. A GLB can also contain a whole group of hidden roofs. */
+export function cliStoreys(mesh: Mesh3D, view: ReplayView): { storeys: number[]; error?: string } {
+  const storeys = storeysOf(mesh);
+  if (view === "all") return { storeys };
+
+  // Name each skipped level once, in mesh order, even for a roof built of many parts.
+  const seen = new Set(storeys);
+  const skipped: string[] = [];
+  for (const node of mesh.nodes) {
+    if (!node.hidden || node.kind !== "roof" || seen.has(node.level)) continue;
+    seen.add(node.level);
+    if (skipped.length < 20) skipped.push(`level ${node.level}`);
+  }
+  const more = seen.size - storeys.length - skipped.length;
+  if (more > 0) skipped.push(`and ${more} more`);
+  const note = skipped.length ? `skipped ${skipped.join(", ")} (hidden roof nodes only)` : "";
+  const n = storeys.length;
+  if (view > n) {
+    const count = `the plan has ${n} ${n === 1 ? "storey" : "storeys"}`;
+    return { storeys, error: `--storey ${view}: ${count}${note ? ` with visible nodes — ${note}` : ""}` };
+  }
+  if (note) say(`archlang3d: --storey ${view}: ${note}`);
+  return { storeys };
 }
 
 function onePlan(cmd: string, p: Parsed): string {
@@ -230,12 +255,9 @@ async function cmdBuild(p: Parsed): Promise<number> {
   let mesh = b.mesh;
   let levels = b.scene.levels;
   if (storey !== "all") {
-    const available = storeysOf(mesh);
-    const level = available[storey - 1];
-    if (level === undefined) {
-      const n = available.length;
-      throw new Usage(`--storey ${storey}: the plan has ${n} ${n === 1 ? "storey" : "storeys"}`);
-    }
+    const { storeys, error } = cliStoreys(mesh, storey);
+    if (error) throw new Usage(error);
+    const level = storeys[storey - 1];
     mesh = { ...mesh, nodes: mesh.nodes.filter((node) => node.level === level) };
     levels = levels.filter((lv) => lv.level === level);
   }
@@ -249,12 +271,21 @@ async function cmdBuild(p: Parsed): Promise<number> {
   }
   const failed = checks.filter((c) => !c.ok);
   const tool = { name: "archlang3d", version: ARCHLANG_3D_VERSION, archlang: coreVersion() };
-  const diagnostics = b.warnings.map((w) => ({
+  const diagnostics: { code: string; severity: "warning"; level?: number; message: string }[] = b.warnings.map((w) => ({
     code: w.code,
     severity: "warning",
     level: w.level,
     message: w.message,
   }));
+  // The count belongs to the exported GLB, which can span several storeys.
+  const lost = checks.find((c) => c.id === "V-GLTF-02")?.facts?.float32LostFaces;
+  if (typeof lost === "number" && lost > 0) {
+    diagnostics.push({
+      code: "W3D_GLB_PRECISION",
+      severity: "warning",
+      message: `GLB single-precision rounding flattened or reversed ${lost} ${lost === 1 ? "face" : "faces"}.`,
+    });
+  }
   if (failed.length > 0) {
     // Nothing is written from a model that failed a check (plan §8.1).
     if (json) emit({ ok: false, code: "E3D_VERIFY_FAILED", tool, diagnostics, verify: summary(checks) });

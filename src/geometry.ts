@@ -3,8 +3,9 @@
  *
  * `doorLeaves` gives each leaf's sector (a `double` door's two) and is shared by `door.render()`
  * and every swing measure; `doorSwing` is the hinged leaf and returns null for a `double`. On a
- * curved host both hang each leaf on a jamb of the cut (`arcCutJambs`). What a swept leaf meets
- * (`sectorIntersectsRect`, `swingsCollide`) is in `./geometry/swing-overlap.ts`.
+ * curved host both hang each leaf on a jamb of the cut (`arcCutJambs`). For a rectangle see
+ * `sectorIntersectsRect` in `./geometry/swing-overlap.ts`. For two leaves see `swingsCollide`
+ * in `./geometry/swing-pair.ts`.
  */
 
 import { wallPhraseOf } from "./wall-phrase.js";
@@ -17,6 +18,9 @@ import {
   arcLength,
   arcOffset,
   arcOpeningSpan,
+  type JambForm,
+  jambHalf,
+  jambsFit,
   arcPointAt,
   arcTangentAt,
   distPointToArc,
@@ -115,6 +119,8 @@ export interface DoorLike {
    * before, and the one new rule below is a two-line early return.
    */
   doorKind?: DoorKind;
+  /** Jamb direction on a curved host. */
+  jambs?: "parallel" | "radial";
 }
 
 /**
@@ -149,7 +155,7 @@ export function doorSwing(d: DoorLike): DoorSwing | null {
   const seg = d.host;
   if (!seg) return null;
   if (d.doorKind !== undefined && d.doorKind !== "hinged") return null;
-  const cut = arcCutJambs(seg, d.at, d.width);
+  const cut = arcCutJambs(seg, d.at, d.width, d.jambs);
   if (cut) return swingBetween(cut[0], cut[1], d.hinge, d.swing);
   return swingAlong(segmentDirAt(seg, d.at), d.at, d.width, d.hinge, d.swing);
 }
@@ -173,10 +179,16 @@ export function offCurve(seg: { thickness: number; arc?: Arc }, at: Point): bool
  * host, where the joinery makes no annular cut (`r ≤ t/2`, or {@link offCurve}), and where the span closes
  * on itself (`half = π`), so the two jambs would not be apart.
  */
-export function arcCutJambs(seg: { thickness: number; arc?: Arc }, at: Point, width: number): [Point, Point] | null {
+export function arcCutJambs(
+  seg: { thickness: number; arc?: Arc },
+  at: Point,
+  width: number,
+  jambs?: JambForm,
+): [Point, Point] | null {
   const arc = seg.arc;
   if (!arc || !(arc.r > seg.thickness / 2) || offCurve(seg, at)) return null;
-  const s = arcOpeningSpan(arc, at, width);
+  if (!jambsFit(arc, width, seg.thickness, jambs)) return null;
+  const s = arcOpeningSpan(arc, at, width, jambHalf(arc, width, jambs));
   if (!(s.half < Math.PI)) return null;
   return [polarPoint(s.center, s.th0, s.r), polarPoint(s.center, s.th1, s.r)];
 }
@@ -221,7 +233,7 @@ function swingBetween(from: Point, to: Point, hingeSide: DoorHinge, swingSide: D
  * Every leaf a door sweeps, as {@link doorSwing} draws one: a hinged door's one leaf; a `double`
  * door's two (plan-soundness PS2.11e), each half the width, hung on its own jamb and closing onto
  * the other at the doorway's centre, both to the `swing` side — exactly the pair
- * `isDoubleDoorPair` (`./geometry/swing-overlap.ts`) reads as one assembly. On a curved host the
+ * `isDoubleDoorPair` (`./geometry/swing-pair.ts`) reads as one assembly. On a curved host the
  * two hang on the cut's jambs ({@link arcCutJambs}) and meet at the chord's middle. `[]` for an
  * unhosted door and for every kind that sweeps no quarter-disc. The drawing and every swing measure (the swing and
  * door–door lint rules, the clear zones, `repair`, `finish`, the symmetry facts, the 3D package)
@@ -232,7 +244,7 @@ export function doorLeaves(d: DoorLike): DoorSwing[] {
   if (d.doorKind === "double") {
     const seg = d.host;
     if (!seg) return [];
-    const cut = arcCutJambs(seg, d.at, d.width);
+    const cut = arcCutJambs(seg, d.at, d.width, d.jambs);
     if (!cut) return tangentDoubleLeaves(seg, d);
     const [a, b] = cut;
     const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
@@ -521,18 +533,16 @@ export function segmentFaceExtremes(s: { a: Point; b: Point; arc?: Arc }, thickn
 }
 
 /**
- * The wall nearest to `p` (by closest segment), as a related-span diagnostic
- * note — used to point a "door/window not on any wall" warning at the wall it
- * was probably meant for. Returns null if no wall carries a span, or when `sameFile` says the
- * nearest wall's span (its `_file`) is measured in another source than the diagnostic's: a
- * related span is read in its diagnostic's source (card AF1), and a nearer same-file wall would
- * not be the nearest one.
+ * The wall nearest to `p` (by closest segment) and its related note. Keep the wall
+ * itself for the caller: two placements can share a source span. A related span
+ * is read in the diagnostic's source (AF1), so omit the note if the nearest
+ * wall has no span or belongs to another source.
  */
 export function nearestWallNote<T extends WallLike & { span?: { start: number; end: number }; _file?: string }>(
   p: Point,
   walls: readonly T[],
   sameFile: (file: string | undefined) => boolean,
-): { span: { start: number; end: number }; message: string } | null {
+) {
   let best: T | undefined;
   let bestDist = Infinity;
   for (const w of walls) {
@@ -545,8 +555,9 @@ export function nearestWallNote<T extends WallLike & { span?: { start: number; e
     }
   }
   // A derived wall is named by its relation, never by its internal name (ADR 0028 §3).
-  if (!best?.span || !sameFile(best._file)) return null;
-  return { span: best.span, message: `nearest ${wallPhraseOf(best)} is here` };
+  const note =
+    best?.span && sameFile(best._file) ? { span: best.span, message: `nearest ${wallPhraseOf(best)} is here` } : null;
+  return { wall: best, note };
 }
 
 /** How far (mm) from the line of a wall this thick a point still lies on it. An opening written at a

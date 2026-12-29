@@ -16,13 +16,15 @@
  * {@link MODULE_CAP_BYTES} bounds, and in the modules it imports, each read once however many names
  * import it; the value of an inlined `let` is compared once per read, which the cap on the rewritten
  * text bounds. The proof is two compiles, two `describe()`s and two `lint()`s, each under its own step
- * and drawing budgets.
+ * and drawing budgets. The CLI's strict comparison charges its step meter for each item
+ * pushed onto the comparison stack. The let refactorings still map spans through their edits.
  */
 import type { AnalyzeOptions } from "./analyze.js";
 import type { LetNode, PlanNode, Statement } from "./ast.js";
 import { compileUncached } from "./compile-uncached.js";
 import { describe as describePlan } from "./describe-full.js";
-import type { Diagnostic } from "./diagnostics.js";
+import { type Diagnostic, offsetToLineCol, sourceLineAt, sourceLineBreak } from "./diagnostics.js";
+import { chargeSteps } from "./expr.js";
 import { KEYWORDS } from "./grammar/tokens.js";
 import { link } from "./import.js";
 import { MODULE_CAP_BYTES, utf8ByteLength } from "./input-limit.js";
@@ -45,7 +47,7 @@ export type RefactorRequest =
    *  place the number is written (`"all"`), or at its only place when `at` is omitted. */
   | { kind: "extract-let"; name: string; literal: string; at?: readonly RefactorPlace[] | "all" };
 
-/** The refactorings, as `arch fix --refactor` spells them. */
+/** The library's refactorings, as `arch fix --refactor` spells them. */
 export const REFACTOR_FORMS = ["inline-let:<name>", "extract-let:<name>=<number>[@<line>[:<col>],…|@all]"] as const;
 
 /** Which output moved, where in it, and the two values there. */
@@ -127,7 +129,11 @@ export interface RefactorDone {
 
 export type RefactorResult = RefactorDone | RefactorRefusal;
 
-const refuse = (reason: RefactorReason, message: string, more: Partial<RefactorRefusal> = {}): RefactorRefusal => ({
+export const refuse = (
+  reason: RefactorReason,
+  message: string,
+  more: Partial<RefactorRefusal> = {},
+): RefactorRefusal => ({
   ok: false,
   reason,
   message,
@@ -138,10 +144,15 @@ const refuse = (reason: RefactorReason, message: string, more: Partial<RefactorR
  * Read `--refactor`'s value. The forms are {@link REFACTOR_FORMS}; anything else is an error message.
  */
 export function parseRefactor(spec: string): RefactorRequest | { error: string } {
+  return parseLetRefactor(spec, REFACTOR_FORMS);
+}
+
+/** The CLI also offers a room edit. Let it supply the full list for usage errors. */
+export function parseLetRefactor(spec: string, helpForms: readonly string[]): RefactorRequest | { error: string } {
   const colon = spec.indexOf(":");
   const kind = colon < 0 ? spec : spec.slice(0, colon);
   const rest = colon < 0 ? "" : spec.slice(colon + 1);
-  const forms = `one of ${REFACTOR_FORMS.map((f) => `\`${f}\``).join(", ")}`;
+  const forms = `one of ${helpForms.map((f) => `\`${f}\``).join(", ")}`;
   if (kind === "inline-let") {
     if (!rest) return { error: `inline-let needs the name of a \`let\`: ${forms}` };
     return { kind, name: rest };
@@ -227,27 +238,7 @@ function namesOf(plan: PlanNode): Names {
   return { bound, assigned, called };
 }
 
-const lineOf = (source: string, offset: number): number => {
-  let line = 1;
-  for (let i = 0; i < offset && i < source.length; i++) if (source[i] === "\n") line++;
-  return line;
-};
-
-/** {@link lineOf} for many offsets: one pass over the text, then a binary search each. */
-function lineIndex(source: string): (offset: number) => number {
-  const starts = [0];
-  for (let i = 0; i < source.length; i++) if (source[i] === "\n") starts.push(i + 1);
-  return (offset) => {
-    let lo = 0;
-    let hi = starts.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (starts[mid]! <= offset) lo = mid;
-      else hi = mid - 1;
-    }
-    return lo + 1;
-  };
-}
+const lineOf = (source: string, offset: number): number => offsetToLineCol(source, offset).line;
 
 const isWordChar = (c: string | undefined): boolean => c !== undefined && /[\w.]/.test(c);
 
@@ -268,11 +259,6 @@ function wordsInString(t: Token, name: string): number[] {
   return found;
 }
 
-const lineStartOf = (source: string, offset: number): number => source.lastIndexOf("\n", offset - 1) + 1;
-const lineEndOf = (source: string, offset: number): number => {
-  const i = source.indexOf("\n", offset);
-  return i < 0 ? source.length : i;
-};
 const blank = (s: string): boolean => /^[ \t\r]*$/.test(s);
 
 // ── inline-let ───────────────────────────────────────────────────────────────
@@ -394,8 +380,10 @@ function inlineLet(
   }
 
   // Remove the statement: its whole line when nothing else is on it, and never a comment.
-  const lineStart = lineStartOf(source, span.start);
-  const lineEnd = lineEndOf(source, span.end);
+  const newline = sourceLineBreak(source);
+  const lineStart = source.lastIndexOf(newline, span.start - 1) + 1;
+  const next = source.indexOf(newline, span.end);
+  const lineEnd = next < 0 ? source.length : next;
   const before = source.slice(lineStart, span.start);
   const after = source.slice(span.end, lineEnd);
   let removal: RefactorEdit;
@@ -409,8 +397,7 @@ function inlineLet(
   for (const start of reads) edits.push({ start, end: start + name.length, text: wrapped });
   // Comments are kept as written, so one may still speak of the name: say where.
   const word = new RegExp(`(?<![\\w.])${name}(?![\\w])`);
-  const lineAt = lineIndex(source);
-  const mentions = (plan.comments ?? []).filter((c) => word.test(c.text)).map((c) => lineAt(c.span.start));
+  const mentions = (plan.comments ?? []).filter((c) => word.test(c.text)).map((c) => lineOf(source, c.span.start));
   return { edits, replaced: reads.size, mentions, wrapped: wrapped !== text };
 }
 
@@ -549,19 +536,22 @@ function extractLet(
     holders.push(holder);
   }
   const anchor = holders[0]!;
-  let at = lineStartOf(source, anchor.span!.start);
-  const indent = source.slice(at, anchor.span!.start);
+  const newline = sourceLineBreak(source);
+  const lineStartOf = (offset: number) => source.lastIndexOf(newline, offset - 1) + 1;
+  const start = ("expectation" in anchor ? anchor.expectation?.span.start : undefined) ?? anchor.span!.start;
+  let at = lineStartOf(start);
+  const indent = source.slice(at, start);
   if (!blank(indent))
     return refuse("no-place", `the statement on line ${lineOf(source, anchor.span!.start)} does not start its line`, {
       line: lineOf(source, anchor.span!.start),
     });
   // Stay above the comment lines that sit directly on the statement: they are about it.
   while (at > 0) {
-    const previous = lineStartOf(source, at - 1);
+    const previous = lineStartOf(at - 1);
     if (!/^[ \t]*#/.test(source.slice(previous, at))) break;
     at = previous;
   }
-  const eol = source.includes("\r\n") ? "\r\n" : "\n";
+  const eol = sourceLineAt(source, at).before;
   const edits: RefactorEdit[] = [{ start: at, end: at, text: `${indent}let ${name} = ${literal}${eol}` }];
 
   const halves = new Map<Token, Occurrence[]>();
@@ -623,11 +613,11 @@ const shown = (v: unknown): string => {
 };
 
 /** The first place two values part, comparing key order too, with `span`s into this file moved by the
- *  edits. Iterative for the same reason as {@link eachNode}. */
-function firstDifference(
+ *  edits only when a mover is supplied. Iterative for the same reason as {@link eachNode}. */
+export function firstDifference(
   before: unknown,
   after: unknown,
-  moved: Mover,
+  moved?: Mover,
 ): Omit<RefactorDifference, "surface"> | undefined {
   const stack: Array<[unknown, unknown, string, boolean]> = [[before, after, "", true]];
   while (stack.length > 0) {
@@ -643,6 +633,8 @@ function firstDifference(
     }
     if (Array.isArray(a) || Array.isArray(b)) {
       if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return differs();
+      // The CLI's strict comparison pays for every entry before pushing any.
+      if (!moved) chargeSteps(a.length);
       for (let i = a.length - 1; i >= 0; i--) stack.push([a[i], b[i], `${path}[${i}]`, own]);
       continue;
     }
@@ -651,12 +643,13 @@ function firstDifference(
     const keys = Object.keys(x).filter((k) => x[k] !== undefined);
     const other = Object.keys(y).filter((k) => y[k] !== undefined);
     if (keys.length !== other.length || keys.some((k, i) => k !== other[i])) return differs();
+    if (!moved) chargeSteps(keys.length);
     // A diagnostic raised in an imported file measures its spans there, where nothing moved.
     const here = own && typeof x.file !== "string";
     for (let i = keys.length - 1; i >= 0; i--) {
       const k = keys[i]!;
       const s = x[k] as { start?: unknown; end?: unknown } | null;
-      if (here && k === "span" && s && typeof s.start === "number" && typeof s.end === "number") {
+      if (moved && here && k === "span" && s && typeof s.start === "number" && typeof s.end === "number") {
         const to = { start: moved(s.start, "start"), end: moved(s.end, "end") };
         const t = y[k] as { start?: unknown; end?: unknown } | null;
         if (to.start === undefined || to.end === undefined || t?.start !== to.start || t?.end !== to.end)
@@ -789,6 +782,15 @@ function treeDifference(withLet: PlanNode, without: PlanNode, name: string): str
 type Compiled = ReturnType<typeof compileUncached>;
 const pagesOf = (r: Compiled): string[] => (r.pages ? r.pages.map((p) => p.svg) : [r.svg]);
 
+/** The same byte-for-byte page proof for the library refactorings and the CLI's room edit. */
+export function drawingDifference(original: Compiled, twin: Compiled): RefactorDifference | undefined {
+  const [was, is] = [pagesOf(original), pagesOf(twin)];
+  if (was.length !== is.length)
+    return { surface: "pages", path: "count", before: String(was.length), after: String(is.length) };
+  for (let p = 0; p < was.length; p++) if (was[p] !== is[p]) return svgDifference(was[p]!, is[p]!, p);
+  return undefined;
+}
+
 /**
  * The first difference between what two texts produce, `after` being `before` with `edits` applied (in
  * order, none overlapping): the number of pages, each page's SVG byte for byte, then
@@ -804,10 +806,8 @@ export function outputDifference(
 ): RefactorDifference | undefined {
   const original = compiled?.before ?? compileUncached(before, opts);
   const twin = compiled?.after ?? compileUncached(after, opts);
-  const [was, is] = [pagesOf(original), pagesOf(twin)];
-  if (was.length !== is.length)
-    return { surface: "pages", path: "count", before: String(was.length), after: String(is.length) };
-  for (let p = 0; p < was.length; p++) if (was[p] !== is[p]) return svgDifference(was[p]!, is[p]!, p);
+  const drawing = drawingDifference(original, twin);
+  if (drawing) return drawing;
   const surfaces: Array<[RefactorDifference["surface"], () => [unknown, unknown]]> = [
     ["diagnostics", () => [original.diagnostics, twin.diagnostics]],
     ["describe", () => [describePlan(before, opts), describePlan(after, opts)]],

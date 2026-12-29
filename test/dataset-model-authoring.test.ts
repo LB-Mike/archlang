@@ -485,7 +485,9 @@ describe("build — deterministic, replayed, canary-carrying", () => {
     expect(rows.map((r) => r.fix_kind)).toEqual(["none", "fix", "repair", "both", "none", "none", "none"]);
     expect(rows[0]!.l0.sound).toBe(true);
     expect(rows[0]!.l0.intent.ok).toBe(true);
+    expect(rows[2]!.l0.sound).toBe(false);
     expect(rows[2]!.final.sound).toBe(true);
+    expect(rows[2]!.after_repair_source).toContain("furniture sofa at (300, 100)");
     expect(rows[4]!.repair_unresolved.length).toBeGreaterThan(0);
     expect(rows[4]!.final.sound).toBe(false);
     expect(rows[5]!.l0.valid).toBe(false);

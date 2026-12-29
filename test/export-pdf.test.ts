@@ -403,6 +403,37 @@ describe("PDF export", () => {
     expect(pdf.length).toBeGreaterThan(100);
   });
 
+  it("collapses spaces before measuring centred room labels and right-aligned title values", async () => {
+    const sheet = (label: string, project: string) =>
+      compile(`plan "A" {
+        paper A4 scale 1:100
+        room id=r at (0,0) size 6000x3000 label "${label}"
+        title { project "${project}" }
+      }`);
+    const spaced = sheet(" A          B ", "  C  D  ");
+    const control = sheet("A B", "C D");
+    expect(spaced.errors).toEqual([]);
+    expect(control.errors).toEqual([]);
+    const pdf = await toPdf(spaced.scene!);
+    expect(pdfStrings(pdf)).toEqual(expect.arrayContaining(["A B", "C D"]));
+    // The same glyphs must also start at the same positions.
+    expect(pdf).toEqual(await toPdf(control.scene!));
+    expect(spaced.svg).toContain("> A          B </text>");
+    expect(spaced.svg).toContain(">  C  D  </text>");
+  });
+
+  it.each([
+    ["3000          mm", "3000 mm"],
+    [" 3000 \t mm ", "3000 mm"],
+    ["   ", ""],
+    ["\u00a0A\u00a0\u00a0B  C\u00a0", "\u00a0A\u00a0\u00a0B C\u00a0"],
+  ])("uses SVG spacing for dimension text %j", async (raw, expected) => {
+    const result = compile(`plan "A" { north hidden scale hidden dim (0,0)->(0,3000) text "${raw}" }`);
+    expect(result.errors).toEqual([]);
+    const strings = pdfStrings(await toPdf(result.scene!));
+    expect(strings).toEqual(expected ? [expected] : []);
+  });
+
   it("emits vector content with selectable text (no rasterized image)", async () => {
     const pdf = await toPdf(scene);
     const bytes = new TextDecoder("latin1").decode(pdf);
@@ -594,6 +625,23 @@ describe("PDF export", () => {
       for (const ring of rings(false)) expect(stroked.filter((q) => isRing(q, ring))).toEqual([]);
       // A leaf, which is painted, is still there.
       for (const ring of rings(true)) expect(stroked.some((q) => isRing(q, ring))).toBe(true);
+    });
+
+    it.each([100_000, 112_977])("prints a 20 km edge at its stamped A4 scale 1:%i", async (denom) => {
+      const src = `plan "P" { paper A4 scale 1:${denom} room at (0,0) size 20000000x10000000 }`;
+      const { scene, errors } = compile(src);
+      expect(errors).toEqual([]);
+      const pdf = await toPdf(scene!);
+      expect(pdfStrings(pdf)).toContain(`1:${denom}`);
+      const [width, height] = mediaBox(pdf);
+      expect((width * 25.4) / 72).toBeCloseTo(297, 4);
+      expect((height * 25.4) / 72).toBeCloseTo(210, 4);
+      const ops = pageOps(pdf);
+      const edge = /^0 0 m\n(\d+) 0 l$/m.exec(ops)!;
+      expect(Number(edge[1])).toBe(20_000_000);
+      const scales = ops.slice(0, edge.index).matchAll(/^([\d.]+) 0 0 \1 0 0 cm$/gm);
+      const k = [...scales].reduce((product, m) => product * Number(m[1]), 1);
+      expect(Math.abs((Number(edge[1]) * k * 25.4) / 72 - 20_000_000 / denom)).toBeLessThan(0.01);
     });
 
     it("shrinks a page past 14,400 pt whole, and leaves one at the limit as it was", async () => {

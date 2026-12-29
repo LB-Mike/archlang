@@ -82,6 +82,12 @@ export const PLAN_JSON_SCOPE: readonly ScopeRow[] = [
   },
   { form: "zone", status: "dropped", dropped: ["zone"], note: "its rooms travel" },
   {
+    form: 'expect <CODE> reason "…"',
+    status: "dropped",
+    dropped: ["extension"],
+    note: 'The prefix stays in the source. Its loss carries `annotation: "expect"`.',
+  },
+  {
     form: "keep",
     status: "partial",
     dropped: ["keep"],
@@ -167,7 +173,7 @@ export const PLAN_JSON_SCOPE: readonly ScopeRow[] = [
     form: "door|window|opening on <wall> at <pos> | at (x,y) wall <id>",
     status: "partial",
     dropped: ["opening host"],
-    note: "its resolved centre (`x`/`y`) and the host wall's category; reported only where that finds another wall, in a carried instance's body too. The form alone is not: a hint that quotes the placement quotes `at (x, y)`, the clause the way back has",
+    note: "The resolved centre (`x`/`y`) and wall category can select another wall on import. The compiler rejects the opening if the category names a demolished wall by id. Both cases are reported even inside a carried instance. A change of form alone goes unreported because hints already quote the placement as `at (x, y)`.",
   },
   {
     form: "door|window|opening between A and B | on <room>.<edge>",

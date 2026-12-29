@@ -1,6 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { DEFAULT_PLAN, downloadFromShare, gotoEdit, pickPlan, shareHash, waitForPlan } from "./fixtures.js";
+import { DEFAULT_PLAN, downloadFromShare, gotoEdit, openMore, pickPlan, shareHash, waitForPlan } from "./fixtures.js";
 
 /**
  * Card RM9.64: one marked statement, banded in the source and outlined on the drawing. The caret
@@ -199,6 +199,258 @@ test.describe("the marked statement (RM9.64)", () => {
   });
 });
 
+// The same library statement draws both beds. Its offset is in range even in the importer,
+// where it points to an unrelated line of comment.
+const IMPORTED = `plan "导入 🏠" {
+  units mm
+  import "lib/furniture-sets.arch": single_bed_set
+  room id=main at (0,0) size 6000x4000 label "Bedroom"
+  place single_bed_set() as left_bed at (500,1000)
+  place single_bed_set() as right_bed at (5500,1000) mirror x
+${filler(90, "unrelated")}
+}`;
+
+test("an imported shape neither queues a jump nor moves an open editor's caret", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(`/${await shareHash(IMPORTED)}`);
+  await waitForPlan(page);
+  const beds = page.locator('.pz-stage svg [data-arch-label="bed"][data-arch-primary][data-span]');
+  await expect(beds).toHaveCount(2);
+  const span = (await beds.first().getAttribute("data-span"))!;
+  await expect(beds.last()).toHaveAttribute("data-span", span);
+  const start = Number(span.split(":")[0]);
+  expect(start).toBeGreaterThan(IMPORTED.indexOf("# unrelated"));
+  expect(start).toBeLessThan(IMPORTED.length);
+  const loaded = page.waitForResponse(/mark-live-/);
+  await beds.first().click({ force: true });
+  await loaded;
+  const card = page.getByRole("dialog", { name: "Bedroom" });
+  await expect(card).toBeVisible();
+  await card.getByRole("button", { name: "Close" }).click();
+  await page.locator("#sourceToggle").click();
+  const active = page.locator(".cm-activeLine");
+  await expect(active).toContainText('plan "导入 🏠"');
+  await waitForPlan(page);
+  await page.locator(".cm-content").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(active).toContainText("units mm");
+  await beds.last().click({ force: true });
+  await expect(card).toBeVisible();
+  await expect(page.locator(".cm-content")).toBeFocused();
+  await expect(active).toContainText("units mm");
+  await expect(marked(page)).toHaveCount(0);
+  await expect(band(page)).toHaveCount(0);
+  // The bed comes from the library, the room it is in belongs to this document.
+  await card.getByRole("button", { name: "Jump to source" }).click();
+  await expect(active).toContainText("room id=main");
+  await expect(band(page)).toContainText("room id=main");
+  await page.locator("#sourceToggle").click();
+  await expect(card).toBeVisible();
+  await expect(card.getByRole("button", { name: "Jump to source" })).toHaveCount(0);
+  await page.locator("#sourceToggle").click();
+  await expect(card.getByRole("button", { name: "Jump to source" })).toBeVisible();
+});
+
+test("a plan with imports still reveals its own room and auto-numbered furniture", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const sofa = 'furniture sofa at (2000,2800) size 2000x800 in main label "沙发"';
+  const src = IMPORTED.replace("  # unrelated 1\n", `  ${sofa}\n`).replaceAll("\n", "\r\n");
+  await page.goto(`/${await shareHash(src)}`);
+  await waitForPlan(page);
+  const seat = page.locator('.pz-stage svg [data-arch-id^="sofa_"][data-arch-primary]');
+  await seat.click({ force: true });
+  await expect(seat).toHaveClass(/pg-mark/);
+  await page.locator("#sourceToggle").click();
+  await waitForPlan(page);
+  await expect(band(page)).toContainText(sofa);
+  await expect(page.locator(".cm-activeLine")).toContainText(sofa);
+  await page.locator('.pz-stage svg [data-arch-id="main"][data-arch-primary]').click({ force: true });
+  await expect(band(page)).toContainText("room id=main");
+  await expect(page.locator(".cm-content")).toBeFocused();
+});
+
+const BED_IN_LIB = "furniture bed at (0, 0) size 2000x900 rotate 270";
+
+// The bare call does not prefix ids. Make both floors draw the very same id, kind and
+// range, down to the last character. Only L2 actually declares the shape here.
+async function collision(statement: string) {
+  const lib = await readFile(new URL("../../examples/showcase/lib/furniture-sets.arch", import.meta.url), "utf8");
+  const start = lib.indexOf(BED_IN_LIB);
+  const head = `plan "Same span" {
+  units mm
+  import "lib/furniture-sets.arch": single_bed_set
+  level 1 { single_bed_set() }
+  level 2 {
+    #`;
+  expect(start).toBeGreaterThan(head.length + 5);
+  const source = `${head.padEnd(start - 5, ".")}\n    ${statement}\n  }\n}`;
+  expect(source.indexOf(statement)).toBe(start);
+  return { source, span: `${start}:${start + statement.length}` };
+}
+
+test("matching auto id, keyword and offsets on another floor cannot impersonate a local bed", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const { source, span } = await collision(BED_IN_LIB);
+  await gotoEdit(page, await shareHash(source));
+  const bed = page.locator('.pz-stage svg [data-arch-id="bed_1"][data-arch-primary]');
+  await expect(bed).toHaveAttribute("data-span", span);
+  await page.locator(".cm-content").focus();
+  await bed.click({ force: true });
+  await expect(page.locator(".cm-activeLine")).toContainText('plan "Same span"');
+  await expect(marked(page)).toHaveCount(0);
+  await page.locator("#storeys button").nth(1).click();
+  await waitForPlan(page);
+  await expect(bed).toHaveAttribute("data-span", span);
+  await bed.click({ force: true });
+  await expect(band(page)).toContainText(BED_IN_LIB);
+  await expectOutlined(page, span);
+  await page.locator("#storeys button").first().click();
+  await waitForPlan(page);
+  await expect(bed).toHaveAttribute("data-span", span);
+  await expect(band(page)).toHaveCount(0);
+  await expect(marked(page)).toHaveCount(0);
+});
+
+const STALE_NOTE = "The drawing is out of date. It will update when the source compiles.";
+const IMPORT_NOTE = "This room comes from an imported file.";
+
+async function expectRoomNote(card: Locator, text: string) {
+  const note = card.locator(".rc-note");
+  await expect(note).toHaveText(text);
+  await expect(card).toHaveAccessibleDescription(text);
+  const rowStyle = (el: Element) => {
+    const style = getComputedStyle(el);
+    return [style.fontSize, style.lineHeight, style.color];
+  };
+  expect(await note.evaluate(rowStyle)).toEqual(await card.locator("dd").first().evaluate(rowStyle));
+  await expect(note).toHaveCSS("margin-top", "8px");
+}
+
+// Leave the room intact and break a different statement. Wait for the actual error so
+// a click during the debounce alone cannot satisfy the test.
+async function breakLastLine(page: Page) {
+  await page.locator(".cm-content").focus();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.press("Home");
+  await page.keyboard.insertText("  room id=unfinished at (");
+  await expect(page.locator("#status")).toHaveClass(/err/);
+  await waitForPlan(page);
+  await expect(page.locator("html[data-stale]")).toHaveCount(1);
+  await expect(page.locator(".cm-activeLine")).toContainText("room id=unfinished");
+}
+
+test("a stale drawing explains why a local room cannot jump until the edit is fixed", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await gotoEdit(page, await shareHash(IMPORTED));
+  await openMore(page);
+  await page.locator("#theme").selectOption("blueprint");
+  await page.keyboard.press("Escape");
+  await waitForPlan(page);
+  await breakLastLine(page);
+  await page.locator('.pz-stage svg [data-arch-id="main"][data-arch-primary]').click({ force: true });
+  const card = page.getByRole("dialog", { name: "Bedroom" });
+  const jump = card.getByRole("button", { name: "Jump to source" });
+  await expectRoomNote(card, STALE_NOTE);
+  await expect(card).not.toContainText(IMPORT_NOTE);
+  await expect(jump).toHaveCount(0);
+  await expect(page.locator(".cm-content")).toBeFocused();
+  await expect(page.locator(".cm-activeLine")).toContainText("room id=unfinished");
+  await expect(band(page)).toHaveCount(0);
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.locator("html[data-stale]")).toHaveCount(0);
+  await waitForPlan(page);
+  await expect(card).toHaveAccessibleDescription("");
+  await expect(card.locator(".rc-note")).toHaveCount(0);
+  await jump.click();
+  await expect(band(page)).toContainText("room id=main");
+});
+
+test("a keyboard jump that has gone stale returns focus to the card and explains why", async ({ page }) => {
+  await gotoEdit(page, await shareHash(PLAN));
+  await page.locator('.pz-stage svg [data-arch-id="main"][data-arch-primary]').click({ force: true });
+  const card = page.getByRole("dialog", { name: "Main" });
+  const jump = card.getByRole("button", { name: "Jump to source" });
+  await expect(jump).toBeVisible();
+  await expect(band(page)).toContainText("room id=main");
+  await breakLastLine(page);
+  await jump.focus();
+  await expect(jump).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(jump).toHaveCount(0);
+  await expect(card).toBeFocused();
+  await expect(card).toHaveAccessibleDescription(STALE_NOTE);
+  await expect(page.locator(".cm-activeLine")).toContainText("room id=unfinished");
+  await expect(band(page)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(card).toBeHidden();
+});
+
+async function openImportedRoom(page: Page) {
+  // The bundled kits supply furniture only. Give the actual loader one room in place of the bed.
+  const room = "room id=annex at (0,0) size 4000x3000";
+  const { source, span } = await collision(room);
+  await page.route(/\/assets\/bundled-libs-[\w-]+\.js$/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.text();
+    expect(body).toContain(BED_IN_LIB);
+    await route.fulfill({ response, body: body.replace(BED_IN_LIB, room) });
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await gotoEdit(page, await shareHash(source));
+  const floor = page.locator('.pz-stage svg [data-arch-id="annex"][data-arch-primary]');
+  const card = page.getByRole("dialog", { name: "annex" });
+  const jump = card.getByRole("button", { name: "Jump to source" });
+  const editor = page.locator(".cm-content");
+  await expect(floor).toHaveAttribute("data-span", span);
+  return { floor, card, jump, editor, span, room };
+}
+
+test("after undo a stale room explains its import again", async ({ page }) => {
+  const { floor, card, jump } = await openImportedRoom(page);
+  await breakLastLine(page);
+  await floor.click({ force: true });
+  await expect(card).toHaveAccessibleDescription(STALE_NOTE);
+  await expect(card).not.toContainText(IMPORT_NOTE);
+  await expect(jump).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.locator("html[data-stale]")).toHaveCount(0);
+  await waitForPlan(page);
+  await expectRoomNote(card, IMPORT_NOTE);
+  await expect(card).not.toContainText(STALE_NOTE);
+  await expect(jump).toHaveCount(0);
+});
+
+test("an imported room explains the missing jump and leaves typing focus alone", async ({ page }) => {
+  const { floor, card, jump, editor, span, room } = await openImportedRoom(page);
+  await editor.focus();
+  await floor.click({ force: true });
+  await expectRoomNote(card, IMPORT_NOTE);
+  await expect(card).not.toContainText(STALE_NOTE);
+  await expect(jump).toHaveCount(0);
+  await expect(editor).toBeFocused();
+  await expect(page.locator(".cm-activeLine")).toContainText('plan "Same span"');
+  await expect(band(page)).toHaveCount(0);
+  // The open card refreshes in place. Same id and same span, but a local room this time.
+  await page.locator("#storeys button").nth(1).click();
+  await waitForPlan(page);
+  await expect(floor).toHaveAttribute("data-span", span);
+  await expect(card).not.toContainText(IMPORT_NOTE);
+  await expect(card).toHaveAccessibleDescription("");
+  await jump.click();
+  await expect(editor).toBeFocused();
+  await expect(band(page)).toContainText(room);
+});
+
+test("import in a comment or label leaves local click-to-source working", async ({ page }) => {
+  const local = PLAN.replace('label "Main"', 'label "import" # import');
+  await gotoEdit(page, await shareHash(local));
+  await page.locator('.pz-stage svg [data-arch-label="bed"][data-arch-primary]').click({ force: true });
+  await expect(page.locator(".cm-activeLine")).toContainText(BED);
+  await expect(band(page)).toContainText(BED);
+  await expect(page.locator(".room-card .rc-jump")).toBeVisible();
+});
+
 test.describe("the marked statement in view mode (RM9.64)", () => {
   test("a click marks the shape; opening Source shows its statement banded", async ({ page }) => {
     await page.goto(`/${await shareHash(PLAN)}`);
@@ -294,4 +546,244 @@ test.describe("the marked statement in view mode (RM9.64)", () => {
     await expect(band(page)).toHaveCount(0);
     await expect(marked(page)).toHaveCount(0);
   });
+});
+
+const CROSSING = `plan "Crossing" {
+  units mm
+  wall exterior thickness 200 { (0,2000) (6000,2000) }
+  wall partition thickness 200 {
+    (3000,0)
+    (3000,4000)
+  }
+  window at (1000,2000) width 800 wall exterior
+}`;
+
+/** Click plan millimetres with a real pointer, including pointer capture during pan/zoom. */
+async function clickPlan(page: Page, x: number, y: number) {
+  const point = await page.locator(".pz-stage svg").evaluate(
+    (el, [x, y]) => {
+      const p = new DOMPoint(x, y).matrixTransform((el as SVGSVGElement).getScreenCTM()!);
+      return { x: p.x, y: p.y };
+    },
+    [x, y],
+  );
+  await page.mouse.click(point.x, point.y);
+}
+
+test.describe("wall selection (RM9.692)", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+  });
+
+  test("a multiline wall stays aligned without changing the accessible sheet or intercepting clicks", async ({
+    page,
+  }) => {
+    await gotoEdit(page, await shareHash(CROSSING));
+    await openMore(page);
+    await page.locator("#accessible").check();
+    await page.keyboard.press("Escape");
+    const sheet = page.locator(".pz-stage svg");
+    await expect(sheet).toHaveAttribute("role", "img");
+    const before = await sheet.innerHTML();
+    const viewport = page.locator(".pz-viewport");
+    const reading = await viewport.ariaSnapshot();
+    await page.locator(".cm-line").filter({ hasText: "(3000,0)" }).click();
+    await expect(band(page)).toHaveCount(4);
+    const layer = page.locator(".pg-wall-mark");
+    await expect(layer).toBeVisible();
+    await expect(layer).toHaveAttribute("aria-hidden", "true");
+    await expect(layer).toHaveCSS("pointer-events", "none");
+    await expect(layer.locator("[role],[tabindex]")).toHaveCount(0);
+    expect(await viewport.ariaSnapshot()).toBe(reading);
+    expect(await sheet.innerHTML()).toBe(before);
+    await expect(layer.locator("path").last()).toHaveAttribute("d", "M3000 0L3000 4000");
+    // At a free end the highlight stops at the authored point.
+    const vertical = layer.locator("path").last();
+    expect(
+      await vertical.evaluate((el) => {
+        const path = el as SVGPathElement;
+        return [1, -1].map((y) => path.isPointInStroke(new DOMPoint(3000, y)));
+      }),
+    ).toEqual([true, false]);
+    for (const zoom of ["in", "fit"]) {
+      await page.locator(`[data-pz="${zoom}"]`).click();
+      await expect
+        .poll(() =>
+          viewport.evaluate((el) => {
+            const matrix = (selector: string) => {
+              const { a, d, e, f } = el.querySelector<SVGSVGElement>(selector)!.getScreenCTM()!;
+              return [a, d, e, f];
+            };
+            const expected = matrix(".pz-stage svg");
+            return matrix(".pg-wall-mark").every((v, i) => Math.abs(v - expected[i]) < 0.01);
+          }),
+        )
+        .toBe(true);
+    }
+    // A crossing chooses the first local wall even with the other one selected.
+    await clickPlan(page, 3000, 2000);
+    await expect(page.locator(".cm-activeLine")).toContainText("wall exterior");
+    await expect(layer.locator("path").last()).toHaveAttribute("d", "M0 2000L6000 2000");
+    await clickPlan(page, 1000, 2000);
+    await expect(band(page)).toContainText("window at");
+    await expect(layer).toHaveCount(0);
+    await clickPlan(page, 3000, 3100);
+    await expect(page.locator(".cm-activeLine")).toContainText("wall partition");
+    await expect(layer).toBeVisible();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" (((");
+    await expect(page.locator("html[data-stale]")).toHaveCount(1);
+    await expect(layer).toHaveCount(0);
+    await clickPlan(page, 3000, 2000);
+    await expect(page.locator(".cm-activeLine")).toContainText("wall partition");
+    await expect(band(page)).toHaveCount(0);
+    await expect(layer).toHaveCount(0);
+  });
+
+  test("a wall picked before Source opens is revealed there, including over CRLF", async ({ page }) => {
+    const lint: string[] = [];
+    page.on("request", (req) => {
+      if (/\/lint-[^/]+\.js$/.test(req.url())) lint.push(req.url());
+    });
+    await page.goto(`/${await shareHash(CROSSING.replaceAll("\n", "\r\n"))}`);
+    await waitForPlan(page);
+    await clickPlan(page, 3000, 2000);
+    await expect(page.locator(".pg-wall-mark")).toBeVisible();
+    expect(lint).toEqual([]);
+    await expect(page.locator(".cm-content")).toHaveCount(0);
+    await page.locator("#sourceToggle").click();
+    await waitForPlan(page);
+    await expect(band(page)).toContainText("wall exterior thickness 200 { (0,2000) (6000,2000) }");
+    await expect(page.locator(".pg-wall-mark")).toBeVisible();
+  });
+
+  test("opening Source while the view pick is waiting keeps the pending wall click", async ({ page }) => {
+    await page.goto(`/${await shareHash(CROSSING)}`);
+    await waitForPlan(page);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/wall-paths-*.js", async (route) => {
+      await held;
+      await route.continue();
+    });
+    const asked = page.waitForRequest(/wall-paths-/);
+    try {
+      await clickPlan(page, 3000, 3100);
+      await asked;
+      await page.locator("#sourceToggle").click();
+      await expect(page.locator(".cm-content")).toBeVisible();
+      await waitForPlan(page);
+      await expect(band(page)).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(page.locator(".cm-activeLine")).toContainText("wall partition");
+    await expect(band(page)).toHaveCount(4);
+    await expect(page.locator(".pg-wall-mark path").last()).toHaveAttribute("d", "M3000 0L3000 4000");
+  });
+
+  test("a transparent demolition body over timber picks the wall and keeps the room card", async ({ page }) => {
+    const wall = "wall partition thickness 200 status demolish { (500,2000) (5400,2000) }";
+    await gotoEdit(
+      page,
+      await shareHash(`plan "Change" {
+  units mm
+  room id=a at (0,0) size 6000x5000 label "Hall" floor timber
+  ${wall}
+}`),
+    );
+    await expect(page.locator("#A-WALL path[stroke-dasharray]")).toHaveAttribute("fill", "none");
+    await clickPlan(page, 4300, 2000);
+    await expect(band(page)).toContainText(wall);
+    await expect(page.locator(".pg-wall-mark path").last()).toHaveAttribute("d", "M500 2000L5400 2000");
+    await expect(page.locator(".room-card")).toContainText("Hall");
+    await clickPlan(page, 4300, 2900);
+    await expect(band(page)).toContainText("room id=a");
+    await expect(page.locator(".pg-wall-mark")).toHaveCount(0);
+  });
+
+  test("both demolition walls in the renovation example are selectable through the timber floor", async ({ page }) => {
+    const plan = await readFile(new URL("../../examples/showcase/renovation.arch", import.meta.url), "utf8");
+    await gotoEdit(page, await shareHash(plan));
+    await clickPlan(page, 1700, 3400);
+    await expect(band(page)).toContainText("wall id=x_kitchen");
+    await expect(page.locator(".pg-wall-mark path").last()).toHaveAttribute("d", "M0 3400L3400 3400");
+    await page.locator(".room-card .rc-close").click();
+    await clickPlan(page, 3400, 6000);
+    await expect(band(page)).toContainText("wall id=x_dining");
+    await expect(page.locator(".pg-wall-mark path").last()).toHaveAttribute("d", "M3400 3900L3400 7500");
+  });
+
+  test("a curved wall is picked on its arc and marked only on its own storey", async ({ page }) => {
+    const ring = "wall exterior thickness 200 { (0,0) (6000,0) (6000,5000) (0,5000) close }";
+    const arc = "wall partition thickness 200 { (1000,3000) arc (5000,3000) radius 2000 cw }";
+    await gotoEdit(
+      page,
+      await shareHash(`plan "Arc" {
+  units mm
+  level 1 { ${ring} }
+  level 2 {
+    ${ring}
+    ${arc}
+  }
+}`),
+    );
+    const storeys = page.locator("#storeys button");
+    await storeys.nth(1).click();
+    await waitForPlan(page);
+    await clickPlan(page, 3000, 1000);
+    const body = page.locator(".pg-wall-mark path").last();
+    await expect(body).toHaveAttribute("d", "M1000 3000A2000 2000 0 0 1 5000 3000");
+    await expect(band(page)).toContainText(arc);
+    await storeys.first().click();
+    await waitForPlan(page);
+    await expect(body).toHaveCount(0);
+    await expect(band(page)).toHaveCount(0);
+    await storeys.nth(1).click();
+    await waitForPlan(page);
+    await expect(body).toBeVisible();
+    await expect(band(page)).toContainText(arc);
+  });
+});
+
+test("the wall stays on the sheet throughout both animated Source refits", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await gotoEdit(page, await shareHash(CROSSING));
+  await page.locator(".cm-line").filter({ hasText: "(3000,0)" }).click();
+  await expect(page.locator(".pg-wall-mark")).toBeVisible();
+  await expect.poll(() => atRest(page)).toBe(true);
+  for (const mode of ["view", "edit"]) {
+    const sample = await page.evaluate(async () => {
+      const sheet = document.querySelector<SVGSVGElement>(".pz-stage svg")!;
+      const stage = sheet.parentElement!;
+      const overlay = document.querySelector<HTMLElement>(".pz-overlay")!;
+      stage.style.setProperty("--dur-base", "600ms");
+      overlay.style.setProperty("--dur-base", "600ms");
+      document.querySelector<HTMLButtonElement>("#sourceToggle")!.click();
+      let frames = 0;
+      let error = 0;
+      const deadline = performance.now() + 2000;
+      while (performance.now() < deadline) {
+        await new Promise(requestAnimationFrame);
+        const sliding = stage.getAnimations().some((a) => (a as CSSTransition).transitionProperty === "transform");
+        if (!sliding && frames) break;
+        if (!sliding) continue;
+        const matrix = (selector: string) => {
+          const { a, d, e, f } = document.querySelector<SVGSVGElement>(selector)!.getScreenCTM()!;
+          return [a, d, e, f];
+        };
+        const plan = matrix(".pz-stage svg");
+        matrix(".pg-wall-mark").forEach((v, i) => {
+          error = Math.max(error, Math.abs(v - plan[i]));
+        });
+        frames++;
+      }
+      return { frames, error };
+    });
+    await expect(page.locator("html")).toHaveAttribute("data-mode", mode);
+    expect(sample.frames).toBeGreaterThan(1);
+    expect(sample.error).toBeLessThan(0.1);
+  }
 });

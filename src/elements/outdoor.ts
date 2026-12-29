@@ -84,11 +84,12 @@ import type { SceneNode } from "../scene.js";
 import { weightWidth } from "../scene.js";
 import type { ROutdoor, RWall } from "../ir.js";
 import { gridOfWalls } from "../ir/side-tables.js";
+import { roomAreaMm2 } from "../geometry/room-ring.js";
+import { roundArea } from "../num-format.js";
 import type { Theme } from "../theme.js";
 import { distPointToWallSegment, rectCorners, segmentsOfWall } from "../geometry.js";
 import {
   effectiveVertices,
-  polygonArea,
   polygonBounds,
   polygonLabelPoint,
   polygonSelfIntersects,
@@ -230,7 +231,7 @@ export function groundRoute(kind: OutdoorKind): boolean {
  * its bounding box. `describe().outdoor[].area_m2` and the `schedule outdoor` rows both read it, so the
  * table and the JSON quote one figure.
  */
-export const outdoorAreaMm2 = (o: ROutdoor): number => (o.poly ? polygonArea(o.poly) : o.size.w * o.size.h);
+export const outdoorAreaMm2: (o: ROutdoor) => number = roomAreaMm2;
 
 /**
  * The distinct ground materials a set of surfaces uses, in first-appearance order.
@@ -599,7 +600,9 @@ export const outdoor: ElementDef = {
     });
 
     // 1. The flat tint. Under everything, including the hatch drawn over it.
-    nodes.push(on({ prim: { t: "polygon", pts: ring.map((p) => ({ ...p })) }, paint: { fill: theme[spec.tint] } }));
+    //    A `zone … fill` is local paint outside the theme, so it wins over every palette (RM9.80b).
+    const fill = (o._zone !== undefined ? ctx.groundFillOf?.(o._zone) : undefined) ?? theme[spec.tint];
+    nodes.push(on({ prim: { t: "polygon", pts: ring.map((p) => ({ ...p })) }, paint: { fill } }));
 
     // 2. The material hatch, over the tint (ground patterns paint no background of their
     //    own — see `src/hatches.ts`). Emitted as the same `hatch` primitive the wall poché
@@ -647,12 +650,7 @@ export const outdoor: ElementDef = {
     //    swing or a `dims auto` number drawn over the ground, exactly as a room's is. The
     //    anchor above is the group's candidate zero, which is why it has one owner.
     const c = outdoorLabelAnchor(o);
-    // The rectangle keeps its own `(w/1000)*(h/1000)` and the ring its own shoelace, for
-    // exactly the reason `room` does: an `area/1e6` rewrite differs by an ulp, and an ulp
-    // at a `.x5` boundary flips `toFixed(1)`.
-    const areaM2 = o.poly
-      ? (polygonArea(o.poly) / 1_000_000).toFixed(1)
-      : ((o.size.w / 1000) * (o.size.h / 1000)).toFixed(1);
+    const areaM2 = roundArea(outdoorAreaMm2(o), 10).toFixed(1);
     if (o.label !== undefined) {
       nodes.push({
         layer: "labels",

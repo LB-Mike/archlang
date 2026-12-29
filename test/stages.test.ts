@@ -96,7 +96,7 @@ describe("the stage ladder and the per-rule table", () => {
     // RM9.199's `W_ROOM_PAST_ROOF` at walls, as `W_ROOM_OUTSIDE_SHELL`; RM9.298's `W_STAIR_PAST_ROOF` and
     // `W_STAIR_HEADROOM_LOW` at rooms, as `W_STAIR_TOO_STEEP`.
     // W_ROOF_CONFLICT adds one enclosure check at walls; RM9.226 adds the transfer between flights once the openings are known.
-    expect(counts).toEqual({ brief: 0, rooms: 13, walls: 10, openings: 34, fixtures: 28, drafting: 8 });
+    expect(counts).toEqual({ brief: 0, rooms: 13, walls: 10, openings: 34, fixtures: 29, drafting: 9 });
   });
 
   it("the drafting layer is exactly the drafting stage, and no lint code is a brief finding", () => {
@@ -123,6 +123,7 @@ describe("the stage ladder and the per-rule table", () => {
       W_IMPORT_DROPPED: "brief",
       // RM9.548: a key of a Plan JSON document, raised before there is a plan.
       W_JSON_UNKNOWN_KEY: "brief",
+      W_JSON_IGNORED_FIELD: "brief",
       W_JSON_RENAMED_ID: "brief",
       W_JSON_SWING_CONFLICT: "brief",
       W_WHILE_DEPRECATED: "brief",
@@ -165,8 +166,11 @@ describe("the stage ladder and the per-rule table", () => {
       W_UNKNOWN_STYLE_KEY: "drafting",
       W_UNKNOWN_THEME_KEY: "drafting",
       W_UNKNOWN_THEME: "drafting",
+      W_ZONE_FILL_LABEL: "drafting",
+      W_ZONE_FILL_INSTANCE: "drafting",
       W_ROOM_LABEL_OUTSIDE: "drafting",
       W_DIM_NO_WALL: "drafting",
+      W_DIM_ROOM_CLEAR: "drafting",
       // RM9.103: a route's zero-length segment, a line on the sheet like a dimension's.
       W_ROUTE_ZERO_LENGTH: "drafting",
       // RM9.74 (RM-D242): a room the opt-in headroom lines leave out; about the drawing.

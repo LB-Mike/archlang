@@ -21,6 +21,11 @@ const SHELL = "  wall id=shell exterior thickness 200 { (0,0) (6000,0) (6000,400
 const plan = (body: string) => `plan "P" {\n${body}\n}\n`;
 /** A door 600 mm inside its room: the fix moves it onto the shell's top wall. */
 const OFF_WALL = `${SHELL}  room id=a at (0,0) size 6000x4000\n  door id=d at (3000,600) width 900 wall shell`;
+const STUCK = `  wall id=w exterior thickness 100 height 900 { (0,0) (5000,0) }
+  window on w at 50% width 800 head 900`;
+const MIXED = `${STUCK}
+  wall id=v exterior thickness 100 height 2000 { (0,4000) (5000,4000) }
+  window on v at 50% width 800 head 2400`;
 const KEEP = "\n  keep offset d from a.top 600";
 const loop = (n: number, body: string, name = "i") =>
   `  let ${name} = 0\n  while ${name} < ${n} {\n    ${body}\n    ${name} = ${name} + 1\n  }`;
@@ -34,14 +39,21 @@ const NEST = ["a", "b", "c", "d", "e"].reduceRight(
   "column at (a * 9600 + b * 4800 + c * 2400 + d * 1200 + e * 600, 0) size 300x300",
 );
 
-/** 1,200 pans on one another: `lint()`'s side-clearance check runs out of steps, an error no compile raises. */
-const LINT_ERROR = "  for i in 0..1200 { furniture wc at (i * 0.01, 9000) size 400x700 }";
+/**
+ * The pans set an 8 mm grid. Three tables populate enough cells for each WC side search to
+ * pay for its full ~200 × 200 cell range. Only lint hits E_STEP_LIMIT, without a warning per
+ * overlapping pair for every pass and its while proof.
+ */
+const LINT_ERROR = `  for i in 0..120 { furniture wc at (i * 2000, 9000) size 8x8 }
+  for i in 0..3 { furniture table at (i * 2000, 12000) size 1000x1000 }`;
 /** As {@link NEST}, one shallower: the fourth pass is kept and leaves no `while`. */
 const NEST4 = ["a", "b", "c", "d"].reduceRight((body, name) => loop(1, body, name), "column at (0, 0) size 300x300");
 
 const CASES: Record<string, string> = {
   "a sound plan": CLEAN,
   "a fix it applies": plan(OFF_WALL),
+  "a window fix that repeats the existing head": plan(STUCK),
+  "one unchanged head and one that can be lowered": plan(MIXED),
   "a pass that would break a hard keep": plan(OFF_WALL + KEEP),
   "a pass that would move a soft keep only": plan(`${OFF_WALL + KEEP} soft`),
   "a keep already broken, which a pass does not make worse": plan(`${OFF_WALL}\n  keep fixed a.left at 50`),
@@ -88,9 +100,11 @@ describe("MCP `fix` and `archlang fix` on the same input (RM9.137)", () => {
       output_hash: o.output_hash,
       unfixedWarnings: o.unfixedWarnings,
     });
+    const reply = await call(await connect(), "fix", { source, unsafe });
     return {
       cli: pick(JSON.parse(cli.stdout.replaceAll(" (use --force to keep it)", ""))),
-      mcp: pick(await call(await connect(), "fix", { source, unsafe })),
+      mcp: pick(reply),
+      reply,
     };
   };
 
@@ -102,6 +116,17 @@ describe("MCP `fix` and `archlang fix` on the same input (RM9.137)", () => {
       }, 30000);
 
   // What each case is there for, so that agreeing on nothing is not a pass.
+  it("counts only the window head that changes and stops when the text stays the same", async () => {
+    const stuck = await both(plan(STUCK), false);
+    expect(stuck.mcp).toMatchObject({ passes: 0, applied: [] });
+    expect(stuck.reply.source).toBe(plan(STUCK));
+
+    const mixed = await both(plan(MIXED), false);
+    expect(mixed.mcp.passes).toBe(1);
+    expect(mixed.mcp.applied).toEqual([expect.objectContaining({ title: expect.stringContaining("2000 mm") })]);
+    expect(mixed.reply.source).toBe(plan(MIXED.replace("head 2400", "head 2000")));
+  });
+
   it("rolls back the pass that would break a hard keep, and says so", async () => {
     const { mcp } = await both(CASES["a pass that would break a hard keep"]!, false);
     expect(mcp).toMatchObject({ passes: 0, applied: [] });
@@ -142,25 +167,38 @@ describe("MCP `fix` and `archlang fix` on the same input (RM9.137)", () => {
     "keeps an error that only lint raises, %s",
     async (_, body, passes) => {
       await settleWorkerRpc();
-      const { cli, mcp } = await both(plan(`${body}\n${LINT_ERROR}`), false);
+      const { cli, mcp, reply } = await both(plan(`${body}\n${LINT_ERROR}`), false);
       expect(mcp).toEqual(cli);
       expect(mcp).toMatchObject({ ok: false, passes });
+      expect(compile(reply.source as string, { noCache: true }).errors).toEqual([]);
+      expect(reply.diagnostics).toMatchObject([{ severity: "error", code: "E_STEP_LIMIT" }]);
     },
     120_000,
   );
 
   it("rolls back a pass that adds a compile error, also when lint already raises one (RM9.537)", async () => {
-    // The door's fix lands it on the second wall, where the plan no longer compiles. Counting lint's own
-    // error before the pass and not after it, both kept that pass: 1 before, 1 after.
+    // Swapping the bed's size moves its right edge to x=2000. The TV at x=2250 can no longer
+    // face it. Counting lint's own error only before the pass would keep it: one before, one after.
     const body = [
-      "  wall id=exterior exterior thickness 200 { (0,0) (5000,0) (5000,4000) (0,4000) close }",
-      "  wall exterior thickness 200 { (8000,0) (12000,0) }",
-      '  room id=r1 at (0,0) size 5000x4000 label "Living" uses living',
-      "  door id=d1 at (2000,5200) width 900 hinge left swing in",
+      "  wall id=shell exterior thickness 200 { (0,0) (6000,0) (6000,4000) (0,4000) close }",
+      '  room id=a at (0,0) size 6000x4000 label "Living" uses living',
+      "  door id=d1 at (2000,4700) width 900",
+      "  furniture id=b bed at (500,600) size 2000x1500",
+      "  furniture tv_unit at (1650,3000) size 1200x400 facing b",
     ].join("\n");
+    // The second plan is there for an error that `lint` raises and `compile` does not. Without it the two are one case.
+    const errorsOf = (src: string) => ({
+      compile: compile(src, { noCache: true }).errors.length,
+      lint: lint(src).flatMap((d) => (d.severity === "error" ? [d.code] : [])),
+    });
+    expect(errorsOf(plan(body))).toEqual({ compile: 0, lint: [] });
+    expect(errorsOf(plan(`${body}\n${LINT_ERROR}`))).toEqual({ compile: 0, lint: ["E_STEP_LIMIT"] });
+    expect(compile(plan(body.replace("2000x1500", "1500x2000"))).diagnostics.map((d) => d.code)).toContain(
+      "E_FACING_MISS",
+    );
     const reason = "pass 1 would raise the error count 0 → 1; rolled back";
     for (const src of [plan(body), plan(`${body}\n${LINT_ERROR}`)]) {
-      const { cli, mcp } = await both(src, false);
+      const { cli, mcp } = await both(src, true);
       expect(mcp).toEqual(cli);
       expect(mcp).toMatchObject({ passes: 0, applied: [] });
       expect((mcp.unfixedWarnings as { reason: string }[]).map((w) => w.reason)).toContain(reason);

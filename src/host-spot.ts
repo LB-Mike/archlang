@@ -8,10 +8,14 @@
  * opening, a piece of furniture or a column. `lint` may still report either at a place found here.
  */
 import type { Point } from "./ast.js";
-import { segmentLength, segmentPointAlong, type WallSegment } from "./geometry.js";
+import { doorSwing, segmentLength, segmentPointAlong, type WallSegment } from "./geometry.js";
+import type { RDoor, ROpening, RWindow } from "./ir/types.js";
+import { isDoubleDoorPair } from "./geometry/swing-pair.js";
+import { jambsFit } from "./geometry/arc.js";
 import { arcOpeningVoid } from "./geometry/arc-opening.js";
 import { isCorner } from "./corner-nib.js";
 import {
+  FLUSH_MM,
   JUNCTION_EPS,
   JUNCTION_NIB_DEFAULTS,
   MEET_TOL_MM,
@@ -29,14 +33,19 @@ export const OUTSIDE_UNREAD = " The walls outside this component were not checke
 export interface Stretch {
   lo: number;
   hi: number;
+  /** Only for a projected fix. Recheck at each actual centre, including after rounding and snapping. */
+  allows?: (centre: number, half: number) => boolean;
 }
 
 /** A door, window or cased opening that already stands on some wall. */
 export interface Standing {
+  jambs?: "parallel" | "radial";
   at: Point;
   width: number;
   host: WallSegment | null;
   doorKind?: string;
+  hinge?: RDoor["hinge"];
+  swing?: RDoor["swing"];
   slide?: string;
 }
 
@@ -55,9 +64,17 @@ export function panelOf(o: { doorKind?: string; slide?: string; width: number })
 }
 
 /** Half the length an opening takes of `host`'s run: on a curve, more than half its width. */
-export function halfOn(host: WallSegment, width: number): number | undefined {
+export function halfOn(host: WallSegment, width: number, chord = false): number | undefined {
   if (!host.arc) return width / 2;
-  const v = arcOpeningVoid(host.arc, segmentPointAlong(host, segmentLength(host) / 2), width, host.thickness);
+  if (chord && !jambsFit(host.arc, width, host.thickness, "parallel")) return undefined;
+  const v = arcOpeningVoid(
+    host.arc,
+    segmentPointAlong(host, segmentLength(host) / 2),
+    width,
+    host.thickness,
+    chord ? "parallel" : "radial",
+    true,
+  );
   return v ? (v[1] - v[0]) / 2 : undefined;
 }
 
@@ -133,38 +150,70 @@ export function keepOuts(
   door: boolean,
   others: readonly Standing[],
   panel: Panel = { a: 0, b: 0 },
+  chord = door,
+  moving?: RDoor | RWindow | ROpening,
 ): Stretch[] {
   const len = segmentLength(host);
-  const need = requiredOpeningNib(host.thickness);
+  const inner = host.arc ? 1 - host.thickness / (2 * host.arc.r) : 1;
+  const scale = chord ? inner : 1;
+  const need = requiredOpeningNib(host.thickness) / scale;
   const out: Stretch[] = [
     { lo: -Infinity, hi: panel.a },
     { lo: len - panel.b, hi: Infinity },
   ];
   const { run, offset, owns } = straightRun(host, segs, voided);
   for (const j of standingJunctionSpans(run, segs, voided))
-    if (!owns(j.wall)) out.push({ lo: j.lo - offset - need, hi: j.hi - offset + need });
+    if (!owns(j.wall)) {
+      const pad = need + ((j.hi - j.lo) * (1 / scale - 1)) / 2;
+      const lo = j.lo - offset;
+      const hi = j.hi - offset;
+      const strip: Stretch = { lo: lo - pad, hi: hi + pad };
+      // A cased opening can use a meeting wall's face as its jamb. It
+      // still cannot cut the face or leave a sliver just beside it.
+      if (moving?.kind === "opening" && !host.arc)
+        strip.allows = (c, half) => {
+          const gap = Math.max(lo - c - half, c - half - hi);
+          return gap >= -JUNCTION_EPS && gap <= FLUSH_MM;
+        };
+      out.push(strip);
+    }
   if (door) {
-    if (isCorner(run, "a", segs, owns)) out.push({ lo: -Infinity, hi: host.thickness - offset });
-    if (isCorner(run, "b", segs, owns)) out.push({ lo: segmentLength(run) - offset - host.thickness, hi: Infinity });
+    if (isCorner(run, "a", segs, owns)) out.push({ lo: -Infinity, hi: host.thickness / scale - offset });
+    if (isCorner(run, "b", segs, owns))
+      out.push({ lo: segmentLength(run) - offset - host.thickness / scale, hi: Infinity });
   }
-  const mullion = JUNCTION_NIB_DEFAULTS.minJunctionNibMm;
+
   for (const o of others) {
     if (!o.host || (!sameSeg(o.host, host) && (o.host.arc || host.arc || !parallel(o.host, host)))) continue;
     const s = alongHost(host, o.at, host.thickness / 2);
-    const half = halfOn(host, o.width);
+    const half = halfOn(host, o.width, o.jambs === "parallel");
+    const mullion = JUNCTION_NIB_DEFAULTS.minJunctionNibMm / (o.jambs === "parallel" ? inner : scale);
     if (s === undefined || half === undefined) continue;
     // Its own panel, which way it slides being read along its own wall.
     const own = panelOf(o);
     const along = (o.host.b.x - o.host.a.x) * (host.b.x - host.a.x) + (o.host.b.y - o.host.a.y) * (host.b.y - host.a.y);
     const [toA, toB] = along < 0 ? [own.b, own.a] : [own.a, own.b];
-    out.push({ lo: s - half - Math.max(mullion, toA, panel.b), hi: s + half + Math.max(mullion, toB, panel.a) });
+    const strip: Stretch = {
+      lo: s - half - Math.max(mullion, toA, panel.b),
+      hi: s + half + Math.max(mullion, toB, panel.a),
+    };
+    // As in W_OPENING_OVERLAP, excuse only the shared latch of a pair.
+    const { hinge, swing } = o;
+    if (moving?.kind === "door" && !moving.doorKind && hinge && swing && !o.doorKind)
+      strip.allows = (c, h) => {
+        if (Math.abs(c - s) < h + half - JUNCTION_EPS) return false;
+        const a = doorSwing({ ...moving, host, at: segmentPointAlong(host, c) });
+        const b = doorSwing({ at: o.at, width: o.width, host: o.host, jambs: o.jambs, hinge, swing });
+        return !!a && !!b && isDoubleDoorPair(a, b);
+      };
+    out.push(strip);
   }
   return out;
 }
 
 /** Does the span of half-length `half` centred on `c` keep out of every stretch? */
 export const clearAt = (c: number, half: number, outs: readonly Stretch[]): boolean =>
-  !outs.some((k) => k.lo < c + half - JUNCTION_EPS && k.hi > c - half + JUNCTION_EPS);
+  !outs.some((k) => k.lo < c + half - JUNCTION_EPS && k.hi > c - half + JUNCTION_EPS && !k.allows?.(c, half));
 
 /**
  * The nearest clear centre to `c` going one way (`dir` 1: towards the host's end), on multiples of

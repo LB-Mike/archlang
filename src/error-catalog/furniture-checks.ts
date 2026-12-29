@@ -93,7 +93,7 @@ export const FURNITURE_CHECKS_ENTRIES = defineEntries({
   W_SEAT_DRAWN_TWICE: w(
     "A chair or stool stands on a seat another piece already draws.",
     "Some symbols draw their own seats inside their footprint, which is the whole zone, seats included: a `dining_table`'s and a `meeting_table`'s chairs (one at each end, more along the sides), a `workstation`'s desk chairs along its two long sides, a `reception_desk`'s staff chair inside its L, and a `bar_counter`'s stools along its front. A separate `chair`, `office_chair`, `outdoor_chair` or `stool` (`barstool`) whose footprint overlaps one of those drawn seats, or stands within `seatTableReachMm` (600 mm) behind it where a second seat would be pulled up to the same place, is drawn twice. Which pieces draw seats, and where, is read off the seat layout each one's symbol is drawn by, so a seat at a side the symbol leaves free (a desk pod's end, a bar's back, a visitor's side of the reception desk) is never reported. Seat and piece must stand in the same room (or both in none). `seatTableReachMm: null` turns the rule off.",
-    "Delete the separate seat (the fix does, when its statement places that one piece and nothing names it: no authored id, no piece `facing` it), or keep the seats and draw the place with a piece that draws none of its own: a `table` for a dining or meeting table, a `desk` for a workstation, a `counter` for a bar counter. The fix is `maybe-incorrect`: which of the two is meant is the author's call.",
+    "Delete the separate seat if safe. The fix is for a single unnamed seat. It is withheld if deleting seats could break a `facing` reference or shift an automatic id onto a later written furniture id. Alternatively, keep the seats and draw the place with a piece that draws none of its own: a `table` for a dining or meeting table, a `desk` for a workstation, a `counter` for a bar counter. The fix is `maybe-incorrect`: which of the two is meant is the author's call.",
     "furniture dining_table at (0,0) size 1800x1000\nfurniture chair at (300,-450) size 450x450   # lint: the table already draws a chair here",
     "furniture table at (0,0) size 1800x1000\nfurniture chair at (300,-450) size 450x450   # fixed: a table that draws no chair of its own",
   ),
@@ -110,6 +110,13 @@ export const FURNITURE_CHECKS_ENTRIES = defineEntries({
     "Slide the pan along its back wall toward the nearer side wall until its centreline stands 400–500 mm from that wall's face (the hint gives the slide), or move it into a corner. There is no machine fix: the edit depends on how the pan was placed.",
     'wall id=w exterior thickness 200 { (0,0) (3000,0) (3000,2500) (0,2500) close }\nroom id=r at (0,0) size 3000x2500 label "Accessible WC" uses wc\nfurniture wc against wall w segment 0 offset 1500 in r   # lint: centreline 1400 mm from either side wall',
     'wall id=w exterior thickness 200 { (0,0) (3000,0) (3000,2500) (0,2500) close }\nroom id=r at (0,0) size 3000x2500 label "Accessible WC" uses wc\nfurniture wc against wall w segment 0 offset 550 in r   # fixed: centreline 450 mm from the side wall',
+  ),
+  W_BED_HEAD_AT_WINDOW: w(
+    "The head of a bed is against a window.",
+    "The headboard of a `bed` or `double_bed` runs along a window opening on an exterior wall. The head is the pillow edge after turning the symbol. It must lie within 30 mm of the wall face and overlap the opening by more than 100 mm. ArchLang sets this allowance and the default sill threshold (`bedHeadSillMm`, 1500 mm). At or above the threshold the check is silent. An omitted `sill` means 900 mm.",
+    "Move the bed so the whole headboard rests against solid wall.",
+    "wall id=w exterior thickness 200 { (0,0) (5000,0) }\nwindow at (2000,0) width 1200 wall w sill 900\nfurniture bed at (1500,100) size 1000x2000",
+    "wall id=w exterior thickness 200 { (0,0) (5000,0) }\nwindow at (2000,0) width 1200 wall w sill 900\nfurniture bed at (3000,100) size 1000x2000",
   ),
   W_FURNITURE_OVER_WINDOW: w(
     "A tall unit stands in front of a window, or a low piece against a floor-length one.",

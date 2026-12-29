@@ -36,7 +36,8 @@ export interface AccessEdge {
   doorId: string;
   /** Whether this edge is a `door` (has a leaf) or a leaf-less `opening`. */
   kind: "door" | "opening";
-  /** The two spaces it connects (room ids and/or `"exterior"`). */
+  /** Room ids or the outside, always first when present. Internally the latter is EXTERIOR_NODE.
+   *  On a reported edge only `exterior: true` marks the first "exterior" as the outside. */
   between: [string, string];
   nominalWidth: number;
   /** Clear opening width: a door loses the leaf/stop allowance from its active leaf (half a
@@ -48,11 +49,9 @@ export interface AccessEdge {
   hostWallId?: string;
   /** Connects the exterior to a room (an entrance edge). */
   exterior: boolean;
-  /** The point touched 3+ rooms and the wall-face probe could not decide which two the
-   *  connector joins — a probe landed on a room boundary, or in no floor behind an
-   *  interior wall ({@link AmbiguityPolicy}). The edge is reported, its `between` the
-   *  first two touching spaces, but it joins nothing: it is excluded from reachability,
-   *  bottleneck and circulation. */
+  /** The wall faces could not resolve a junction, including a gap between
+   *  two rooms on one side. A thick wall may have just one known endpoint.
+   *  The edge is reported but excluded from reachability, bottleneck and circulation. */
   ambiguous: boolean;
   /** Every room the opening's clear span covers on a face of its host wall, when a face
    *  covers more than one (a partition runs into the opening), in room order — even when
@@ -64,9 +63,11 @@ export interface AccessEdge {
    *  backlog 4.5): the edge then joins nothing, its outside end `""`. Absent otherwise. */
   onto?: OutdoorKind;
   /** The ground a connector to the outside opens onto when barriers close it off from the street or path
-   *  the storey draws (RM1.3e, `src/analyze/ground-walk.ts`): the edge is no way in, its outside end `""`.
-   *  The id of the ground's first surface, and where a fence cuts one surface into several closed grounds,
-   *  `#1`, `#2` … after it. The connectors that give one value join over that ground, so a room is still
+   *  the storey draws (RM1.3e, `src/analyze/ground-walk.ts`), or, where it draws none, when the storey's own
+   *  walls close it in on every side (RM9.613, `src/analyze/walled-courts.ts`): the edge is no way in, its
+   *  outside end `""`. The id of the ground's first surface, and where a fence cuts one surface into several
+   *  closed grounds, `#1`, `#2` … after it; `@<connector>`, the first that opens onto it, for a walled court no
+   *  surface of its own names. The connectors that give one value join over that ground, so a room is still
    *  walked to across it. Absent otherwise. */
   closedGround?: string;
   /** The stair landing the door stands on ({@link RDoor.on}): part of the stair lies between it and the
@@ -134,6 +135,12 @@ export interface AccessGraph {
    *  total. `edges` then holds the doors and openings alone, and `rooms` is empty: which rooms a wall
    *  that came out had parted is not known, so no room is said to be reached or cut off. */
   open_runs_omitted?: "budget" | "plan-budget";
+  /** The street/path check ran out of work. Doors onto walkable ground still count as ways in,
+   *  even where barriers might shut that ground off. Water is still checked. */
+  closed_ground_omitted?: "budget";
+  /** With no street or path drawn, the wall or floor work limit left courtyard access
+   *  uncertain. A door onto a courtyard can still count as an entrance. */
+  walled_courts_omitted?: "budget";
 }
 
 /**
@@ -175,12 +182,13 @@ export function connectorEdges(
    *  from the street joins that ground alone (RM1.3e). Append-only: omitted, every connector to the
    *  outside joins the exterior, as before. */
   ground: StoreyGround = NO_GROUND,
+  onUncertain?: () => void,
 ): AccessEdge[] {
   return connectors.map((c) => {
     const { between, ambiguous, straddles } = connectorConnection(c, roomRects, tol, policy);
     const out = between.includes(EXTERIOR_NODE);
     const onto = out ? unwalkableGroundAt(c, roomRects, ground.outdoors) : undefined;
-    const closed = out && !ambiguous && !onto ? closedGroundAt(c, roomRects, ground) : undefined;
+    const closed = out && !ambiguous && !onto ? closedGroundAt(c, roomRects, ground, onUncertain) : undefined;
     // A door onto a pond leads nowhere a person can go: its outside end is no node at all, so the
     // edge joins nothing (the `""` end every reader already skips), and `onto` says why.
     const ends = onto || closed !== undefined ? between.map((n) => (n === EXTERIOR_NODE ? "" : n)) : between;
@@ -237,11 +245,14 @@ function closedGroundAt(
   c: Pick<AccessConnector, "host" | "at" | "_foot">,
   roomRects: ReadonlyMap<string, RoomBox>,
   ground: StoreyGround,
+  onUncertain?: () => void,
 ): string | undefined {
-  if (!c.host || ground.outdoors.length === 0) return undefined;
-  const boxes = [...roomRects.values()];
-  const p = outwardProbe(c, (q) => boxes.some((b) => pointInRoomBox(q, b)))?.p;
-  return p && ground.closedAt(p);
+  if (!c.host || !ground.mayClose(!!onUncertain)) return undefined;
+  const p = outwardProbe(c, (q) => {
+    for (const box of roomRects.values()) if (pointInRoomBox(q, box)) return true;
+    return false;
+  })?.p;
+  return p && ground.closedAt(p, onUncertain);
 }
 
 /** The node a closed ground stands for in a graph ({@link accessDigraph}); no room's id holds a `#`. */
@@ -250,6 +261,20 @@ export const CLOSED_NODE = `${EXTERIOR_NODE}#ground#`;
 /** The `outdoor` surfaces of one resolved storey. */
 export const outdoorsOf = (ir: ResolvedPlan): ROutdoor[] =>
   ir.elements.filter((e): e is ROutdoor => e.kind === "outdoor");
+
+/** The door, opening and access lists all report the same spelling, including a lone outside end. */
+export function reportedSpaces(between: [string, string]): [string, string];
+export function reportedSpaces(between: string[]): string[];
+export function reportedSpaces(between: string[]): string[] {
+  if (between[0] !== EXTERIOR_NODE) return between;
+  return between.length === 1 ? ["exterior"] : ["exterior", between[1]!];
+}
+
+/** Read either an internal edge or describe().access. A walk may already have substituted a slab
+ *  or a private door node for the outside. Never translate a room, even on ["exterior", "exterior"]. */
+export function edgeNodes(e: AccessEdge): [string, string] {
+  return e.exterior && e.between[0] === "exterior" ? [EXTERIOR_NODE, e.between[1]] : e.between;
+}
 
 /** Does the edge join two spaces: two endpoints, and not ambiguous? */
 const joins = (e: AccessEdge): boolean => !e.ambiguous && e.between[0] !== "" && e.between[1] !== "";
@@ -268,7 +293,7 @@ export function accessDigraph(roomIds: readonly string[], edges: readonly Access
   for (const e of edges) {
     // A closed ground is a node of its own: two doors onto it join over it, and nothing starts there.
     const [a, b] =
-      e.closedGround === undefined ? e.between : e.between.map((n) => n || `${CLOSED_NODE}${e.closedGround}`);
+      e.closedGround === undefined ? edgeNodes(e) : e.between.map((n) => n || `${CLOSED_NODE}${e.closedGround}`);
     if (e.ambiguous || !a || !b) continue;
     link(a, b, e);
     link(b, a, e);
@@ -297,15 +322,24 @@ export function buildDoorAccessGraph(
   const roomRects = new Map<string, RoomBox>(rooms.map((r) => [r.id, roomBox(r)]));
   // Doors and cased openings are both connectors, doors first; then the runs a demolished wall
   // leaves open ({@link openRunsOf}, B3a), last, so a plan without one has the edges it had.
+  // The ground is memoised and shared with other readers. Only this graph's probes count.
+  let uncertain = false;
   const edges = pairLeaves(
-    connectorEdges(roomRects, [...doors, ...openings, ...openRuns], tol, clearAllowanceMm, "probe", ground),
+    connectorEdges(roomRects, [...doors, ...openings, ...openRuns], tol, clearAllowanceMm, "probe", ground, () => {
+      uncertain = true;
+    }),
     doors,
     balconyReader(rooms, ground.outdoors),
   );
-  return accessGraphOf(
+  const graph = accessGraphOf(
     rooms.map((r) => r.id),
     edges,
   );
+  // Reading the edges above triggers the lazy ground check only for doors that need it.
+  const omitted = ground.closedGroundOmitted;
+  if (omitted) graph.closed_ground_omitted = omitted;
+  if (uncertain) graph.walled_courts_omitted = "budget";
+  return graph;
 }
 
 /**
@@ -351,7 +385,7 @@ export function accessGraphOf(
   const g = accessDigraph(roomIds, edges);
   const entrances: string[] = [];
   for (const e of edges) {
-    const [a, b] = e.between;
+    const [a, b] = edgeNodes(e);
     if (joins(e) && e.exterior && (a === EXTERIOR_NODE) !== (b === EXTERIOR_NODE)) entrances.push(e.doorId);
   }
 

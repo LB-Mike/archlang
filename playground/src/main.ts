@@ -32,7 +32,7 @@
  * on the stage under the switch, in both modes. The status is a notice on the stage and a dot on
  * Source, shown only while the plan is compiling or broken (or for a moment after an action).
  */
-import type { Diagnostic, PlanNode, RoomSummary, SceneSummary } from "archlang";
+import type { Diagnostic, PlanNode, SceneSummary } from "archlang";
 import type { ActionsHandle } from "./actions.js";
 import type { CompileClient, CompileRequest, CompileResult, DrawingFrame, PlanFacts } from "./compile-worker.js";
 import type { ChecksPanel } from "./checks-panel.js";
@@ -54,6 +54,7 @@ import { isNarrow, mountMobileViews, VIEW_TAB } from "./mobile-views.js";
 import { LINK_TOO_LARGE_NOTICE, readHash } from "./share.js";
 import { has3dFlag, hasEditFlag, set3dFlag, setEditFlag, updateHash } from "./share-write.js";
 import { createSharedNotice, shouldShowSharedNotice } from "./shared-notice.js";
+import { lazyOnce } from "./lazy-once.js";
 import { siteKeepsUrlFor } from "./site-keeps-page.js";
 import { mountGallery } from "./gallery.js";
 import { mountNudge } from "./nudge.js";
@@ -64,6 +65,7 @@ import { mountShell } from "./shell.js";
 import { fillGlbNote } from "./glb-note.js";
 import { sparesData } from "./save-data.js";
 import { builtInNameFor, sourceDigest } from "./source-digest.js";
+import type { PlanHit } from "./interact.js";
 import type { MarkCtx, Marks } from "./mark-live.js";
 import { KEYS, readStr, writeStr } from "./storage.js";
 // Self-hosted brand fonts (no CDN) — shared with the docs site.
@@ -84,37 +86,19 @@ type Examples = typeof import("./examples.js") & { samples: typeof import("./sam
 
 // Requested on first need (`up`) or by the idle import, never by this module's top level: the
 // drawing is already on screen. A failed load is forgotten, so the next use asks again.
-let compilerP: Promise<unknown> | undefined;
-let coreP: Promise<Core> | undefined;
-let examplesP: Promise<Examples> | undefined;
-const loadCompiler = (): Promise<unknown> =>
-  (compilerP ??= import("./compiler.js").catch((err: unknown) => {
-    compilerP = undefined;
-    throw err;
-  }));
-/** `describe()`'s chunk: once a plan is drawn (`loadFacts`), with the editor, or when idle; never before a drawing. */
-const loadCore = (): Promise<Core> => {
-  if (coreP) return coreP;
+const loadCompiler = lazyOnce(() => import("./compiler.js"));
+/** `describe()`'s chunk: once a plan is drawn (`loadFacts`), with the editor, or when idle. */
+const loadCore = lazyOnce(async () => {
   coreAsked = performance.now();
-  coreP = import("./describe-core.js").then(
-    (m) => (core = m),
-    (err: unknown) => {
-      coreP = undefined;
-      throw err;
-    },
-  );
-  return coreP;
-};
+  core = await import("./describe-core.js");
+  return core;
+});
 /** When the load under way began. */
 let coreAsked = 0;
-const loadExamples = (): Promise<Examples> =>
-  (examplesP ??= Promise.all([import("./examples.js"), import("./samples.js")]).then(
-    ([examples, samples]) => ({ ...examples, samples }),
-    (err: unknown) => {
-      examplesP = undefined;
-      throw err;
-    },
-  ));
+const loadExamples = lazyOnce(async (): Promise<Examples> => {
+  const [examples, samples] = await Promise.all([import("./examples.js"), import("./samples.js")]);
+  return { ...examples, samples };
+});
 /** `describe()`'s door, once it has loaded (card RM9.285). A plan compiles and is drawn without it. */
 let core: Core | undefined;
 /**
@@ -122,12 +106,7 @@ let core: Core | undefined;
  * compiler, so a render's compile, describe and lint run off the page. A failed load is forgotten.
  */
 type Jobs = typeof import("./compile-worker.js");
-let jobsP: Promise<Jobs> | undefined;
-const loadJobs = (): Promise<Jobs> =>
-  (jobsP ??= import("./compile-worker.js").catch((err: unknown) => {
-    jobsP = undefined;
-    throw err;
-  }));
+const loadJobs = lazyOnce(() => import("./compile-worker.js"));
 let jobs: Jobs | undefined;
 let compiler: CompileClient | undefined;
 /**
@@ -138,13 +117,7 @@ let compiler: CompileClient | undefined;
  * with the press (press-core.ts, card 3.18), and the compile worker's `lint` with edit mode
  * (lint-core.ts, card 3.19b). A failed load is forgotten.
  */
-type Actions = typeof import("./actions.js");
-let actionsP: Promise<Actions> | undefined;
-const loadActions = (): Promise<Actions> =>
-  (actionsP ??= import("./actions.js").catch((err: unknown) => {
-    actionsP = undefined;
-    throw err;
-  }));
+const loadActions = lazyOnce(() => import("./actions.js"));
 
 /**
  * The page's events (telemetry.ts, ruling RM-D86): its own lazy chunk, loaded by the first event
@@ -330,7 +303,9 @@ function fillGallery({ EXAMPLE_GROUPS, samples }: Examples): void {
  * draft, an edit), no card, and `neutral` on the trigger.
  */
 function markPlan(label: string | null, neutral = "Edited plan") {
-  gallery.setCurrent(label, neutral);
+  // Boot or an autosave can name the drawing while the next pick is still loading.
+  if (pendingPick) pendingPick.before = { label, neutral };
+  else gallery.setCurrent(label, neutral);
 }
 
 /** After a change to the source: still an example word for word, or now a plan of the reader's own. */
@@ -354,9 +329,14 @@ let lastSvg = "";
  * The request of the last good render and the storey it drew: a DXF or TXT download compiles the
  * Scene of that drawing on demand (`sceneFor`), the one output no render sends from the worker.
  */
-let lastGood: { req: CompileRequest; level: number | null } | null = null;
-let lastRooms: RoomSummary[] = [];
-/** The plan and storey `lastRooms`, `lastSummary` and the facts line are of. */
+let lastGood: {
+  req: CompileRequest;
+  level: number | null;
+  warnings: number;
+  unchecked?: CompileResult["unchecked"];
+  siteWarning?: string;
+} | null = null;
+/** The plan and storey reported by the facts line. */
 let factsOf: { source: string; level: number | null; all: boolean } | undefined;
 /** describe() of the storey on screen, at the last good compile (the room facts card reads it). */
 let lastSummary: SceneSummary | null = null;
@@ -379,7 +359,14 @@ let pendingLinkLevel: number | null = null;
  */
 let lastPicked: number | null = null;
 /** The plan and storey the stage last drew (none yet: the drawing is the one built into the page). */
-let shownOnStage: { source: string; level: number | null } | undefined;
+let shownOnStage:
+  | {
+      source: string;
+      level: number | null;
+      localSpans?: Map<string, string>;
+      wallRanges?: Uint32Array;
+    }
+  | undefined;
 /** The level whose facts the panels are currently reporting (`null` = whole plan). */
 let activeLevel: number | null = null;
 /** The storey pages of the last good compile (the switcher's buttons). */
@@ -387,13 +374,20 @@ let lastPages: readonly LevelPage[] | undefined;
 
 /** The current preview SVG with the editor-only `data-span` annotations removed —
  *  used for every export so a downloaded/copied file never carries them. */
-const cleanSvg = () => lastSvg.replace(/ data-span="\d+:\d+"/g, "");
+function cleanSvg(): string | undefined {
+  // A later reader load cannot certify a drawing already made without the checks.
+  if (lastGood?.siteWarning) {
+    flash(`Export blocked. ${lastGood.siteWarning}`);
+    return undefined;
+  }
+  return lastSvg.replace(/ data-span="\d+:\d+"/g, "");
+}
 
 // ---- the status (ruling PG-D3) ----
 // `#status` is a notice on the stage and `#statusText` its text. It is shown only while the plan is
 // compiling (once that has taken long enough to notice: `BUSY_AFTER_MS`), while it is broken (until
-// dismissed), and for a while after an action (`flash`). It is a child of <main>, so it is drawn in
-// every view, the phone's Code view included (over the output pane in edit mode on a desktop,
+// dismissed), when Paths has no walk to draw, and for a while after an action (`flash`). Except for
+// Paths, it shows in every view, the phone's Code view included (over the output pane in edit mode,
 // `--split`, and under the output tabs, `--stage-top`). The live region is `#statusLive`, a visually
 // hidden mirror that is a child of <body>, so it is never inside a `display: none` box (card PG5b ②).
 // The notice may carry one action (`#statusAction`): a broken plan's "Show in source" in view mode,
@@ -404,18 +398,18 @@ function sayStatus(text: string | null) {
   statusText.textContent = text;
   if (statusLive.textContent !== (text ?? "")) statusLive.textContent = text;
 }
-type StatusState = "ok" | "busy" | "err";
+type StatusState = "ok" | "busy" | "err" | "paths";
 let statusState: StatusState = "ok";
 /** The resting error is the plan's own (it has a place in the source to show). */
 let statusFromSource = false;
-/** The notice of the current state was dismissed (until the state changes). */
+/** Dismissal lasts for this notice on this drawing. */
 let statusDismissed = false;
 /** A first compile this long in coming says so; a quicker one never flashes a notice. */
 const BUSY_AFTER_MS = 400;
 
 /** Set the resting status: its state and its text (a flash on screen keeps it until it ends). */
 function setStatus(state: StatusState, text: string, fromSource = false) {
-  if (state !== statusState) statusDismissed = false;
+  if (state !== statusState || text !== (flashOn ? flashResting : statusText.textContent)) statusDismissed = false;
   statusState = state;
   statusFromSource = state === "err" && fromSource;
   statusEl.classList.toggle("err", state === "err");
@@ -433,7 +427,8 @@ function currentAction(): NoticeAction | undefined {
 }
 /** Show the notice exactly when there is something to say, and the Source button's dot with it. */
 function paintStatus() {
-  const shown = flashOn || (statusState !== "ok" && !statusDismissed);
+  const visible = statusState === "paths" ? preview.getClientRects().length > 0 : statusState !== "ok";
+  const shown = flashOn || (visible && !statusDismissed);
   if (shown) {
     // Under the output tabs in edit mode (the stage's overlay row starts there), at the top in view mode.
     const top = stageRow.offsetParent ? stageRow.offsetTop : 0;
@@ -444,12 +439,18 @@ function paintStatus() {
   const act = shown ? currentAction() : undefined;
   statusAction.hidden = !act;
   if (act) statusAction.textContent = act.label;
-  if (statusState === "ok") delete sourceBtn.dataset.status;
+  if (statusState === "ok" || statusState === "paths") delete sourceBtn.dataset.status;
   else sourceBtn.dataset.status = statusState;
 }
+// A Paths notice belongs to the Plan view alone, including when the phone switches to Code.
+if (typeof ResizeObserver !== "undefined")
+  new ResizeObserver(() => {
+    if (statusState === "paths") paintStatus();
+  }).observe(preview);
 statusDismiss.addEventListener("click", () => {
+  // Dismissing a flash must not also dismiss a Paths explanation it covered.
+  if (!flashOn || statusState !== "paths") statusDismissed = true;
   if (flashOn) endFlash();
-  statusDismissed = true;
   paintStatus();
 });
 statusAction.addEventListener("click", () => {
@@ -550,6 +551,7 @@ function currentSource() {
   return edit ? edit.getDoc() : doc;
 }
 function loadSource(src: string, refit = true) {
+  cancelPick();
   // A wholesale document replacement is a new plan as far as the storey switcher is
   // concerned — its level numbers may mean nothing here. Back to the lowest storey.
   selectedLevel = null;
@@ -567,7 +569,7 @@ function loadSource(src: string, refit = true) {
   void render(src, refit);
 }
 
-/** Move the editor caret to a byte offset and reveal it (click-to-source; edit mode only). */
+/** Move the editor caret to a UTF-16 offset and reveal it (click-to-source; edit mode only). */
 function jumpToOffset(offset: number) {
   edit?.jumpToOffset(offset);
 }
@@ -578,18 +580,23 @@ let marks: Marks | undefined;
 const markCtx: MarkCtx = {
   // The built-in plan's text, until a render lands.
   drawnSrc: () => shownOnStage?.source ?? (adoptedBuiltIn ? planData?.source : undefined),
+  localSpans: () => shownOnStage?.localSpans,
+  wallPage: () => shownOnStage ?? { level: activeLevel },
   currentSource,
 };
 /**
  * A shape clicked: its statement is marked, in the editor too once there is one; not when another
  * text was drawn before the chunk came (its spans are none of that text's).
  */
-const pickSpan = (span: string) => {
+const pickSpan = (shape: PlanHit) => {
   const drawn = markCtx.drawnSrc();
+  const level = activeLevel;
   void import("./mark-live.js").then(
     (m) => {
       marks = m.marks(markCtx);
-      if (markCtx.drawnSrc() === drawn) marks.pick(span);
+      const now = markCtx.drawnSrc();
+      if (drawn === undefined || now === undefined || activeLevel !== level) return;
+      if (drawn === now || (!(shape instanceof Element) && m.sameSource(drawn, now))) marks.pick(shape);
     },
     () => undefined, // a failed chunk load marks nothing; the next click loads it again
   );
@@ -603,6 +610,7 @@ function setMode(on: boolean) {
   editing = on;
   root.dataset.mode = on ? "edit" : "view";
   shell.setMode(on);
+  if (edit) previewCtl.refreshCard();
   placeChecks();
   paintStatus(); // a broken plan's "Show in source" is view mode's
   previewCtl.refitFrom(was);
@@ -679,7 +687,7 @@ function leaveEdit() {
   mobileViews.show(activeTab() === "preview3d" ? "3d" : "plan");
 }
 
-/** Where the first error of the plan on screen starts (a byte offset), for "Show in source". */
+/** Where the first error of the plan on screen starts (a UTF-16 offset), for "Show in source". */
 let firstErrorAt: number | undefined;
 /** A broken plan's notice in view mode: open the source with the caret on its first error; on a
  *  phone, the Checks view, where the diagnostics are. */
@@ -738,10 +746,11 @@ const previewCtl = createPreview({
   viewport: pzViewport,
   stage: pzStage,
   toolbar: pzToolbar,
-  getRooms: () => lastRooms,
+  getRooms: () => lastSummary?.rooms ?? [],
   getSummary: () => lastSummary,
   factsState: () => (factsOf ? undefined : factsOwed),
   isEditing: () => editing && edit !== undefined,
+  roomSource: (shape) => edit?.roomSource(shape),
   jumpToOffset,
   pick: pickSpan,
   onPathsChange: () => redraw(),
@@ -757,7 +766,7 @@ interface BuiltInPlan {
    * the lowest storey's, the one the live render shows first; absent for a single-storey plan.
    */
   pages?: LevelPage[];
-  /** Every showcase plan's fingerprint (`#planData`, card SR4c): basename → `sourceDigest`. */
+  /** Every deferred plan's fingerprint (`#planData`, card SR4c): basename → `sourceDigest`. */
   builtIns?: Record<string, string>;
 }
 /**
@@ -799,7 +808,10 @@ const knobsPanel = mountKnobsPanel({
   // (`keepKnob`). Its compile runs in the worker like any render's (card MP8); the panel acts on
   // the verdict when it lands (a value that does not compile snaps back, and what waited for the
   // knob is of that plan again at once: Checks had said it does not compile).
-  tryRender: (source, back) => (back && settledWanted() ? render(source) : renderKnob(source)),
+  tryRender: (source, back) => {
+    if (!back) cancelPick();
+    return back && settledWanted() ? render(source) : renderKnob(source);
+  },
   commit: keepKnob,
   flash,
 });
@@ -901,8 +913,7 @@ function updateAnalysis() {
     const same = ok && factsOf?.source === source && factsOf.level === activeLevel && factsOf.all === all;
     if (!same) {
       factsOf = undefined;
-      lastRooms = [];
-      lastSummary = null;
+      if (ok) lastSummary = null; // a new drawing whose facts are not in yet
       renderFactsOwed(factsEl, ok, source, activeLevel, all ? lastPages!.length : 0, factsOwed === "failed");
     }
     // The editor's own renders wait for `describe()`; without it, its other panels still follow.
@@ -915,8 +926,8 @@ function updateAnalysis() {
   // cannot disagree about what one floor's facts are. A single-storey plan never gets
   // here with a level, and `activeLevel === null` leaves the summary untouched.
   const summary = activeLevel === null ? whole : core.describeLevel(whole, activeLevel);
-  lastRooms = ok ? (summary.rooms ?? []) : [];
-  lastSummary = ok ? summary : null;
+  // On error the stage keeps the last good drawing. Keep its rooms clickable too.
+  if (ok) lastSummary = summary;
   factsOf = { source, level: activeLevel, all: showingAll() };
   // Under the 3D preview's combined view the facts line is every storey's, added up: describe()'s
   // own totals are the lowest storey's, so the line would otherwise say "level 1" under a building.
@@ -954,19 +965,23 @@ function factsLanded(seq: number, facts: PlanFacts | null) {
   else onScreen = undefined; // asked for again, it compiles again
   updateAnalysis();
   if (!lastGood || lastGood.req.seq !== seq) return;
-  if (lastGood.req.accessible) {
-    if (facts) {
-      onScreen = undefined; // the drawing on screen is not what its request asked for
-      void render(analysis.source); // with the walks, the rooms' facts and the knobs' figures
-      return;
-    }
-    setStatus("err", "The description did not load, so the drawing and its exports are without it. Reload the page");
+  if (lastGood.req.accessible && facts) {
+    onScreen = undefined; // the drawing on screen is not what its request asked for
+    void render(analysis.source); // with the walks, the rooms' facts and the knobs' figures
+    return;
   }
+  if (lastGood.siteWarning) {
+    // A conditional site keep may have been skipped. Only the same drawing's facts can clear it.
+    lastGood.siteWarning = jobs!.siteNotice(lastGood, facts?.whole);
+    if (lastGood.siteWarning) setStatus("err", lastGood.siteWarning);
+    else setStatus("ok", okStatus(lastGood.warnings));
+  } else if (!facts && lastGood.req.accessible) setStatus("err", jobs!.NO_CAPTION);
   knobsPanel.facts(analysis.source, facts?.whole);
-  if (!facts && lastGood.req.paths)
-    flash("Paths did not load. The drawing is shown without it. Reload the page to try again");
+  if (!facts && lastGood.req.paths) flash(jobs!.NO_PATHS);
   if (facts?.paths) {
     lastPaths = facts.paths;
+    const reason = core?.emptyPathsReason(lastSummary);
+    if (reason && statusState !== "err") setStatus("paths", reason);
     // The same drawing with its walks: the view, and what is open over it, stay as they are.
     previewCtl.show(displayed(lastSvg, lastGood.req, false), false, false);
     if (checksOn) checks?.shown();
@@ -974,6 +989,7 @@ function factsLanded(seq: number, facts: PlanFacts | null) {
     if (!in3d()) void preview3d?.then((p) => p?.locate(source, activeLevel));
   }
 }
+
 /** The Paths layer's drawing of the last good render (undefined: none asked for, or still owed). */
 let lastPaths: CompileResult["paths"];
 
@@ -1055,15 +1071,23 @@ let inFlight: { key: string; seq: number; done: Promise<Landed> } | undefined;
  * debounced one). Cleared by anything that leaves the screen other than that render left it.
  */
 let onScreen: { key: string; seq: number; ok: boolean } | undefined;
-/** Plans picked whose render has not been asked for yet (the app was still coming up). */
-let picking = 0;
+/** Only the latest pick can replace the drawing, even if the same card was picked twice. */
+let pendingPick: { before: typeof gallery.current } | undefined;
+function cancelPick() {
+  if (!pendingPick) return;
+  const { label, neutral } = pendingPick.before;
+  pendingPick = undefined;
+  markPlan(label, neutral);
+  paintRendering();
+}
+
 /**
  * `html[data-rendering]` while a render is on its way (a compile in the worker, or a plan picked
  * that has yet to compile): what is on screen is not yet the plan asked for. The e2e specs'
  * `waitForPlan` waits for it to go, as a render on the page was over before anything else ran.
  */
 function paintRendering() {
-  if (renderWaiters.length > 0 || picking > 0) root.dataset.rendering = "";
+  if (renderWaiters.length > 0 || pendingPick) root.dataset.rendering = "";
   else delete root.dataset.rendering;
 }
 
@@ -1110,6 +1134,14 @@ function framePlan(seq: number, frames: DrawingFrame[]): void {
   framing = undefined;
   const frame = frames.find((f) => f.level === activeLevel) ?? frames[0];
   if (frame) previewCtl.setFrame(frame.viewBox);
+}
+
+/** The reader may arrive between the timeout and the worker's reply. Wait for that drawing
+ * before checking it again, and never redraw over a subsequent request or a pending edit. */
+async function siteReady(seq: number) {
+  if (inFlight?.seq === seq) await inFlight.done;
+  if (seq === renderSeq && lastGood?.req.seq === seq && lastGood.siteWarning && currentSource() === lastGood.req.source)
+    void render(lastGood.req.source);
 }
 
 /** A render request for `source` with the settings on screen now. */
@@ -1274,7 +1306,8 @@ function show(req: CompileRequest, result: CompileResult, knobMoving: boolean, k
   // Something it depends on changed on the way (the Checks tab left): it lands as things are now, so
   // it is not what the request, asked again, would show.
   const asAsked = key === renderKey(source, knobMoving);
-  onScreen = knobMoving || unread.length > 0 || !asAsked ? undefined : { key, seq: req.seq, ok };
+  const siteWarning = jobs!.siteNotice(result, result.whole);
+  onScreen = knobMoving || unread.length > 0 || siteWarning || !asAsked ? undefined : { key, seq: req.seq, ok };
   // In the order they were made, so what each does next happens in that order too.
   while (renderWaiters.length > 0 && renderWaiters[0]!.seq <= req.seq)
     renderWaiters.shift()!.resolve({ ok, seq: req.seq });
@@ -1309,6 +1342,7 @@ function show(req: CompileRequest, result: CompileResult, knobMoving: boolean, k
     void preview3d.then((p) =>
       refit ? p?.show(source, previewLevel(), drawnFor(source)) : p?.update(source, previewLevel(), drawnFor(source)),
     );
+  if (analysis?.source !== source || levelWas !== activeLevel) statusDismissed = false;
   analysis = { seq: req.seq, source, ok, whole: result.whole, lint: result.lint };
   setFactsOwed(result.whole ? undefined : "pending");
   updateAnalysis();
@@ -1347,10 +1381,13 @@ function show(req: CompileRequest, result: CompileResult, knobMoving: boolean, k
     return false; // keep last good preview
   }
   delete root.dataset.stale;
-  // A plan that compiles is fine: the notice goes, and the live region keeps the verdict.
-  // Unless it is an accessible drawing whose caption is still to come (`factsLanded`).
-  if (req.accessible && !result.whole) setStatus("busy", "The drawing's description is still loading…");
-  else setStatus("ok", okStatus(diagnostics.filter((d) => d.severity === "warning").length));
+  // Missing checks take precedence over a pending caption or an empty Paths overlay.
+  const reason = result.paths && core?.emptyPathsReason(lastSummary);
+  const warnings = diagnostics.filter((d) => d.severity === "warning").length;
+  if (siteWarning) setStatus("err", siteWarning);
+  else if (req.accessible && !result.whole) setStatus("busy", "The drawing's description is still loading…");
+  else if (reason) setStatus("paths", reason);
+  else setStatus("ok", okStatus(warnings));
   if (pendingLinkLevel !== null) {
     if (pendingLinkLevel !== activeLevel)
       flash(
@@ -1373,6 +1410,13 @@ function show(req: CompileRequest, result: CompileResult, knobMoving: boolean, k
   // under the view, so a stair and the walls around it stay where they were (card RM9.214).
   // Only over a drawing this visit has shown: the built-in one a link or a draft hid was never on screen.
   const storey = !refit && levelWas !== activeLevel && (shownOnStage !== undefined || adoptedBuiltIn);
+  // An open room card checks this drawing's source as show() refreshes it.
+  shownOnStage = {
+    source,
+    level: activeLevel,
+    localSpans: result.localSpans?.get(activeLevel),
+    wallRanges: result.wallRanges,
+  };
   previewCtl.show(displaySvg, refit, fade, storey);
   // The 3D inspector's "Plan" asked for this storey fitted (`plan`): the sheet now on the stage.
   if (fitOnLanding === activeLevel) {
@@ -1380,12 +1424,11 @@ function show(req: CompileRequest, result: CompileResult, knobMoving: boolean, k
     fitOnLanding = undefined;
   }
   if (!in3d()) void preview3d?.then((p) => p?.locate(source, activeLevel));
-  shownOnStage = { source, level: activeLevel };
   // A plan on `paper` just opened: its drawing's box follows from the worker (`framePlan`).
   framing = refit && result.onPaper ? { seq: req.seq, source } : undefined;
   if (checksOn) checks?.shown();
   lastSvg = pageSvg;
-  lastGood = { req, level: activeLevel };
+  lastGood = { req, level: activeLevel, warnings, unchecked: result.unchecked, siteWarning };
   // The knobs read the parse's top-level statements and grid, which is all `knobPlan` carries.
   // The facts of the one-storey plan built into the page are there already.
   const builtIn = planData?.source === source && !planData.pages ? planData.summary : undefined;
@@ -1560,6 +1603,7 @@ let debounce: ReturnType<typeof setTimeout> | undefined;
 /** Set once the header actions mount; told of every document change. */
 let actions: ActionsHandle | undefined;
 function onDocChanged(source: string) {
+  cancelPick();
   doc = source;
   marks?.paint(); // the drawing is of the text before: no outline until it is of this one
   // The Finish log describes the document it ran on; any later change (an edit, an
@@ -1625,47 +1669,53 @@ function working(msg: string | null) {
  * Open the example labelled `label` (a gallery card's). The gallery says so at once;
  * an example picked before the app is up is loaded once it is.
  */
-function pickExample(label: string) {
-  // The plan being replaced, and its name on the trigger: kept for Undo when it is the visitor's
-  // own (an edit, a shared plan, a draft), never an example word for word (U3).
-  const beforeName = document.getElementById("planName")?.textContent ?? "Edited plan";
-  markPlan(label);
-  // The plan is on its way from now (`data-rendering`), though it compiles once the app is up.
-  picking++;
+async function pickExample(label: string) {
+  // A second pick replaces the first preview. Both would roll back to the drawing on screen.
+  const pick = { before: pendingPick?.before ?? gallery.current };
+  pendingPick = pick;
+  gallery.setCurrent(label);
   paintRendering();
-  void up()
-    .then(async () => {
-      const { EXAMPLES, samples, exampleLabelFor, exampleSource } = await loadExamples();
-      // A showcase plan's source loads on its first pick (examples.ts `LAZY_SOURCES`).
-      const source = EXAMPLES[label] ?? (await exampleSource(label)) ?? samples.sampleSource(label);
-      if (source === undefined) return;
-      const prev = currentSource();
-      markPlan(label);
-      loadSource(source, true);
-      if (prev === source || prev.trim() === "") return;
-      if (exampleLabelFor(prev) ?? samples.sampleLabelFor(prev)) return;
-      // The nudge (shown once ever, on this very switch) keeps the notice: it is not replaced.
-      if (flashOn && nudgeAction !== undefined && flashAction === nudgeAction) return;
-      const name = document.getElementById("planName")?.textContent ?? label;
-      flash(`Opened ${name}`, {
-        action: {
-          label: "Undo",
-          run: () => {
-            undoneTo = { source: prev, neutral: beforeName };
-            markPlan(null, beforeName);
-            loadSource(prev, true);
-          },
-        },
-      });
-    })
-    .finally(() => {
-      picking--;
-      paintRendering();
-    });
+  let examples: Examples | undefined;
+  let source: string | undefined;
+  try {
+    await up();
+    if (pendingPick !== pick) return;
+    if (!isUp) return cancelPick(); // boot already reported the compiler failure
+    examples = await loadExamples();
+    source = examples.EXAMPLES[label] ?? (await examples.exampleSource(label)) ?? examples.samples.sampleSource(label);
+  } catch {
+    source = undefined;
+  }
+  if (pendingPick !== pick) return;
+  if (!examples || source === undefined) {
+    cancelPick();
+    flash("The plan did not load. Try again or reload the page");
+    return;
+  }
+  pendingPick = undefined;
+  const prev = currentSource();
+  markPlan(label);
+  loadSource(source, true);
+  paintRendering();
+  if (prev === source || prev.trim() === "") return;
+  if (examples.exampleLabelFor(prev) ?? examples.samples.sampleLabelFor(prev)) return;
+  // The nudge (shown once ever, on this very switch) keeps the notice: it is not replaced.
+  if (flashOn && nudgeAction !== undefined && flashAction === nudgeAction) return;
+  const name = document.getElementById("planName")?.textContent ?? label;
+  flash(`Opened ${name}`, {
+    action: {
+      label: "Undo",
+      run: () => {
+        undoneTo = { source: prev, neutral: pick.before.neutral };
+        markPlan(null, pick.before.neutral);
+        loadSource(prev, true);
+      },
+    },
+  });
 }
 /** A plan picked by the visitor (a gallery card, the Checks sample pointer), which counts towards the nudge. */
 function switchPlan(label: string) {
-  pickExample(label);
+  void pickExample(label);
   nudge.planSwitched();
   knobsTip?.dismiss();
 }
@@ -1735,7 +1785,6 @@ async function choose(): Promise<Choice> {
     // compile needed until a use asks for one.
     doc = built.source;
     lastSummary = built.summary;
-    lastRooms = built.summary.rooms ?? [];
     factsOf = { source: built.source, level: built.pages?.[0]?.level ?? null, all: false };
     // A plan with storeys shows its switcher with the drawing (card SR4c): the lowest storey is on
     // screen, as the live render's first drawing would be; picking another is a use, which brings
@@ -1850,19 +1899,19 @@ function up(): Promise<void> {
 
 /**
  * The gallery label of the built-in plan `src` is word for word, if any (card SR4c, finding M1): a
- * top-level example by its source (`exampleLabelFor`, in the examples chunk), a showcase one by its
- * fingerprint against the page's (`#planData` `builtIns`, src/source-digest.js), with no chunk
- * loaded first. A showcase plan so known has its source loaded behind it, so an edit back to it
- * word for word names it again. Undefined for any other text, and where Web Crypto is missing.
+ * loaded example by its source, a deferred one by its fingerprint in `#planData`.
+ * Load a recognised source in the background so an edit back to it names it again.
+ * Without fingerprints the top-level examples are still compared word for word.
  */
 async function builtInLabelFor(src: string, examples: Examples): Promise<string | undefined> {
   const known = examples.exampleLabelFor(src);
-  if (known !== undefined || !planData?.builtIns) return known;
+  if (known !== undefined) return known;
+  if (!planData?.builtIns) return examples.matchLargeExample(src).catch(() => undefined);
   let name: string | undefined;
   try {
     name = builtInNameFor(await sourceDigest(src), planData.builtIns);
   } catch {
-    return undefined;
+    return examples.matchLargeExample(src).catch(() => undefined);
   }
   const label = name === undefined ? undefined : examples.exampleLabelForName(name);
   if (label !== undefined) void examples.exampleSource(label).catch(() => undefined);
@@ -1896,7 +1945,7 @@ async function start({ sharedSrc, tooLarge, savedSrc, built }: Choice): Promise<
       sharedSrc ?? savedSrc ?? EXAMPLES[DEFAULT_EXAMPLE] ?? (await examples.exampleSource(DEFAULT_EXAMPLE)) ?? "";
     // The gallery names the plan this visit opens: the default, or the example a link
     // or a draft is word for word, or neither (a plan of someone's own is no example).
-    // A showcase plan is known by its fingerprint (`builtInLabelFor`), its source not yet loaded.
+    // A deferred plan is known by its fingerprint (`builtInLabelFor`), its source not yet loaded.
     const builtIn = sharedSrc !== null || savedSrc !== null ? await builtInLabelFor(initialDoc, examples) : undefined;
     if (!sharedSrc && !savedSrc) markPlan(DEFAULT_EXAMPLE);
     else
@@ -1928,8 +1977,9 @@ async function start({ sharedSrc, tooLarge, savedSrc, built }: Choice): Promise<
   // source that may `import` waits for the bundled library modules first (libs.ts, card SR8.2).
   compiler ??= jobs.createCompileClient(undefined, {
     filesFor: examples.libFilesFor,
-    // A source that writes `keep site` waits for the reader of it too (site-keeps-page.ts).
+    // A source that writes `keep site` or a terrain waits for the reader of it too (site-keeps-page.ts).
     siteKeepsFor: siteKeepsUrlFor,
+    onSiteReady: siteReady,
     onFrames: framePlan,
     onFacts: factsLanded,
   });

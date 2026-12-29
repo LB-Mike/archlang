@@ -54,6 +54,7 @@ consumes the built core (`../dist/index.js`). Deployed at
   LLM**. The stage toolbar is **− + ⤢ ⛶ · Checks · Paths**, one row on a phone too.
 - **Editor:** syntax highlighting, inline lint (from the compiler's `diagnostics`),
   and **autocomplete** (reuses the core `completion()` language service).
+  After a zone id or label, completing `fill` inserts a quoted colour or keeps the one you wrote.
 - **Preview:** live SVG with **pan / zoom / fit** and a floating toolbar; a **facts
   strip** showing `describe()` totals (rooms/doors/windows/area/entrance); and a
   **Paths** toggle that overlays the human-**circulation** routes
@@ -61,15 +62,24 @@ consumes the built core (`../dist/index.js`). Deployed at
   a **Checks** toggle that rings what compile and lint warn about, as `arch preview --review`
   does (2D only: it leaves with the drawing in the 3D view; in view mode its findings list floats
   over the drawing, in edit mode it is the Checks tab's first section).
+  The Checks lists in plan and 3D views and the Lint panel label matched warnings
+  **Expected** and strip control characters from the displayed reason.
 - **IDE-parity actions:** **Format** (idempotent, comment-preserving source rewrite),
   **Repair furniture** (runs the deterministic `arch repair` corrector and shows the
   change log), and clickable diagnostics.
-- **Editor ↔ plan linking:** **click any element** in the preview to mark its statement in the
-  source, centred, and jump the caret there; **put the caret on a statement** to outline what it
-  drew (both via `compile(..., { annotate: true })` → `data-span`; one marked statement, banded
-  in the source and outlined on the drawing; a wall, a comment or a plan that imports marks
-  nothing); and **hover a room** for an area/size tooltip (geometric hit-test against
-  `describe()` bboxes).
+- **Editor ↔ plan linking** — click a shape to reveal its statement in **Source**, or put the
+  caret on a statement to highlight what it drew on the current storey. Hover a room for its area
+  and size. Only statements in this file can be selected, even when the plan imports components.
+  A stale preview has no highlight.
+- **Walls** — any line of a `wall` statement highlights its whole centreline at the wall's
+  thickness, following curves and continuing across openings. One statement can draw several
+  copies. `walls from rooms` highlights all the walls it produces, including courtyard walls and
+  partitions. A fully open boundary has no wall to highlight. Clicking where walls overlap picks
+  the first local wall on the clicked layer in resolved drawing order. On a joined corner beyond
+  the ends of both runs, the first matching square end wins. Click inside a dashed demolition
+  outline to select that wall, even over a patterned room floor. The room card still opens.
+  Doors, windows, furniture and room labels keep their own clicks. The highlight stays out of
+  downloads.
 - **Embed:** an **Embed** button builds an `<iframe>` snippet pointing at the
   chrome-less viewer page (`embed.html`), which reads a plan from the `#z=` hash.
 - **Persistence & sharing:** autosaved draft + named **snapshot history** in
@@ -83,7 +93,10 @@ consumes the built core (`../dist/index.js`). Deployed at
 - **Export (Share ▾):** **copy** SVG/PNG to the clipboard, or **download** SVG / PNG / PDF / DXF /
   TXT / GLB. Exports strip the `data-span` annotations, so downloaded files stay clean. **Image to
   share** previews a PNG with one "Drawn with ArchLang" line added under the drawing, which the
-  user can turn off before saving; no other export carries a credit (RM-D201).
+  user can turn off before saving. No other export carries a credit (RM-D201). If terrain or
+  `keep site` checks fail to load, the drawing stays visible but these exports are blocked.
+  If the reader arrives late, the current plan is checked again automatically. Reload to retry
+  a failed request. Copy and Download PNG need no further code once a shared plan is open.
 - **Layout:** draggable resizable split, Default plus five named render themes, every lint profile `LINT_PROFILES` lists (`src/lint/ruleset.ts`); responsive —
   at ≤900px view mode is the drawing full screen, and edit mode shows one of
   **Code / Plan / 3D / Facts / Checks** at a time under a sticky switcher, its one view control
@@ -97,9 +110,10 @@ consumes the built core (`../dist/index.js`). Deployed at
     by `scripts/gen-static.mjs`. The compiler loads on first use, or is imported, with nothing
     compiled, when the browser is idle. It is never loaded early under Save-Data or 2g. A failed
     load is forgotten, so the next use tries again.
-  - No first drawing waits for `describe()`. Its chunk loads once a plan is drawn, the compile job
-    sends the facts after that drawing (`html[data-facts="pending"]` until then, `failed` when the
-    chunk did not load), and from then on a render brings both at once.
+  - In view mode, a shared plan can draw before `describe()` loads, including plans with terrain
+    or `keep site`. The page and the compile worker use the same site reader URL. The worker sends
+    the facts after the drawing (`html[data-facts="pending"]` until then, `failed` if the chunk
+    did not load). If both loads fail, the stage shows both warnings.
   - Every render's compile, describe and lint run in a module Web Worker (`compile-worker.ts`), and
     so does a dragged knob's.
     - Sequence numbers drop stale replies, so the last edit wins.
@@ -133,6 +147,7 @@ The playground is TypeScript; every module below is `.ts` except the generated g
 | `checks-panel.ts` / `checks-overlay.ts` | the Checks layer (lazy): the review rings over the drawing and their findings list, over the drawing in view mode, docked in the Checks tab in edit mode |
 | `level-switcher.ts` / `levels.ts` | the one storey switcher, on the stage under Plan \| 3D |
 | `compiler.ts` / `describe-core.ts` | separate chunks for drawing and describing a plan. The main page loads the drawing code on first use or when idle, and the describing code once a plan is drawn (the facts follow the drawing). The embed loads only the drawing code. |
+| `keep-measures-core.ts` / `keep-measures-page.ts` | what checks a plan's `keep` statements, in a chunk of its own. The main page loads it with the drawing code; the embed loads it for a plan that writes a `keep`, and says the keeps were not checked while it is absent. |
 | `compile-worker.ts` | the compile job (`runCompileJob`: compile, describe, lint for one render request) and its client (`createCompileClient`): a module Web Worker, one request in flight and one waiting, an 8 s watchdog, and the page as fallback (card MP6) |
 | `facts-line.js` | the facts line's words, plain JavaScript so `scripts/gen-static.mjs` writes the same line into the served page from Node |
 | `edit-mode.ts` | edit mode, loaded on first entry: the editor, diagnostics, Describe (the Facts tab), Lint (Repair, Suggest) and Intent (the Checks tab) |
@@ -140,10 +155,11 @@ The playground is TypeScript; every module below is `.ts` except the generated g
 | `arch-language.js` | **GENERATED** by `scripts/gen-grammars.ts` — StreamLanguage + linter. **Do not hand-edit** (CI fails on drift); edit `src/grammar/tokens.ts` and run `npm run gen:grammars`. |
 | `arch-completion.ts` | CodeMirror `autocompletion` over the core `completion()` (hand-written) |
 | `preview.ts` / `pan-zoom.ts` | SVG preview + circulation Paths overlay; CSS-transform pan/zoom/fit controller |
-| `interact.ts` | hover-room tooltip + click-to-source (`data-span`) |
+| `interact.ts` | hover-room tooltip + click-to-source (annotated shapes and wall hits) |
+| `wall-paths.ts` / `wall-overlay.ts` | on-demand `resolvePlan` worker for the selected storey, stroke hit testing and the screen-only overlay |
 | `source-mark.ts` / `mark-span.ts` / `mark-live.ts` | the marked statement: the editor's band and caret rule (lazy, with edit mode); the pure caret-to-span pick, import scan and line-ending map; and its one state, outline and width on the drawing (lazy: the first click on a shape, or edit mode) |
 | `actions.ts` | header actions: **Format**, **Finish** (core `finish()`, one undo step, log in the Checks tab's Lint section) and Saved (More); **Repair furniture**; Share's copy-link, **Embed**, Copy SVG / PNG and the downloads (GLB through the 3D chunk and `glb-export.ts`); the sheet's **Open in Claude / ChatGPT** and **Copy for LLM** |
-| `llm-prompt.ts` | builds the **Copy for LLM** payload (source + `describe()` facts + diagnostics) and the short chat prompt and chat-host URL of **Open in Claude / ChatGPT** |
+| `llm-prompt-text.ts` / `llm-prompt.ts` | the **Copy for LLM** payload (source + `describe()` facts with courtyard assumptions + diagnostics), loaded with `describe()`; the short chat prompt and chat-host URL of **Open in Claude / ChatGPT** |
 | `make-own.ts` | the Make-your-own sheet (lazy): the doors from `site-shared/doors.json`, "Continue this plan with your AI" (the chat links, their note, **Copy for LLM**), the two top asks |
 | `glb-note.ts` | the GLB note's words beside Share → GLB (startup-safe: no writer, no three.js) |
 | `embed-snippets.ts` | the Embed dialog's iframe and Markdown snippets (an example's hosted drawing, or a plain link) |

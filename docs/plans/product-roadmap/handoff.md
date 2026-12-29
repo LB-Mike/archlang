@@ -6,8 +6,8 @@
 
 ## 1. 位置
 
-- **RM-D27（所有者）：** 阶段日期不挡任何卡的开工或合并，卡在真实依赖满足时开工。仍成立：铁律；每次发布要所有者对那一次的决定（`docs/agents/iron-laws.md` § Owner policies）；动铁律或 ADR 的设计裁定与主版本的依赖升级归所有者；CI 绿是合并证据。
-- 1.79.0 已发布（2026-12-26，[RM-D449](rulings.md#rm-d449)，已用完）；其后合入的还没到用户手里：**下次发布要所有者新的决定**，按 RM-D386 的流程走（`npm run release:ship`）。 eval 暂不复测（RM-D185）；ArchCanvas 的核心升级由所有者暂缓。
+- **RM-D27（所有者）：** 阶段日期不挡任何卡的开工或合并，卡在真实依赖满足时开工。仍成立：铁律；发布由协调者定，不再问（[RM-D470](rulings.md#rm-d470)）；动铁律或 ADR 的设计裁定与主版本的依赖升级归所有者；CI 绿是合并证据。
+- 第四阶段和混合阶段（2026-12-28）已合的卡都已发布；下次按 RM-D386 的流程走（`npm run release:ship`）。 eval 暂不复测（RM-D185）。
 
 ## 2. 下一步
 
@@ -17,19 +17,24 @@
 
 核主线和 PR。[取卡与分工](v3.md#scope-work) · [AI 本位](design/ai-native.md) · [AF52–63、AF97–103](v3.md#agent-design) · [空间复查分工 RM-D444](design/spatial-review.md) · [GR5 验收](design/gr5-replay.md) · [AF64–79](design/extension-scope.md) · [第三方模组开发 AF80–88](design/extension-author.md)。已完成只另开卡。
 
-**第二波已收尾（2026-12-26，[RM-D442](rulings.md#rm-d442)），下一阶段在新窗口开始。** 七十多张卡合入，余项在各卡“余下”行。沿用只用 Claude（[RM-D436](rulings.md#rm-d436)）、协调者当所有者不在来推进（[RM-D437](rulings.md#rm-d437)）；派工前先查开着的 PR 排重（草稿 PR 即认领）。同一行排队，各行同时做（RM-D194）。合并见 `cloud.md` § Merging。
+下一阶段从下表取。协调者当所有者不在来推进（[RM-D437](rulings.md#rm-d437)）；派工前先查开着的 PR 与 `codex/` 分支排重。同一行排队，各行同时做（RM-D194）。合并见 `cloud.md` § Merging。
 
 | 车道 | 卡（按序） | 主要文件 |
 |---|---|---|
-| 核心 | [RM9.613](cards.md#rm9-613)；[RM9.616](cards.md#rm9-616)；[RM9.586](cards.md#rm9-586)（先定卡文与 ADR 0037 的矛盾） | `src/geometry/`、`src/analyze/` |
-| 检查 | [RM9.615](cards.md#rm9-615)；[RM9.619](cards.md#rm9-619)、[RM9.612](cards.md#rm9-612) 余下 | `src/lint/` |
-| MCP 与导出 | [RM9.180](cards.md#rm9-180)（部署后量）；[RM4.2](cards.md#rm4-2) 余下；[RM9.621](cards.md#rm9-621)（先出对照图） | `packages/mcp-worker/`、`src/export/` |
-| 其他新卡 | [RM9.607](cards.md#rm9-607)、[RM9.608](cards.md#rm9-608)、[RM9.610](cards.md#rm9-610) 余 playground 一行、[RM9.617](cards.md#rm9-617)、[RM9.620](cards.md#rm9-620)（等 #2474） | 见各卡 |
-| 测试 | [RM9.618](cards.md#rm9-618)；[RM9.599](cards.md#rm9-599)（vitest 4，等 2.0 不再支持 Node 18）；[RM9.490](cards.md#rm9-490)、[TR14](cards.md#tr14)、[TR49](cards.md#tr49) | `.github/`、`test/` |
+| 核心 | [RM9.691](cards.md#rm9-691)（外部用户，先做）、[RM9.693](cards.md#rm9-693)、[RM9.700](cards.md#rm9-700) 至 RM9.703（外部用户）、[RM9.688](cards.md#rm9-688)、[RM9.664](cards.md#rm9-664)、[RM9.685](cards.md#rm9-685)、[RM9.682](cards.md#rm9-682)、[RM9.683](cards.md#rm9-683)、[RM9.704](cards.md#rm9-704) 至 RM9.715；[RM9.724](cards.md#rm9-724)、[RM9.726](cards.md#rm9-726)；[RM9.586](cards.md#rm9-586)（先定卡文与 ADR 0037 的矛盾） | `src/` |
+| 3D | [RM9.666](cards.md#rm9-666) 余下；[RM4.1](cards.md#rm4-1) 最后 | `packages/archlang-3d/`、`src/geometry/` |
+| 演练场、MCP 与导出 | [RM9.725](cards.md#rm9-725)；[RM9.180](cards.md#rm9-180)（部署后一天量）；[RM4.2](cards.md#rm4-2) 余下；[RM9.690](cards.md#rm9-690) | `playground/`、`packages/mcp-worker/` |
+| 测试 | [RM9.723](cards.md#rm9-723)；[RM9.698](cards.md#rm9-698)、RM9.717；[RM9.599](cards.md#rm9-599)（与 2.0 一起，[RM-D453](rulings.md#rm-d453)）；[RM9.490](cards.md#rm9-490)、[TR14](cards.md#tr14)、[TR49](cards.md#tr49) | `.github/`、`test/` |
+
+**接手改图。** 上表与复核优先项之后，按[原车道续排](v3.md#agent-continuation)取 [AF104](cards.md#af104) 与 [AF109](cards.md#af109)。见[跨项目验收](design/agent-continuation.md)。
+
+**量具与声明。** 之后按[向 Rattle 学](v3.md#borrow-rattle)取 [AF115](cards.md#af115)、[AF126](cards.md#af126)、[AF124](cards.md#af124)，三张互不依赖，都不改产品行为。见[差距与不借的部分](design/borrow-rattle.md)。
+
+[外联续排 RM9.718–721](v3.md#social)，722 停放。
 
 **协调者：** Claude 插件审查被拒，已申诉（RM-D322，CASE-341598A0）：由 Grok Bot 或所有者在浏览器查看；结案前各车道都不改会进 `plugins/archlang/` 的源（`skills/`、版本号等，见 `docs/integrations.md`）。镜像工作流 `plugin-branch-mirror.yml` 已停用（RM-D387），结案后 `gh workflow enable` 恢复。
 
-**核心车道（云端）**　先看开着的 PR。依次：上表各卡 → 问所有者 [RM-D335](rulings.md#rm-d335) 第三项（带翼的图能否公开）。已到期：growth 需求读数、测量、插件申诉。评审余项见 v3 的分组表。`spec.llm.md` 余量很小，加语法先腾位；spec 文字随 PR（[RM-D303](rulings.md#rm-d303)）。再按 v3 §3 取卡。AF43 第 4 步等审核。原归所有者的小事已定，见各卡“已定”行。RM9.94 (1)、RM9.109 (3) 另余。
+**核心车道（云端）**　先看开着的 PR。依次：上表各卡 → 问所有者 [RM-D335](rulings.md#rm-d335) 第三项（带翼的图能否公开）。已到期：growth 需求读数、测量、插件申诉。评审余项见 v3 的分组表。`spec.llm.md` 余量很小，加语法先腾位；spec 文字随 PR（[RM-D303](rulings.md#rm-d303)）。再按 v3 §3 取卡。AF43 第 4 步等审核。原归所有者的小事已定，见各卡“已定”行。RM9.94 (1)、RM9.109 (3) 另余。等所有者：[RM9.305](cards.md#rm9-305) 第四点；冻结的 `eval/rubric.md` 第 79 行「贪心分配」改不改（RM9.689）。
 
 **剖面车道（云端）**　DS13、DS15、RM9.77 已合。[DS23](../drawing-set/design/roof-plan.md) 已合；BW12 另出稿（RM-D286、RM-D293）。楼梯画好前不在公共页面宣传剖面立面。
 
@@ -69,7 +74,7 @@
 
 ## 4. 只有所有者能做的事，与仍等所有者的裁定
 
-- 下一次发布的决定（每次一决）；放宽检查或抬体积上限（每个 PR 各问一次；只有三条路径上限按规则往下重取已由 RM-D83 交协调者，`viewBudget`、`growthBudget` 不在内）；RM1.1b 付费运行；AF9 阶段 B（RM-D70）；RM9.67 阶段 B 的 2.0 决定；登录/2FA、站点权限、新账号、条款（Marketplace 与 OpenAI 目录的发布归代理，RM-D41，新声明先交所有者；Cloudflare 见 `docs/seo.md` § 8）。
+- 放宽检查或抬体积上限（每个 PR 各问一次；只有三条路径上限按规则往下重取已由 RM-D83 交协调者，`viewBudget`、`growthBudget` 不在内）；RM1.1b 付费运行；AF9 阶段 B（RM-D70）；RM9.67 阶段 B 的 2.0 决定；登录/2FA、站点权限、新账号、条款（Marketplace 与 OpenAI 目录的发布归代理，RM-D41，新声明先交所有者；Cloudflare 见 `docs/seo.md` § 8）。
 - ADR 0036 正文仍为提案，执行见 [RM-D352](rulings.md#rm-d352)；HX.4 第二步的 `server.json` 随下一次发布经 `release:pin`；DNS、Workers 计划、`cpu_ms` 或体积上限的改动仍归所有者。
 - 留给所有者：Claude 插件"收集或传输用户数据"开关（审核后再定）；审核员问本地 CLI 时的回答（RM-D277）。
 - 所有者已裁定这四件：[RM-D361](rulings.md#rm-d361)–[RM-D363](rulings.md#rm-d363)、[RM-D368](rulings.md#rm-d368)。

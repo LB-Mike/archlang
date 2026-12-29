@@ -520,7 +520,7 @@ const POSITIVE: Snippet[] = [
     // Keyed `dims`, not `dim`: the mode set is the plan SETTING's, and printing it on the
     // element line as well is the duplication the third table let us delete.
     keyword: "dims",
-    note: `\`dims auto ${m}\` — one of the four modes the setting line prints`,
+    note: `\`dims auto ${m}\` — one of the modes the setting line prints`,
     src: plan(
       `  dims auto ${m}\n  wall id=w1 exterior thickness 200 { (0,0) (6000,0) (6000,4000) (0,4000) close }\n  room id=r1 at (0,0) size 6000x4000`,
     ),
@@ -615,6 +615,13 @@ const POSITIVE: Snippet[] = [
     keyword: "zone",
     note: "labelled and nested",
     src: plan(`  zone west "West wing" {\n    zone galleries {\n      room id=g1 at (0,0) size 4000x3000\n    }\n  }`),
+  },
+  {
+    keyword: "zone",
+    note: "`fill` colours the zone's ground surfaces, with a legend row; a nested zone with its own wins",
+    src: plan(
+      `  legend\n  zone west "West wing" fill "#b9d9fa" {\n    outdoor paving at (0,0) size 2500x5000\n    zone garden fill "#ffd5a3" {\n      outdoor lawn at (2500,0) size 2500x5000\n    }\n  }`,
+    ),
   },
   {
     keyword: "schedule",
@@ -968,6 +975,12 @@ const NEGATIVE: Negative[] = [
     channel: "compile",
     note: "a `set door` key other than `hinge` and `swing`, which nothing reads (RM9.555)",
     src: plan(`  set door(width: 900)\n  room id=r1 at (0,0) size 4000x3000`),
+  },
+  {
+    code: "E_ZONE_FILL_CONFLICT",
+    channel: "compile",
+    note: "one zone path has one colour, however many blocks write it (RM9.80b)",
+    src: plan(`  zone west fill "#b9d9fa" { }\n  zone west fill "#ffd5a3" { }`),
   },
   {
     code: "E_DUP_CLAUSE",
@@ -1619,6 +1632,10 @@ const PARSE_ERRORS: { note: string; src: string }[] = [
   {
     note: "`schedule` takes only its closed subjects (`rooms`, `openings`, `outdoor`, `fixtures`)",
     src: plan(`  schedule doors`),
+  },
+  {
+    note: "only the rooms chain can carry clear sizes",
+    src: plan(`  dims auto all clear`),
   },
   {
     note: "a size is WxH — `size 4000` alone is not one",

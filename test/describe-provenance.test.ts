@@ -33,6 +33,68 @@ import type { World } from "../src/world.js";
 
 const API = { compile, describe, lint };
 
+suite("a function alias cannot rebind a name captured by another instance (RM9.635)", () => {
+  const a = "place c(false) as a at (0,0)";
+  const b = "place c(true) as b at (6000,0) mirror x";
+  it.each([
+    [a, "let g = f", ["a"]],
+    [b, "let g = f", ["b"]],
+    [`${a} ${b}`, "let g = f", ["a", "b"]],
+    [`${b} ${a}`, "let g = f", ["b", "a"]],
+    [`${a} ${b}`, "for i in [1] { let g = f }", ["a", "b"]],
+  ] as const)("%s with %s", (places, alias, names) => {
+    const src = `plan "住宅" {
+      let g(n) = 1000
+      let f(n) = if n == 0 { 2000 } else { g(0) }
+      component c(t) {
+        if t { ${alias} }
+        room at (0,0) size f(1) x 1000 label ""
+      }
+      ${places}
+    }`;
+    expect(compile(src).diagnostics).toEqual([]);
+    expect(describe(src).rooms.map((r) => [r.id, r.bbox.w, r.area_m2])).toEqual(
+      names.map((n) => [`${n}.room_1`, 1000, 1]),
+    );
+  });
+
+  it("a later alias cannot introduce a forward reference into the function body", () => {
+    const src = `plan "p" {
+      let f(n) = if n == 0 { 1000 } else { g(n - 1) }
+      let g = f
+      room at (0,0) size g(1) x 1000
+    }`;
+    const ds = compile(src).diagnostics;
+    expect(ds.map((d) => d.code)).toEqual(["E_UNKNOWN_FN"]);
+    expect(src.slice(ds[0]!.span!.start, ds[0]!.span!.end)).toBe("g(n - 1)");
+  });
+
+  it("a recursive definition and its alias are the same callable", () => {
+    const src = `plan "p" {
+      let width(n) = if n == 0 { 1000 } else { 100 + width(n - 1) }
+      let other = width
+      if other == width { room at (0,0) size other(2) x 1000 }
+    }`;
+    expect(compile(src).diagnostics).toEqual([]);
+    expect(describe(src).rooms.map((r) => [r.bbox.w, r.area_m2])).toEqual([[1200, 1.2]]);
+  });
+
+  it("a new alias keeps the call's closure-copy charge at the step limit", () => {
+    // On c46b0d14a the statements and the two templates spend 4,999,079 steps before
+    // the final literal. Dropping the alias slot would let one more character through.
+    const src = (tail: number) => `plan "p" {
+      let f(x) = x
+      let g = f
+      room at (0,0) size g(1000) x 1000
+      let a = "${"x".repeat(999)}"
+      let b = "${"{a}".repeat(4998)}${"y".repeat(tail)}"
+    }`;
+    const remaining = MAX_EVAL_STEPS - 4_999_079;
+    expect(compile(src(remaining), { noCache: true }).diagnostics).toEqual([]);
+    expect(compile(src(remaining + 1), { noCache: true }).diagnostics.map((d) => d.code)).toEqual(["E_STEP_LIMIT"]);
+  }, 30_000);
+});
+
 /** The world an example compiles in: an example in a subfolder imports relative to that folder. */
 function worldOf(rel: string): World {
   const cut = rel.lastIndexOf("/");
@@ -265,9 +327,9 @@ suite("describe --facts provenance: how a position was written", () => {
 
   it("a nested instance: its origin is written in the outer component, under that loop", () => {
     const n = provenance(NESTED);
-    // In the order and with the frame `describe().instances` gives: the inner one first, and its
-    // frame is the composed one (the outer `mirror x` carries it).
+    // The outer placement comes first and its mirror carries the inner frame.
     expect(n.instances).toEqual([
+      { name: "big", component: "outer", how: "literal", rotate: 0, mirror: "x" },
       {
         name: "big.core",
         component: "inner",
@@ -277,7 +339,6 @@ suite("describe --facts provenance: how a position was written", () => {
         mirror: "x",
         loops: ["k"],
       },
-      { name: "big", component: "outer", how: "literal", rotate: 0, mirror: "x" },
     ]);
     expect(row(n, "big.core.r")).toEqual({
       id: "big.core.r",
@@ -480,8 +541,9 @@ suite("describe --facts provenance: review round 1 (778db8c3)", () => {
     };
     const few = steps(2);
     const many = steps(8);
-    expect(few.instances).toBe(4);
-    expect(many.instances).toBe(256);
+    // All nodes of the binary tree, including the placements above the leaves.
+    expect(few.instances).toBe(7);
+    expect(many.instances).toBe(511);
     // Paid for: the expression's nodes are in the count at all.
     expect(few.steps).toBeGreaterThanOrEqual(ITEMS);
     // Once: 128 instances come from the statement that carries it, and the count grows by what
@@ -815,14 +877,23 @@ suite("describe --facts provenance: bounded", () => {
  * here may move because it exists.
  */
 const PINS: Readonly<Record<string, string>> = {
-  FORMS: "0da74f12e46923fd035aace304e0806655af61bf6a4905dc994f8412f8b35ba5",
+  FORMS: "d04b3383949ed2a28effc07e8d369840ccb999fe99d5d74d8e110d1336eb5e6c",
   STOREYS: "b975fa949346c0568e12267dc524ef3080a0b0c26bfad12a3c65d62992905ba8",
-  NESTED: "e9e46aba6b5a5e5a83f8452563330c56e22363da1b0a54174fd4abc75bad795f",
+  // RM9.648 puts the outer placement first. The old digest is checked below.
+  NESTED: "17b6a36d93a5b581373ca9672264b6ae990c9426508081edb71a1e0603dcadd5",
 };
 
 suite("describe --facts provenance: the default surface is byte-identical", () => {
   it.each(Object.keys(OWN))("%s", (name) => {
     expect(sha256(allStoreysDiagnosticsPayload(API, OWN[name]!))).toBe(PINS[name]);
+  });
+
+  it("reversing only the two nested instances recovers every byte of the previous payload", () => {
+    const summary = describe(NESTED);
+    expect(summary.instances?.map((i) => i.name)).toEqual(["big", "big.core"]);
+    const oldOrder = { ...summary, instances: [...summary.instances!].reverse() };
+    const payload = allStoreysDiagnosticsPayload({ ...API, describe: () => oldOrder }, NESTED);
+    expect(sha256(payload)).toBe("e9e46aba6b5a5e5a83f8452563330c56e22363da1b0a54174fd4abc75bad795f");
   });
 
   it("asking for the fact only adds its key, on every storey", () => {

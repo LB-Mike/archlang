@@ -6,7 +6,7 @@
  * One module, three roles:
  *
  * - `runCompileJob`: what one render needs from the compiler, as plain, structured-clonable data
- *   (strings, numbers, arrays and plain objects): the drawing (and each storey's), the
+ *   (strings, numbers, arrays, maps and plain objects): the drawing (and each storey's), the
  *   diagnostics, `describe()` of the whole plan, `lint()` when the editor shows Lint, the Paths
  *   overlay's drawing when that layer is on, and the top-level statements the knobs read. The first
  *   drawing waits for no `describe()`: until its code is in, a result has the drawing and `whole: null`,
@@ -32,9 +32,19 @@
  * page's entry chunk would run the page's code, which needs a document, and fail
  * (e2e/preview3d.spec.ts, "startup chunks", walks this chunk's imports).
  */
-import type { CompileOptions, Diagnostic, LintOptions, PlanNode, Scene, SceneSummary } from "archlang";
+import type { CompileOptions, Diagnostic, LintOptions, PlanNode, Scene, SceneSummary, Statement } from "archlang";
 import { compile, makeVirtualWorld, THEMES } from "./compiler.js";
-import { SITE_KEEPS_WAIT_MS, SITE_KEEPS_KEY, type SiteKeepReader, siteKeepsNow, soon } from "./site-keeps.js";
+import { KEEP_MEASURES } from "./keep-measures-core.js";
+import {
+  SITE_KEEPS_WAIT_MS,
+  SITE_KEEPS_KEY,
+  type SiteKeepReader,
+  siteKeepsNow,
+  soon,
+  terrainUnchecked,
+  RETRY_SITE_CHECKS,
+  TERRAIN_NOT_CHECKED,
+} from "./site-keeps.js";
 
 // `lint` is no compile's, embed's or view-mode render's (only edit mode's requests ask for it), so
 // it is neither in the compiler chunk (card EB.2, src/compile-path.ts) nor on the first use's path
@@ -130,6 +140,13 @@ const siteKeepsDoor = byUrl(
 /** Load the reader of `keep site …` (once) from its door's URL (site-keeps-core.ts `SITE_KEEPS_URL`). */
 export const loadSiteKeeps = (url: string | undefined): Promise<SiteKeepReader> => siteKeepsDoor.load(url);
 
+/** Either half of the load can run out of time. Only a late success calls for another render. */
+async function waitForSite<T>(load: Promise<T>, ms: number | undefined, onLate?: () => void) {
+  const value = await soon(load, ms);
+  if (value === undefined && onLate) void load.then(onLate, () => {});
+  return value;
+}
+
 type Needs = Pick<CompileRequest, "accessible" | "lintProfile" | "describeUrl" | "siteKeepsUrl">;
 /** Each thing `req` waits for that is not in yet. */
 const waitsFor = (req: Needs) => ({
@@ -140,7 +157,7 @@ const waitsFor = (req: Needs) => ({
 });
 /**
  * Whether `runCompileJob` can run `req` now, whole: a render in view mode (its facts may follow) once a
- * source that writes `keep site` has its reader, one from the editor once `lint` and, where the request
+ * source that writes `keep site` or a terrain has its reader, one from the editor once `lint` and, where the request
  * says where it is, `describe()` are in too, and so is an accessible one, whose caption is in that chunk.
  */
 export const jobReady = (req: Needs): boolean => !Object.values(waitsFor(req)).includes(true);
@@ -149,13 +166,13 @@ export const jobReady = (req: Needs): boolean => !Object.values(waitsFor(req)).i
  * draws (its facts, and an accessible drawing's caption, then follow), and so it does without the site keeps'
  * reader. Neither is waited for longer than `soon` says.
  */
-const prepare = (req: CompileRequest): Promise<unknown> => {
+const prepare = (req: CompileRequest, onLateSite?: () => void): Promise<unknown> => {
   const waits = waitsFor(req);
   const describeLeft = describeDoor.left(req.describeWaitMs ?? DESCRIBE_WAIT_MS);
   return Promise.all([
     waits.lint ? loadLint(req.lintUrl) : undefined,
     waits.describe ? soon(loadDescribe(req.describeUrl), describeLeft) : undefined,
-    waits.siteKeeps ? soon(loadSiteKeeps(req.siteKeepsUrl), req.siteKeepsWaitMs) : undefined,
+    waits.siteKeeps ? waitForSite(loadSiteKeeps(req.siteKeepsUrl), req.siteKeepsWaitMs, onLateSite) : undefined,
   ]);
 };
 
@@ -167,8 +184,9 @@ export interface CompileRequest {
   /** The theme picked in More (a `THEMES` key), or "" for the source's own `theme`. */
   theme: string;
   /**
-   * Emit SVG `<title>`/`<desc>`/role (More's a11y switch). The `<desc>` is `describe()`'s caption: a result
-   * with `whole: null` has it empty, and the page draws it again once its facts are in (main.ts `factsLanded`).
+   * Emit SVG `<title>`/`<desc>`/role (More's a11y switch). Unless the author supplies `accDescr`,
+   * the page uses the spoken caption. While the describe chunk loads the fallback is empty.
+   * The page draws it again when the facts arrive (main.ts `factsLanded`).
    */
   accessible: boolean;
   /** The Paths layer is on: also compile with the circulation overlay. */
@@ -254,6 +272,10 @@ export interface CompileResult extends Omit<PlanFacts, "whole"> {
   whole: SceneSummary | null;
   /** `lint()` under `lintProfile` for a plan that compiles; null when not asked or not compiled. */
   lint: Diagnostic[] | null;
+  /** Local source targets per storey, only for a drawing that may also carry library spans. */
+  localSpans?: Map<number | null, Map<string, string>>;
+  /** Local wall statements in the parse, as start/end pairs. Only the editor asks for these. */
+  wallRanges?: Uint32Array;
   /** The parse's `grid` and its top-level `let`/`assign` statements: all the knobs read. */
   knobPlan?: PlanNode;
   /**
@@ -270,6 +292,38 @@ export interface CompileResult extends Omit<PlanFacts, "whole"> {
    * and they must not say it holds.
    */
   siteKeepsUnread?: true;
+  /** Only present on a provisional drawing. The facts may still rule out an inactive site keep. */
+  unchecked?: { terrain: boolean; lot: boolean };
+}
+
+/** Notices for missing facts live with the job, off the startup path. */
+export const NO_CAPTION =
+  "The description did not load, so the drawing and its exports are without it. Reload the page";
+export const NO_PATHS = "Paths did not load. The drawing is shown without it. Reload the page to try again";
+
+/** The warning belongs to the drawing, even if the reader has since loaded on the page.
+ * Until the facts arrive, treat a site keep in a conditional as potentially active.
+ * The first result has null while facts are pending. A failed follow-up has no summary. */
+export function siteNotice(
+  { unchecked }: Pick<CompileResult, "unchecked">,
+  facts: SceneSummary | null | undefined,
+): string | undefined {
+  if (!unchecked) return;
+  const lot = unchecked.lot && (!facts?.ok || facts.keeps?.some((k) => k.unknown?.includes("not-loaded")));
+  if (!lot && !unchecked.terrain) return;
+  const description = facts === undefined ? "The description did not load. " : "";
+  const keep = lot ? "The plan's site limits (`keep site`) were not checked. " : "";
+  return description + keep + (unchecked.terrain ? TERRAIN_NOT_CHECKED : RETRY_SITE_CHECKS);
+}
+
+/** Only inspect a parsed lot when the reader is missing. A loop body is read once,
+ * irrespective of its iteration count. A component cannot declare a site keep. */
+function hasSiteKeep(body: Statement[]): boolean {
+  return body.some((s) => {
+    if (s.kind === "keep") return s.form.startsWith("site-");
+    if (s.kind === "if") return hasSiteKeep(s.then) || (s.else && hasSiteKeep(s.else));
+    return "body" in s && hasSiteKeep(s.body);
+  });
 }
 
 /**
@@ -304,8 +358,8 @@ export function compileOptionsFor(req: Pick<CompileRequest, "theme" | "accessibl
   // it (compile's `theme` option wins over an in-source directive).
   // annotate: stamp data-span on primitives so a click in the preview can jump to source
   // (interact.ts). Exports strip it (main.ts `cleanSvg`) so downloads stay clean.
-  // accessible: emit SVG <title>/<desc>/role from `accTitle`/`accDescr` (or, absent those,
-  // describe()'s caption). Opt-in — the default output stays byte-identical (ADR 0007).
+  // accessible: use the authored title and description or the plan name and spoken caption.
+  // The SVG also labels automatic dimensions when this option is on (ADR 0007).
   // world: the bundled library modules, for a source that may import (`files`); none otherwise.
   return req.theme
     ? { noCache: true, annotate: true, accessible: req.accessible, theme: THEMES[req.theme], ...worldOptionsFor(req) }
@@ -314,6 +368,73 @@ export function compileOptionsFor(req: Pick<CompileRequest, "theme" | "accessibl
 
 const drawnPages = (pages: { level: number; name?: string; svg: string }[] | undefined): DrawnPage[] | undefined =>
   pages?.map(({ level, name, svg }) => (name === undefined ? { level, svg } : { level, name, svg }));
+
+/**
+ * The parse's own bodies exclude imported components. Reuse them for the editor's wall
+ * candidates (one range per statement, even for 5,000 placements). Only imports need
+ * the identity check against annotated Scene nodes before structured cloning, since
+ * two files can share the same offsets.
+ */
+function sourceRanges(
+  result: CompileResult,
+  edit: boolean,
+  source: string,
+  ast: PlanNode,
+  scene: Scene,
+  pages?: { level: number; scene: Scene }[],
+) {
+  const imports = ast.imports.length > 0;
+  if (!imports && !edit) return;
+  const ranges: number[] = [];
+  type Span = NonNullable<Statement["span"]>;
+  const local = new Map<Span, { kind: string; id: string }>();
+  const add = (span: Span | undefined, kind: string, id: string, keyword = kind) => {
+    if (span && source.startsWith(keyword, span.start)) local.set(span, { kind, id });
+  };
+  function visit(body: Statement[]) {
+    for (const s of body) {
+      if ("body" in s) {
+        visit(s.body);
+        continue;
+      }
+      if (s.kind === "if") {
+        visit(s.then);
+        if (s.else) visit(s.else);
+        continue;
+      }
+      if (edit && (s.kind === "wall" || s.kind === "walls") && s.span) ranges.push(s.span.start, s.span.end);
+      if (!imports) continue;
+      if (s.kind === "strip") {
+        for (const room of s.rooms) add(room.span, "room", room.id);
+      } else if (s.kind === "walls") {
+        for (const p of s.pairs ?? []) if (p.kind === "open") add(p.span, "opening", p.id?.id ?? "", "open");
+      } else if ("id" in s) add(s.span, s.kind, s.id);
+    }
+  }
+  visit(ast.body);
+  for (const component of ast.components.values()) visit(component.body);
+  if (ranges.length) result.wallRanges = new Uint32Array(ranges);
+  if (!imports) return;
+
+  const levels = new Map<number | null, Map<string, string>>();
+  function index(level: number | null, drawing: Scene) {
+    const spans = new Map<string, string>();
+    levels.set(level, spans);
+    for (const { span, elementId: id, elementKind: kind } of drawing.nodes) {
+      if (!span || !id || spans.has(id)) continue;
+      const stmt = local.get(span);
+      if (!stmt || stmt.kind !== kind) continue;
+      // The parser reads the written id in either position. A place qualifies it.
+      // For an anonymous statement the Scene supplies the exact auto id for this iteration.
+      if (stmt.id && id !== stmt.id && !id.endsWith(`.${stmt.id}`)) continue;
+      spans.set(id, `${kind}:${span.start}:${span.end}`);
+    }
+  }
+  if (pages) {
+    for (const page of pages) index(page.level, page.scene);
+  } else index(null, scene);
+  result.localSpans = levels;
+}
 
 const describeWhole = (req: CompileRequest, { describe }: Describes, site: SiteKeepReader | undefined): SceneSummary =>
   describe(req.source, { noCache: true, ...worldOptionsFor(req) } as Parameters<typeof describe>[1], site);
@@ -354,10 +475,15 @@ export function runCompileJob(req: CompileRequest): CompileResult {
   if (req.lintProfile !== null && !lintDoor.value)
     throw new Error("runCompileJob: lint has not loaded; await loadLint() first");
   const opts = compileOptionsFor(req);
-  // The reader of `keep site …`, once loaded (site-keeps.ts); a source with none compiles the same
-  // with or without it.
+  // The reader checks both site keeps and terrain, once loaded (site-keeps.ts).
   const site = siteKeepsNow();
-  const { svg, errors, diagnostics, pages, ast, scene } = compile(req.source, opts, site, describeDoor.value?.captions);
+  const { svg, errors, diagnostics, pages, ast, scene } = compile(
+    req.source,
+    opts,
+    site,
+    describeDoor.value?.captions,
+    KEEP_MEASURES,
+  );
   const ok = errors.length === 0;
   const world = worldOptionsFor(req);
   const describes = describeDoor.value;
@@ -367,7 +493,12 @@ export function runCompileJob(req: CompileRequest): CompileResult {
   // (`src/scene-memo.ts`) when the render has no theme and no a11y; otherwise it draws its own.
   const lintDiags =
     ok && req.lintProfile !== null
-      ? lintDoor.value!(req.source, { profile: req.lintProfile, noCache: true, ...world } as LintOptions & {
+      ? lintDoor.value!(req.source, {
+          profile: req.lintProfile,
+          includeExpectationReason: true,
+          noCache: true,
+          ...world,
+        } as LintOptions & {
           noCache?: boolean;
         })
       : null;
@@ -375,14 +506,22 @@ export function runCompileJob(req: CompileRequest): CompileResult {
   const drawn = drawnPages(pages);
   if (drawn) result.pages = drawn;
   if (scene?.sheet) result.onPaper = true;
+  if (ok && scene && ast) sourceRanges(result, req.lintProfile !== null, req.source, ast, scene, pages);
   if (!whole && !site) result.siteKeepsUnread = true;
+  if (ok && !site && ast) {
+    const terrain = terrainUnchecked(ast, site);
+    const lot = !!(ast.site ?? ast.siteWithoutStreet)?.boundary && hasSiteKeep(ast.body);
+    if (terrain || lot) result.unchecked = { terrain, lot };
+  }
   // After lint, which reads the Scene the first compile drew.
   if (ok && req.paths && describes) result.paths = drawPaths(req, describes, site);
   // The render's options change no diagnostic but a theme's (a theme's line weight is named in
   // one), so without a theme the render's own list is the gutter's, compiled once
   // (playground/test/compile-worker.test.ts proves it over the examples).
   if (req.lintProfile !== null)
-    result.gutter = req.theme ? compile(req.source, { noCache: true, ...world }, site).diagnostics : result.diagnostics;
+    result.gutter = req.theme
+      ? compile(req.source, { noCache: true, ...world }, site, undefined, KEEP_MEASURES).diagnostics
+      : result.diagnostics;
   if (ok && ast)
     result.knobPlan = {
       grid: ast.grid,
@@ -399,7 +538,13 @@ export function sceneFor(
   req: Pick<CompileRequest, "source" | "theme" | "accessible" | "files">,
   level: number | null,
 ): Scene | null {
-  const { scene, pages } = compile(req.source, compileOptionsFor(req), siteKeepsNow(), describeDoor.value?.captions);
+  const { scene, pages } = compile(
+    req.source,
+    compileOptionsFor(req),
+    siteKeepsNow(),
+    describeDoor.value?.captions,
+    KEEP_MEASURES,
+  );
   const page = level === null ? undefined : pages?.find((p) => p.level === level);
   return (page ? page.scene : scene) ?? null;
 }
@@ -415,7 +560,13 @@ export function drawingFrames(
   req: Pick<CompileRequest, "source" | "theme" | "accessible" | "files">,
 ): DrawingFrame[] | null {
   const { annotate: _annotate, ...opts } = compileOptionsFor(req);
-  const { svg, errors, pages } = compile(req.source, { ...opts, drawingOnly: true }, siteKeepsNow());
+  const { svg, errors, pages } = compile(
+    req.source,
+    { ...opts, drawingOnly: true },
+    siteKeepsNow(),
+    undefined,
+    KEEP_MEASURES,
+  );
   if (errors.length > 0 || !svg) return null;
   const viewBoxOf = (s: string) => /^<svg\b[^>]*\sviewBox="([^"]+)"/.exec(s)?.[1];
   const frames: DrawingFrame[] = [];
@@ -434,6 +585,7 @@ type Reply =
   | { seq: number; ok: true; result: CompileResult }
   | { seq: number; ok: false; error: string }
   | { seq: number; frames: DrawingFrame[] }
+  | { seq: number; siteReady: true }
   /** What an earlier result of that request owed (`whole: null`), or why it does not come. */
   | { seq: number; facts: PlanFacts }
   | { seq: number; factsFailed: string };
@@ -526,7 +678,7 @@ if (typeof scope.WorkerGlobalScope === "function" && globalThis instanceof scope
     // writes `keep site` loads its reader. A `lint` that does not load is a worker that cannot answer, so
     // the page compiles this request itself, as for any failure here.
     if (jobReady(req)) answer();
-    else prepare(req).then(answer, fail);
+    else prepare(req, () => self.postMessage({ seq, siteReady: true })).then(answer, fail);
   });
 }
 
@@ -583,6 +735,7 @@ export function createCompileClient(
     filesFor,
     siteKeepsFor,
     siteKeepsWaitMs = SITE_KEEPS_WAIT_MS,
+    onSiteReady,
     onFrames,
     onFacts,
   }: {
@@ -596,6 +749,8 @@ export function createCompileClient(
     siteKeepsFor?: (source: string) => Promise<string> | string | undefined;
     /** How long a request waits for the reader, here and in its job together; a test shortens it. */
     siteKeepsWaitMs?: number;
+    /** A site reader that missed this request's deadline is now available. */
+    onSiteReady?: (seq: number) => void;
     /** A plan on `paper` opened with `CompileRequest.frame`: its drawing's box, by request (card SR4c). */
     onFrames?: (seq: number, frames: DrawingFrame[]) => void;
     /**
@@ -721,6 +876,7 @@ export function createCompileClient(
         onFrames?.(reply.seq, reply.frames);
         return;
       }
+      if ("siteReady" in reply) return onSiteReady?.(reply.seq);
       if ("facts" in reply) return factsIn(reply.seq, reply.facts);
       if ("factsFailed" in reply) return factsIn(reply.seq, null, reply.factsFailed);
       const done = inFlight;
@@ -780,9 +936,10 @@ export function createCompileClient(
       };
       // Each load settles on its own: one that fails leaves its part of the request unset.
       // The reader's is waited for no longer than `siteKeepsWaitMs`: the drawing is not held back.
-      return Promise.all([files?.catch(() => undefined), reader && soon(reader, siteKeepsWaitMs)]).then(
-        ([loaded, url]) => attached(loaded, url),
-      );
+      return Promise.all([
+        files?.catch(() => undefined),
+        reader && waitForSite(reader, siteKeepsWaitMs, () => onSiteReady?.(req.seq)),
+      ]).then(([loaded, url]) => attached(loaded, url));
     },
     describeFrom(url) {
       if (owed) owed.req.describeUrl = url;

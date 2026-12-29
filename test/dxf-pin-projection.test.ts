@@ -16,7 +16,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { compile, describe as describePlan, lint, renderAscii, toDxf as writeDxf } from "../src/index.js";
+import { compile, describe as describePlan, lint, renderAscii, resolvePlan, toDxf as writeDxf } from "../src/index.js";
 import { clearResolveCache } from "../src/ir.js";
 import { evaluationSteps } from "../src/ir/side-table-reads.js";
 import { link } from "../src/import.js";
@@ -25,7 +25,11 @@ import { BUILTIN_REGISTRY } from "../src/registry.js";
 import { NULL_WORLD } from "../src/world.js";
 import { AREA_BASIS_NOTE, type Scene } from "../src/scene.js";
 import { renderSvg } from "../src/backends/svg.js";
-import { fmtTenthsOf2dp } from "../src/num-format.js";
+import { roundArea } from "../src/num-format.js";
+import { roomAreaMm2 } from "../src/analyze/rooms.js";
+import { storeyStampAreas } from "../src/analyze/stamp-areas.js";
+import { withNetAreaBudget } from "../src/analyze/net-area-memo.js";
+import { measureRoomAreas } from "../src/sheet-tables.js";
 import { SHEET_WORDS } from "../src/sheet-text.js";
 import { type ArcOpeningsLawApi, arcOpeningsLawDigest } from "./helpers/arc-openings-law.js";
 import { sha256 } from "./helpers/digest.js";
@@ -49,6 +53,84 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const toDxf = (scene: Scene): string => beforeCoversAndExtents(scene, writeDxf);
 const OLD_NOTE = "Unmarked room areas follow room outlines";
 
+// Historical DXF stamps rounded the nonnegative schedule figure a second time.
+const historicalStamp = (area: number): string => (Math.round(area * 10) / 10).toFixed(1);
+
+/** RM9.667. Project only changed deducted figures back through hundredths.
+ * Match the stamp by storey, room id and current text, even for repeated labels.
+ * The export law separately pins the unmodified DXF and PDF. */
+const beforeDeductedRounding: typeof compile = (src, opts) => {
+  const out = compile(src, { ...opts, annotate: true, noCache: true });
+  if (!out.scene) return out;
+  const resolved = resolvePlan(src, opts);
+  const scenes = out.pages?.map((p) => p.scene) ?? [out.scene];
+  for (const [i, scene] of scenes.entries()) {
+    const ir = out.pages ? resolved.levels[i]!.ir : resolved.ir!;
+    const rooms = ir.elements.filter((e) => e.kind === "room");
+    const scheduled = ir.schedule ? withNetAreaBudget(() => measureRoomAreas(rooms, ir.walls)) : undefined;
+    const stamps = scheduled ? undefined : storeyStampAreas(ir)();
+    const changes = new Map<string, { now: string; was: string }>();
+    for (const room of rooms) {
+      const net = scheduled ? scheduled.get(room) : stamps?.get(room.id);
+      if (net === undefined || net === roomAreaMm2(room)) continue;
+      const now = roundArea(net, 10).toFixed(1);
+      const was = historicalStamp(roundArea(net));
+      if (now !== was) changes.set(room.id, { now, was });
+    }
+    if (!changes.size) continue;
+    for (const [j, node] of scene.nodes.entries()) {
+      if (node.elementKind !== "room" || !node.elementId || node.prim.t !== "text" || node.prim.weight) continue;
+      const change = changes.get(node.elementId);
+      if (!change) continue;
+      expect(node.prim.value).toBe(`${change.now} m²`);
+      scene.nodes[j] = { ...node, prim: { ...node.prim, value: `${change.was} m²` } };
+      changes.delete(node.elementId);
+    }
+    expect(changes.size).toBe(0);
+  }
+  return out;
+};
+
+/**
+ * RM9.651. Undo only the changed text on these single-page fixtures before
+ * applying the earlier DXF projections. Keep today's text pinned separately
+ * in woflv-table-byte-identity. Repeated values in the piles are intentional:
+ * their stamps are the third node of each room, in source order.
+ */
+function beforeAreaRounding(name: string): typeof compile {
+  const hall = name === "examples/transit-hall.arch";
+  const larger = name === "inline:woflv-pile-720";
+  if (!hall && !larger && name !== "inline:woflv-pile-400") return beforeDeductedRounding;
+  return (src, opts) => {
+    const result = beforeDeductedRounding(src, opts);
+    const nodes = result.scene!.nodes;
+    const restore = (index: number, now: string, was: string) => {
+      const node = nodes[index]!;
+      expect(node.prim).toMatchObject({ t: "text", value: now });
+      if (node.prim.t !== "text") throw new Error("expected an area label");
+      nodes[index] = { ...node, prim: { ...node.prim, value: was } };
+    };
+    if (hall) {
+      // 65.475 m² in the unpaid zone, its subtotal and the grand total.
+      restore(1115, "65.48", "65.47");
+      restore(1132, "1902.24", "1902.23");
+      restore(1182, "3491.12", "3491.11");
+    } else {
+      const stamp = (i: number, now: string) => {
+        const was = (((3000 + i) / 1000) * 3).toFixed(1);
+        restore(3 * i + 2, `${now} m²`, `${was} m²`);
+      };
+      stamp(50, "9.2");
+      stamp(150, "9.5");
+      if (larger) {
+        stamp(550, "10.7");
+        stamp(650, "11.0");
+      }
+    }
+    return result;
+  };
+}
+
 /** Which arc-openings row a Scene was compiled from. */
 const rowOfScene = new WeakMap<Scene, string>();
 
@@ -65,7 +147,7 @@ const beforeNetLabels: typeof compile = (src, opts) => {
     const owner = annotated.nodes[i]!;
     const room = owner.elementKind === "room" && owner.elementId ? rooms.get(owner.elementId) : undefined;
     if (!room || n.prim.t !== "text" || !/^\d+\.\d m²$/.test(n.prim.value)) return n;
-    expect(n.prim.value).toBe(`${fmtTenthsOf2dp(room.net_area_m2!)} m²`);
+    expect(n.prim.value).toBe(`${historicalStamp(room.net_area_m2!)} m²`);
     return { ...n, prim: { ...n.prim, value: `${room.area_m2.toFixed(1)} m²` } };
   });
   const prior: Scene = Object.create(Object.getPrototypeOf(scene), Object.getOwnPropertyDescriptors(scene));
@@ -260,7 +342,8 @@ describe("RM4.3f: the moved DXF pins moved by the reserved blocks' layer alone",
     expect(DXF_BEFORE_RM9_536.map(([name]) => name)).toEqual([...rows.keys()]);
     const moved = DXF_BEFORE_RM9_536.filter(([name, digest]) => {
       const { src, dir } = rows.get(name)!;
-      return dxfDigest({ compile, toDxf }, src, dir ? makeNodeWorld(dir) : undefined) !== digest;
+      const api = { compile: beforeAreaRounding(name), toDxf };
+      return dxfDigest(api, src, dir ? makeNodeWorld(dir) : undefined) !== digest;
     });
     expect(moved).toEqual([]);
   }, 60_000);
@@ -276,7 +359,8 @@ describe("RM4.3f: the moved DXF pins moved by the reserved blocks' layer alone",
         openings += withoutOpeningBlocks(scene, { ...scene });
         return beforeCoversAndExtents(scene, writeDxf, { openingBlocks: true });
       };
-      if (dxfDigest({ compile, toDxf: kept }, src, dir ? makeNodeWorld(dir) : undefined) !== digest) missed.push(name);
+      const api = { compile: beforeAreaRounding(name), toDxf: kept };
+      if (dxfDigest(api, src, dir ? makeNodeWorld(dir) : undefined) !== digest) missed.push(name);
       if (openings > 0) holding.push(name);
     }
     // Without that one step of the undo the law above is red, on these rows and no other.

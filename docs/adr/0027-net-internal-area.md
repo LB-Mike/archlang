@@ -69,30 +69,59 @@ lines and true arcs) is split at every crossing with every other, in closed form
 (`src/geometry/intersect.ts`). A piece lies on the boundary of the covered region exactly when
 one side of it is in the room and in a band and the other side is not. Each such piece adds
 `½∮(x dy − y dx)` in closed form: a line by its two ends, an arc by its ends, centre and swept
-angle. A piece that two edges share is counted once. No tessellation, no sampling and no
-bounding box enters the figure. On a rectilinear plan every crossing is an exact
-vertical × horizontal intersection, so the sum is exact in floating point. An arc piece reads
+angle. Off the axis-aligned micron grid, merge overlapping segments on the same line
+before finding their common cuts. Compare the shorter segment against the longer support.
+This avoids computing the same crossing twice, since a shallow intersection amplifies
+the support error by the reciprocal of the sine of the angle. Original incident edges
+still cut the joined line. For grid segments and circular arcs, point keys find candidates
+and the support and interval must agree. A tangency within arithmetic noise gives a single
+cut at the perpendicular foot or on the line of centres. Straight and arc-edged room areas
+use shoelace products relative to the first vertex.
+
+On an axis-aligned micron grid the two probes stay clear of distinct edges. Otherwise
+each offset is at most half the distance to the nearest distinct edge. When floating point
+cannot separate a probe from the midpoint, a piece outside the room box contributes
+nothing. Bound the remaining uncertainty by the sum of the absolute integrals of all
+such pieces. No tessellation or sampling enters the area. An arc piece reads
 its angle through `Math.atan2`, which is not exactly rounded across engines, so a room crossed
 by a curved band may differ in the last ulps between platforms, far below the 0.01 m² it is
 printed to.
 
-The figure is **omitted** (no `net_area_m2` on the room) rather than approximated in four named
-cases:
+The uncertainty check guarantees only the room's printed 0.01 m² precision. An accepted
+sum of unresolved contributions is strictly smaller than the distance to the nearest
+rounding boundary, at most 5,000 mm². For this source of error alone, the whole-mm²
+reading in `src/lint/rules/per-room.ts` can therefore differ by up to 5,000 mm² per room.
+The intent total in `src/intent.ts` sums unrounded figures before rounding. For N additive
+room readings the corresponding bound is 5,000 × N mm². A rule near a threshold can
+change verdict even when the printed room figures agree.
+
+**Work decision.** Count `edgeWork` against the same per-room limit as the inside tests,
+including any split repeated on joined lines. Keep the larger of the original and joined
+piece counts for the inside tests. A very large room that previously fit the inside-test
+budget alone can now lose its net figure and dependent totals. This bounds the additional
+geometry work without increasing the limit.
+
+The figure is **omitted** (no `net_area_m2` on the room) in the following cases.
 
 - The room's box meets more than `MAX_NET_CURVES` (2,000) room and band edges. The pair loop
   is quadratic in them, and the cap bounds it. No shipped room reaches 140.
 - The walk over the split's pieces would cost more than `MAX_NET_PROBE_WORK` (20,000,000), a
-  count charged after the split and before the walk: 2 × pieces × (the nearby bands' boxes and
-  edges + the edges of the fullest y-band of the room's ring). A ring of hundreds of vertices
-  crossed by hundreds of free-standing walls stays under the edge cap and still took a minute
-  to walk. No shipped room is charged more than 175,000.
+  count charged before each phase. The two probes per piece cost
+  2 × pieces × (nearby band boxes and edges + the fullest y-band of the room ring).
+  A shared split prepays the original curve scan, each retained curve and all retained
+  pairs. Off the axis-aligned micron grid, also prepay the neighbour pair pass, one
+  neighbour list per curve, every list entry, one visit per entry per piece of its curve
+  and a pool of one duplicate comparison per piece.
+- The candidate comparisons exhaust that pool with another comparison still needed.
+- Unresolved pieces could change the printed net area at 0.01 m² precision, or the oriented
+  boundary fails to close within 0.000001 mm on the adaptive walk.
 - The boundary integral is not finite, or falls outside `[−ε, area + ε]` with
   `ε = 10⁻⁹ · area + 10⁻³ mm²`. That is the signature of a configuration the split did not
   resolve. No shipped room triggers it.
 - The storey has spent its total (added for backlog U.22). Each read of one storey's rooms (its
   `describe()` summary, its `lint()` run, its drawing in `compile()`) opens a meter of
-  `MAX_NET_PLAN_WORK` (40,000,000) units, charged each room's counts (its split's pair tests,
-  then its walk) before the work they pay for, rooms in element order. Past it the meter closes:
+  `MAX_NET_PLAN_WORK` (40,000,000) units, charged each room's counts (initial pairs, optional
+  shared split, then the walk) before the work they pay for, rooms in element order. Past it the meter closes:
   that room and every later one on the storey omit the figure, and the storey's figures, its
   drawn schedule and lint's net reading omit the same rooms. A memo hit charges what the miss
   charged, so the answer never depends on what ran before. Lint's coverage report files such a
@@ -161,9 +190,9 @@ moves. Zones, the caption and Plan JSON are unchanged.
 
 Room labels on plan sheets now use the net floor area defined above. The area is measured after demolition, with or without a room schedule. A wall-free edge follows the room outline. A curved room uses its exact result when available. If the calculation omits net area, the stamp prints the outline area with an asterisk. The sheet states the basis when a deduction changes a printed figure or an outline figure is marked. A single translatable note explains both readings across SVG, PDF, PNG and DXF.
 
-A deducted figure is rounded to two decimals as in the schedule, then rounded half up to one decimal for the stamp. A room without a deduction keeps its original outline stamp. An explicit `schedule rooms net` retains its named net stamps. The schedule still includes the centreline column, `takeoff` still reports `area_centreline_m2`, and `describe().rooms[].area_m2` still measures the outline. The model has no finish layers.
+After a wall deduction, the stamp rounds the measured area half up to one decimal and the schedule rounds it independently to two decimals (owner ruling, 2026-12-28). A room without a deduction keeps its original outline stamp. An explicit `schedule rooms net` retains its named net stamps. The schedule still includes the centreline column, `takeoff` still reports `area_centreline_m2`, and `describe().rooms[].area_m2` still measures the outline. The model has no finish layers.
 
-Without a room schedule, stamp measurement shares 350,000 work units across the plan, ascending by level and in room source order. It charges wall-band setup, the room boundary and candidate scan, then the split pairs and boundary probes before doing that work. The first refused charge closes the allowance. That room and subsequent rooms print starred outlines. Sheet fit and drawing read the same decisions.
+Without a room schedule, stamp measurement shares 350,000 work units across the plan, ascending by level and in room source order. It charges wall-band setup, the room boundary and candidate scan, then the split pairs and the two inside tests per piece before doing that work. The shared split and additional neighbour and interval checks use a separate step meter shared by the same levels, capped at `MAX_EVAL_STEPS`. This keeps stamp decisions independent of whether resolution or drawing reads them first. The first refused charge closes the allowance. That room and subsequent rooms print starred outlines. Sheet fit and drawing read the same decisions.
 
 ## Overlapping rooms in totals
 
@@ -258,7 +287,9 @@ as touching, not columns.
   is as long as it.
 - Standing and demolished walls are read as two sets, as for corners, but a demolished end looks at the
   standing walls beside it too, as they are drawn: it ran into them. A demolished end that carries on in line
-  from a standing wall's own end stops on that end: the dashes begin where the standing wall stops. One that runs
+  from a standing wall's own end stops on that end: the dashes begin where the standing wall stops. That holds
+  for a free standing end; one that keeps its cap, such as for an exterior wall of the storey below, is drawn half
+  its thickness into the demolished wall, and the demolished end keeps its own cap. One that runs
   into a standing wall's side still keeps its cap (owner ruling, 2026-12-26). A standing end never looks
   at a demolished wall. On the storey below a standing wall meets the standing walls, and a demolished one any.
 - A wall written twice, from the same end, from the other, or again in parts, is one wall and closes nothing

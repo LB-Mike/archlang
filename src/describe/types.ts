@@ -107,9 +107,11 @@ export interface DoorSummary {
   /** The `place`d instance this door was drawn inside; absent at plan level. */
   instance?: string;
   /**
-   * The one or two spaces this door connects: room ids, and/or the literal
-   * `"exterior"` when the door sits on an outer wall with open space on one side.
-   * Read off the host wall: the space one wall thickness either side of its centreline.
+   * The one or two spaces this door connects, probed one wall thickness either side of
+   * the host centreline. Find the edge in this storey's `access.edges` by `doorId` or
+   * either id in `leaves`. At index 0, `"exterior"` denotes outside if the edge
+   * has `exterior: true`, `onto` (water) or `closedGround`. The last two have a blank
+   * outside end on the edge itself. Every other `"exterior"` is a room id.
    */
   between: string[];
   /** Every room the door's clear span covers on one face of its host wall, when that is
@@ -198,6 +200,8 @@ export interface DoorSummary {
 
 export interface WindowSummary {
   id: string;
+  /** The `place`d instance this window was drawn inside; absent at plan level. */
+  instance?: string;
   /** The room this window serves, or `null` if it sits on no room edge. */
   room: string | null;
   width: number;
@@ -260,7 +264,12 @@ export interface WindowSummary {
 
 export interface OpeningSummary {
   id: string;
-  /** The one or two spaces this cased opening connects (room ids and/or `"exterior"`). */
+  /** The `place`d instance this opening was drawn inside; absent at plan level. */
+  instance?: string;
+  /** The one or two spaces this cased opening connects. As for {@link DoorSummary.between},
+   *  match its id to `access.edges[].doorId` on this storey. Only index 0 can mean outside,
+   *  written `"exterior"` when the edge has `exterior: true`, `onto` or `closedGround`.
+   *  Otherwise `"exterior"` names a room. */
   between: string[];
   /** As {@link DoorSummary.straddles}: rooms one face of the opening spans, when more than one. */
   straddles?: string[];
@@ -794,8 +803,8 @@ export interface SheetSummary {
  *
  * Membership is by DECLARATION, never geometry (ADR 0005): a room is listed here because
  * it was written inside that `zone` block, not because the compiler decided it looks like
- * it belongs there. A zone has no geometric semantics at all — deleting every `zone`
- * wrapper from a plan leaves the drawing byte-identical.
+ * it belongs there. Removing zone wrappers preserves geometry and ids but can change
+ * the row order, room numbers and subtotals in the drawn schedules.
  *
  * **Nesting rolls up.** `rooms` lists the zone's own rooms *plus* every room in a zone
  * nested inside it, so `west` reports the whole west wing even when its rooms are written
@@ -1162,9 +1171,8 @@ export interface SceneSummary {
    */
   freedom: FreedomReport;
   /**
-   * The ROOM SCHEDULE exactly as the sheet draws it — `{ no, id, name, area_m2,
-   * net_area_m2 }` per room in source order, so an agent can read the numbered table it just
-   * rendered without OCR'ing the SVG. Present **only when the plan sets `schedule rooms`**;
+   * The ROOM SCHEDULE in sheet order, with the same numbers and names before clipping.
+   * Each room has `{ no, id, name, area_m2, net_area_m2 }`. Present **only when the plan sets `schedule rooms`**;
    * absent otherwise, so existing summaries are unchanged. `area_m2` and `net_area_m2` match
    * {@link RoomSummary.area_m2} and {@link RoomSummary.net_area_m2}, and the drawn TOTALs
    * match {@link totals}`.floor_area_m2` and `.net_floor_area_m2`.
@@ -1174,8 +1182,8 @@ export interface SceneSummary {
    */
   schedule?: ScheduleRow[];
   /**
-   * The OUTDOOR SCHEDULE exactly as the sheet draws it: `{ id, name, kind, area_m2, zone? }` per
-   * `outdoor` that has a written id or a label, in drawn (zone-grouped, then source) order. Present
+   * The OUTDOOR SCHEDULE in sheet order, with the same numbers and names before clipping.
+   * Each `outdoor` with a written id or label has `{ id, name, kind, area_m2, zone? }`. Present
    * **only when the plan sets `schedule outdoor`**. `area_m2` matches {@link OutdoorSummary.area_m2};
    * the drawn SUBTOTALs and TOTAL are these rows' areas summed and rounded to 2dp. Nothing here enters
    * {@link schedule} or `totals.floor_area_m2`.
@@ -1271,9 +1279,10 @@ export interface SceneSummary {
    * This storey's stairs, each with the treads and risers its drawing climbs on: per flight, per
    * landing (a winder's going on the walking line), and the riser on the storey height where the
    * plan authors heights. The counts the drawing, the 3D preview and `W_STAIR_RISER_TOO_HIGH` read.
-   * A stair that arrives under a roof with planes, its own storey's or one's below, also carries `under_roof`, its least
-   * clear height there or why it has none, or `under_roof_omitted` where a roof outline with no planes keeps that roof from it
-   * or a storey between writes no `height`. Only a `describe()` with the clear-height readers gives either.
+   * For a stair arriving under this storey's roof or a lower storey's roof, `under_roof` gives its least
+   * clear height or why the roof could not be read. When the slab above prevents measurement, the stair
+   * has `clear_height_omitted` instead. A roof outline with no planes or a missing `height` on a storey
+   * between gives `under_roof_omitted`. Only `describe()` with the clear-height readers gives these keys.
    * Present **only when requested** (`facts: ["stairs"]`). See {@link StairStepFact}.
    */
   stairs?: StairStepFact[];

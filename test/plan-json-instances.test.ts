@@ -12,6 +12,8 @@
  * spans the printed source moved, and JSON → arch → JSON is stable, wherever the `place`s stand
  * among grouped root statements. The exhaustive form of it is `test/plan-json-place.test.ts`.
  */
+import Ajv2020 from "ajv/dist/2020.js";
+import { FURNITURE_ANCHORS, REL_DIRS } from "../src/ast.js";
 import { resolvePlan } from "../src/resolve-full.js";
 import { sha256 as sha } from "./helpers/digest.js";
 import { describe as suite, expect, it } from "vitest";
@@ -361,10 +363,204 @@ suite("RM3.1 — the same two shapes without derived walls stay flattened, and `
   });
 });
 
+suite("placed frames and their geometry (RM9.648)", () => {
+  const leaf = "component c() { room id=r at (0,0) size 1000x1000 }\n";
+  const wrapper = (direct: string) => leaf + `component w() { place c() as q at (100,0)${direct} }\n`;
+  const place = "place w() as p at (0,0) rotate 90";
+  const parent = { name: "p", component: "w", at: { x: 0, y: 0 }, rotate: 90 };
+  const child = { name: "p.q", component: "c", at: { x: 0, y: 100 }, rotate: 90 };
+
+  // Whole planToJson results measured on 6b7a5e543. Geometry still follows the
+  // first direct element, including the order of the flattened place losses.
+  it.each([
+    ["", ["p.q", "m.q"], "291ead70986025189983c4879b24d4d5d3d9597927537d3cd4b2354624185ac0"],
+    [
+      " room id=t at (2000,0) size 1000x1000",
+      ["p.q", "p", "m.q", "m"],
+      "efd6fee9b452bcce973a6a2de94e5f3958683e3dd47423d36b4834b14b15c8df",
+    ],
+  ] as const)("lists the parent before its child with direct content %j", (direct, ids, digest) => {
+    const src = `plan "p" {\n${wrapper(direct)}${place}\nplace w() as m at (6000,0) mirror x\n}`;
+    const summary = describe(src, { facts: ["provenance"] });
+    expect(summary.ok).toBe(true);
+    expect(summary.instances).toEqual([
+      parent,
+      child,
+      { name: "m", component: "w", at: { x: 6000, y: 0 }, rotate: 0, mirror: "x" },
+      { name: "m.q", component: "c", at: { x: 5900, y: 0 }, rotate: 0, mirror: "x" },
+    ]);
+    expect(summary.provenance?.instances?.map((i) => [i.name, i.how])).toEqual([
+      ["p", "literal"],
+      ["p.q", "literal"],
+      ["m", "literal"],
+      ["m.q", "literal"],
+    ]);
+    const out = planToJson(src);
+    expect(out.json?.rooms.map((r) => r.id)).toEqual(direct ? ["p.q.r", "p.t", "m.q.r", "m.t"] : ["p.q.r", "m.q.r"]);
+    expect(out.dropped).toEqual([{ clause: "place", count: ids.length, ids }]);
+    expect(sha(JSON.stringify(out))).toBe(digest);
+    // Nested, dotted ids still cannot be declared by the reader.
+    const back = planFromJson(out.json);
+    expect(back.source).toBeUndefined();
+    expect(back.diagnostics.map((d) => d.code)).toEqual(ids.map(() => "E_JSON_SCHEMA"));
+  });
+
+  it("starts a fresh list for the same aliases upstairs", () => {
+    const s = describe(plan(wrapper("") + `level 1 { ${place} } level 2 { place w() as p at (1000,0) }`));
+    expect(s.ok).toBe(true);
+    expect(s.levels?.map((l) => l.instances)).toEqual([
+      [parent, child],
+      [
+        { ...parent, at: { x: 1000, y: 0 }, rotate: 0 },
+        { ...child, at: { x: 1100, y: 0 }, rotate: 0 },
+      ],
+    ]);
+  });
+
+  it("charges repeated component names even when every placed body is empty", () => {
+    const name = "c".repeat(60_000);
+    const src = (n: number) =>
+      plan(
+        `component ${name}() {}\ncomponent w() { place ${name}() as q at (0,0) }\n` +
+          Array.from({ length: n }, (_, i) => `place w() as p${i} at (0,0)\n`).join(""),
+      );
+    expect(describe(src(80)).instances).toHaveLength(160);
+    expect(compile(src(84)).diagnostics.map((d) => d.code)).toContain("E_STEP_LIMIT");
+  }, 30_000);
+
+  it("an empty first placement leaves the drawable sibling in the document", () => {
+    const src = `plan "p" {\n${leaf}component blank() {}\nplace blank() as skip at (0,0)\nplace c() as a at (2000,0)\n\n}`;
+    const out = planToJson(src);
+    expect(sha(JSON.stringify(out))).toBe("d6d156eb458700dbe8636920732c3cac62eadbe2b02756ab73f5e2a37f3fb07d");
+    expect(out.dropped).toEqual([{ clause: "place", count: 1, ids: ["skip"] }]);
+    expect(out.json?.instances?.map((p) => p.name)).toEqual(["a"]);
+    const back = arch(out.json);
+    const original = describe(src);
+    expect(original.instances?.map((p) => p.name)).toEqual(["skip", "a"]);
+    expect(describe(back)).toEqual({
+      ...original,
+      instances: original.instances!.slice(1),
+      zones: original.zones!.slice(1),
+    });
+    expect(compile(src).svg).toBeDefined();
+    expect(compile(back).svg).toBe(compile(src).svg);
+    expect(noSpans(back)).toEqual(noSpans(src));
+  });
+});
+
 suite("PS3.9 — validating `components` and `instances` on input", () => {
   const payload = (): Record<string, unknown> => JSON.parse(JSON.stringify(json(TWINS))) as Record<string, unknown>;
   const codesAt = (j: unknown): string[] =>
     planJsonToArch(j).diagnostics.map((d) => `${d.code} ${d.message.replace(/^plan JSON (\S*):.*$/, "$1")}`);
+
+  const valid = new Ajv2020({ strict: false }).compile(PLAN_JSON_SCHEMA);
+  const empty = { rooms: [], walls: [], furniture: [], openings: [] };
+  const root = { ...empty, plan: "p", rooms: [{ id: "r", x: 0, y: 0, width: 4500, height: 3500 }] };
+  const instance = { component: "unit", name: "a", at: { x: 5000, y: 0 } };
+  const wall = {
+    points: [
+      { x: 0, y: 0 },
+      { x: 4000, y: 0 },
+    ],
+  };
+  const bed = { category: "bed", x: 100, y: 150 };
+  const good = { ...empty, furniture: [bed] };
+  const door = (fields: object) => ({
+    ...empty,
+    walls: [wall],
+    openings: [{ kind: "door", width: 900, x: 2000, y: 0, ...fields }],
+  });
+  const lift = (lift_high: unknown) => door({ door_kind: "garage", head: 2100, lift: "high", lift_high });
+
+  it.each([
+    ["open", door({ open: 0 }), true, "E_DOOR_KIND_CLAUSE"],
+    ["slide", door({ slide: "left" }), true, "E_DOOR_KIND_CLAUSE"],
+    ["hinged", door({ door_kind: "hinged", open: 0 }), true, "E_DOOR_KIND_CLAUSE"],
+    ["wall category", { ...empty, walls: [{ ...wall, category: "id" }] }, true, "E_PARSE"],
+    [
+      "fixture category",
+      { ...empty, furniture: [{ ...bed, category: "id", width: 1000, height: 1200 }] },
+      true,
+      "E_PARSE",
+    ],
+    ["low lift", lift(0), false, "E_DOOR_LIFT"],
+    ["high lift", lift(100001), false, "E_DOOR_LIFT"],
+    ["rotation", { ...empty, furniture: [{ ...bed, rotate: 45 }] }, false, "E_FURN_ROTATE"],
+  ] as const)("leaves %s to the compiler only when the body is placed", (_name, body, schemaAccepts, code) => {
+    const bad = { name: "unit", body };
+    const other = { name: "other", body: good };
+    const alternate = { name: "unit", body: good, variants: [body] };
+    const second = { ...instance, variant: 1 };
+    const bare = compile(arch(root)).svg;
+    const placed = compile(arch({ ...root, components: [{ name: "unit", body: good }], instances: [instance] })).svg;
+    expect(bare).toContain("<svg");
+    expect(placed).toContain("<svg");
+    expect(placed).not.toBe(bare);
+    for (const [doc, svg] of [
+      [{ ...root, components: [bad], instances: [] }, bare],
+      [{ ...root, components: [bad, other], instances: [{ ...instance, component: "other" }] }, placed],
+      [{ ...root, components: [alternate], instances: [instance] }, placed],
+      [{ ...root, components: [{ ...bad, variants: [good] }], instances: [second] }, placed],
+    ] as const) {
+      expect(valid(doc)).toBe(schemaAccepts);
+      const read = planFromJson(doc);
+      expect(read.diagnostics).toEqual([]);
+      expect(compile(read.source!).svg).toBe(svg);
+    }
+    for (const doc of [
+      { ...root, components: [bad], instances: [instance] },
+      { ...root, components: [alternate], instances: [instance, { ...second, name: "b" }] },
+    ]) {
+      expect(valid(doc)).toBe(schemaAccepts);
+      const drawn = compile(arch(doc));
+      expect(drawn.diagnostics.filter((d) => d.severity === "error").map((d) => d.code)).toContain(code);
+    }
+  });
+
+  it("still validates the types of fields in unplaced components", () => {
+    for (const [body, path] of [
+      [door({ open: "0" }), "openings/0/open"],
+      [door({ slide: 1 }), "openings/0/slide"],
+      [lift("1"), "openings/0/lift_high"],
+      [{ ...empty, walls: [{ ...wall, category: 42 }] }, "walls/0/category"],
+      [{ ...empty, furniture: [{ ...bed, rotate: "45" }] }, "furniture/0/rotate"],
+    ] as const) {
+      const doc = { ...root, components: [{ name: "unit", body }], instances: [] };
+      expect(valid(doc)).toBe(false);
+      expect(codesAt(doc)).toEqual([`E_JSON_SCHEMA /components/0/body/${path}`]);
+    }
+  });
+
+  const compounds = [...REL_DIRS, ...FURNITURE_ANCHORS].filter((word) => word.includes("-"));
+
+  it.each(compounds)("reads %s as both a component and an instance name", (word) => {
+    for (const [component, name] of [
+      [word, "west"],
+      ["unit", word],
+    ] as const) {
+      const src = plan(
+        `  component ${component}() { room id=r at (0,0) size 4000x3000 label "客厅" }\n` +
+          `  place ${component}() as ${name} at (0,0)\n  place ${component}() as east at (9000,0) rotate 90 mirror x\n`,
+      );
+      const doc = json(src);
+      expect(valid(doc)).toBe(true);
+      expect(doc.rooms[0]).toMatchObject({ id: `${name}.r`, instance: name });
+      const source = arch(doc);
+      expect(source).toContain(`place ${component}() as ${name} at (0,0)`);
+      expect(compile(source).errors).toEqual([]);
+      expect(compile(source).svg).toBe(compile(src).svg);
+    }
+  });
+
+  it.each(["a-b", "a.b"])("checks the word shape of %s beyond the schema's string type", (name) => {
+    for (const key of ["components", "instances"]) {
+      const doc = payload();
+      (doc[key] as { name: string }[])[0]!.name = name;
+      expect(valid(doc)).toBe(true);
+      expect(codesAt(doc)).toContain(`E_JSON_SCHEMA /${key}/0/name`);
+      expect(planJsonToArch(doc).source).toBeUndefined();
+    }
+  });
 
   it("refuses each malformed record by its JSON path", () => {
     const p1 = payload();

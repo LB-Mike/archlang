@@ -8,7 +8,7 @@
  * a branch the real core cannot reach. LSP *types and enums* are imported (they
  * are plain data from `vscode-languageserver-protocol`), but nothing here knows
  * about a `Connection`, a `TextDocuments` store, or a process: a handler takes
- * the document's TEXT (plus its uri, where an edit needs one) and returns the
+ * the open document or its text (plus its uri for edits) and returns the
  * LSP payload. `server.ts` is then pure plumbing.
  *
  * The one job of this layer is the conversion the core deliberately does not do:
@@ -26,17 +26,25 @@ import {
   type CodeAction,
   type CompletionItem,
   type Definition,
-  type Diagnostic,
   type Hover,
   type Position,
   type Range,
   type ServerCapabilities,
   type SignatureHelp,
+  type TextDocumentClientCapabilities,
   type TextEdit,
   type WorkspaceEdit,
 } from "vscode-languageserver-protocol";
-import { TextDocument } from "vscode-languageserver-textdocument";
-import { lspDiagnostics, messageWithHints, positionToOffset, spanToRange } from "./diagnostics.js";
+import type { TextDocument } from "vscode-languageserver-textdocument";
+import {
+  codeDescription,
+  documentOf,
+  type LspDiagnostic,
+  lspDiagnostics,
+  messageWithHints,
+  publishableFixes,
+  spanToRange,
+} from "./diagnostics.js";
 
 // Type-only references into the (ESM) core from this CJS module. The adapter's view of the core
 // is DERIVED from the core's own declarations, never retyped: `CoreLsp` here and `CompileFn` in
@@ -51,20 +59,23 @@ type CoreCompletionKind = import("@chanmeng666/archlang", { with: { "resolution-
 
 /** A byte span in the source (the core's `Span`). */
 export type Span = import("@chanmeng666/archlang", { with: { "resolution-mode": "import" }}).Span;
-/** The slice of `@chanmeng666/archlang` this adapter uses: the core's own functions, by name. */
+/** The slice of `@chanmeng666/archlang` this adapter uses: services and room-edge vocabulary. */
 export type CoreLsp = Pick<
   Core,
+  | "ROOM_EDGES"
+  | "COMPASS_DIRECTIONS"
   | "compile"
   | "hover"
   | "completion"
   | "definition"
   | "rename"
   | "renameOutcome"
-  | "format"
+  | "formatChecked"
   | "signatureHelp"
   | "codeActions"
   | "refactorActions"
   | "lint"
+  | "displayExpectationReason"
 >;
 /** A core quickfix code action (what the core `codeActions` returns). */
 export type CoreCodeAction = ReturnType<CoreLsp["codeActions"]>[number];
@@ -91,7 +102,7 @@ export const SERVER_CAPABILITIES: ServerCapabilities = {
   documentFormattingProvider: true,
   completionProvider: { resolveProvider: false, triggerCharacters: [" "] },
   signatureHelpProvider: { triggerCharacters: ["(", ","] },
-  codeActionProvider: { codeActionKinds: [CodeActionKind.QuickFix] },
+  codeActionProvider: { codeActionKinds: [CodeActionKind.QuickFix, CodeActionKind.RefactorRewrite] },
 };
 
 /**
@@ -111,8 +122,8 @@ const diagnosticKey = (code: string | undefined, start: number, end: number): st
  * document the editor has open. The core's `applyFixes` refuses such a fix for
  * exactly this reason (before v1.22 it did not, and an imported component's
  * off-wall-door fix rewrote the middle of the importer's `wall` statement); the
- * core's `codeActions`/`DiagnosticJson` projection, however, does NOT carry
- * `file`, so this adapter recovers it from `compile()`, which does.
+ * adapter checks the original compile diagnostics even if a projection omits
+ * `file`. The core also checks diagnostic and fix provenance before projection.
  *
  * Today this can never fire: the core's `codeActions(source, range)` takes no
  * `World`, so an `import` never links and no `file`-bearing diagnostic reaches
@@ -178,6 +189,9 @@ function dottedNameAt(text: string, offset: number): { start: number; end: numbe
   return { start: offset - before.length, end: offset + after.length };
 }
 
+type Source = string | TextDocument;
+type LintDiagnostics = ReturnType<CoreLsp["lint"]>;
+
 /** The LSP request handlers, closed over the core language services. */
 export interface Handlers {
   /** Advertised in the `initialize` response. */
@@ -187,59 +201,121 @@ export interface Handlers {
    * `lint` (default true: the `archlang.lint.enabled` setting) adds the default ruleset's warnings,
    * so Problems lists what `archlang validate` lists.
    */
-  diagnostics(text: string, uri?: string, opts?: { lint?: boolean }): Diagnostic[];
-  hover(text: string, position: Position): Hover | null;
-  completion(text: string, position: Position): CompletionItem[];
-  definition(text: string, uri: string, position: Position): Definition | null;
+  diagnostics(source: Source, uri?: string, opts?: { lint?: boolean }): LspDiagnostic[];
+  hover(source: Source, position: Position): Hover | null;
+  completion(source: Source, position: Position): CompletionItem[];
+  definition(source: Source, uri: string, position: Position): Definition | null;
   /** Null when nothing at `position` can be renamed; a `newName` that cannot stand there, or a
    *  room's or a wall's id whose rename the core refuses, throws the `ResponseError` that carries
    *  the reason to the editor. */
-  rename(text: string, uri: string, position: Position, newName: string): WorkspaceEdit | null;
-  formatting(text: string): TextEdit[];
-  signatureHelp(text: string, position: Position): SignatureHelp | null;
-  codeAction(text: string, uri: string, range: Range, only?: readonly string[], triggerKind?: number): CodeAction[];
+  rename(source: Source, uri: string, position: Position, newName: string): WorkspaceEdit | null;
+  formatting(source: Source): TextEdit[];
+  signatureHelp(source: Source, position: Position): SignatureHelp | null;
+  codeAction(
+    source: Source,
+    uri: string,
+    range: Range,
+    only?: readonly string[],
+    triggerKind?: number,
+    opts?: { lint?: boolean },
+  ): CodeAction[];
 }
 
-/** Build the handler set over an injected core. Pure — no I/O, no connection. */
-export function createHandlers(core: CoreLsp): Handlers {
+/** Build the handler set over an injected core. No I/O or connection. */
+export function createHandlers(core: CoreLsp, client?: TextDocumentClientCapabilities): Handlers {
+  const support = { ...client?.publishDiagnostics, displayReason: core.displayExpectationReason };
+  const edges = new Set<string>([...core.ROOM_EDGES, ...core.COMPASS_DIRECTIONS]);
+  // The server updates a document in place. Never trust fixes echoed by the client or
+  // reuse a report after a change or a close/reopen, even if the URI is identical.
+  const published = new WeakMap<TextDocument, { version: number; text: string; fixes: LintDiagnostics }>();
   return {
     capabilities: SERVER_CAPABILITIES,
 
-    diagnostics(text, uri, opts) {
-      // lspDiagnostics returns LSP-shaped diagnostics (range/severity/message/code/source, and
-      // relatedInformation when the uri is known).
-      return lspDiagnostics(core.compile, text, uri, opts?.lint === false ? undefined : core.lint);
+    diagnostics(source, uri, opts) {
+      const doc = documentOf(source);
+      const lint = (text: string) => {
+        const diagnostics = core.lint(text, { includeExpectationReason: true });
+        published.set(doc, {
+          version: doc.version,
+          text,
+          fixes: diagnostics.filter((d) => !d.expectation && d.fixes?.length),
+        });
+        return diagnostics;
+      };
+      if (opts?.lint === false) published.delete(doc);
+      return lspDiagnostics(core.compile, doc, uri, opts?.lint === false ? undefined : lint, support);
     },
 
-    hover(text, position) {
-      const h = core.hover(text, positionToOffset(text, position));
+    hover(source, position) {
+      const doc = documentOf(source);
+      const text = doc.getText();
+      const h = core.hover(text, doc.offsetAt(position));
       if (!h) return null;
       return {
         contents: { kind: MarkupKind.Markdown, value: h.contents },
-        range: h.span ? spanToRange(text, h.span) : undefined,
+        range: h.span ? spanToRange(doc, h.span) : undefined,
       };
     },
 
-    completion(text, position) {
-      const offset = positionToOffset(text, position);
-      const name = dottedNameAt(text, offset);
-      const range = name && spanToRange(text, name);
-      return core.completion(text, offset).map((c) => ({
-        label: c.label,
-        ...(range ? { textEdit: { range, newText: c.label } } : {}),
-        kind: COMPLETION_KIND[c.kind] ?? CompletionItemKind.Text,
-        detail: c.detail,
-        documentation: c.doc,
-      }));
+    completion(source, position) {
+      const doc = documentOf(source);
+      const text = doc.getText();
+      const offset = doc.offsetAt(position);
+      // Use the core's token span even when the old suffix extends beyond NAME_REACH.
+      let word: Span | undefined;
+      let reference: Span | undefined;
+      let edge: number | undefined;
+      const items = core.completion(text, offset, undefined, (start, end) => {
+        word = { start, end };
+        const dot = text.slice(start, end).lastIndexOf(".");
+        if (dot < 0) return;
+        const prefix = text.slice(0, start).trimEnd().slice(-NAME_REACH);
+        if (!/\b(?:against|on)$/.test(prefix)) return;
+        reference = { start, end };
+        if (edges.has(text.slice(start + dot + 1, end))) edge = start + dot;
+      });
+      // Keep the editor's existing handling of other names, including dotted
+      // expressions in string interpolations where the core sees only one word.
+      const name = reference ?? dottedNameAt(text, offset);
+      const range = name && spanToRange(doc, name);
+      // Only a real edge splits a dotted name. A wall in the same list and a
+      // stair's entire `s1.landing` still replace the full reference.
+      const suffix = name && edge !== undefined ? text.slice(edge, name.end) : "";
+      const roomRange =
+        name && edge !== undefined && offset <= edge && spanToRange(doc, { start: name.start, end: edge });
+      return items.map((c) => {
+        const item: CompletionItem = {
+          label: c.label,
+          kind: COMPLETION_KIND[c.kind] ?? CompletionItemKind.Text,
+          detail: c.detail,
+          documentation: c.doc,
+        };
+        // A complete clause replaces the entire word even when the caret is in its middle.
+        if (c.insertText) {
+          if (word) item.textEdit = { range: spanToRange(doc, word), newText: c.insertText };
+          else item.insertText = c.insertText;
+        } else if (range && name) {
+          // The core distinguishes room and wall ids by their declaration detail.
+          // An LSP completion edit must contain the caret, even inside the suffix.
+          if (edge !== undefined && c.detail?.startsWith("room · ")) {
+            item.textEdit = roomRange ? { range: roomRange, newText: c.label } : { range, newText: c.label + suffix };
+          } else item.textEdit = { range, newText: c.label };
+        }
+        return item;
+      });
     },
 
-    definition(text, uri, position) {
-      const span = core.definition(text, positionToOffset(text, position));
-      return span ? { uri, range: spanToRange(text, span) } : null;
+    definition(source, uri, position) {
+      const doc = documentOf(source);
+      const text = doc.getText();
+      const span = core.definition(text, doc.offsetAt(position));
+      return span ? { uri, range: spanToRange(doc, span) } : null;
     },
 
-    rename(text, uri, position, newName) {
-      const offset = positionToOffset(text, position);
+    rename(source, uri, position, newName) {
+      const doc = documentOf(source);
+      const text = doc.getText();
+      const offset = doc.offsetAt(position);
       // A room's or a wall's id is refused with the core's own reason (RM9.53).
       const out = core.renameOutcome(text, offset, newName);
       if (out && "refused" in out) throw new ResponseError(LSPErrorCodes.RequestFailed, `Not renamed: ${out.refused}.`);
@@ -254,22 +330,34 @@ export function createHandlers(core: CoreLsp): Handlers {
         );
       }
       return {
-        changes: { [uri]: edits.map((e) => ({ range: spanToRange(text, e.span), newText: e.newText })) },
+        changes: { [uri]: edits.map((e) => ({ range: spanToRange(doc, e.span), newText: e.newText })) },
       };
     },
 
-    formatting(text) {
-      const formatted = core.format(text);
-      // The formatter returns invalid source verbatim. Diagnostics already explain the error.
-      if (formatted === text) return [];
-      const newText = text.includes("\r\n") ? formatted.replace(/\n/g, "\r\n") : formatted;
+    formatting(source) {
+      const doc = documentOf(source);
+      const text = doc.getText();
+      const {
+        formatted: newText,
+        refusal,
+        diagnostics,
+        lineEndingConflict,
+      } = core.formatChecked(text, {
+        preserveLineEndings: true,
+      });
+      if (lineEndingConflict) return [];
+      // Syntax errors already appear in Problems. A valid document has no
+      // such diagnostic when its formatted text would be read differently.
+      if (refusal === "readback") throw new ResponseError(LSPErrorCodes.RequestFailed, diagnostics[0]!.message);
       if (newText === text) return [];
-      const end = TextDocument.create("", "arch", 0, text).positionAt(text.length);
+      const end = doc.positionAt(text.length);
       return [{ range: { start: { line: 0, character: 0 }, end }, newText }];
     },
 
-    signatureHelp(text, position) {
-      const sig = core.signatureHelp(text, positionToOffset(text, position));
+    signatureHelp(source, position) {
+      const doc = documentOf(source);
+      const text = doc.getText();
+      const sig = core.signatureHelp(text, doc.offsetAt(position));
       if (!sig) return null;
       return {
         signatures: [{ label: sig.label, parameters: sig.params.map((p) => ({ label: p })) }],
@@ -278,36 +366,62 @@ export function createHandlers(core: CoreLsp): Handlers {
       };
     },
 
-    codeAction(text, uri, range, only, triggerKind) {
+    codeAction(source, uri, range, only, triggerKind, opts) {
+      const doc = documentOf(source);
+      const text = doc.getText();
       // The request range → source offsets (the conversion shared with rename).
       const span: Span = {
-        start: positionToOffset(text, range.start),
-        end: positionToOffset(text, range.end),
+        start: doc.offsetAt(range.start),
+        end: doc.offsetAt(range.end),
       };
       const editOf = (edits: { span: Span; newText: string }[]): WorkspaceEdit => ({
-        changes: { [uri]: edits.map((e) => ({ range: spanToRange(text, e.span), newText: e.newText })) },
+        changes: { [uri]: edits.map((e) => ({ range: spanToRange(doc, e.span), newText: e.newText })) },
       });
       const quickfixes: CodeAction[] = [];
       if (kindWanted(CodeActionKind.QuickFix, only)) {
         const foreign = foreignDiagnostics(core, text);
-        for (const a of core.codeActions(text, span)) {
+        // An automatic lightbulb never runs lint. An explicit request may arrive
+        // before publication, in which case it can check this version once.
+        let findings: LintDiagnostics | undefined;
+        if (opts?.lint !== false) {
+          const cached = published.get(doc);
+          if (cached?.version === doc.version && cached.text === text) findings = cached.fixes;
+          else if (triggerKind === CodeActionTriggerKind.Invoked)
+            findings = core.lint(text, { includeExpectationReason: true });
+        }
+        // Charge only groups in this selection. A long file must still offer its
+        // last fix, even if the diagnostic data allowance ran out on the first page.
+        const fits = publishableFixes(text.length, support.displayReason);
+        let omitted = false;
+        const lint = findings?.filter((d) => {
+          // An explicit request can run lint before we have a cached publication.
+          if (d.expectation) return false;
+          if (d.file !== undefined || !d.fixes?.length || !d.span || d.span.start > span.end || d.span.end < span.start)
+            return false;
+          if (fits(d.fixes, d)) return true;
+          omitted = true;
+          return false;
+        });
+        for (const a of core.codeActions(text, span, lint)) {
           // NEVER offer an edit measured in another file (see foreignDiagnostics).
           const s = a.diagnostic.span;
-          if (s && foreign.has(diagnosticKey(a.diagnostic.code, s[0], s[1]))) continue;
+          if (a.diagnostic.file !== undefined || (s && foreign.has(diagnosticKey(a.diagnostic.code, s[0], s[1]))))
+            continue;
           // Second net: an out-of-range span is proof the edit was measured somewhere
           // else, whatever its provenance says.
           if (!editsAddressThisDocument(a, text)) continue;
           quickfixes.push({
             title: a.title,
             kind: CodeActionKind.QuickFix,
-            isPreferred: a.isPreferred,
+            isPreferred: a.isPreferred && !omitted,
             diagnostics: a.diagnostic.span
               ? [
                   {
-                    range: spanToRange(text, { start: a.diagnostic.span[0], end: a.diagnostic.span[1] }),
+                    range: spanToRange(doc, { start: a.diagnostic.span[0], end: a.diagnostic.span[1] }),
                     // As published (`lspDiagnostics`), so a client tying the fix to its marker by message still can.
-                    message: messageWithHints(a.diagnostic),
+                    message: messageWithHints(a.diagnostic, support.displayReason),
                     code: a.diagnostic.code,
+                    codeDescription: codeDescription(a.diagnostic.code, support),
                     severity: a.diagnostic.severity === "error" ? 1 : 2,
                   },
                 ]

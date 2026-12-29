@@ -1,6 +1,7 @@
 import { expect, type Download, type Page, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { describe, describeLevel, lint } from "../../src/index.js";
+import { paperHouse } from "./built-in.js";
 import {
   chooseLink,
   downloadFromShare,
@@ -52,7 +53,9 @@ function townhouseFacts(level: number): string {
   const t = describeLevel(describe(TOWNHOUSE), level).totals;
   const lines = TOWNHOUSE.split(/\r\n|\r|\n/).length - (/[\r\n]$/.test(TOWNHOUSE) ? 1 : 0);
   expect(t.net_floor_area_m2, "every townhouse storey has a net area").toBeDefined();
-  return `${lines} lines of ArchLang → ${t.rooms} rooms · ${t.net_floor_area_m2} m² (net) · level ${level}`;
+  expect(t.rooms).toBe(4);
+  const kinds = level === 1 ? "hall, entry" : "hall";
+  return `${lines} lines of ArchLang → 3 rooms · 1 other space (${kinds}) · floor area ${t.net_floor_area_m2} m² (net, all spaces) · floor area ${t.floor_area_m2} m² (to wall centre lines, all spaces) · level ${level}`;
 }
 
 /** The storey buttons, in strip order. */
@@ -472,7 +475,7 @@ test.describe("a storey under the same view (RM9.214)", () => {
     [4450, 2830],
   ];
   /** Each sheet's viewBox: the page says which storey is drawn. */
-  const SHEET = { L1: "-7650 -10390 29700 42000", L2: "-7762.5 -12850 29700 42000" };
+  const SHEET = { L1: "-7650 -10127.5 29700 42000", L2: "-7762.5 -12750 29700 42000" };
   const svg = (page: Page) => page.locator(".pz-stage svg");
 
   /** Where the drawing on screen puts the shared points, in CSS px (through its own CTM). */
@@ -575,20 +578,19 @@ test.describe("a storey under the same view (RM9.214)", () => {
   // The first visit's path: the drawing built into the page is taken over as it is (`adopt`), and the first
   // storey picked brings the app up, whose first render draws that storey under the view on screen.
   test("the first storey picked on a first visit is laid under the built-in drawing's view", async ({ page }) => {
-    const html = await (await page.request.get("/")).text();
-    const data = /<script type="application\/json" id="planData">([^<]*)<\/script>/.exec(html);
-    const { pages } = JSON.parse(data?.[1] ?? "{}") as { pages?: { level: number }[] };
-    test.skip(!pages || pages.length < 2, "the default plan has one storey");
+    await paperHouse(page);
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto("/");
     await expect(page.locator("#storeys")).toBeVisible();
     await expect(page.locator(".pz-stage svg:not([data-prerendered])")).toHaveCount(1);
+    await expect(svg(page)).toContainText("Hall");
     const first = await svg(page).getAttribute("viewBox");
     const start = await project(page);
     await levelButtons(page).nth(1).click();
     await expect(page.locator("html[data-booting]")).toHaveCount(0, { timeout: 15_000 });
     await waitForPlan(page);
     await expect(svg(page)).not.toHaveAttribute("viewBox", first!);
+    await expect(svg(page)).toContainText("Study");
     expect(drift(start, await project(page))).toBeLessThanOrEqual(1);
   });
 

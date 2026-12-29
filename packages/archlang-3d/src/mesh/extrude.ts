@@ -12,6 +12,7 @@ import { type Box, BoxTree } from "./box-tree.js";
 import { edgePoints } from "./edge-points.js";
 import { ringReader } from "./plan-index.js";
 import { where } from "./ring-side.js";
+import { roundUm } from "../units.js";
 
 export { passes, where } from "./ring-side.js";
 import type { Shell } from "./types.js";
@@ -304,7 +305,7 @@ export function slab2d(a: Pt, b: Pt, depth: number): Polygon {
   const len = Math.hypot(dx, dy) || 1;
   const nx = (-dy / len) * (depth / 2);
   const ny = (dx / len) * (depth / 2);
-  const p = (x: number, y: number): Pt => [Math.round(x), Math.round(y)];
+  const p = (x: number, y: number): Pt => [roundUm(x), roundUm(y)];
   return {
     outer: [p(a[0] + nx, a[1] + ny), p(b[0] + nx, b[1] + ny), p(b[0] - nx, b[1] - ny), p(a[0] - nx, a[1] - ny)],
   };
@@ -338,7 +339,7 @@ export function clipToConvex(ring: readonly Pt[], convex: readonly Pt[]): Polygo
       }
     }
   }
-  const rounded = clean(out.map((p): Pt => [Math.round(p[0]), Math.round(p[1])]));
+  const rounded = clean(out.map((p): Pt => [roundUm(p[0]), roundUm(p[1])]));
   return rounded ? { outer: rounded } : null;
 }
 
@@ -374,7 +375,24 @@ const TAU = 2 * Math.PI;
 /** `x` mod 2π, in [0, 2π). */
 const mod2pi = (x: number): number => ((x % TAU) + TAU) % TAU;
 
-export function cutSector(cut: readonly Pt[], jambs: readonly [Pt, Pt], centre: Pt): CutSector | null {
+export function cutSector(
+  cut: readonly Pt[],
+  jambs: readonly [Pt, Pt],
+  centre: Pt,
+  form?: "parallel" | "radial",
+  host?: { c: Pt; r: number },
+): CutSector | null {
+  if (form === "parallel") return null;
+  if (form === "radial" && host) {
+    const { c, r } = host;
+    const angle = (p: Pt) => Math.atan2(p[1] - c[1], p[0] - c[0]);
+    const t0 = angle(jambs[0]);
+    const ccw = mod2pi(angle(jambs[1]) - t0);
+    const sweep = mod2pi(angle(centre) - t0) <= ccw ? ccw : ccw - TAU;
+    return { c, r, t0, sweep, steps: Math.max(1, Math.ceil((cut.length - 2) / 2)) };
+  }
+  // A single-circle radial window retains its existing micrometre rounding.
+  // Legacy scenes without a jamb form also use the original polygon reader.
   const ring = clean(cut);
   if (!ring || ring.length <= 4) return null;
   const n = ring.length;
@@ -451,7 +469,7 @@ export function sectorBand(sector: CutSector, d0: number, d1: number, f0 = 0, f1
   const k = Math.max(1, Math.ceil(sector.steps * (f1 - f0)));
   const at = (rr: number, f: number): Pt => {
     const t = sector.t0 + sector.sweep * f;
-    return [Math.round(sector.c[0] + rr * Math.cos(t)), Math.round(sector.c[1] + rr * Math.sin(t))];
+    return [roundUm(sector.c[0] + rr * Math.cos(t)), roundUm(sector.c[1] + rr * Math.sin(t))];
   };
   const outer: Pt[] = [];
   for (let i = 0; i <= k; i++) outer.push(at(sector.r + d1, f0 + ((f1 - f0) * i) / k));

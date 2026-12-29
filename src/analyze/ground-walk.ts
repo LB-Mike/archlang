@@ -14,7 +14,8 @@
  * that ground in, all round, in a region where no route is seen. The unbounded region is never
  * closed: past the drawing's edge nothing is known. A stair, elevator or escalator that stands on the
  * ground, in no room, leads out of it, so its region is open (a basement's sunken yard with a stair up to
- * the street). A storey with no route drawn has no closed ground.
+ * the street). On a storey with no route drawn only its own walls close ground, drawn or not: the courts of
+ * {@link walledCourts} (RM9.613), {@link StoreyGround.courts}.
  *
  * **How.** Every surface edge and barrier is cut at every other, which divides the plane into faces.
  * Faces that share a piece no barrier stands on are one region. Exact on straight edges; an arc is
@@ -35,18 +36,27 @@ import type { RDoor, RFurniture, ROpening, ROutdoor, RRoom, ResolvedElement, Res
 import { boardedFlight, verticalsOf } from "../vertical.js";
 import { outwardProbe } from "./connectors.js";
 import { pointInRoomBox, roomBox } from "./rooms.js";
+import { type WalledCourts, walledCourts } from "./walled-courts.js";
 
 /** What the access graph reads off a storey's ground. */
 export interface StoreyGround {
   /** The `outdoor` surfaces, in element (draw) order. */
   readonly outdoors: readonly ROutdoor[];
+  /** The storey draws no street or path, so the closed ground is the courts its walls close in
+   *  ({@link walledCourts}), whose keys name a surface or `@<connector>`. No gate is off a fence there, and
+   *  {@link shutBy} answers nothing. */
+  readonly courts: boolean;
+  /** Only after a probe actually needed the street reading and it exceeded MAX_GROUND_WORK. */
+  readonly closedGroundOmitted?: "budget";
+  /** Ask about uncertain courts only when reporting the basis of an entrance. */
+  mayClose(includeUncertain?: boolean): boolean;
   /**
    * The key of the closed ground `p` lies on, or `undefined` where the ground is open, undrawn, a
    * balcony, water, or not read (past the cap). Each closed region has a key of its own: the id of the
    * first of its surfaces in element order, and where one surface gives its name to several regions
    * (a fence cuts a lawn in two), `#1`, `#2` … after it. {@link groundName} is the id for a sentence.
    */
-  closedAt(p: Point): string | undefined;
+  closedAt(p: Point, onUncertain?: () => void): string | undefined;
   /**
    * Which stretches of the straight line `a`–`b` lie in a closed region: `[from, to]` as parameters on
    * it, and the region's key. For a hint that sites a door nobody drew. Read only where the cap also
@@ -85,6 +95,8 @@ const NOT_SHUT: ShutBy = { fence: false, wall: false, water: false, behind: fals
 
 export const NO_GROUND: StoreyGround = {
   outdoors: [],
+  courts: false,
+  mayClose: () => false,
   closedAt: () => undefined,
   closedAlong: () => [],
   gatesOff: () => [],
@@ -142,12 +154,28 @@ export function storeyGroundOf(ir: ResolvedPlan): StoreyGround {
   let g = memo.get(ir);
   if (g) return g;
   const outdoors = ir.elements.filter((e): e is ROutdoor => e.kind === "outdoor");
-  if (!outdoors.some((o) => groundRoute(o.surface))) g = { ...NO_GROUND, outdoors };
-  else {
-    const surfaces = outdoors.map((o) => {
-      const ring = outdoorRing(o);
-      return { o, ring, box: polygonBounds(ring) };
-    });
+  const surfaces = outdoors.map((o) => {
+    const ring = outdoorRing(o);
+    return { o, ring, box: polygonBounds(ring) };
+  });
+  if (!outdoors.some((o) => groundRoute(o.surface))) {
+    let courts: WalledCourts | undefined;
+    const read = (): WalledCourts => (courts ??= walledCourts(ir, outdoors, floorOf(ir), MAX_GROUND_WORK));
+    g = {
+      ...NO_GROUND,
+      outdoors,
+      courts: true,
+      mayClose: (includeUncertain) => read().any || (includeUncertain === true && !!read().uncertainAt),
+      closedAt: (p, onUncertain) => {
+        const top = topmost(surfaces, p);
+        // Onto a balcony or water another rule reads the door, as below.
+        if (top !== undefined && !isPlainGround(surfaces[top]!.o)) return undefined;
+        if (onUncertain && read().uncertainAt?.(p)) onUncertain();
+        return read().at(p);
+      },
+      closedAlong: (a, b) => read().along(a, b),
+    };
+  } else {
     let regions: Regions | undefined;
     const read = (): Regions => (regions ??= closedRegions(ir, surfaces));
     const known = new Map<string, string | undefined>();
@@ -162,6 +190,11 @@ export function storeyGroundOf(ir: ResolvedPlan): StoreyGround {
     };
     g = {
       outdoors,
+      courts: false,
+      get closedGroundOmitted() {
+        return regions === NO_REGIONS ? ("budget" as const) : undefined;
+      },
+      mayClose: () => true,
       closedAt,
       closedAlong: (a, b) => read().along(a, b),
       gatesOff: (key) => read().gatesOff(key),

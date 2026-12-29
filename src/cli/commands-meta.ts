@@ -10,6 +10,7 @@ import { resolve as resolvePath } from "node:path";
 import { buildManifest, ERROR_CATALOG, explain, LINT_CATEGORY_MEANINGS, LINT_CODE_CATEGORIES } from "../index.js";
 // The zero-dep levenshtein behind every "did you mean" hint the CLI prints.
 import { closest } from "../expr.js";
+import { expectationExample } from "../diagnostics-format.js";
 import { maxOf } from "../many.js";
 import { CLI_NAME } from "../manifest.js";
 import { lookupReference, renderSignature } from "../spec-reference.js";
@@ -94,8 +95,7 @@ export function cmdNew(args: Args, io: CliIo): number {
       all.map((t) => t.name),
     );
     const mean = hint === null ? "" : `did you mean "${hint}"? `;
-    const what = name === "" ? "--template needs a name" : `unknown template "${name}"`;
-    const reason = `${what} (${mean}\`${CLI_NAME} new --list\` prints them all)`;
+    const reason = `unknown template "${name}" (${mean}\`${CLI_NAME} new --list\` prints them all)`;
     if (args.json) {
       emitJson(io, { ok: false, error: reason }, "arguments");
       return EXIT.USAGE;
@@ -228,18 +228,23 @@ function cmdContextStarter(io: CliIo, args: Args): number {
 
 /**
  * `context --for <topic,…>` (AF43): the named topics of the shipped spec, each once, in the order
- * named, with its typed signature where it has one (AF18, `src/spec-reference.ts`). An empty, unknown or too long list is a usage error (exit 3) that
- * lists every topic and the nearest spelling, in JSON as `{ ok: false, reason, topics_available, hint, error_kind }`.
+ * named, with its typed signature where it has one (AF18, `src/spec-reference.ts`). When the only
+ * distinct topics are rules and start, in either order, plain text ends with a one-time review tip.
+ * JSON omits the tip. An empty, unknown or too long list is a usage error (exit 3) that lists every
+ * topic and suggests a close spelling when available. Its JSON includes
+ * `{ ok: false, reason, topics_available, hint, error_kind }`.
  */
 function cmdContextFor(io: CliIo, args: Args, wanted: string): number {
   if (args.section !== undefined || args.contextLevel !== undefined) {
     return usageError(io, "--for picks topics of the spec; --section and --level pick other views — drop one of them");
   }
-  const spec = readSpec();
+  // A missing --for value needs only the topic table. Refuse before reading the spec.
+  const spec = wanted === "" ? "" : readSpec();
   if (spec === null) return ioError(io, "spec.llm.md not found", args.json);
   const found = lookupReference(spec, wanted.split(","), `\`${CLI_NAME} spec\``);
   if (!found.ok) {
     if (found.reason === "layout") return ioError(io, found.hint, args.json);
+    if (wanted === "") found.hint = `--for needs a value: ${found.hint}`;
     if (args.json) {
       emitJson(io, found, "arguments");
       return EXIT.USAGE;
@@ -247,13 +252,21 @@ function cmdContextFor(io: CliIo, args: Args, wanted: string): number {
     return usageError(io, found.hint);
   }
   if (args.json) emitJson(io, { ok: true, topics: found.topics });
-  else
+  else {
     io.stdout.write(
       found.topics
         .flatMap((t) => [t.text, ...(t.signature ? [renderSignature(t.topic, t.signature)] : [])])
         .map((text) => `${text.replace(/\n+$/, "")}\n`)
         .join("\n"),
     );
+    if (found.topics.length === 2 && found.topics.every(({ topic }) => topic === "rules" || topic === "start")) {
+      io.stdout.write(
+        "\nFor multi-storey or residential plans, consider running " +
+          `\`${CLI_NAME} score --taste generic plan.arch --json\` once after \`lint\` is clean and before delivery, ` +
+          "and report its advice; it never gates, so do not iterate on it.\n",
+      );
+    }
+  }
   return EXIT.OK;
 }
 
@@ -319,7 +332,9 @@ export function cmdExplain(args: Args, io: CliIo): number {
   if (args.json) emitJson(io, { ok: true, code: upper, entry, ...(category ? { category } : {}) });
   else {
     const note = category ? `\n\nCategory:\n  ${category}: ${LINT_CATEGORY_MEANINGS[category]}` : "";
-    io.stdout.write((explain(upper) ?? "") + note + "\n");
+    const expectation =
+      entry.severity === "warning" ? `\n\n${expectationExample(upper) ?? "This warning cannot be expected."}` : "";
+    io.stdout.write((explain(upper) ?? "") + note + expectation + "\n");
   }
   return EXIT.OK;
 }

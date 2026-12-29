@@ -59,6 +59,28 @@ async function payload(download: Download): Promise<Buffer> {
 }
 
 test.describe("header actions", () => {
+  test("Format distinguishes invalid syntax from an unsafe reprint without overwriting either", async ({ page }) => {
+    await gotoEdit(page);
+    const unsafe = [
+      'plan "P" {',
+      ...["r", "b", "show", "route", "ped"].map((id, i) => `room id=${id} at (${i * 2000},0) size 2000x3000`),
+      "keep equal width r b show",
+      "route ped",
+      "}",
+    ].join("\n");
+    for (const [src, message] of [
+      ['plan "Oops" {', "Fix the syntax errors before formatting."],
+      [unsafe, "Formatting would change how the plan is read. The source was left unchanged."],
+    ] as const) {
+      await setEditorSource(page, src);
+      const status = await watchStatus(page);
+      await openMore(page);
+      await page.locator("#formatSrc").click();
+      await status.expectFlash(message);
+      expect(await page.locator(".cm-content .cm-line").allTextContents()).toEqual(src.split("\n"));
+    }
+  });
+
   test("Format rewrites the source to canonical style", async ({ page }) => {
     await gotoEdit(page);
     await setEditorSource(page, UNFORMATTED);
@@ -578,6 +600,34 @@ test.describe("header actions", () => {
     await expect(page.locator(".embed-dialog").getByLabel(/not a theme override/)).toHaveValue(
       /^\[ArchLang floor plan/,
     );
+  });
+});
+
+test.describe("offline PNG exports", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto(`/${await shareHash(SIMPLE_PLAN)}`);
+    await waitForPlan(page);
+    await expect(page.locator(".pz-stage svg")).toContainText("Main");
+    await page.context().setOffline(true);
+  });
+
+  test("Download PNG needs no more code after opening a plan", async ({ page }) => {
+    const download = await downloadAs(page, "png");
+    expect((await payload(download)).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+  });
+
+  test("Copy PNG needs no more code after opening a plan", async ({ page }) => {
+    await page.evaluate(() => navigator.clipboard.writeText("before copying"));
+    const status = await watchStatus(page);
+    await openShare(page);
+    await page.locator("#copyPng").click();
+    await status.expectFlash("PNG copied");
+    const bytes = await page.evaluate(async () => {
+      const [item] = await navigator.clipboard.read();
+      const png = await item!.getType("image/png");
+      return Array.from(new Uint8Array(await png.slice(0, 8).arrayBuffer()));
+    });
+    expect(Buffer.from(bytes).toString("hex")).toBe("89504e470d0a1a0a");
   });
 });
 

@@ -106,6 +106,9 @@ export const LANEWAY_GLB_SHA256 = "6672e4937833d32e9eba25e9777251f7f3d7990b566d1
  * RM9.609 (coordinator's approval on #2477, 2026-12-26): aquarium and hexagon-pavilion move. A round wall and the walls
  * that end in it are cut at the same points, so the slivers up to 2 mm deep between their chords are gone. The code
  * without the change still gives the old values.
+ * RM9.617 (coordinator's approval on #2512, 2026-12-26): aquarium moves. A straight wall runs along the rotunda where
+ * the door `d_rot_n` stands, and the piece over the door is now cut at the same points as that wall: its outline gains
+ * 865 mm², and the straight wall has 100 triangles for 92. The code without the change still gives the old value.
  */
 export const NO_GROUND_GLBS: Readonly<Record<string, string>> = {
   "accessible.arch": "dd40ce66d84b073ea86a0c488c074917fae024829975633d49eafd84a5ed51a3",
@@ -177,6 +180,9 @@ export const NO_GROUND_GLBS: Readonly<Record<string, string>> = {
  * RM9.609 (coordinator's approval on #2477, 2026-12-26): aquarium and hexagon-pavilion move. A round wall and the walls
  * that end in it are cut at the same points, so the slivers up to 2 mm deep between their chords are gone. The code
  * without the change still gives the old values.
+ * RM9.617 (coordinator's approval on #2512, 2026-12-26): aquarium moves. A straight wall runs along the rotunda where
+ * the door `d_rot_n` stands, and the piece over the door is now cut at the same points as that wall: its outline gains
+ * 865 mm², and the straight wall has 100 triangles for 92. The code without the change still gives the old value.
  */
 export const NO_STEPS_MESHES: Readonly<Record<string, string>> = {
   "accessible.arch": "53ba297a17834f9c11d05417d4b91bcaf059adbe89903f29b12915db534814b6",

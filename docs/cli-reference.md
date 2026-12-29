@@ -65,7 +65,13 @@ stderr have no JSON envelope.
 
 ## Output formats
 
-`-f <format>` on `compile`, `batch`, `md` and `preview`.
+| Command | Output format flag |
+| --- | --- |
+| `compile` | `--format, -f <svg\|dxf\|txt\|json\|pdf\|png>` |
+| `batch` | `--format, -f <svg\|dxf\|txt\|json\|pdf\|png>` |
+| `md` | `--format, -f <svg\|png>` |
+| `watch` | `--format, -f <svg\|dxf\|txt\|json\|pdf\|png>` |
+| `takeoff` | `--format, -f <csv\|md>` |
 
 | Format | Dependency |
 | --- | --- |
@@ -113,7 +119,8 @@ render a plan to SVG/DXF/TXT/PDF/PNG, or to Plan JSON
 | `--quiet, -q` | suppress human messages on stderr |
 | `--combine-levels` | draw every storey of a multi-storey plan in one SVG or PNG, each under its title at one scale (at most 24 storeys): a preview, not a sheet. A plan with no `level` blocks is drawn as without the flag; not with --level, --view or another format |
 | `--view <iso\|axon>` | DEPRECATED (removed in 2.0; ArchLang draws plans) — render an illustrative axonometric of the building instead of the plan (iso = true isometric, axon = the 30/60 plan oblique) — a picture, never a measured drawing: no scale, no title block, no dimensions, and `describe`/`lint` are unaffected |
-| `--strict, --fail-on-warning` | check compile and lint warnings across the whole plan and export warnings on the storeys it renders; a warning exits 2 before writing; a plan with compile errors still writes its --error-svg card |
+| `--hide-expected` | omit warnings matched by expect and count them (--json: hidden_expected). Totals and exit status stay the same. Only --strict runs lint during compilation |
+| `--strict, --fail-on-warning` | check compile and lint warnings across the whole plan and export warnings on the storeys it renders; an unexpected warning exits 2 before writing; a plan with compile errors still writes its --error-svg card |
 
 **Examples**
 
@@ -130,7 +137,7 @@ $ archlang compile plan.arch --json
 # render SVG next to the input (plan.svg)
 $ archlang compile plan.arch
 
-# write the drawing only if the plan passes without warnings
+# write the drawing only if no errors or unexpected warnings remain
 $ archlang compile plan.arch --strict -o plan.svg
 
 # compile source from stdin straight to SVG on stdout
@@ -170,7 +177,7 @@ render many .arch files in one call, concurrently
 | Flag | Does |
 | --- | --- |
 | `--out, -o <dir>` | output DIRECTORY for every rendered file, created if missing; two inputs that would write one file (same name) are refused (default: alongside each input) |
-| `--format, -f <svg\|dxf\|txt\|json\|pdf\|png>` | output format (default: the -o extension, else svg); json writes the Plan JSON that --from-json reads |
+| `--format, -f <svg\|dxf\|txt\|json\|pdf\|png>` | output format (default svg regardless of the -o directory name). json writes the Plan JSON that --from-json reads |
 | `--jobs, -j <n>` | max concurrent renders (default: CPU count) |
 | `--width, -w <px>` | page width hint in pixels |
 | `--scale, -s <n>` | raster scale for the PNG backend (ignored by the non-raster formats) |
@@ -199,7 +206,7 @@ $ archlang batch plans/*.arch -f dxf -j 4 --json
 
 ### `archlang md` _(alias: `markdown`)_
 
-render every ```arch block in a Markdown file and rewrite to image links
+render Markdown arch fences as image links, drawing the lowest storey by default. Put level=2 on a fence to select a declared storey. A missing level, including level=1 on a plan without level blocks, is an error (exit 3)
 
 **Input:** `<doc.md>` · **Output:** out.md + one image per block
 
@@ -251,7 +258,7 @@ render a PNG you can look at (zero-install where the optional binary is present)
 | `--scale, -s <n>` | raster scale (default 1; without -w/-s the page auto-targets ~1600px wide for legibility) |
 | `--width, -w <px>` | page width hint in pixels |
 | `--ascii` | print a zero-dependency ASCII text plan to stdout instead of a PNG |
-| `--review` | render the REVIEW SHEET instead of the plain plan: the access graph over the plan, every element a compile or default-lint warning names ringed with its number and code, a legend (number → code → message) and fixed-scale close-ups of the flagged openings and furniture pieces, the first 24 in mark order (default output &lt;name&gt;.review.png; --json adds marks[] with each warning's span and ringed elements, crops[] and cropsOmitted[], boxes in plan mm). One mark per warning; a warning from a repeated statement that does not say which copy it means is listed, not ringed. One storey per sheet (--level); not with --ascii, --view or --overlay |
+| `--review` | render a REVIEW SHEET (&lt;name&gt;.review.png) with the access graph, numbered rings for compile and default lint warnings, a legend and fixed-scale close-ups of the first 24 flagged openings and pieces of furniture in mark order. One mark per warning. Ambiguous copies are listed without rings. --json adds marks[] (original message, span, ringed elements and, on a match, expectation.span and the raw excerpt in expectation.reason), crops[] and cropsOmitted[]. Boxes in plan mm. One storey per sheet (--level). Incompatible with --ascii, --view and --overlay |
 | `--level <n>` | preview this storey of a multi-storey plan (default: the lowest level, i.e. page 1) |
 | `--combine-levels` | draw every storey of a multi-storey plan in one PNG, each under its title at one scale (at most 24 storeys): a preview, not a sheet. A plan with no `level` blocks is drawn as without the flag; not with --level, --view, --review or --ascii |
 | `--cols <n>` | text renderer (-f txt / preview --ascii) grid width in characters (default 80) |
@@ -291,7 +298,7 @@ $ archlang preview house.arch --view axon -o house-axon.png --json
 
 print a playground URL that opens the plan, rendered, with nothing to install
 
-**Input:** `<file.arch|->` · **Output:** the playground URL; --json gives { ok, playground, embed, bytes } (embed: the plan alone, for an iframe; bytes: the compressed plan). A plan that does not compile still gets a link: ok false with an errors count, one warning on stderr; exits 0 on a plan that does not parse, and `errors` is the diagnostic count (`archlang validate --json` lists them)
+**Input:** `<file.arch|->` · **Output:** the playground URL. --json gives { ok, playground, embed, bytes } (iframe URL and compressed size). Over 1 MiB (1,048,576 UTF-8 bytes before compression), exit 2 with no URL, ok false and error_kind arguments. Within the limit, compile errors still give a link and exit 0, with a warning and an errors count (`archlang validate --json` lists them)
 
 | Flag | Does |
 | --- | --- |
@@ -350,7 +357,8 @@ parse + resolve + lint, no render (is it valid & sound?)
 
 | Flag | Does |
 | --- | --- |
-| `--strict, --fail-on-warning` | advisory warnings fail too (exit 2) |
+| `--strict, --fail-on-warning` | unexpected warnings fail too (exit 2) |
+| `--hide-expected` | omit warnings matched by expect and count them (--json: hidden_expected). Totals and exit status stay the same |
 | `--graph <graph.json>` | also check which rooms the plan joins, by a door or a cased opening or, between storeys, a stair or lift, against an intended graph (bare dict or {input_graph:{…}}); write L1/hall for a repeated id. A mismatch or shared label fails the check (exit 2). Use an id from graph.ambiguous_rooms[].write |
 | `--intent <intent.json>` | gate the plan against a brief's intent JSON; a failing gating assertion (room count/existence/area/windows) → exit 2. Adjacency/reachability score but never gate. Composes with --graph. |
 | `--feedback` | with --intent, append a deterministic per-violation correction prompt (advisory data, never applied) |
@@ -366,7 +374,7 @@ parse + resolve + lint, no render (is it valid & sound?)
 **Examples**
 
 ```bash
-# the ship gate: errors and advisory warnings both fail
+# fail on errors and unexpected warnings
 $ archlang validate plan.arch --strict --json
 
 # gate on a brief's intent contract and get per-violation correction prompts
@@ -383,6 +391,9 @@ $ archlang validate plan.arch --stage rooms --json
 
 # read only the blocking errors; `ok` and the exit code still weigh every diagnostic
 $ archlang validate plan.arch --severity error --json
+
+# read stdin and list only outstanding diagnostics for an editor
+$ archlang validate - --json --quiet --hide-expected
 ```
 
 ### `archlang describe`
@@ -397,7 +408,7 @@ semantic facts: rooms, areas, adjacency, what doors connect
 | `--zone <path[,path…]>` | keep only the rooms declared in these `zone` blocks (nested zones roll up; paths are dotted, e.g. west.galleries) — a DISPLAY filter: `ok` and the exit code still weigh the whole plan |
 | `--select <key[,key…]>` | emit only these top-level keys of the --json object (rooms, doors, totals, access, circulation, freedom, …); the ok/plan/units/diagnostics envelope is always kept |
 | `--level <n>` | report this storey of a multi-storey plan as the top-level facts (a DISPLAY filter — `ok` and the exit code still weigh the whole plan) |
-| `--facts <symmetry\|syntax\|depends\|clearances\|quantities\|stairs\|headroom\|woflv\|walls\|provenance\|egress[,…]>` | also compute these opt-in facts: `symmetry` (the plan's symmetry group per layer — shell, rooms, full — and its repeated rooms), `syntax` (space-syntax depth, mean depth, RA, integration and control on the access graph), `depends` (per element, the ids it derives from and the `let`/parameter names it reads) and `clearances` (what each clearance rule measured, per storey under the default ruleset: a WC's sides, a tall unit's and a hob's cover of a window, a hob's nearest tall unit, a doorway's clear width and approach, a stair's run and landings; and the front clearance the catalogue lists for each piece of furniture) and `quantities` (per storey, geometry only: wall length per category on the centreline and on the faces, room perimeters on the centreline and net, the net floor area, door and window counts by kind and width, wall face areas when the plan authors heights) and `stairs` (per storey, each stair's drawn treads and risers per flight, the risers across each landing and a winder's going on the walking line, the riser on the storey height when the plan authors heights, and in `under_roof` the clear height at the head and along the footprint of a stair that arrives under a sloped roof) and `headroom` (per storey, each room's floor between finished faces under a declared roof lining by clear height — from 2 m, 1–2 m, under 1 m — the lines between those bands and any floor no lining covers, or why the room is not measured) and `woflv` (per storey, the same bands per room and the area WoFlV §4 counts of them — from 2 m in full, 1–2 m half — with column totals, withheld with the reason where the room's use, a deduction or its coverage is not known) and `walls` (per storey, every wall as drawn, one row a wall in the order of `heights.walls[]`: its centreline points, thickness, category and status, and on a piece `walls from rooms` derived, the `derived_walls[]` name it is a piece of and its ring or its two rooms; a run `open between` voids over its whole clear span is a row too, marked `open.whole`, though no wall is built there; an empty list on a storey with no wall) and `provenance` (per storey and element, how its position was written: at written numbers, computed from names or room edges, relative to another element, or derived; the loop, component and placed instance around it; and each room written at numbers that stands exactly where a relation would put it, with the clause to write) and `egress` (for the whole building, rooms point into `nodes` for compulsory crossings and `steps` for the shortest route and any pair that shares no door, opening or flight; a balcony, a roof deck or an enclosed courtyard is not the outside, a lift is not walked, nothing inside a room is read, and nothing is measured against a code); absent by default |
+| `--facts <symmetry\|syntax\|depends\|clearances\|quantities\|stairs\|headroom\|woflv\|walls\|provenance\|egress[,…]>` | also compute these opt-in facts: `symmetry` (the plan's symmetry group per layer — shell, rooms, full — and its repeated rooms), `syntax` (space-syntax depth, mean depth, RA, integration and control on the access graph), `depends` (per element, the ids it derives from and the `let`/parameter names it reads) and `clearances` (what each clearance rule measured, per storey under the default ruleset: a WC's sides, a tall unit's and a hob's cover of a window, a hob's nearest tall unit, a doorway's clear width and approach, a stair's run and landings; and the front clearance the catalogue lists for each piece of furniture) and `quantities` (per storey, geometry only: wall length per category on the centreline and on the faces, room perimeters on the centreline and net, the net floor area, door and window counts by kind and width, wall face areas when the plan authors heights) and `stairs` (per storey, each stair's drawn treads and risers per flight, the risers across each landing and a winder's going on the walking line, the riser on the storey height when the plan authors heights, and in `under_roof` the clear height at the head and along the footprint of a stair that arrives under a sloped roof, or `clear_height_omitted` if the slab above prevents measurement) and `headroom` (per storey, each room's floor between finished faces under a declared roof lining by clear height — from 2 m, 1–2 m, under 1 m — the lines between those bands and any floor no lining covers, or why the room is not measured) and `woflv` (per storey, the same bands per room and the area WoFlV §4 counts of them — from 2 m in full, 1–2 m half — with column totals, withheld with the reason where the room's use, a deduction or its coverage is not known) and `walls` (per storey, every wall as drawn, one row a wall in the order of `heights.walls[]`: its centreline points, thickness, category and status, and on a piece `walls from rooms` derived, the `derived_walls[]` name it is a piece of and its ring or its two rooms; a run `open between` voids over its whole clear span is a row too, marked `open.whole`, though no wall is built there; an empty list on a storey with no wall) and `provenance` (per storey and element, how its position was written: at written numbers, computed from names or room edges, relative to another element, or derived; the loop, component and placed instance around it; and each room written at numbers that stands exactly where a relation would put it, with the clause to write) and `egress` (for the whole building, rooms point into `nodes` for compulsory crossings and `steps` for the shortest route and any pair that shares no door, opening or flight; a balcony, a roof deck or an enclosed courtyard is not the outside, a lift is not walked, nothing inside a room is read, and nothing is measured against a code); absent by default |
 | `--waste <pct>` | with the `quantities` fact, also report `floor_area_with_waste_m2` = the net floor area × (1 + pct/100), pct from 0 to 100; absent unless given |
 | `--import-root <dir>` | read `import`ed modules from under this directory (default: the working directory); a module outside it, a non-.arch file or one over 1 MiB is refused with a diagnostic, never read |
 | `--json` | structured result on stdout, messages on stderr |
@@ -433,7 +444,7 @@ $ archlang describe plan.arch --facts depends --json --select depends
 # wall lengths, room perimeters, net floor area (and with 10% waste), door and window counts — geometry only
 $ archlang describe plan.arch --facts quantities --waste 10 --json --select quantities
 
-# each stair's drawn treads and risers per flight, a winder's going on the walking line, and the riser when the plan authors heights; a stair arriving under a roof also carries `under_roof`, or `under_roof_omitted` when a roof outline with no planes hides it or a storey between writes no height
+# each stair's drawn treads and risers per flight, a winder's going on the walking line, and the riser when the plan authors heights; a stair arriving under a roof carries `under_roof` or, if the slab above prevents measurement, `clear_height_omitted`. A roof outline with no planes or a missing height on a storey between gives `under_roof_omitted`
 $ archlang describe house.arch --facts stairs --json --select stairs
 
 # each room's floor from 2 m, 1–2 m and under 1 m of clear height under a declared roof lining, and the lines between them
@@ -497,7 +508,8 @@ architectural soundness warnings
 | Flag | Does |
 | --- | --- |
 | `--profile <residential-basic\|accessibility-advisory\|cn-residential-advisory\|uk-residential-advisory\|us-residential-advisory>` | advisory ruleset |
-| `--strict, --fail-on-warning` | warnings fail (exit 2) |
+| `--strict, --fail-on-warning` | unexpected warnings fail (exit 2) |
+| `--hide-expected` | omit warnings matched by expect and count them (--json: hidden_expected). Totals and exit status stay the same |
 | `--rules` | print the ruleset in force and each number's source; takes no plan |
 | `--code <CODE[,CODE…]>` | show only diagnostics with these codes — a DISPLAY filter: the exit code and `ok` still come from the unfiltered set |
 | `--severity <error\|warning>` | show only diagnostics of this severity — a DISPLAY filter, like --code (never changes the exit code) |
@@ -511,7 +523,7 @@ architectural soundness warnings
 # architectural soundness warnings as data, each with a fix
 $ archlang lint plan.arch --json
 
-# gate on the accessibility ruleset (any warning exits 2)
+# gate on the accessibility ruleset (unexpected warnings exit 2)
 $ archlang lint plan.arch --profile accessibility-advisory --strict
 
 # read only the reachability warnings; the exit code still reflects every diagnostic
@@ -621,7 +633,7 @@ apply the machine-applicable fix suggestions on a plan's diagnostics (bounded fi
 | `--dry-run` | compute the result but do not write it (the diff preview still prints) |
 | `--backup` | before rewriting a file in place, save the original bytes to &lt;file&gt;.bak |
 | `--force` | keep a pass even if it raises the error count |
-| `--refactor <name>` | instead of the fixes, apply one named refactoring that keeps the plan the same: `inline-let:&lt;name&gt;`, or `extract-let:&lt;name&gt;=&lt;number&gt;[@&lt;line&gt;[:&lt;col&gt;],…\|@all]`. Refused (exit 2) unless every page's SVG, describe() and lint() come out identical |
+| `--refactor <name>` | instead of applying fixes, run one refactoring that keeps the plan the same. Choose `inline-let:&lt;name&gt;`, `extract-let:&lt;name&gt;=&lt;number&gt;[@&lt;line&gt;[:&lt;col&gt;],…\|@all]` or `relative-room:&lt;id&gt;`. Exit 2 on SVG, describe() or lint() changes. Only `relative-room` may change the target's placement and the two corresponding counts in describe().freedom. It keeps spans and requires exactly one reference eligible for a provenance hint |
 | `--expected-hash <sha256>` | refuse with E_STALE_SOURCE (exit 4) unless the input file's bytes hash to this SHA-256 (`source_hash` in a --json result); checked first, under --dry-run and -o too, and again just before writing: a narrower race, not a lock |
 | `--import-root <dir>` | read `import`ed modules from under this directory (default: the working directory); a module outside it, a non-.arch file or one over 1 MiB is refused with a diagnostic, never read |
 | `--json` | structured result on stdout, messages on stderr |
@@ -641,6 +653,9 @@ $ archlang fix plan.arch --refactor extract-let:WALL=200@all --dry-run
 
 # write the value of `let WALL` at each read and remove the `let`, under the same proof
 $ archlang fix plan.arch --refactor inline-let:WALL --json
+
+# preview replacing a literal `at (x,y)` with a gap-free relation such as `right-of hall align top` in a plan without level blocks. Only earlier named rectangles eligible for provenance hints count. Strip members and polygons are excluded
+$ archlang fix plan.arch --refactor relative-room:kitchen --dry-run
 
 # apply the machine-applicable fixes in place, keeping the original as plan.arch.bak
 $ archlang fix plan.arch --backup --json
@@ -764,7 +779,7 @@ $ archlang transform plan.arch --scale 0.9 --expected-hash <sha256> --json
 
 change one number: what moved and why, what held, what broke
 
-**Input:** `<file.arch|->` · **Output:** { ok, set?, lets, changed[] (each with its `why` dependency chain and `root`; a room also with area_m2 and net_area_m2 { before?, after?, delta } in m² as `describe` gives them, `before` absent when added and `after` when removed, net only when `describe` gives it on each side it is on; the figures follow the row's id, so on a plan whose assigned ids shifted they need not sum to totals.delta), held[], contacts_truncated?, contacts_omitted? (either: held may be incomplete), unknown?, diagnostics: { broke, healed, unchanged_count, unchanged_errors? (the errors both sides have) } (each with `element`, or, when its statement made several elements and nothing says which one, `among` and `among_count`), keeps? (when either side declares a keep: { broke, held, healed, added, removed, unchanged_count }, each { keep, grade (or { before, after } when an edit changed it), level?, occurrence, residual_mm: { before, after }, unit? (`ratio` on a `keep site coverage` or `far`, whose residual is no length), and for a `keep site`: unknown?, omitted?, outside_lot? (each { before?, after? }; a side with unknown and no residual was not measured) and sides? (a setback's every side, each with residual_mm { before?, after? }), at?, changed, span }; a broken hard keep is reported here, never also under diagnostics), lock? (with --lock: { ok, checked, locked, lowest_only?: string[], violations[] { code, id, kind, change, detail, message, before?, after? (each { span, file? }) }, refused[] { code, id, message, hint, before?, after? } }), totals? (when both sides resolve: the lowest storey's area_m2 and net_area_m2? { before, after, delta }, as changed[] reads that storey), other_storeys? (one entry for each other storey with a changed, held or unknown row, or truncated or omitted contacts: { level, changed[], held[], contacts_truncated?, contacts_omitted?, unknown?, totals }), roofs?, roof_windows?, roofs_omitted? (every storey), coverage (per part, the storeys compared on each side, those that were not, and `not_read`), summary } (exit 0 on a report, 2 on a plan that does not parse (`{ ok: false, diagnostics, error_kind }`), a refused --set, or a lock that changed, was refused or could not be checked)
+**Input:** `<file.arch|->` · **Output:** { ok, set?, lets, changed[] (each with its `why` dependency chain and `root`; a room also with area_m2 and net_area_m2 { before?, after?, delta } in m² as `describe` gives them, `before` absent when added and `after` when removed, net only when `describe` gives it on each side it is on; the figures follow the row's id, so on a plan whose assigned ids shifted they need not sum to totals.delta), held[], contacts_truncated?, contacts_omitted? (either: held may be incomplete), unknown?, diagnostics: { broke, healed, unchanged_count, unchanged_errors? (the errors both sides have) } (each with `element`, or, when its statement made several elements and nothing says which one, `among` and `among_count`, plus optional `clause` for a grid snap on `walls from rooms`), keeps? (when either side declares a keep: { broke, held, healed, added, removed, unchanged_count }, each { keep, grade (or { before, after } when an edit changed it), level?, occurrence, residual_mm: { before, after }, unit? (`ratio` on a `keep site coverage` or `far`, whose residual is no length), and for a `keep site`: unknown?, omitted?, outside_lot? (each { before?, after? }; a side with unknown and no residual was not measured) and sides? (a setback's every side, each with residual_mm { before?, after? }), at?, changed, span }; a broken hard keep is reported here, never also under diagnostics), lock? (with --lock: { ok, checked, locked, lowest_only?: string[], violations[] { code, id, kind, change, detail, message, before?, after? (each { span, file? }) }, refused[] { code, id, message, hint, before?, after? } }), totals? (when both sides resolve: the lowest storey's area_m2 and net_area_m2? { before, after, delta }, as changed[] reads that storey), other_storeys? (one entry for each other storey with a changed, held or unknown row, or truncated or omitted contacts: { level, changed[], held[], contacts_truncated?, contacts_omitted?, unknown?, totals }), roofs?, roof_windows?, roofs_omitted? (every storey), coverage (per part, the storeys compared on each side, those that were not, and `not_read`), summary } (exit 0 on a report, 2 on a plan that does not parse (`{ ok: false, diagnostics, error_kind }`), a refused --set, or a lock that changed, was refused or could not be checked)
 
 | Flag | Does |
 | --- | --- |
@@ -892,9 +907,9 @@ print the full bundled agent context (spec + workflow + CLI + errors)
 
 | Flag | Does |
 | --- | --- |
-| `--level <starter\|full>` | starter = one screen (at most 4000 characters) for a small model: the lead example, the statements a plan needs, the loop and five errors with their fixes; full = the whole 230 KB bundle (default, unchanged) |
-| `--section <spec\|workflow\|cli\|errors>` | print only one section of the bundle instead of all 230 KB of it (spec = the language, 30 KB; workflow = the agent loop, 33 KB; cli = every command, 61 KB; errors = the diagnostic catalog, 105 KB) |
-| `--for <topic,…>` | print only these parts of the spec (at most 8, comma-separated): a section (rules, start, structure, clauses, scripting, keywords, cli, examples) or one Elements line by its keyword (door, furniture, …), with its typed signature for openings, furniture, stairs and storeys; an unknown name lists every topic and the nearest spelling |
+| `--level <starter\|full>` | starter = one screen (at most 4000 characters) for a small model: the lead example, the statements a plan needs, the loop and five errors with their fixes; full = the whole 233 KB bundle (default, unchanged) |
+| `--section <spec\|workflow\|cli\|errors>` | print only one section of the bundle instead of all 233 KB of it (spec = the language, 30 KB; workflow = the agent loop, 33 KB; cli = every command, 62 KB; errors = the diagnostic catalog, 107 KB) |
+| `--for <topic,…>` | print up to 8 comma-separated spec topics by section (rules, start, structure, clauses, scripting, keywords, cli, examples) or element keyword (door, furniture, …). Openings, furniture, stairs and storeys include typed signatures. For rules,start alone, plain text adds a final score --taste tip. JSON omits it. Unknown names list all topics and suggest close matches. |
 | `--json` | structured result on stdout, messages on stderr |
 
 **Examples**
@@ -906,7 +921,7 @@ $ archlang context
 # one screen for a small model: the lead example, the statements a plan needs, the loop and five errors with their fixes
 $ archlang context --level starter
 
-# just the diagnostic catalog (105 KB) — read one section instead of paying for the whole 230 KB bundle
+# just the diagnostic catalog (107 KB) — read one section instead of paying for the whole 233 KB bundle
 $ archlang context --section errors
 
 # just the door and furniture lines of the spec, each with its clauses, codes and an error corrected

@@ -2,23 +2,43 @@
 
 Developer notes. The Marketplace README is `README.md` (user-facing); this file is not packaged.
 
-**Not part of the published core.** All LSP deps live here; the core stays
-zero-dependency. The extension depends on the core via `file:../..` and pulls it
-in at runtime through a dynamic import (the core is ESM-only). The language-service
-functions (`hover`/`completion`/`definition`/`rename`/`signatureHelp`) all live in
-the pure core (`src/lsp.ts`); this server is a thin LSP adapter over them.
+The extension keeps LSP dependencies here and bundles the workspace's ESM core.
+The server adapts its language services to the protocol. The client starts the
+server over IPC when an `arch` document opens.
 
 ## Layout
 
-- `src/diagnostics.ts` — pure mapping of `compile().diagnostics` → LSP diagnostics
-  (dependency-injected `compile`, no LSP import). Unit-tested by the core suite:
-  `test/lsp-diagnostics.test.ts`.
-- `src/server.ts` — the language server: declares the hover/completion/definition/
-  rename/signature-help capabilities and, on document change, compiles and
-  `sendDiagnostics`. Each request delegates to the corresponding core function.
-- `src/extension.ts` — the client: launches the server over IPC for
-  `language === "arch"`.
-
+- `src/extension.ts` starts the language client for file-backed `.arch` documents and
+  synchronizes the `archlang.lint.enabled` setting.
+- `src/server.ts` negotiates diagnostic capabilities, tracks open documents and wires
+  requests to `src/handlers.ts`. The handlers provide hover, completion, go to definition,
+  rename, document formatting, signature help and quick fixes for compiler and lint diagnostics. An explicit code action
+  request that allows `refactor.rewrite` can also turn repeated statements into a `for` loop.
+  Zone completions use the core's `insertText` for both a partial word and an empty slot.
+  For room completions after `against` and `on`, the handler reads the core's identifier
+  span and keeps only suffixes in `ROOM_EDGES` or `COMPASS_DIRECTIONS`. For Format
+  Document the server calls `formatChecked(text, { preserveLineEndings: true })`.
+  The core preserves LF, CRLF or CR and matches mixed endings on a best-effort basis.
+  The server compares the result with the document and skips the edit when
+  `lineEndingConflict` signals that restoring CR would split a literal. A source with
+  CR and no LF uses CR for line comments and diagnostic positions. These cases run
+  in `test/handlers.test.ts`.
+- `src/problems.ts` publishes diagnostics with the version of the text checked and
+  clears them on close. `src/diagnostics.ts` maps compiler diagnostics and optional
+  default lint warnings to LSP ranges, including hints and related locations.
+  A matched `expect` warning has severity `Hint` and the Expected label. The core's
+  `displayExpectationReason` formats the bounded excerpt. An empty result keeps the label.
+  Matches carry no fix data and are excluded from cached and explicitly requested quick fixes.
+  Clients advertising `codeDescriptionSupport` get links to the error catalog.
+  With `dataSupport`, `Diagnostic.data.fixes` carries local fix alternatives, including
+  applicability and half-open UTF-16 edit offsets into that version of the document.
+  Each publication allows 1,024 alternatives and edits combined and 32,768 UTF-16
+  units of titles, fix ids and replacement text. A rejected group consumes neither
+  allowance. The server advertises `quickfix` and `refactor.rewrite`. Lint actions
+  have a separate allowance of the same size per selection, including the repeated
+  diagnostic messages and hints. Automatic quick fixes reuse lint results for the
+  current document version and ignore client-supplied fixes. The server supports `--stdio` so
+  `test/stdio.test.ts` can check publications and requests against the built bundle.
 - `src/markdown.ts` — the Markdown-preview plugin: a markdown-it fence rule for `arch`
   fences (pure, compile injected). `extension.ts` exposes it as `extendMarkdownIt` on the
   object `activate` returns, which is what `contributes.markdown.markdownItPlugins` makes
@@ -26,7 +46,9 @@ the pure core (`src/lsp.ts`); this server is a thin LSP adapter over them.
   only an `import` condition, so `require` cannot reach it) before returning. The Markdown
   preview activates the extension too, so the language server starts only once an `arch`
   document is open. Every SVG id is prefixed per fence so two plans on one page do not share
-  patterns. Styles: `markdown-preview.css`. Tests: `test/markdown.test.ts`.
+  patterns. An optional `level=` selects a page of the compiled result. The first flag wins,
+  quoted titles are ignored, and an invalid or missing storey uses the diagnostic panel.
+  Styles: `markdown-preview.css`. Tests: `test/markdown.test.ts`.
 - `dist/core.mjs` — the core, bundled ONCE by `esbuild.mjs`; `dist/extension.js` and
   `dist/server.js` leave it external and load it by `import()`.
 

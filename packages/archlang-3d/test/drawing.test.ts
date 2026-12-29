@@ -196,7 +196,7 @@ describe("which section", () => {
       expect(draw(marked(src), { kind: "section" }).view).toEqual({ kind: "section", mark: "A", look: "up" });
     },
   );
-  it("a line shorter than the building cuts all of it, and says so", () => {
+  it("a short line cuts the whole building and gives both missing lengths", () => {
     const short = bare.replace("grid 50", "grid 50\n  section S (1000,3000)->(5000,3000) look north");
     const [a, b] = [draw(short, { kind: "section" }), draw(HAND, { kind: "section", at: "A" })];
     const drawn = (d: DrawnView) => readSheet(d.svg).boxes.length;
@@ -204,7 +204,10 @@ describe("which section", () => {
     const rows = (d: DrawnView) => d.assumptions.filter((r) => r.rule === "section-runs-past-its-mark");
     expect(rows(a)).toHaveLength(1);
     expect(rows(b)).toEqual([]);
-    expect(a.notes.some((n) => n.en.includes("shorter than the building"))).toBe(true);
+    // The outside faces are at -100 and 10100, the mark at 1000 and 5000.
+    expect(a.notes.map((n) => n.en)).toContain(
+      "The building extends 1100 mm past the left end and 5100 mm past the right end of the section line. The cut spans the whole building.",
+    );
   });
   it("a line with nothing on or beyond it is refused", () => {
     const off = bare.replace("grid 50", "grid 50\n  section S (-1000,-3000)->(11000,-3000) look north");
@@ -469,6 +472,19 @@ describe("what the sheet says", () => {
     const villa = draw(sourceOf("hillside-villa"), elevation("south"));
     expect(villa.assumptions.filter((a) => a.rule === "head-at-slab-above")).toHaveLength(3);
     expect(lostOf(villa)).toBe(0);
+  });
+
+  it("still counts a written passage head when visibility uses its full allowance", () => {
+    const wall = "wall id=w exterior thickness 200 { (0,0) (6000,0) (6000,4000) (0,4000) close }";
+    const source = `plan "Limit" { units mm
+      level 0 height 3000 { ${wall} opening on w at 2000 width 1000 head 3000 }
+      level 1 height 2800 slab 240 { ${wall} }
+    }`;
+    counted.as = MAX_VIEW_LOOKS;
+    const d = draw(source, elevation("north"));
+    expect(d.notes.map((n) => n.zh)).toContain("坡屋面或上层楼板下截短或未画的门窗洞口：1 个。");
+    counted.as = MAX_VIEW_LOOKS + 1;
+    expect(refusal(source, elevation("north"))?.code).toBe("E3D_VIEW_TOO_LARGE");
   });
 
   it("a passage named after its rooms is lost with its wall, just like one with an id of its own", () => {
@@ -1175,6 +1191,12 @@ describe("the most a view may take", () => {
     };
     // Each full-width passage costs one opening, one roof and four sides.
     const west = elevation("west");
+    // The roofs have room by the second count, and lose no passage; the view without them was refused (card RM9.687).
+    const roofed = draw(plan(16), west);
+    expect(roofed.assumptions.map((r) => r.rule)).toContain("section-roof-buildup-default");
+    expect(english(roofed).filter((n) => /cut short|too many/.test(n))).toEqual([]);
+    // What the view without its roofs is charged.
+    withoutRoofs();
     expect(english(draw(plan(15), west))).toContain(
       "Doors, windows and openings cut short or left out under a pitched roof or the slab above: 15.",
     );
@@ -1184,7 +1206,8 @@ describe("the most a view may take", () => {
   it("a plan past it is refused by name, before the view is worked out; one half way is drawn", () => {
     const worked = vi.mocked(sectionView);
     worked.mockClear();
-    const r = drawView(combed(200), elevation("west"));
+    // 200 teeth, over the first count, are drawn since RM9.668 (`near.ts`); 600 are over both.
+    const r = drawView(combed(600), elevation("west"));
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.refusal.code).toBe("E3D_VIEW_TOO_LARGE");
@@ -1209,13 +1232,16 @@ describe("the most a view may take", () => {
  */
 const PINS: ReadonlyArray<readonly [plan: string, sha256: string]> = [
   // RM9.297 (#2346): only the south sheet loses three seams at 3000 mm between chords of one arc.
-  ["aquarium", "b3eb885f669677e452546fb51cc90070ce49b0dc0cb722caf05b1456ec1171b6"],
+  // RM9.630: parallel jambs on curved doorways (was b3eb885f).
+  ["aquarium", "3e06afafbef6ad906a5106830b797fc88482f33142352d231ebdde654acbe10d"],
   ["gable-cottage", "b0feaf3d1e3a4cae1f4c2ee73935581767d53be1a448ab2ddc141bfc2ae46bd5"],
   ["garden-house", "b753a8538b00bf3d9842d07a2c26d67fcaa08ca36ca25e76323f4ccd7262fed6"],
   ["haus_winders", "a22d54b89e0164e5f2b4e6527bf40bd4a91681f5e6b338ab3b7ee97b7a1f18be"],
   ["hillside-villa", "27e69e008405d222d7c029d42f5a175822e5647ef1e7d8b03acb43611dad8634"],
   ["two-storey", "219a308e5336b45345d28e92920e922f1d5f7f96a69a2448027de4ac1ab88f46"],
-  ["veranda", "3c2b9adf09fd2003ac2925a97b421a4384513421fe5609ac58b9375271ce1e01"],
+  // RM9.608, decided on #2490: the south view's veranda eave is one line, drawn before as itself and a second copy of its
+  // upper end (was 3c2b9adf).
+  ["veranda", "b8c99865d23f33f83327e3b1a19f2a63dcf4b938e20cdff1ac38cd0677fdb623"],
 ];
 /** The two with a pitched roof, as a sheet that falls back draws them: their digests before the roof was drawn. */
 const FALLBACK_PINS: typeof PINS = [

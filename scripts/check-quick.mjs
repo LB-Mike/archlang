@@ -8,25 +8,28 @@
  * not the version `package-lock.json` pins (`wrongTools`), a new file `git add` has not seen (`unseenFiles`), and a `docs:build` already using `dist/` (`scripts/dist-lock.mjs`).
  * It also measures each changed page that has a size cap (`scripts/byte-caps.mjs`): one over it is refused, the
  * others are printed with what is left. An added line the nightly secret scan is likely to take for a key is named, with what
- * to do, and fails nothing (`scripts/digest-rows.mjs`). A `dist/` built from another `src/` is named before the typechecks that read it, and again when one fails.
+ * to do, and fails nothing (`scripts/digest-rows.mjs`).
+ * Where a typecheck reads the core through `dist/`, a `dist/` that is missing or was built from another `src/` is refused too
+ * (`scripts/dist-fresh.mjs`): it would fail minutes later on errors no source has (RM9.629). `npm run build` clears it, and
+ * step 5 then reuses that build.
  *
  * What it runs, all on the files this branch changed (against the merge base with origin/main,
  * plus uncommitted and untracked files), the cheap checks first:
- *   1. Biome on the changed files it can read.
+ *   1. Flag stale 3D source hashes (including edits to comments). Biome on the changed files it can read.
  *   2. `check:drift`, unless every change is a test-folder file no generator reads or writes
  *      (`driftWanted`: gen:test-index and gen:surface scan test code, and gen:workspace-seams
  *      reads test/workspace-seams.allow.ts).
  *   3. tsc: `tsconfig.json` (src) or `tsconfig.dev.json` (src + test/eval/dataset/scripts/bench),
  *      whichever the changes need, and `typecheck` in each changed workspace. The last two resolve the
- *      core through `dist/`: without it the gate stops at once and says to run `npm run build` (only
- *      step 5 builds, after everything else has run).
+ *      core through `dist/`: without it, or with one built from another `src/`, the gate stops at once and
+ *      says to run `npm run build` (only step 5 builds, after everything else has run).
  *      When a file under `src/` changed, the offline golden gate too (`npm run eval:ci`, about 3 s, no network,
  *      nothing written): a new lint rule moves a golden's warning count, which no test here reads (RM9.591).
  *   4. The tests, in up to three vitest runs: the cheap whole-tree and text guards; the test files this branch
  *      itself changed, all of them whatever `--max` is; then the rest. When the branch merges another one that
  *      is not in the base (a train head), the files that branch brought are not its own, and the plan names the
  *      `--base` that leaves them out.
- *      What is picked: the changed test files, then the tests that import a changed file (or
+ *      What is picked: the changed test files, then the tests that import a changed or deleted file (or
  *      open a changed doc or data file by name; a `README.md` or `CHANGELOG.md` only by a path
  *      that resolves to it), nearest first by import distance, up to `--max` files (default 20).
  *      The cut is printed; CI runs the rest.
@@ -36,9 +39,11 @@
  *      graph cannot reach it (five PRs went red that way on 2026-10-28). See `scanningGuards`.
  *      `--max` caps exactly that list: the branch's own changed test files, the directory-scanning
  *      guards and the import-distance tests, together and in that order. The five `ALWAYS_GUARDS`
- *      run for every change. The other extras run beyond `--max`, each group under its own budget:
+ *      run for every change. Adding a path also runs ignore-generators beyond the cap: a generated-file
+ *      wildcard can hide a new hand-written file anywhere. The other extras run beyond `--max`, each group under its own budget:
  *      scanners a changed `src/`, `scripts/`, `eval/`, `test/`, `packages/`, `.claude/`, `playground/` or `editors/` file wakes (`treeGuards`;
- *      `TREE_MAX_FILES` at most: every one under 1 recorded second, then the others within 55), the tests named after a
+ *      up to 36 files, calibrated scanners first by charged cost, then the others in tree rank order.
+ *      Scans under 1 recorded second cost a slot only. The paid prefix stops at 55 seconds), the tests named after a
  *      changed module (`namedTests`; at most 5 files and 50 recorded seconds), the tests the CLI manifest, a
  *      diagnostic text or lint rule, a stair's reading, a `describe` fact or a browser test file wakes (`WAKE_RULES`; no cap), the text guards CI failed on in #848, each woken only by its own
  *      inputs (`textGuards`; no cap beyond the three files): `lint-fix-texts` by the error catalogue,
@@ -49,13 +54,22 @@
  *      tests whose expectations are written by hand, the snapshots and those named after a changed module that the
  *      rules above left out (`handTests`; within 60 recorded seconds, and besides them each changed module's nearest
  *      named test and up to 15 seconds of those its name starts). The ones that do not fit are named at the end.
+ *      `release-compat` runs beyond the cap for changes to .ts files reached from the public core entry or the test itself, including MCP tools.
+ *      `public-surface` runs for the core entry graph and its surface map. Tests that check published samples
+ *      for warnings run for lint, finish and repair inputs and the sample sources they read. Neither costs a slot.
+ *      Together they have 80 recorded seconds. The surface and four regression checks always run when
+ *      triggered. The rest fit cheapest first, with each omission named at the end.
+ *      The offline tool checks use spare named-test and sample budgets after these picks, counting a suite only once.
  *      All of it is in `scripts/gate-select.mjs`.
  *      A changed module that decides the core's geometry also runs the 3D package's tests that hold a pinned value
- *      (`pins3d`; within 100 recorded seconds, the ones left out named at the end; RM9.602).
+ *      (`pins3d`; within 100 recorded seconds, the ones left out named at the end; RM9.602), and so does a changed module
+ *      of the package's own `src/`, for those of them that import it (RM9.629).
  *      Then a test file the branch changed fails the gate when one of its tests took over 1.5 s under
- *      vitest's default limit, as that one passes the limit on Windows (`scripts/slow-tests-reporter.mjs`, RM9.591).
+ *      vitest's default limit, or half or more of a limit it was given, as that one passes the limit on Windows
+ *      (`scripts/slow-tests-reporter.mjs`, RM9.591, RM9.629).
  *   5. When a changed file is part of the built playground (`scripts/import-closure.mjs`, read off the imports):
- *      `size:embed`, CI's own measure of its three paths, which fails over a budget and warns under 500 bytes of headroom.
+ *      `size:embed` checks startup content and three path budgets. It fails on forbidden markers or a budget
+ *      overrun and warns under 500 bytes of headroom.
  *      It reuses a `dist/` recorded as built from this source: 7 s, else 36 s (2026-12, four cores; RM9.602).
  *      On a Node the playground's Vite cannot run on (18) it is left to CI, said in the plan and at the end, no failure.
  * Every step runs whatever the ones before it did, and the end names each that failed: a moved pin in the first
@@ -90,6 +104,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   alwaysGuards,
+  assetNote,
   digestTableNote,
   driftWanted,
   generatedArtifacts,
@@ -98,18 +113,20 @@ import {
   PINS_3D_SECS,
   missingBuild,
   PIN_SECS as DEFAULT_PIN_SECS,
+  SAMPLE_SECS,
   planTests,
   playgroundNodeMissing,
   unseenFiles,
   wrongTools,
 } from "./gate-select.mjs";
 import { playgroundInputs } from "./import-closure.mjs";
-import { CODE, isTest, nearestTests as nearestTestsOf } from "./nearest-tests.mjs";
+import { CODE, gitPaths, isTest, nearestTests as nearestTestsOf, selectionInputs } from "./nearest-tests.mjs";
 import { checkQuickWorkspaces } from "./workspaces.mjs";
 
 // Keep refusals through a later exception (for example, an invalid workspace or tool manifest).
 // Print them once on exit, even if the rest of preflight could not finish.
 const problems = [];
+let assets;
 
 // The last line of every run, written synchronously so it follows everything a step printed. A thrown error
 // prints its trace first (Node's own report would come after the exit handlers).
@@ -121,6 +138,7 @@ process.on("uncaughtException", (e) => {
 const ONLY = process.argv.includes("--only");
 process.on("exit", (code) => {
   if (problems.length > 0) writeSync(2, `${problems.join("\n")}\n`);
+  if (assets) writeSync(1, `check:quick: ${assets}\n`);
   writeSync(1, `check:quick${ONLY ? " --only" : ""} EXIT=${code}\n`);
 });
 
@@ -229,7 +247,7 @@ if (ONLY) {
   const step = vitestStep("only the files you named", want);
   // vitest runs every file whose path CONTAINS an argument, letter case aside: `test/roof.test.ts` is also in
   // `packages/archlang-3d/test/roof.test.ts`.
-  const over = lines(git("ls-files", "--cached", "--others", "--exclude-standard")).filter(
+  const over = gitPaths(ROOT, "ls-files", "-z", "--cached", "--others", "--exclude-standard").filter(
     (f) => isTest(f) && !want.includes(f) && want.some((w) => f.toLowerCase().includes(w.toLowerCase())),
   );
   step.args.push(...over.map((f) => `--exclude=${f}`), "--reporter=default", "--reporter=json");
@@ -291,25 +309,22 @@ try {
 // The added lines the nightly secret scan is likely to take for a key: said first, and again as the last thing before the end.
 const digestReport = digestRowReport(branchDigestRows(ROOT, mergeBase));
 if (digestReport !== undefined) console.error(`${digestReport}\n`);
-const changed = [
-  ...new Set([
-    ...lines(git("diff", "--name-only", "--diff-filter=d", mergeBase)),
-    ...lines(git("ls-files", "--others", "--exclude-standard")),
-  ]),
-]
-  .map((f) => f.replace(/\\/g, "/"))
-  .filter((f) => existsSync(join(ROOT, f)) && !f.startsWith(".claude/worktrees/"));
+// NUL delimiters keep non-ASCII paths literal in every inventory, including a train's own files.
+const untracked = gitPaths(ROOT, "ls-files", "-z", "--others", "--exclude-standard");
+const modified = gitPaths(ROOT, "diff", "-z", "--name-only", "--diff-filter=d", mergeBase, "--");
+const changed = [...new Set([...modified, ...untracked])].filter(
+  (f) => existsSync(join(ROOT, f)) && !f.startsWith(".claude/worktrees/"),
+);
 // The paths the branch deleted or renamed away (`--no-renames` splits a rename into a deletion and an
-// addition): nothing can run or lint them, but a text guard that names one must still wake.
-const gone = lines(git("diff", "--name-only", "--no-renames", "--diff-filter=D", mergeBase))
-  .map((f) => f.replace(/\\/g, "/"))
-  .filter((f) => !existsSync(join(ROOT, f)) && !f.startsWith(".claude/worktrees/"));
+// addition): their importers and text guards need the same paths, relative to the same chosen merge base.
+const gone = gitPaths(ROOT, "diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", mergeBase, "--").filter(
+  (f) => !existsSync(join(ROOT, f)) && !f.startsWith(".claude/worktrees/"),
+);
 
 // The files this branch wrote itself. A merged-in branch that the base does not hold (a train head) brings files
 // that count as changed too; its own tests are not this branch's and must not push those out of the plan.
-const merges = lines(git("rev-list", "--first-parent", "--merges", "--parents", `${mergeBase}..HEAD`)).map((l) =>
-  l.split(" "),
-);
+const range = `${mergeBase}..HEAD`;
+const merges = lines(git("rev-list", "--first-parent", "--merges", "--parents", range)).map((l) => l.split(" "));
 const foreignMerges = merges
   .map((ids) => ids[2])
   .filter((p) => spawnSync("git", ["merge-base", "--is-ancestor", p, BASE], { cwd: ROOT }).status !== 0);
@@ -318,16 +333,18 @@ const mine =
     ? changed
     : (() => {
         const touched = new Set([
-          ...lines(git("log", "--first-parent", "--no-merges", "--format=", "--name-only", `${mergeBase}..HEAD`)),
+          ...gitPaths(ROOT, "log", "-z", "--first-parent", "--no-merges", "--format=", "--name-only", range),
           // A merge's own files: those whose merged text differs from both sides, its conflict resolutions.
-          ...merges.flatMap(([m]) => lines(git("diff-tree", "--cc", "--name-only", "--no-commit-id", "-r", m))),
-          ...lines(git("diff", "--name-only", "HEAD")),
-          ...lines(git("ls-files", "--others", "--exclude-standard")),
+          ...merges.flatMap(([m]) =>
+            gitPaths(ROOT, "diff-tree", "-z", "--cc", "--name-only", "--no-commit-id", "-r", m),
+          ),
+          ...gitPaths(ROOT, "diff", "-z", "--name-only", "HEAD"),
+          ...untracked,
         ]);
         return changed.filter((f) => touched.has(f));
       })();
 
-const files = lines(git("ls-files", "--cached", "--others", "--exclude-standard")).map((f) => f.replace(/\\/g, "/"));
+const files = gitPaths(ROOT, "ls-files", "-z", "--cached", "--others", "--exclude-standard");
 try {
   alwaysGuards(files, ROOT);
 } catch (e) {
@@ -337,6 +354,13 @@ try {
 if (problems.length === 0 && changed.length === 0 && gone.length === 0) {
   console.log(`check:quick: nothing changed against ${BASE}.`);
   process.exit(0);
+}
+
+try {
+  assets = assetNote(ROOT, [...changed, ...gone]);
+  if (assets) console.log(`check:quick: ${assets}`);
+} catch (error) {
+  problems.push(`check:quick: ${error.message}`);
 }
 
 // A page over its size cap fails CI minutes from now, and nothing below changes its size: say it first.
@@ -371,6 +395,8 @@ if (codeChanged.some((f) => DEV_ROOTS.test(f))) {
 } else if (codeChanged.some((f) => f.startsWith("src/"))) {
   typechecks.push({ name: "tsc (src)", cmd: "npx", args: ["tsc", "--noEmit"] });
 }
+// Every workspace's typecheck reads the core's built types, `packages/web-component`'s too: its own imports map to
+// `src/`, but a test of its loads the MCP package's source, which takes `@chanmeng666/archlang/link` from `dist/`.
 for (const ws of WORKSPACES) {
   if (codeChanged.some((f) => f.startsWith(`${ws}/`))) {
     typechecks.push({ name: `typecheck ${ws}`, cmd: "npm", args: ["-w", ws, "run", "typecheck"], needsBuild: true });
@@ -380,7 +406,7 @@ for (const ws of WORKSPACES) {
 const unbuilt = typechecks.find((s) => s.needsBuild);
 let dist;
 if (!LIST) {
-  const unseen = unseenFiles(lines(git("ls-files", "--others", "--exclude-standard")));
+  const unseen = unseenFiles(untracked);
   if (unseen.length > 0) {
     const them = unseen.length === 1 ? "it" : "them";
     problems.push(
@@ -396,6 +422,10 @@ if (!LIST) {
       `\n✗ check:quick: no build (${missing[0]} is missing), so "${unbuilt.name}" cannot resolve the core; run \`npm run build\` first ` +
         "(a gate stopped during its last step, size:embed, leaves it so).",
     );
+  } else if (unbuilt) {
+    // One built from another tree fails that typecheck minutes from now, on errors no source has.
+    const state = distState(ROOT);
+    if (state === "behind") problems.push(`\n✗ check:quick: ${distNote(state)}`);
   }
   dist = preflight();
 }
@@ -452,16 +482,25 @@ const EXTRA_LABELS = {
   textGuards:
     "text guards woken by their own inputs (catalogue, fix-text modules, .gitleaksignore paths, docs-flags pages)",
   wakeRules: "tests this kind of change has failed in CI",
+  publishedSamples: `published samples checked for warnings (${SAMPLE_SECS}s including the public surface)`,
   handTests: "tests whose expectations are written by hand (snapshots, and tests named after a changed module)",
-  pins3d: `the 3D package's pins, built from the core's geometry (within ${PINS_3D_SECS}s of recorded time)`,
+  pins3d: `the 3D package's pins this change can move (within ${PINS_3D_SECS}s of recorded time)`,
   corpusPins: `corpus pins reachable from src/ (within ${PIN_SECS}s of recorded time)`,
 };
+const snapshot = selectionInputs(ROOT, files);
 if (!flag("--no-tests")) {
-  const related = nearestTestsOf(ROOT, changed);
+  const related = nearestTestsOf(ROOT, changed, gone, snapshot);
+  // A rename can move an existing file under a generated-artifact wildcard. One new path wakes the whole guard.
+  const added =
+    gitPaths(ROOT, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", mergeBase, "--").find(
+      (f) => !f.startsWith(".claude/worktrees/"),
+    ) ?? untracked[0];
   // `planTests` (`scripts/gate-select.mjs`): the capped list (the branch's own changed test files, the
   // directory-scanning guards, the nearest tests), then the extras the import graph ranks too far away.
-  const { own, authored, woken, guards, guardPick, extras, picked, first, total, unrun, unrun3d } = planTests({
+  const plan = planTests({
     ROOT,
+    inputs: snapshot,
+    added,
     changed,
     mine,
     files,
@@ -470,6 +509,22 @@ if (!flag("--no-tests")) {
     max: MAX,
     pinSecs: PIN_SECS,
   });
+  const { own, authored, woken, guards, guardPick, extras, picked, first, total, unrun, unrun3d, unrunSamples } = plan;
+  const { run, skipped, cut } = plan.tools;
+  guardNotes.push(
+    `offline tool checks: ${run.length} selected, ${skipped} skipped (unrelated), ${cut.length} left to CI`,
+    ...run.map((g) => {
+      const note = g.file === "test/tools-remodel.test.ts" ? " (skips locally without Python)" : "";
+      return `    + ${g.file} (${g.why ?? g.programs.join(", ")}, ${g.budget})${note}`;
+    }),
+  );
+  if (cut.length) {
+    unrunNotes.push(
+      "Offline tool checks beyond the remaining named-test and sample budgets. CI runs them. " +
+        "Run locally with `npm run check:quick -- --only <file>...`:\n" +
+        cut.map((g) => `    NOT run: ${g.file} (${g.secs}s, ${g.why})`).join("\n"),
+    );
+  }
   if (total > picked.length) {
     cutNote = `ran ${picked.length} of ${total} related tests; CI runs the rest`;
   }
@@ -482,9 +537,15 @@ if (!flag("--no-tests")) {
   }
   if (unrun3d.length > 0) {
     unrunNotes.push(
-      `NOT run, ${unrun3d.length} more test${unrun3d.length === 1 ? "" : "s"} of the 3D package that pin${unrun3d.length === 1 ? "s" : ""} what this change to the core's geometry can move (${PINS_3D_SECS}s budget). ` +
+      `NOT run, ${unrun3d.length} more test${unrun3d.length === 1 ? "" : "s"} of the 3D package that pin${unrun3d.length === 1 ? "s" : ""} what this change can move (${PINS_3D_SECS}s budget). ` +
         "CI runs them; `npm run check:quick -- --only <file>...` runs them here:\n" +
         unrun3d.map((g) => `    - ${g.file} (${g.secs}s recorded)`).join("\n"),
+    );
+  }
+  if (unrunSamples.length > 0) {
+    unrunNotes.push(
+      `Published samples beyond the ${SAMPLE_SECS}s budget. CI runs them. Run locally with \`npm run check:quick -- --only <file>...\`:\n` +
+        unrunSamples.map((g) => `    NOT run: ${g.file} (${g.secs}s)`).join("\n"),
     );
   }
   if (woken.length > 0) {
@@ -532,7 +593,7 @@ if (flag("--digests")) {
 }
 
 // Last, and never beside another step: a build of the core empties `dist/`, which the typechecks and some tests read.
-const inputs = playgroundInputs(ROOT);
+const inputs = playgroundInputs(ROOT, snapshot);
 const shipped = changed.find((f) => inputs.has(f));
 const needsNode = shipped === undefined ? undefined : playgroundNodeMissing(ROOT);
 const unsizedNote =
@@ -545,10 +606,11 @@ if (shipped !== undefined && unsizedNote === undefined) {
   // The record of `dist/` holds `src/` and the build's config, not the packages it was built with.
   const packages = changed.some((f) => f === "package.json" || f === "package-lock.json");
   steps.push({
-    name: `size:embed (the playground's three paths against their budgets; it holds ${shipped})`,
+    name: `size:embed (playground startup content and three path budgets; it holds ${shipped})`,
     cmd: "npm",
     args: ["run", "-s", "size:embed", "--", "--brief", ...(packages ? [] : ["--reuse-dist"])],
     onFail:
+      "A line naming a chunk and marker means that code must stay off the startup path. Remove the marker or load it on demand. " +
       "Over a budget: CI's startup-chunks test fails on the same numbers. Make the change smaller (`npm run size:estimate` compares " +
       "with the base in seconds, `npm run size:embed -- --no-build` lists the chunks); a raise is the owner's. " +
       "No sizes above: the build failed, and `dist/` may be gone until `npm run build` passes.",
@@ -590,8 +652,6 @@ if (LIST) {
 }
 
 // ---- 4. run ----------------------------------------------------------------------------------
-const behind = unbuilt ? distNote(distState(ROOT)) : undefined;
-if (behind !== undefined) console.error(`\n! check:quick: ${behind}`);
 const started = Date.now();
 const failed = [];
 const slowDir = mkdtempSync(join(tmpdir(), "check-quick-slow-"));
@@ -604,7 +664,7 @@ for (const s of steps) {
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
   if (status === 0) console.log(`✓ ${s.name} (${secs}s)`);
   else {
-    failed.push({ name: s.name, status, why: s.onFail ?? (s.needsBuild ? behind : undefined) });
+    failed.push({ name: s.name, status, why: s.onFail });
     console.error(`\n✗ ${s.name} failed (${secs}s); the steps after it still run`);
   }
   if (!s.slowTests) continue;
@@ -622,7 +682,7 @@ for (const s of steps) {
 }
 rmSync(slowDir, { recursive: true, force: true });
 if (slow.length > 0)
-  failed.push({ name: "slow tests with no limit of their own", status: 1, why: slowTestsReport(slow) });
+  failed.push({ name: "tests too slow for their time limit", status: 1, why: slowTestsReport(slow) });
 const took = `${((Date.now() - started) / 1000).toFixed(1)}s`;
 for (const note of unrunNotes) console.log(`\n${note}`);
 if (tableNote) console.log(`\n! ${tableNote}`);

@@ -10,6 +10,7 @@
  */
 
 import { ownedSpan } from "../diagnostic-owner.js";
+import { prefixedElements } from "../ir/side-tables.js";
 import { type D4, D4_IDENTITY, fromSpelling } from "../algebra/d4.js";
 import type { PlanNode, Point, Statement } from "../ast.js";
 import type { AccessConnector, AccessGraph, MainEntranceFact, RoomBox } from "../analyze.js";
@@ -34,6 +35,7 @@ import type {
   RStair,
   RVoid,
   RWindow,
+  ResolvedElement,
   ResolvedLevel,
   ResolvedPlan,
 } from "../ir.js";
@@ -45,6 +47,7 @@ import type { EnclosureBudgetCap, LintFamily, LintSkipReason } from "./coverage.
 import type { PlanSteps, StepStop } from "./plan-steps.js";
 import { makeNaming, type NameableRoom, type Naming, nameableOf } from "../naming.js";
 import type { LintRuleset } from "./ruleset.js";
+import type { PassingClimb } from "./passing-climbs.js";
 import type { ShaftNeighbours } from "./shaft-neighbours.js";
 import { voidPieces } from "../elements/void.js";
 import type { AuthoringStage } from "../stages.js";
@@ -140,6 +143,10 @@ export interface BuildingContext {
    * storey). Absent on a single-storey plan; an id with no other stop has no entry.
    */
   shaftNeighbours?: ReadonlyMap<string, ShaftNeighbours>;
+  /** Every climb of the plan past a storey that does not draw its stair, and what is left of the work of reading them
+   *  (`MAX_PASSING_WORK`, `./work.ts`): one count, shared by every storey; and the plan's storeys, lowest first.
+   *  Absent where there is none. */
+  passing?: { climbs: readonly PassingClimb[]; left: number; levels: readonly number[] };
   /** What is left of the grids that say which furniture pinches a walk (`MAX_PINCH_MEASURES`, `./work.ts`), where
    *  it is not the run's own count: a verification pass is given none (`ownBudget`, `./defining.ts`). */
   pinchMeasures?: { left: number };
@@ -179,6 +186,8 @@ export interface BuildingContext {
   /** The resolved storeys up to and with THIS one, lowest first, where one below it has a standing roof with planes:
    *  what {@link roofs} cannot carry up is found here (`opening-head-slope`). Absent otherwise. */
   underRoofs?: readonly ResolvedPlan[];
+  /** Dimension statements drawn on several storeys. A single storey cannot choose a new tier for them. */
+  sharedDims?: ReadonlySet<string>;
   /** The door statements (`doorStatement`, `./door-statements.ts`) that draw a door on two storeys or more, each with
    *  those storeys: an edit to one changes them all. Set by `lint()` alone; absent when there is none. */
   sharedDoors?: ReadonlyMap<string, readonly number[]>;
@@ -342,7 +351,11 @@ export interface LintContext {
    * carries no `_file`, so the returned object is exactly `{ span }` and every existing
    * plan's diagnostics are byte-identical.
    */
-  at(el: DiagnosticSite): { span?: Diagnostic["span"]; file?: string };
+  at(
+    el: DiagnosticSite | ResolvedElement,
+    ownerLevel?: number,
+    pairedWith?: string,
+  ): { span?: Diagnostic["span"]; file?: string };
   /**
    * The linear part of the frame that carried `el` into plan coordinates: the D4 element
    * of its `place` instance, composed through every enclosing `place`, or the identity for
@@ -596,8 +609,23 @@ export function buildLintContext(
       return n ? naming.phrase(n, { noun }) : "an unlabelled room";
     },
     placeAt: (p) => namingOf().naming.placeAt(p),
-    at: (el) => ({
-      ...(el.span ? { span: el.id === undefined ? el.span : ownedSpan(el.span, { id: el.id }) } : {}),
+    at: (el, level, pairedWith) => ({
+      ...(el.span
+        ? {
+            span:
+              el.id === undefined
+                ? el.span
+                : ownedSpan(el.span, {
+                    id: el.id,
+                    kind: "kind" in el ? el.kind : undefined,
+                    placement: "kind" in el && el.kind === "room" ? el._placement : undefined,
+                    derived: "_derived" in el && !!el._derived,
+                    prefixed: "kind" in el && prefixedElements.has(el),
+                    ...(level !== undefined ? { level } : {}),
+                    ...(pairedWith !== undefined ? { pairedWith } : {}),
+                  }),
+          }
+        : {}),
       ...(el._file !== undefined ? { file: el._file } : {}),
     }),
     frameOf: (el) => {

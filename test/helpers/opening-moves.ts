@@ -36,7 +36,9 @@ export const AF9_PLANS = {
   extDoor: plan("ext-door", ...PAIR, WALLS, "door on a.right at 1500 from start width 800"),
   extPart: plan("ext-part", ...HALF, WALLS, "window on a.right at center width 800"),
   par: plan("par", ...PAIR, WALLS, "door between a and b at 600 from a.left width 800"),
-  nopos: plan("nopos", ...PAIR, WALLS, "door between a and b width 800", "door between a and b at 600 width 800"),
+  // The bare-offset line now has applicable alternatives. Exercise it separately
+  // so the unresolved missing position cannot mask where each alternative lands.
+  nopos: plan("nopos", ...PAIR, WALLS, "door between a and b width 800"),
   pct: plan("pct", ...PAIR, WALLS, "door between a and b at 40% width 800"),
   /** Red team S1: a 900 mm cased opening in a 950 mm bay (a partition at y 1100), and in a bay it
    *  fills jamb to jamb (a partition at y 1050). */
@@ -100,6 +102,7 @@ export const WATCHED = [
   "W_DOORWAY_BLOCKED",
   "W_HOB_UNDER_WINDOW",
   "W_FURNITURE_OVER_WINDOW",
+  "W_BED_HEAD_AT_WINDOW",
 ] as const;
 
 /** Every diagnostic `arch fix` reads: `compile()`'s, then `lint()`'s when it compiles. */

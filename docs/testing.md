@@ -10,7 +10,7 @@ say what it enforces; this file does not inventory them.
 
 | Command | Notes |
 |---|---|
-| `npm run check:quick` | the local pre-push check: Biome, the typecheck the changes need, `check:drift` and the nearest tests (by import distance, `--max` 20) for the files the branch changed, plus extras outside `--max`: the five cheap whole-tree guards every change runs (`ALWAYS_GUARDS`, at most 10 recorded seconds), the source-tree scanners a change wakes, the tests named after a changed module and the reachable corpus pins (`--pins`, representatives of distinct checks first, cheapest first within each group), each under its own cap, the tests that `src/manifest.ts`, the catalogue, a lint rule, a stair's reading, a `describe` fact, a browser test file, the package root, the error value's files or the MCP servers' text has reddened in CI (`WAKE_RULES`, uncapped), and the text guards `lint-fix-texts`, `opaque-literal-guard` and `docs-flags`, uncapped, each only on its own inputs: the guard-read and fix-text triggers derived from the files' text, the catalogue, fix-producers, IndexNow and `.gitleaksignore` triggers named paths (`docs/agents/commands.md` § Non-obvious scripts); and the tests with hand-written expectations the change reaches (`handTests`: each changed module's nearest named test always, then at most 60 recorded seconds of the others; the rest are named at the end as not run). It also names each added line the nightly secret scan is likely to report, a name with `access`, `key` or `token` beside 64 hex digits, and fails nothing on it (`scripts/digest-rows.mjs`). A change under `src/` also runs the offline golden gate, `eval:ci` (about 3 s; it writes nothing here). A test file the branch changed fails it when one of its tests takes over 1.5 s under the default limit (`scripts/slow-tests-reporter.mjs`). Every step runs even when an earlier one failed, and the failures are listed together. `-- --only <test file>...` runs just those files, to show a new test red without its fix; it is not the gate. Usually a few minutes (`lint-fix-texts` alone takes about a minute); not merge evidence |
+| `npm run check:quick` | the local pre-push check: Biome, the typecheck the changes need, `check:drift` and the nearest tests (by import distance, `--max` 20) for the files the branch changed, plus extras outside `--max`: the five cheap whole-tree guards every change runs (`ALWAYS_GUARDS`, at most 10 recorded seconds), the source-tree scanners a change wakes, the tests named after a changed module and the reachable corpus pins (`--pins`, representatives of distinct checks first, cheapest first within each group), each under its own cap, the tests that `src/manifest.ts`, the catalogue, a lint rule, a stair's reading, a `describe` fact, a browser test file, the package root, the error value's files or the MCP servers' text has reddened in CI (`WAKE_RULES`, uncapped), and the text guards `lint-fix-texts`, `opaque-literal-guard` and `docs-flags`, uncapped, each only on its own inputs: the guard-read and fix-text triggers derived from the files' text, the catalogue, fix-producers, IndexNow and `.gitleaksignore` triggers named paths (`docs/agents/commands.md` § Non-obvious scripts); and the tests with hand-written expectations the change reaches (`handTests`: each changed module's nearest named test always, then at most 60 recorded seconds of the others; the rest are named at the end as not run). It selects [offline tool checks](#offline-tool-checks) from their inputs. It also names each added line the nightly secret scan is likely to report, a name with `access`, `key` or `token` beside 64 hex digits, and fails nothing on it (`scripts/digest-rows.mjs`). A change under `src/` also runs the offline golden gate, `eval:ci` (about 3 s; it writes nothing here). A test file the branch changed fails it when one of its tests takes over 1.5 s under the default limit, or half or more of a limit it was given (`scripts/slow-tests-reporter.mjs`). A change to the core's geometry or to `packages/archlang-3d/src/` runs the 3D package's pins it can move (`pins3d`, at most 100 recorded seconds, the rest named at the end). Where a typecheck reads `dist/`, one built from another `src/` is refused at once: run `npm run build`. Every step runs even when an earlier one failed, and the failures are listed together. `-- --only <test file>...` runs just those files, to show a new test red without its fix; it is not the gate. Usually a few minutes (`lint-fix-texts` alone takes about a minute); not merge evidence |
 | `npm run check` | typecheck (`src/` only) + Biome + `check:test-wiring` + `npm test`. CI's floor; not run locally |
 | `npm run check:drift` | every generator re-run and byte-compared. Separate from `check`; its own CI gate |
 | `npm run typecheck:all` | the only typecheck of `test/`, `eval/`, `dataset/`, `scripts/`, `bench/` and the workspaces. `npm run build` first |
@@ -18,9 +18,32 @@ say what it enforces; this file does not inventory them.
 | `npm run e2e:playground` / `e2e:docs` | Playwright against the BUILT site: `npm run build && npm run playground:build:only` (or `docs:build:only`) first |
 | `npm run check:dxf` | the DXF through ezdxf, an independent reader (`e2e/dxf_check.py`, `scripts/check-dxf.ts`): blocks and dimensions exploded back to the flat file, with an audit that has nothing to fix; then every page of every example and showcase plan read back as a strict CAD reader takes it (`e2e/dxf_readback.py`, below). Skips loudly with no reader, fails under `CI`. Set `ARCHLANG_DXF_PYTHON` to a Python with `e2e/requirements.txt` installed (`e2e/requirements-render.txt` for the local-only render); `-- --report <dir>` names the report directory |
 | `npm run eval:ci` / `eval:fidelity` | offline eval gates; separate corpora, never compared. `eval:ci` fails only on a regression against `eval/judge-fixture.json`, never because a golden recorded as failing still fails |
-| `node scripts/compat-check.mjs` (`test/release-compat.test.ts`) | this checkout against the LAST PUBLISHED core and MCP shim (`npm pack <pkg>@latest`, cached in `node_modules/.cache/archlang-compat/`): public types (`dist/index.d.ts` of the tarball vs `src/index.ts`), every MCP tool's `inputSchema` and `outputSchema`, the Plan JSON schema, the `ERROR_CODES` set. Types by variance: what a caller builds (a parameter, an input type: one named `…Options`/`…Opts`/`…Input`/`…Params` or taken by an exported function) may only widen, what it reads (a return, any other type, a constant) may only narrow, and each finding prints the classification it used. A union of literals, an `as const` list and a tagged union (object variants told apart by a discriminant: a property every variant has with its own literal type, such as `kind`, refined by a second one where variants share a value) are enum-like sets in BOTH roles: a member may be added (a minor release, such as a new element kind; an exhaustive `switch` must handle unknown members), never removed (`enum member removed`, `variant removed`); a variant on both sides keeps the strict variance of its role. A union is read as tagged only as a type alias or an object member's type, spelled out member by member; one that is not cleanly discriminated, one in a function's parameter or return, and one that names another union (`Expr \| undefined`) are compared as printed. A constant typed by a mapped type whose keys come from a literal union (`Record<K, V>`, also under `Readonly<…>` or `Partial<…>`) is read one member per key, like an `as const` object: a key may be added, never removed, and its declared literal member types are compared; `Readonly<{ … }>` (`Object.freeze`) and `Readonly<SomeInterface>` are compared as printed. Schemas and codes are additive-only (bounds, `pattern`, `format` and a closed `additionalProperties` count as narrowing). Not compared: generic constraints, `readonly`, and a single literal on both sides of a constant not keyed by a set (its own value, or an inferred `as const` object's member). The published shim is exercised against the repo's current zod and MCP SDK; after a major bump of either, pin the old versions in the compat cache (card). Needs the npm registry: skips loudly offline, fails under `CI`. A deliberate break passes only with a waiver under CHANGELOG's `## [Unreleased]`: `BREAKING: <surface>: item, item` (`public-types`, `mcp-schemas`, `plan-schema`, `error-codes`; an export, tool, code or schema path) or `BREAKING: <surface> (all)`; prose naming a thing waives nothing. `--against <core> --against-mcp <shim>` compares an older pair |
+| `node scripts/compat-check.mjs` (`test/release-compat.test.ts`) | this checkout against the LAST PUBLISHED core and MCP shim (`npm pack <pkg>@latest`, cached in `node_modules/.cache/archlang-compat/`): public types (`dist/index.d.ts` of the tarball vs `src/index.ts`), every MCP tool's `inputSchema` and `outputSchema`, the Plan JSON schema, the `ERROR_CODES` set. Types by variance: what a caller builds (a parameter, an input type: one named `…Options`/`…Opts`/`…Input`/`…Params` or taken by an exported function) may only widen, what it reads (a return, any other type, a constant) may only narrow, and each finding prints the classification it used. A union of literals, an `as const` list and a tagged union (object variants told apart by a discriminant: a property every variant has with its own literal type, such as `kind`, refined by a second one where variants share a value) are enum-like sets in BOTH roles: a member may be added (a minor release, such as a new element kind; an exhaustive `switch` must handle unknown members), never removed (`enum member removed`, `variant removed`); a variant on both sides keeps the strict variance of its role. A union is read as tagged only as a type alias or an object member's type, spelled out member by member; one that is not cleanly discriminated, one in a function's parameter or return, and one that names another union (`Expr \| undefined`) are compared as printed. A constant typed by a mapped type whose keys come from a literal union (`Record<K, V>`, also under `Readonly<…>` or `Partial<…>`) is read one member per key, like an `as const` object: a key may be added, never removed, and its declared literal member types are compared; `Readonly<{ … }>` (`Object.freeze`) and `Readonly<SomeInterface>` are compared as printed. Schemas and codes are additive-only. The schema check covers tightened bounds, `format`, closing `additionalProperties`, property dependencies (`dependentRequired` and `dependentSchemas`) and new or changed `anyOf` rules. For Plan JSON and MCP inputs it accepts proven widenings such as optional decimal parts on digit runs. Removing `anyOf` is always reported. MCP outputs keep strict pattern and type checks and compare existing `anyOf` branches by position. The check names changes it cannot prove safe, including changes to conditionals, `not`, `oneOf`, `allOf`, `$ref`, `const`, `items: false` and `uniqueItems`. Not compared: generic constraints, `readonly`, and a single literal on both sides of a constant not keyed by a set (its own value, or an inferred `as const` object's member). The published shim is exercised against the repo's current zod and MCP SDK; after a major bump of either, pin the old versions in the compat cache (card). Needs the npm registry: skips loudly offline, fails under `CI`. A deliberate break passes only with a waiver under CHANGELOG's `## [Unreleased]`: `BREAKING: <surface>: item, item` (`public-types`, `mcp-schemas`, `plan-schema`, `error-codes`; an export, tool, code or schema path) or `BREAKING: <surface> (all)`; prose naming a thing waives nothing. `--against <core> --against-mcp <shim>` compares an older pair |
 | `npm run test:coverage` | report-only v8 coverage over `src/`; no thresholds, nothing fails on a number. Runs nightly (`nightly.yml` `coverage`, three shards merged by `coverage-report`), not on PRs |
 | Nightly mutants (report-only): `node scripts/mutants.mjs` | a seeded sample of mutation sites (40 a night, seed the UTC date) in `src/num-format.ts` and `src/expr.ts`, each run against its nearest tests (`nightly.yml` `mutants`; the operators and verdicts are in the script's header; `--dry-run` lists the sample and runs nothing). A survivor becomes either a new test or an allow-list row with a reason (`test/mutants.allow.json`); never gates merge. It rewrites the target files in place, restores them byte for byte, and refuses a target with uncommitted changes; it starts no run past `--budget-minutes` (85 nightly) and rewrites its report after every mutant, so a cancelled night keeps its verdicts |
+
+**Public types and sample warnings in the quick gate.** Outside `--max`, a change to a TypeScript
+file reachable from `src/index.ts`, including through type re-exports, selects both `public-surface`
+and `release-compat`. The former also reads `docs/agents/public-surface.md`. The latter also follows
+its own imports, including the MCP tools.
+
+Changes to lint, finish, repair or their runtime imports always select the playground samples,
+`cli-transform`, `tools-extend-without-fork` and `tools-reusable-parts`. The gate also finds tests
+that read published inputs (including `dataset/`) directly or through test helpers and check for
+no warnings. It recognises multiline assertions, a variable holding the lint result, successful
+strict validation and recipe replays. Editing a sample itself triggers its group, such as one
+tool's recipes. This file-level scan can pair an example with an assertion about another plan
+or miss a new way of asserting cleanliness.
+
+The public surface and sample checks share **80 recorded seconds** outside `--max`. The five
+regressions took 61.5 seconds combined on Linux. Multiplying by the gate's 1.3 calibration factor
+and rounding up gives 80. When triggered, they run even if estimates rise past that budget.
+The remaining seconds buy the cheapest other readers first. The gate uses `test/.durations.json`
+with local measurements for missing rows and a floor for the underestimated extension recipe.
+These are worker estimates. Collection, concurrency and other gate steps affect elapsed time.
+`npm run check:quick -- --list` and the gate name each omitted reader that no other rule selects.
+CI runs them all. The separate 60-second hand-written budget gives known links such as the
+refusal step table in `af9-fixes` priority over cheaper import walkers.
 
 **The DXF in other CAD programs.** The read-back half of `check:dxf` proves, for every page, that
 ezdxf reads the file strictly and its audit has nothing to fix, that `recover` finds no error, that
@@ -111,6 +134,37 @@ the only merge evidence.
 itself (`.github/workflows/ci.yml`, its header and each job's comment). Red in nightly's `e2e-prod` means production is
 broken or stale, not that a PR is bad.
 
+### Offline tool checks
+
+The test shards in `.github/workflows/ci.yml` run these suites. The 3D pack test also runs
+the stair script against both built packages. `check:quick` runs the source check without either
+build. The table gives one Linux run per suite on Node 24 with no `dist/`, using
+`npm run check:quick -- --only test/tools-<directory>.test.ts` (for the extension, use
+`test/author-check.test.ts`). Seconds include Vitest collection. They vary by machine.
+
+| Under `tools/` | Source and data read by the check | Seconds |
+|---|---|---:|
+| `bed-access/check.mjs` | Core plan resolution, description and door leaves, `passage.mjs`, turning-space categories, `room.arch` | 7.07 |
+| `dishwasher-door/check.mjs` | Core geometry, placement, impact, lint and description, turning-space categories, `example.arch` and inline plans. The exit tests bundle the core entry. | 15.68 |
+| `reusable-parts/check.mjs` | Parser, resolution and virtual files, `replay.mjs` and CLI, `parts.json`, `cases.json`, `task.json`, `results.txt`, cabin, guest pair and both plans in `parts/` | 10.66 |
+| `stair-elevations/check.mjs` | Core compilation, overrides, description, lint and resolution, 3D adaptation, mesh and sections, `stair.arch` | 3.76 |
+| `extend-without-fork/author_check.mjs` | Public core API, installed host, survey marker, symbol cases and inline examples | 7.88 |
+| `mask-to-plan/check_areas.mjs` | CI checks the area calculation via plan conversion, compilation and description on `example/{areas.json,plan.json,plan.arch}`. It does not run the converter or the standalone command. | 7.16 |
+| `remodel/check.py` and `check_status.py` | One CLI bundle, Python reconciliation, line and status helpers, `before.arch`, `examples/remodel.arch` and inline plans. Python is optional locally. | 40.72 |
+
+`npm run check:quick -- --list` shows each selected suite, its triggering input or earlier pick,
+the unrelated count and any checks left to CI. The gate follows value imports from the
+programs and suites, including literal bundle entries, named public re-exports and quoted
+fixture paths. Namespace imports can bring in a whole package entry. A newly computed path
+can escape this scan. Give a new tool directory a `test/tools-<directory>.test.ts` reader
+and import its `check.mjs` there or bundle it as an entry. The wiring test scans the index.
+
+Already selected tests run once. Extra suites use the remaining named-test allowance
+(5 files, 50 recorded seconds) and sample allowance (80 recorded seconds), cheapest first.
+Each goes into the smaller remainder it fits. For example, the remodel suite costs 72.9
+recorded seconds, so a change that already triggers the required sample readers can leave
+it to CI. The CI shards and pack test keep their full coverage.
+
 ## 2. Goldens and snapshots
 
 | Kind | Where | Update (only after reading the diff) |
@@ -149,10 +203,25 @@ diff's bounding box lands where the geometry changed.
 | Model-vs-truth gates | `circulation-hand-derived`, `nav-grid-residual`, `joinery-oracle`, `joinery-pipeline` | a real defect. Never re-bless a number, add a tolerance, enlarge a radius or drop an example |
 | Fixture symbol snapshots | `fixture-byte-identity` | group 1 (PERMANENT) red is always a bug; groups 2–4 are re-blessable only with each diff explained (scope `-u`, see `docs/agents/gotchas.md`) |
 | Handedness and symmetry of the drawing | `glyph-chirality` (the `HANDED` record, the survey `HANDED_ON_MAIN`, the grid `test/handedness-grid-baseline.ts`, the `symmetric` pilots), the D4 sweeps in `glyphs-living`, `glyphs-outdoor` and `glyphs-misc`, `equivariance-scene` | a symbol that GAINED handedness, or a pinned `symmetric` family that stopped mapping onto itself, is a drawing defect: fix the glyph. A handed mark removed as decoration goes in `LOST_HANDEDNESS` with its reason. Never re-measure to green (see below) |
-| Playwright flaky | `scripts/playwright-flaky.mjs` (`test/playwright-flaky.test.ts`), the `Flaky tests` step of `e2e-playground-chromium`, `e2e-playground-engines`, `e2e-docs` and nightly `e2e-prod` | a passed-on-retry case is annotated on the PR and fails nightly; fix the test or the page, never raise `retries`. Seen once and not pinned: `docs-site/e2e/homepage-links.spec.ts` "a sheet shows and opens the SAME plan" timed out twice on #771 (`60601be6`) with `main` green; if it does so again, pin the race first (`docs/agents/gotchas.md`) |
+| Playwright flaky | `scripts/playwright-flaky.mjs` (`test/playwright-flaky.test.ts`), the `Flaky tests` step of `e2e-playground-chromium`, `e2e-playground-engines`, `e2e-docs-shard` and nightly `e2e-prod` | a passed-on-retry case is annotated on the PR and fails nightly; fix the test or the page, never raise `retries`. Seen once and not pinned: `docs-site/e2e/homepage-links.spec.ts` "a sheet shows and opens the SAME plan" timed out twice on #771 (`60601be6`) with `main` green; if it does so again, pin the race first (`docs/agents/gotchas.md`) |
 | Property/fuzz | `escape-fuzz`, `fuzz`, `security`, `dataset` | a shrunk counterexample is pinned as a regression case; never delete a pin |
 | Public surface | `public-surface` | re-export the named type from `src/index.ts` |
 | Release compatibility | `release-compat` | a removed/narrowed input, a widened output, a removed enum member or tagged-union variant, or a key removed from a constant keyed by a set is a breaking change (an added member, variant or key is not): either restore it or add the `BREAKING: <surface>: item` waiver and plan a MAJOR. A finding the check cannot prove compatible (a reshaped member) is for a human to read; never weaken the comparison |
+
+**Recurring Playwright failures.** The advisory nightly job `flaky-issues` runs
+`scripts/playwright-flaky-issues.mjs` on this repository's E2E artifacts, excluding fork runs.
+A test that passes only on retry in three distinct workflow runs within 14 days gets a
+`flaky` issue. Its file, Playwright project and full title identify it. The issue gives the
+UTC cutoff date for that snapshot and links to up to 50 recent runs. You can rename the
+issue. Keep the hidden case marker in its body so nightly can find and update it.
+Nightly warns if it hits the limit of 150 artifact pages or 200 downloads, or if it has
+more than 20 issues to write. It skips writes if it cannot finish checking for duplicates.
+The production E2E gate still fails on a single retry pass.
+
+Use the linked runs to reproduce the race and add a regression test. Close the issue manually
+once the fix has landed and the affected test passes without a retry. Nightly never closes it
+automatically. Reopening requires three distinct retry passes after closure in the same rolling
+14-day window.
 
 **Red here, green in CI: the tools' versions.** Deflate output depends on the zlib Node was built with. The
 nodejs.org builds measured (Linux x64, Node 18 to 26) agree with CI; a Node linked to the system's zlib (often a distribution package) writes other
@@ -315,7 +384,10 @@ table literal. Record the measured tree and the patch in the baseline's header.
   `test/plan-json-malformed.test.ts`), however fast it is on Linux: a Windows runner is several times slower, and the
   default 5 s was passed there first on `main`. Read each plan once when several laws walk them. No guard reads the
   source for this, since a walk that only reads names is fast and would be named too: `check:quick` measures instead, and
-  fails a changed test file whose test takes over 1.5 s with no limit of its own (write `{ timeout: 60_000 }`). The nightly's
+  fails a changed test file whose test takes over 1.5 s with no limit of its own (write `{ timeout: 60_000 }`), or
+  half or more of the limit it was given: make that test do less before raising its limit (a Windows runner can take twice Linux's time).
+  Property tests run at a quarter of CI's count in the gate (`FC_SCALE` 0.25), so one that takes a quarter of its limit
+  here can still reach it in CI. The nightly's
   Windows summary lists tests at 70 % or more of their own limit and those on the default limit past 2.5 s.
   Each coverage shard lists test bodies and `beforeAll`, `afterAll`, `beforeEach` and `afterEach` callbacks
   at 50 % or more of their own limit, timed separately. Both summaries are advisory.

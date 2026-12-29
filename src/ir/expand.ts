@@ -19,17 +19,18 @@ import type {
   RoomNode,
   Statement,
   StripNode,
+  ZoneNode,
 } from "../ast.js";
 import { moduleBindings } from "../import.js";
 import { type Registry, setReads } from "../registry.js";
 import { beforeRoomsReader } from "../room-datums.js";
 import { clauseWordCallHint } from "../clause-order.js";
-import { roofClauseOf } from "../id-spans.js";
+import { roofClauseOf, wordSpanOf } from "../id-spans.js";
 import { scopeTrace } from "../scope-trace.js";
 import type { Frame } from "../frame.js";
 import { composeFrame, makeFrame } from "../frame.js";
-import type { Diagnostic, Span } from "../diagnostics.js";
-import type { Env, EnvFallback, Expr, Value } from "../expr.js";
+import { type Diagnostic, MAX_DIAGNOSTICS, type Span } from "../diagnostics.js";
+import type { Env, EnvFallback, EvalReport, Expr, Value } from "../expr.js";
 import { idSpanOf, noteReached, recordIdSpan } from "../id-spans.js";
 import {
   asBool,
@@ -37,7 +38,6 @@ import {
   atStackRoot,
   BUDGET_SUBSTITUTE,
   chargeSteps,
-  closest,
   currentStepSite,
   DIAGNOSTIC_STEPS,
   enterStack,
@@ -47,6 +47,8 @@ import {
   exprSpan,
   firstOverflow,
   leaveStack,
+  nameHints,
+  noteAliasSlot,
   POISON,
   resetOverflowReports,
   setEnvFallback,
@@ -124,10 +126,14 @@ interface ExpandCtx {
   frame?: Frame;
   /** The file the statements being expanded were written in (absent = compiled source). */
   file?: string;
+  /** The name that brought this file in, through calls to its own helpers. */
+  alias?: string | undefined;
   /** Grid snap, so a `place` origin lands on the module like every other coordinate. */
   snap(v: number): number;
-  /** Instance paths already taken, so `as west` twice is an error, not a silent merge. */
-  seenInstances: Set<string>;
+  /** Successful placements in source order. Their paths also guard against duplicate aliases. */
+  placements: Map<string, Frame>;
+  /** A frame with an element already pays for its instance through the geometry group. */
+  grouped: WeakSet<Frame>;
   /**
    * `while` statements that ran at least one iteration in THIS expansion, keyed by
    * {@link whileSpanKey} — shared by reference across every recursive `expandScope` call
@@ -225,6 +231,7 @@ function moduleFallback(body: Statement[], file: string | undefined, diagnostics
           // Binding statements place, draw and keep nothing, so the other sinks are never read.
           ...ectx,
           frame: undefined,
+          alias: undefined,
           file,
           executedWhiles: new Set<string>(),
           budget: { count: 0, capped: false },
@@ -289,7 +296,9 @@ function enterComponent(
     }
   } else if (comp.scope) plan = { file, comps: comp.scope, scope, up: plan };
   if (from !== global) scope.setParent = from;
-  return { scope, ctx: { ...ectx, file, plan, keepPlace: "component" } };
+  const alias =
+    file === undefined ? undefined : file === ectx.file ? ectx.alias : scopeTrace()?.importPath(ectx.alias, call.name);
+  return { scope, ctx: { ...ectx, file, alias, plan, keepPlace: "component" } };
 }
 
 /** Elements counted so far in one resolution, and whether the cap was hit (sticky: once
@@ -318,17 +327,34 @@ export function whileSpanKey(stmt: { span?: Span }, file: string | undefined): s
  * an implicit frame onto the elements it expands (see the `instance` case below).
  */
 interface ZoneFrame {
-  /** Open zones, outermost first. Empty at plan level. */
-  readonly path: readonly string[];
+  /** The first declaration at the current path. Absent at plan level. */
+  readonly current?: RZone;
+  /** Header and source file, once per written site on this storey, for compile-only advice. */
+  readonly hints: Map<ZoneNode, string | undefined>;
   /** Every zone declared so far, keyed by dotted path; first declaration wins. */
   readonly declared: Map<string, RZone>;
+  /** Where each path's `fill` was first written (RM9.80b). Empty on a plan that writes none. */
+  readonly fills: Map<string, ZoneFillSite>;
+}
+
+/** The first `fill` of a zone path: the compiled source's when `file` is absent. */
+interface ZoneFillSite {
+  span?: Span;
+  file?: string;
+  /** The later, different fills already reported, so a loop reports each written one once. */
+  readonly told: Set<string>;
 }
 
 /** A fresh, empty zone frame (plan level, nothing declared). */
-export const rootZoneFrame = (): ZoneFrame => ({ path: [], declared: new Map() });
+export const rootZoneFrame = (): ZoneFrame => ({ hints: new Map(), declared: new Map(), fills: new Map() });
 
 /** `{ zone: "a.b" }`, or `{}` at plan level — spread onto an {@link Entry}. */
-const zoneOf = (z: ZoneFrame): { zone?: string } => (z.path.length > 0 ? { zone: z.path.join(".") } : {});
+const zoneOf = (z: ZoneFrame): { zone?: string } => (z.current ? { zone: z.current.path } : {});
+
+// Keep the first declaration's label and schedule grouping even if a later block
+// adds members. Only the export needs to know that the implicit zone was reopened.
+const reopened = new WeakSet<RZone>();
+export const hasZoneBlock = (zone: RZone): boolean => !zone.instance || reopened.has(zone);
 
 /**
  * Open a nested zone named `id` on top of `frame`, recording the declaration the first
@@ -338,20 +364,70 @@ const zoneOf = (z: ZoneFrame): { zone?: string } => (z.path.length > 0 ? { zone:
  * and `describe().zones` print.
  */
 function declareZone(frame: ZoneFrame, id: string, label?: string, instance = false): ZoneFrame {
-  const path = [...frame.path, id];
-  const key = path.join(".");
+  const key = frame.current ? `${frame.current.path}.${id}` : id;
   // First declaration wins — a zone re-opened (by a loop, or written twice) merges its
   // members rather than declaring a second, identically-named group.
-  if (!frame.declared.has(key)) {
-    frame.declared.set(key, {
+  let first = frame.declared.get(key);
+  if (first) {
+    if (first.instance && !instance) reopened.add(first);
+  } else {
+    first = {
       id,
       path: key,
       ...(label !== undefined ? { label } : {}),
       // Spread, so a written `zone` carries no key at all and its IR is byte-identical.
       ...(instance ? { instance: true } : {}),
-    });
+    };
+    frame.declared.set(key, first);
   }
-  return { path, declared: frame.declared };
+  return { ...frame, current: first };
+}
+
+/**
+ * Record a `zone` block's `fill` on the path it just opened (`frame`). The first one written on a path is
+ * the whole group's, members of an earlier block included; the same colour again says nothing new, and a
+ * different one is `E_ZONE_FILL_CONFLICT` at the later value.
+ */
+function recordZoneFill(frame: ZoneFrame, stmt: ZoneNode, ectx: ExpandCtx, diagnostics: Diagnostic[]): void {
+  const zone = frame.current!;
+  // The statement step pays for this index of existing references. Count before retaining one,
+  // including one extra for capDiagnostics. A loop or a second placement shares the written header.
+  const hints = frame.hints;
+  if (hints.size <= MAX_DIAGNOSTICS && (stmt.fill ? zone.instance : wordSpanOf(stmt)) && !hints.has(stmt))
+    hints.set(stmt, ectx.file);
+  if (stmt.fill === undefined) return;
+  chargeSteps(1);
+  const key = zone.path;
+  const fill = stmt.fill.toLowerCase();
+  const first = frame.fills.get(key);
+  if (!first) {
+    zone.fill = fill;
+    frame.fills.set(key, { span: stmt.fillSpan, file: ectx.file, told: new Set() });
+    return;
+  }
+  if (zone.fill === fill) return;
+  const site = `${stmt.fillSpan?.start} ${ectx.file ?? ""}`;
+  if (first.told.has(site)) return;
+  chargeSteps(DIAGNOSTIC_STEPS);
+  first.told.add(site);
+  const d = stampProvenance(
+    {
+      severity: "error",
+      code: "E_ZONE_FILL_CONFLICT",
+      message: `This zone is already filled "${zone.fill}": one zone path has one \`fill\``,
+      span: stmt.fillSpan,
+      hints: ["delete this `fill`, or give the block an id of its own"],
+    },
+    ectx.frame,
+    ectx.file,
+  );
+  // Added after the stamp, which would file it where the later block stands: the two can be in different files.
+  const at = first.span && {
+    span: first.span,
+    message: "the zone's `fill` first written here",
+    ...(first.file !== undefined ? { file: first.file } : {}),
+  };
+  diagnostics.push({ ...d, relatedSpans: [...(at ? [at] : []), ...(d.relatedSpans ?? [])] });
 }
 
 /**
@@ -480,11 +556,11 @@ function expandScopeFrame(
 ): Entry[] {
   // Every diagnostic raised while expanding THIS body inherits the body's provenance:
   // which file its spans are measured in, and which placed instance it belongs to.
-  const diag = (d: Diagnostic) => {
+  const diag: EvalReport = (d, bodyFile) => {
     // A diagnostic is retained work: charged to the step budget, so a loop raising one per
     // iteration is stopped before its reports fill memory (`DIAGNOSTIC_STEPS`).
     chargeSteps(DIAGNOSTIC_STEPS);
-    diagnostics.push(stampProvenance(d, ectx.frame, ectx.file));
+    diagnostics.push(stampProvenance(d, ectx.frame, bodyFile === null ? undefined : (bodyFile ?? ectx.file)));
   };
   const out: Entry[] = [];
   const trace = scopeTrace();
@@ -495,14 +571,17 @@ function expandScopeFrame(
     ...zoneOf(zone),
   };
   /** Evaluate an expression against this scope's currently-visible bindings. */
-  const evalIn = (e: Expr): Value => evalExpr(e, scope.flatten(), diag);
+  const evalIn = (e: Expr, want?: "num" | "bool" | "arr"): Value => evalExpr(e, scope.flatten(), diag, 0, want);
 
   /** Count one element toward the budget; false (after ONE E_ELEMENT_LIMIT at `at`) once
    *  the cap is crossed. */
   const spend = (at: { span?: Span }): boolean => {
     const b = ectx.budget;
     if (b.capped) return false;
-    if (++b.count <= MAX_ELEMENTS) return true;
+    if (++b.count <= MAX_ELEMENTS) {
+      if (ectx.frame) ectx.grouped.add(ectx.frame);
+      return true;
+    }
     b.capped = true;
     diag({
       severity: "error",
@@ -536,41 +615,46 @@ function expandScopeFrame(
           break;
         }
         const v = evalIn(stmt.value);
-        // A function may call itself: add it to its own closure for recursion.
-        if (v.t === "fn") v.closure.set(stmt.name, v);
+        // Only a definition binds its own name for recursion. An alias shares the original
+        // function object, including the names and source captured at its definition.
+        if (v.t === "fn") {
+          if (stmt.value.t === "fnlit") {
+            v.file = ectx.file ?? null;
+            v.closure.set(stmt.name, v);
+          } else noteAliasSlot(v, stmt.name);
+        }
         scope.vars.set(stmt.name, v);
-        trace?.bind(scope, stmt.name, v, stmt.value, stmt, scope, ectx.file);
+        trace?.bind(scope, stmt.name, v, stmt.value, stmt, scope, ectx.file, ectx.alias);
         break;
       }
       case "assign": {
         const owner = scope.owner(stmt.name);
         if (!owner) {
-          const hint = closest(stmt.name, [...scope.flatten().keys()]);
           diag({
             severity: "error",
             message: `Cannot assign to undefined name "${stmt.name}" (declare it with "let" first)`,
             code: "E_ASSIGN_UNDEF",
             span: stmt.span,
-            hints: hint ? [`did you mean "${hint}"?`] : undefined,
+            hints: nameHints(stmt.name, scope.flatten(), "assign"),
           });
           break;
         }
         const v = evalIn(stmt.value);
         owner.vars.set(stmt.name, v);
-        trace?.bind(owner, stmt.name, v, stmt.value, stmt, scope, ectx.file);
+        trace?.bind(owner, stmt.name, v, stmt.value, stmt, scope, ectx.file, ectx.alias);
         break;
       }
       case "instance": {
         const comp = components.get(stmt.name);
         if (!comp) {
-          const hint = closest(stmt.name, [...components.keys()]);
+          const hints = nameHints(stmt.name, [...components.keys()]);
           const clause = clauseWordCallHint(stmt.name);
           diag({
             severity: "error",
             message: `Unknown component "${stmt.name}"`,
             code: "E_UNKNOWN_COMPONENT",
             span: stmt.span,
-            hints: hint ? [`did you mean "${hint}"?`] : clause ? [clause] : undefined,
+            hints: hints ?? (clause ? [clause] : undefined),
           });
           break;
         }
@@ -611,7 +695,7 @@ function expandScopeFrame(
           });
         }
         const { scope: childScope, ctx } = enterComponent(comp, stmt, evalIn, global, diagnostics, ectx);
-        trace?.args(childScope, comp.params, stmt, scope, ectx.file);
+        trace?.args(childScope, comp.params, stmt, scope, ectx.file, ctx.alias);
         // A LEGACY bare call is TRANSPARENT to zones as it is to coordinates and ids: it
         // splices its body into the caller verbatim, so it pushes no zone segment. Only
         // its statements' spans differ — they belong to the file the component was
@@ -626,7 +710,7 @@ function expandScopeFrame(
         // An origin that read the error value (AF3) puts every element of the instance nowhere.
         let originBad = false;
         const evalAt = (e: Expr): Value => {
-          const v = evalIn(e);
+          const v = evalIn(e, "num");
           if (v === POISON) originBad = true;
           return v;
         };
@@ -636,7 +720,7 @@ function expandScopeFrame(
         const first = out.length;
         const comp = components.get(stmt.name)!;
         const { scope: childScope, ctx } = enterComponent(comp, stmt, evalIn, global, diagnostics, ectx);
-        trace?.args(childScope, comp.params, stmt, scope, ectx.file);
+        trace?.args(childScope, comp.params, stmt, scope, ectx.file, ctx.alias);
         // **A `place`d instance IS a zone.** `as west` already names an addressable group
         // of elements with its own id namespace, which is exactly what a `zone` block
         // declares — so the instance pushes its own segment onto the zone frame and every
@@ -663,11 +747,17 @@ function expandScopeFrame(
             declareZone(zone, stmt.alias, undefined, true),
           ),
         );
+        // Only a frame without a group adds a new summary row. Pay for that
+        // row and both repeated names before returning to the enclosing loop.
+        if (!ectx.grouped.has(child)) {
+          stepSite(stmt.span, ectx.file, ectx.frame);
+          chargeSteps(1 + child.prefix.length + child.component.length);
+        }
         if (originBad) for (let i = first; i < out.length; i++) out[i]!.poisoned = true;
         break;
       }
       case "for": {
-        const it = evalIn(stmt.iter);
+        const it = evalIn(stmt.iter, "arr");
         // Already diagnosed: by the stack budget, or where the error value came from (AF3).
         if (it === BUDGET_SUBSTITUTE || it === POISON) {
           if (it === POISON && ectx.errorValue) ectx.errorValue.skipped = true;
@@ -688,13 +778,13 @@ function expandScopeFrame(
           chargeSteps(1);
           const child = new Scope(scope);
           child.vars.set(stmt.varName, item);
-          trace?.bind(child, stmt.varName, item, stmt.iter, stmt, scope, ectx.file);
+          trace?.bind(child, stmt.varName, item, stmt.iter, stmt, scope, ectx.file, ectx.alias);
           pushAll(out, expandScope(stmt.body, child, global, components, diagnostics, depth, ectx, zone));
         }
         break;
       }
       case "if": {
-        const cv = evalIn(stmt.cond);
+        const cv = evalIn(stmt.cond, "bool");
         // An error-valued condition (AF3) expands neither branch: either would be a guess.
         if (cv === POISON) {
           if (ectx.errorValue) ectx.errorValue.skipped = true;
@@ -713,7 +803,7 @@ function expandScopeFrame(
           // Each test of the condition starts an iteration (one step, at the loop).
           stepSite(stmt.span, ectx.file, ectx.frame);
           chargeSteps(1);
-          const cv = evalIn(stmt.cond);
+          const cv = evalIn(stmt.cond, "bool");
           if (cv === POISON && ectx.errorValue) ectx.errorValue.skipped = true;
           if (!asBool(cv, diag, exprSpan(stmt.cond))) break; // POISON reads false
           if (n++ >= MAX_ITERATIONS) {
@@ -766,19 +856,9 @@ function expandScopeFrame(
         // The body is expanded against the *same* Scope, so a `let`/`set` written inside a
         // zone behaves exactly as it would with the braces deleted — that is what makes
         // the byte-identity law (`test/zones.test.ts`) total rather than approximate.
-        pushAll(
-          out,
-          expandScope(
-            stmt.body,
-            scope,
-            global,
-            components,
-            diagnostics,
-            depth,
-            ectx,
-            declareZone(zone, stmt.id, stmt.label),
-          ),
-        );
+        const opened = declareZone(zone, stmt.id, stmt.label);
+        recordZoneFill(opened, stmt, ectx, diagnostics);
+        pushAll(out, expandScope(stmt.body, scope, global, components, diagnostics, depth, ectx, opened));
         break;
       }
       case "keep":
@@ -800,6 +880,10 @@ function expandScopeFrame(
       default:
         // An element: snapshot the scope's visible bindings + active set-defaults.
         if (!spend(stmt)) break;
+        // Reserve the declaration, unit, owner and group entries, export id, one
+        // possible miss and a slot/mark in each of at most three explicit reports
+        // (default, validation and taste). The source reason is shared.
+        if (stmt.expectation) chargeSteps(5 + DIAGNOSTIC_STEPS + 3 * 2);
         out.push({
           node: stmt,
           env: scope.flatten(),
@@ -818,13 +902,13 @@ function expandScopeFrame(
  * report stands, and the keep is dropped rather than measured against the substitute value the
  * evaluator returns (ADR 0033).
  */
-export function keepValueOf(e: Expr, env: () => Env, diag: (d: Diagnostic) => void): number | undefined {
+export function keepValueOf(e: Expr, env: () => Env, diag: EvalReport): number | undefined {
   let raised = false;
-  const report = (d: Diagnostic): void => {
+  const report: EvalReport = (d, bodyFile) => {
     raised = true;
-    diag(d);
+    diag(d, bodyFile);
   };
-  const x = evalExpr(e, env(), report);
+  const x = evalExpr(e, env(), report, 0, "num");
   const v = asNum(x, report, exprSpan(e));
   // The error value (AF3) was diagnosed where it came from, a `let` the keep reads.
   return raised || x === POISON ? undefined : v;
@@ -886,13 +970,12 @@ function placeFrame(
 ): Frame | null {
   const comp = components.get(stmt.name);
   if (!comp) {
-    const hint = closest(stmt.name, [...components.keys()]);
     diag({
       severity: "error",
       message: `Unknown component "${stmt.name}"`,
       code: "E_UNKNOWN_COMPONENT",
       span: stmt.span,
-      hints: hint ? [`did you mean "${hint}"?`] : undefined,
+      hints: nameHints(stmt.name, [...components.keys()]),
     });
     return null;
   }
@@ -914,7 +997,7 @@ function placeFrame(
     });
   }
   const path = ectx.frame?.prefix ? `${ectx.frame.prefix}.${stmt.alias}` : stmt.alias;
-  if (ectx.seenInstances.has(path)) {
+  if (ectx.placements.has(path)) {
     diag({
       severity: "error",
       message: `Instance name "${path}" is already used — every \`place … as <name>\` must be unique (it is the id namespace)`,
@@ -923,7 +1006,6 @@ function placeFrame(
     });
     return null;
   }
-  ectx.seenInstances.add(path);
   const num = (e: Expr): number => ectx.snap(asNum(evalIn(e), diag, exprSpan(e)));
   const local = makeFrame({
     origin: { x: num(stmt.at.x), y: num(stmt.at.y) },
@@ -934,7 +1016,9 @@ function placeFrame(
     ...(stmt.span ? { span: stmt.span } : {}),
     ...(ectx.file !== undefined ? { file: ectx.file } : {}),
   });
-  return ectx.frame ? { ...composeFrame(ectx.frame, local), parent: ectx.frame, local } : local;
+  const frame = ectx.frame ? { ...composeFrame(ectx.frame, local), parent: ectx.frame, local } : local;
+  ectx.placements.set(path, frame);
+  return frame;
 }
 
 /** The relational direction a strip's fill direction is: each room stands that side of the one before. */
@@ -951,7 +1035,7 @@ const STRIP_REL = { right: "right-of", left: "left-of", down: "below", up: "abov
  */
 function stripRooms(
   strip: StripNode,
-  evalIn: (e: Expr) => Value,
+  evalIn: (e: Expr, want: "num") => Value,
   diag: (d: Diagnostic) => void,
   /** Receives each room whose position or size read the error value (`POISON`, AF3). */
   bad: Set<RoomNode>,
@@ -960,7 +1044,7 @@ function stripRooms(
 ): RoomNode[] {
   let hit = false;
   const num = (e: Expr): number => {
-    const v = evalIn(e);
+    const v = evalIn(e, "num");
     if (v === POISON) hit = true;
     return asNum(v, diag, exprSpan(e));
   };

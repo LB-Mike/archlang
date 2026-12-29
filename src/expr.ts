@@ -13,9 +13,10 @@
  */
 
 import type { Token, TokenType } from "./lexer.js";
-import { lex } from "./lexer.js";
+import { describeToken as describe, lex } from "./lexer.js";
 import { TOKEN_TEXT } from "./grammar/tokens.js";
 import type { Diagnostic, Span } from "./diagnostics.js";
+import { decimalOp, writtenDecimal } from "./decimal-reading.js";
 import { type Dim, DIM_COUNT, DIM_LENGTH, dimProduct, dimSum, mayBe } from "./dimension.js";
 
 /** Binary operators, by category (arithmetic, comparison, equality, logical). */
@@ -62,13 +63,24 @@ export type Value =
   | { t: "bool"; v: boolean }
   | { t: "str"; v: string }
   | { t: "arr"; v: Value[] }
-  /** A user value-function (closure): captures the bindings visible where it
-   *  was defined. */
-  | { t: "fn"; params: string[]; body: Expr; closure: Env }
+  /** A user value-function captures its defining scope and source. Null names the entry file. */
+  | { t: "fn"; params: string[]; body: Expr; closure: Env; file: string | null }
   /** A built-in function, dispatched by name through the frozen builtins map. */
   | { t: "builtin"; name: string };
 
 export type Env = Map<string, Value>;
+
+// Before RM9.635 each distinct alias absent from the defining scope enlarged the closure
+// copied by every subsequent call. Keep that exact charge, including at MAX_EVAL_STEPS,
+// without making the alias visible to the function. The charged let owns the set entry.
+const aliasSlots = new WeakMap<Value, Set<string>>();
+
+export function noteAliasSlot(fn: Extract<Value, { t: "fn" }>, name: string): void {
+  if (fn.closure.has(name)) return;
+  const slots = aliasSlots.get(fn);
+  if (slots) slots.add(name);
+  else aliasSlots.set(fn, new Set([name]));
+}
 
 /**
  * Where a name an {@link Env} does NOT bind is looked up before it is reported unknown: an
@@ -140,20 +152,17 @@ export function exprSpan(e: Expr): Span | undefined {
 
 /** Human-readable type name for diagnostics. */
 export function typeName(v: Value): string {
-  switch (v.t) {
-    case "num":
-      return "number";
-    case "bool":
-      return "boolean";
-    case "str":
-      return "string";
-    case "arr":
-      return "array";
-    case "fn":
-    case "builtin":
-      return "function";
-  }
+  return VALUE_TYPES[v.t];
 }
+
+const VALUE_TYPES = {
+  num: "number",
+  bool: "boolean",
+  str: "string",
+  arr: "array",
+  fn: "function",
+  builtin: "function",
+};
 
 /** The one diagnostic for a number that left the finite range (overflow to ±Infinity or a
  *  NaN). The number domain is CLOSED: every producer substitutes 0 beside this diagnostic, so
@@ -221,25 +230,16 @@ export function asStr(v: Value): string {
   // allocate past the budget (1,100 references to a 1 Mi-character string threw
   // `RangeError: Invalid string length`). A string, number or boolean allocates nothing
   // new of any size.
-  if (v.t === "arr") chargeSteps(printedLength(v));
-  return printValue(v);
+  if (v.t !== "arr") return printScalar(v);
+  chargeSteps(printedLength(v.v));
+  return printValue(v.v);
 }
 
-/** A scalar's printed form (anything but an array). */
-function printScalar(v: Value): string {
-  switch (v.t) {
-    case "str":
-      return v.v;
-    case "num":
-      return fmtNum(v.v);
-    case "bool":
-      return v.v ? "true" : "false";
-    case "arr":
-      return ""; // unreachable: arrays are walked by the callers
-    case "fn":
-    case "builtin":
-      return "<function>";
-  }
+/** Only scalars reach this point, including references inside an interpolated array. */
+function printScalar(v: Exclude<Value, { t: "arr" }>): string {
+  if (v.t === "num") return fmtNum(v.v);
+  if (v.t === "str") return v.v;
+  return v.t === "bool" ? String(v.v) : "<function>";
 }
 
 /**
@@ -249,10 +249,9 @@ function printScalar(v: Value): string {
  * Maximum call stack size exceeded` out of `compile()`. Depth costs nothing here but its
  * items, which {@link printedLength} has already charged.
  */
-function printValue(v: Value): string {
-  if (v.t !== "arr") return printScalar(v);
+function printValue(items: Value[]): string {
   const out: string[] = ["["];
-  const stack: { items: Value[]; i: number }[] = [{ items: v.v, i: 0 }];
+  const stack: { items: Value[]; i: number }[] = [{ items, i: 0 }];
   while (stack.length > 0) {
     const top = stack[stack.length - 1]!;
     if (top.i >= top.items.length) {
@@ -276,17 +275,16 @@ function printValue(v: Value): string {
  * over (whose printed form doubles per level) is stopped by the walk before any length is
  * summed.
  */
-function printedLength(v: Value): number {
-  if (v.t !== "arr") return printScalar(v).length;
+function printedLength(values: Value[]): number {
   let n = 0;
-  const stack: Value[][] = [v.v];
+  const stack: Value[][] = [values];
   while (stack.length > 0) {
     const items = stack.pop()!;
     chargeSteps(items.length);
-    n += 2 + 2 * Math.max(0, items.length - 1);
+    n += 2 * Math.max(1, items.length); // brackets plus a two-character separator between items
     for (const x of items) {
       if (x.t === "arr") stack.push(x.v);
-      else n += x.t === "str" ? x.v.length : printScalar(x).length;
+      else n += printScalar(x).length;
     }
   }
   return n;
@@ -317,7 +315,7 @@ export interface ExprTokens {
 
 // Binary-operator precedence, lowest binds loosest. Range (`..`) sits between
 // comparison and additive and is handled specially (it builds a `range` node).
-const BIN_PREC: Partial<Record<TokenType, number>> = {
+const BIN_PREC = {
   or: 1,
   and: 2,
   eq: 3,
@@ -331,22 +329,7 @@ const BIN_PREC: Partial<Record<TokenType, number>> = {
   star: 7,
   slash: 7,
   percent: 7,
-};
-const BIN_OP: Partial<Record<TokenType, BinOp>> = {
-  or: "||",
-  and: "&&",
-  eq: "==",
-  ne: "!=",
-  lt: "<",
-  gt: ">",
-  le: "<=",
-  ge: ">=",
-  plus: "+",
-  minus: "-",
-  star: "*",
-  slash: "/",
-  percent: "%",
-};
+} satisfies Partial<Record<TokenType, number>>;
 const RANGE_PREC = 5;
 
 /**
@@ -445,11 +428,13 @@ function parseBin(ts: ExprTokens, minPrec: number, opts?: ParseExprOpts): Expr {
       continue;
     }
     if (t.type === "percent" && opts?.noModulo) break;
-    const prec = BIN_PREC[t.type];
+    // The same token spellings guide both operand diagnostics and evaluation.
+    const key = t.type as keyof typeof BIN_PREC;
+    const prec = BIN_PREC[key];
     if (prec === undefined || prec < minPrec) break;
     ts.next();
     const right = parseBin(ts, prec + 1, opts);
-    left = sealed(ts, { t: "bin", op: BIN_OP[t.type]!, l: left, r: right, span: spanTo() } as Expr, [left, right]);
+    left = sealed(ts, { t: "bin", op: TOKEN_TEXT[key], l: left, r: right, span: spanTo() } as Expr, [left, right]);
   }
   return left;
 }
@@ -458,7 +443,7 @@ function parseUnary(ts: ExprTokens): Expr {
   const t = ts.peek();
   if (t.type === "minus" || t.type === "plus" || t.type === "bang") {
     ts.next();
-    const op = t.type === "minus" ? "-" : t.type === "plus" ? "+" : "!";
+    const op = TOKEN_TEXT[t.type];
     if (exprDepth >= MAX_NEST_DEPTH) tooDeep(ts);
     exprDepth++;
     try {
@@ -503,7 +488,7 @@ function parseAtom(ts: ExprTokens): Expr {
   }
   if (t.type === "string") {
     ts.next();
-    return parseTemplate(t.raw ?? "", t.start + 1, ts);
+    return parseTemplate(t, ts);
   }
   if (t.type === "lbracket") {
     ts.next();
@@ -613,7 +598,9 @@ function parseIfExpr(ts: ExprTokens): Expr {
 
 /** Parse a string's raw inner source into a template: literal segments split on
  *  unescaped `{…}` interpolations. Literal braces are `\{` / `\}`. */
-function parseTemplate(raw: string, baseOffset: number, outer: ExprTokens): Expr {
+function parseTemplate(token: Token, outer: ExprTokens): Expr {
+  const raw = token.raw ?? "";
+  const baseOffset = token.start + 1;
   const parts: (string | Expr)[] = [];
   let lit = "";
   let i = 0;
@@ -628,7 +615,6 @@ function parseTemplate(raw: string, baseOffset: number, outer: ExprTokens): Expr
     if (c === "{") {
       let j = i + 1;
       let depth = 1;
-      let inner = "";
       while (j < raw.length) {
         const d = raw[j];
         if (d === "{") depth++;
@@ -636,7 +622,6 @@ function parseTemplate(raw: string, baseOffset: number, outer: ExprTokens): Expr
           depth--;
           if (depth === 0) break;
         }
-        inner += d;
         j++;
       }
       if (depth !== 0) outer.fail('Unterminated "{" interpolation in string');
@@ -644,20 +629,20 @@ function parseTemplate(raw: string, baseOffset: number, outer: ExprTokens): Expr
         parts.push(lit);
         lit = "";
       }
-      const lr = lex(inner, true);
+      const shift = baseOffset + i + 1;
+      const lr = lex(raw.slice(i + 1, j), true);
       // A lexical error with its own code (`E_NON_FINITE`, the literal already replaced by 0)
       // is reported like it is outside a string, at its span in the original source; any other
       // lexical error is fatal for the string.
-      const soft = lr.errors.filter((le) => le.code !== undefined);
-      const hard = lr.errors.find((le) => le.code === undefined);
-      for (const le of soft) {
-        const at = { start: le.span.start + baseOffset + i + 1, end: le.span.end + baseOffset + i + 1 };
-        if (outer.report) outer.report(le.code!, le.message, at);
-        else outer.fail(le.message);
+      let hard: string | undefined;
+      for (const { code, message, span } of lr.errors) {
+        if (code === undefined) hard ??= message;
+        else if (outer.report) outer.report(code, message, { start: span.start + shift, end: span.end + shift });
+        else outer.fail(message);
       }
-      // After the soft ones, so a string holding both a coded and an uncoded error reports both.
-      if (hard) outer.fail(hard.message);
-      const its = tokensOver(lr.tokens, baseOffset + i + 1, outer);
+      // A string holding both a coded and an uncoded error reports both.
+      if (hard !== undefined) outer.fail(hard);
+      const its = tokensOver(lr.tokens, shift, outer);
       const ex = parseExpr(its);
       if (its.peek().type !== "eof") outer.fail(`Unexpected ${describe(its.peek())} in interpolation`);
       parts.push(ex);
@@ -671,7 +656,7 @@ function parseTemplate(raw: string, baseOffset: number, outer: ExprTokens): Expr
   if (lit || parts.length === 0) parts.push(lit);
   return sealed(
     outer,
-    { t: "str", parts, span: { start: baseOffset - 1, end: baseOffset + raw.length + 1 } } as Expr,
+    { t: "str", parts, span: { start: token.start, end: token.end } } as Expr,
     parts.map((p) => (typeof p === "string" ? undefined : p)),
   );
 }
@@ -681,14 +666,16 @@ function parseTemplate(raw: string, baseOffset: number, outer: ExprTokens): Expr
 function tokensOver(toks: Token[], shift: number, outer: ExprTokens): ExprTokens {
   let pos = 0;
   // A lexed token list always ends with EOF, so the clamped index is present.
-  const at = (o = 0) => toks[Math.min(pos + o, toks.length - 1)]!;
-  const shifted = (t: Token): Token => ({ ...t, start: t.start + shift, end: t.end + shift });
+  const shifted = (i: number): Token => {
+    const t = toks[Math.min(i, toks.length - 1)]!;
+    return { ...t, start: t.start + shift, end: t.end + shift };
+  };
   return {
-    peek: (o = 0) => shifted(at(o)),
-    next: () => shifted(toks[Math.min(pos++, toks.length - 1)]!),
+    peek: (o = 0) => shifted(pos + o),
+    next: () => shifted(pos++),
     fail: (msg) => outer.fail(msg),
     ...(outer.failExpected ? { failExpected: (msg: string, e: readonly string[]) => outer.failExpected!(msg, e) } : {}),
-    ...(outer.report ? { report: outer.report } : {}),
+    report: outer.report,
   };
 }
 
@@ -1022,11 +1009,19 @@ export function setBuiltinDispatch(fn: typeof builtinDispatch): void {
   builtinDispatch = fn;
 }
 
+/** A function body supplies its defining file (null for the entry file). Everywhere else
+ *  the reporter inherits the statement's file. Keep the original sink for nested calls. */
+export type EvalReport = ((d: Diagnostic, bodyFile?: string | null) => void) & { sink?: EvalReport };
+
+/** An unconstrained value can itself be a function, e.g. a function argument or alias. */
+type ValueHint = "value" | "num" | "arr" | "bool";
+type HintTarget = ValueHint | "fn" | "assign";
+
 /** Evaluate an expression to a {@link Value}. Errors (unknown ref, type
  *  mismatch, division by zero, bad index, arity, recursion) emit a diagnostic
  *  and yield a safe default so resolution can continue and report everything.
  *  `depth` bounds function-call nesting; callers pass 0. */
-export function evalExpr(e: Expr, env: Env, onError: (d: Diagnostic) => void, depth = 0): Value {
+export function evalExpr(e: Expr, env: Env, onError: EvalReport, depth = 0, want: ValueHint = "value"): Value {
   // One step per node evaluated (see `MAX_EVAL_STEPS`), taken before any stack unit.
   chargeSteps(1);
   // See `MAX_STACK_UNITS`: nested evaluation shares one stack budget with expansion.
@@ -1044,6 +1039,7 @@ export function evalExpr(e: Expr, env: Env, onError: (d: Diagnostic) => void, de
   try {
     switch (e.t) {
       case "num":
+        writtenDecimal(e.value);
         return e.unit ? { t: "num", v: e.value, d: DIM_LENGTH } : { t: "num", v: e.value };
       case "bool":
         return { t: "bool", v: e.value };
@@ -1074,7 +1070,7 @@ export function evalExpr(e: Expr, env: Env, onError: (d: Diagnostic) => void, de
         return { t: "arr", v: items };
       }
       case "fnlit":
-        return { t: "fn", params: e.params, body: e.body, closure: env };
+        return { t: "fn", params: e.params, body: e.body, closure: env, file: null };
       case "ref": {
         const v = lookup(env, e.name);
         if (v === undefined) {
@@ -1085,20 +1081,19 @@ export function evalExpr(e: Expr, env: Env, onError: (d: Diagnostic) => void, de
             const d = datumReader(e.name, e.span, onError);
             if (d !== undefined) return d;
           }
-          const hint = closest(e.name, [...env.keys()]);
           onError({
             severity: "error",
             message: `Unknown name "${e.name}"`,
             code: "E_UNKNOWN_REF",
             span: e.span,
-            hints: hint ? [`did you mean "${hint}"?`] : undefined,
+            hints: nameHints(e.name, env, want),
           });
           return POISON; // error value: E_UNKNOWN_REF
         }
         return v;
       }
       case "unary": {
-        const x = evalExpr(e.e, env, onError, depth);
+        const x = evalExpr(e.e, env, onError, depth, e.op === "!" ? "bool" : "num");
         if (x === POISON) return POISON; // error value: passed on
         if (e.op === "!") {
           const b = asBool(x, onError, e.span);
@@ -1113,9 +1108,9 @@ export function evalExpr(e: Expr, env: Env, onError: (d: Diagnostic) => void, de
       case "bin":
         return evalBin(e, env, onError, depth);
       case "range": {
-        const lv = evalExpr(e.lo, env, onError, depth);
+        const lv = evalExpr(e.lo, env, onError, depth, "num");
         const lo = asNum(lv, onError, e.span);
-        const hv = evalExpr(e.hi, env, onError, depth);
+        const hv = evalExpr(e.hi, env, onError, depth, "num");
         const hi = asNum(hv, onError, e.span);
         // error value: E_TYPE, passed on
         if (lv === POISON || hv === POISON || lv.t !== "num" || hv.t !== "num") return POISON;
@@ -1137,8 +1132,8 @@ export function evalExpr(e: Expr, env: Env, onError: (d: Diagnostic) => void, de
         return { t: "arr", v: items };
       }
       case "index": {
-        const base = evalExpr(e.base, env, onError, depth);
-        const iv = evalExpr(e.idx, env, onError, depth);
+        const base = evalExpr(e.base, env, onError, depth, "arr");
+        const iv = evalExpr(e.idx, env, onError, depth, "num");
         const i = asNum(iv, onError, e.span);
         if (base === BUDGET_SUBSTITUTE) return NUM0;
         if (base === POISON || iv === POISON || iv.t !== "num") return POISON; // error value: E_TYPE, passed on
@@ -1166,27 +1161,33 @@ export function evalExpr(e: Expr, env: Env, onError: (d: Diagnostic) => void, de
         return base.v[k]!;
       }
       case "if": {
-        const cv = evalExpr(e.cond, env, onError, depth);
+        const cv = evalExpr(e.cond, env, onError, depth, "bool");
         // An error-valued condition chooses no branch: either would be a guess.
         if (cv === POISON) return POISON; // error value: passed on
         const c = asBool(cv, onError, e.span);
-        return notBool(cv) ? POISON : evalExpr(c ? e.then : e.else, env, onError, depth); // error value: E_TYPE
+        return notBool(cv) ? POISON : evalExpr(c ? e.then : e.else, env, onError, depth, want); // error value: E_TYPE
       }
       case "call":
-        return evalCall(e, env, onError, depth);
+        return evalCall(e, env, onError, depth, want);
     }
   } finally {
     leaveStack(EVAL_UNITS);
   }
 }
 
-function evalCall(e: Extract<Expr, { t: "call" }>, env: Env, onError: (d: Diagnostic) => void, depth: number): Value {
+function evalCall(
+  e: Extract<Expr, { t: "call" }>,
+  env: Env,
+  onError: EvalReport,
+  depth: number,
+  want: ValueHint,
+): Value {
   // A loop, not `.map`: each nested call would otherwise cost two extra stack frames, and
   // the stack is what bounds nested evaluation (see `MAX_EVAL_NEST`).
   const args: Value[] = [];
   for (const a of e.args) args.push(evalExpr(a, env, onError, depth));
   const callee = lookup(env, e.callee);
-  if (callee && callee.t === "fn") {
+  if (callee?.t === "fn") {
     if (args.length !== callee.params.length) {
       onError({
         severity: "error",
@@ -1205,7 +1206,7 @@ function evalCall(e: Extract<Expr, { t: "call" }>, env: Env, onError: (d: Diagno
       return POISON; // error value: E_CALL_DEPTH
     }
     // The closure is copied per call: a binding copied is a step (see `MAX_EVAL_STEPS`).
-    chargeSteps(callee.closure.size);
+    chargeSteps(callee.closure.size + (aliasSlots.get(callee)?.size ?? 0));
     const callEnv: Env = new Map(callee.closure);
     // A function written in an imported component's body keeps the body's fallback.
     const fallback = fallbacks.get(callee.closure);
@@ -1214,20 +1215,22 @@ function evalCall(e: Extract<Expr, { t: "call" }>, env: Env, onError: (d: Diagno
     callee.params.forEach((p, i) => {
       callEnv.set(p, args[i] ?? POISON); // error value: E_ARITY
     });
+    // Only the body switches files. Go straight to the sink so a recursive call neither
+    // builds a chain of reporters nor lets an outer function replace the innermost file.
+    const sink = onError.sink ?? onError;
+    const bodyError = (d: Diagnostic) => sink(d, callee.file);
+    bodyError.sink = sink;
     // The arguments above were evaluated under the caller's datum reader; the body reads no
     // datum (it would bind room names at the call site), so it runs under the body reader.
-    if (datumReader !== undefined && bodyReader !== undefined) {
-      const outer = datumReader;
-      datumReader = bodyReader(e.callee);
-      try {
-        return evalExpr(callee.body, callEnv, onError, depth + 1);
-      } finally {
-        datumReader = outer;
-      }
+    const outer = datumReader;
+    if (outer && bodyReader) datumReader = bodyReader(e.callee);
+    try {
+      return evalExpr(callee.body, callEnv, bodyError, depth + 1, want);
+    } finally {
+      datumReader = outer;
     }
-    return evalExpr(callee.body, callEnv, onError, depth + 1);
   }
-  if (callee && callee.t === "builtin" && builtinDispatch) {
+  if (callee?.t === "builtin" && builtinDispatch) {
     // A built-in fed the error value, or one that raises an ERROR about its own arguments,
     // yields it. Only an error: the error value is held only by a plan that already fails.
     for (const a of args) if (a === POISON) return POISON; // error value: passed on
@@ -1243,13 +1246,14 @@ function evalCall(e: Extract<Expr, { t: "call" }>, env: Env, onError: (d: Diagno
     );
     return raised ? POISON : r; // error value: E_ARITY, E_DOMAIN, E_TYPE, E_UNKNOWN_FN (src/builtins.ts)
   }
-  const hint = closest(e.callee, [...env.keys()]);
+  if (callee === POISON) return POISON; // error value: passed on
+  const known = callee && callee !== BUDGET_SUBSTITUTE;
   onError({
     severity: "error",
-    message: `Unknown function "${e.callee}"`,
+    message: known ? `"${e.callee}" is not a function (got ${typeName(callee)})` : `Unknown function "${e.callee}"`,
     code: "E_UNKNOWN_FN",
     span: e.span,
-    hints: hint ? [`did you mean "${hint}"?`] : undefined,
+    hints: nameHints(e.callee, env, "fn"),
   });
   return POISON; // error value: E_UNKNOWN_FN
 }
@@ -1308,11 +1312,11 @@ function evalBin(e: Extract<Expr, { t: "bin" }>, env: Env, onError: (d: Diagnost
   // An error-valued operand makes the result the error value (`POISON`), with no report of
   // its own; both operands are still evaluated as before, so each root cause is reported.
   if (op === "&&" || op === "||") {
-    const lv = evalExpr(e.l, env, onError, depth);
+    const lv = evalExpr(e.l, env, onError, depth, "bool");
     const l = asBool(lv, onError, e.span);
     if (op === "&&" && !l) return notBool(lv) ? POISON : { t: "bool", v: false }; // error value: E_TYPE
     if (op === "||" && l) return { t: "bool", v: true };
-    const rv = evalExpr(e.r, env, onError, depth);
+    const rv = evalExpr(e.r, env, onError, depth, "bool");
     const r = asBool(rv, onError, e.span);
     return notBool(lv) || notBool(rv) ? POISON : { t: "bool", v: r }; // error value: E_TYPE
   }
@@ -1325,9 +1329,9 @@ function evalBin(e: Extract<Expr, { t: "bin" }>, env: Env, onError: (d: Diagnost
     return { t: "bool", v: op === "==" ? eq : !eq };
   }
   // Remaining operators are numeric (comparisons and arithmetic).
-  const lv = evalExpr(e.l, env, onError, depth);
+  const lv = evalExpr(e.l, env, onError, depth, "num");
   const l = asNum(lv, onError, e.span);
-  const rv = evalExpr(e.r, env, onError, depth);
+  const rv = evalExpr(e.r, env, onError, depth, "num");
   const r = asNum(rv, onError, e.span);
   // error value: E_TYPE, passed on
   if (lv === POISON || rv === POISON || lv.t !== "num" || rv.t !== "num") return POISON;
@@ -1341,16 +1345,16 @@ function evalBin(e: Extract<Expr, { t: "bin" }>, env: Env, onError: (d: Diagnost
     case ">=":
       return { t: "bool", v: l >= r };
     case "+":
-      return finiteNum(l + r, e, onError, dimSum(lv.d, rv.d));
+      return finiteNum(decimalOp(op, l, r, l + r), e, onError, dimSum(lv.d, rv.d));
     case "-":
-      return finiteNum(l - r, e, onError, dimSum(lv.d, rv.d));
+      return finiteNum(decimalOp(op, l, r, l - r), e, onError, dimSum(lv.d, rv.d));
     case "*":
       // A binding times itself (`W*W`) says so on the value it makes, so a length that reads it
       // can report the square (`W_AREA_AS_LENGTH`, AF10 step 2): two more fields on the one object the
       // product allocates in any case, so it costs no step and every step count stays as it was.
       if (e.l.t === "ref" && e.r.t === "ref" && e.l.name === e.r.name)
-        return finiteNum(l * r, e, onError, dimProduct(lv.d, rv.d, 1), e.l.name, lv);
-      return finiteNum(l * r, e, onError, dimProduct(lv.d, rv.d, 1));
+        return finiteNum(decimalOp(op, l, r, l * r), e, onError, dimProduct(lv.d, rv.d, 1), e.l.name, lv);
+      return finiteNum(decimalOp(op, l, r, l * r), e, onError, dimProduct(lv.d, rv.d, 1));
     case "/":
     case "%":
       if (r === 0) {
@@ -1363,7 +1367,7 @@ function evalBin(e: Extract<Expr, { t: "bin" }>, env: Env, onError: (d: Diagnost
         return POISON; // error value: E_DIV_ZERO
       }
       return finiteNum(
-        op === "/" ? l / r : l % r,
+        decimalOp(op, l, r, op === "/" ? l / r : l % r),
         e,
         onError,
         op === "/" ? dimProduct(lv.d, rv.d, -1) : dimSum(lv.d, rv.d),
@@ -1373,31 +1377,15 @@ function evalBin(e: Extract<Expr, { t: "bin" }>, env: Env, onError: (d: Diagnost
   }
 }
 
-function describe(t: Token): string {
-  if (t.type === "eof") return "end of input";
-  if (t.type === "string") return `string ${JSON.stringify(t.value)}`;
-  return `"${t.value}"`;
+/** Format a name suggestion only when a candidate fits the site. */
+export function nameHints(name: string, candidates: string[] | Env, want?: HintTarget): string[] | undefined {
+  const hint = closest(name, candidates, want);
+  return hint ? [`did you mean "${hint}"?`] : undefined;
 }
 
 /** Nearest candidate within a small edit distance, for "did you mean" hints. */
-export function closest(name: string, candidates: string[]): string | null {
-  // The edit-distance search is |name| x |candidate| cells per candidate: each cell is an
-  // evaluation step (`MAX_EVAL_STEPS`), so a hint raised in a runaway loop is paid for.
-  let cells = 0;
-  for (const c of candidates) cells += (name.length + 1) * (c.length + 1);
-  chargeSteps(cells);
-  let best: string | null = null;
-  let bestDist = Infinity;
-  for (const c of candidates) {
-    const d = levenshtein(name, c);
-    if (d < bestDist) {
-      bestDist = d;
-      best = c;
-    }
-  }
-  // Only suggest when reasonably close (≤ 2 edits, or ≤ a third of the length).
-  const limit = Math.max(2, Math.floor(name.length / 3));
-  return best !== null && bestDist <= limit ? best : null;
+export function closest(name: string, candidates: string[] | Env, want: HintTarget = "fn"): string | null {
+  return nearest(name, candidates, Math.max(2, Math.floor(name.length / 3)) + 1, want)?.word ?? null;
 }
 
 /**
@@ -1418,30 +1406,51 @@ export function spelling(
   exclude?: string,
   budget?: { steps: number },
 ): { word: string; unique: boolean } | null {
-  const limit = Math.floor(name.length * 0.4) + 1;
-  if (budget && budget.steps < candidates.length) return null;
-  chargeSteps(candidates.length);
-  if (budget) budget.steps -= candidates.length;
-  if (candidates.includes(name)) return null;
+  if (!pay(budget, candidates.length) || candidates.includes(name)) return null;
   const near = [...new Set(candidates)].filter(
     (c) =>
       c !== exclude &&
       Math.abs(c.length - name.length) <= Math.max(2, Math.floor(name.length * 0.34)) &&
       (c.length >= 3 || c.toLowerCase() === name.toLowerCase()),
   );
-  let cells = 0;
-  for (const c of near) cells += (name.length + 1) * (c.length + 1);
-  if (budget && budget.steps < cells) return null;
-  chargeSteps(cells);
-  if (budget) budget.steps -= cells;
+  return nearest(name, near, Math.floor(name.length * 0.4) + 1, undefined, budget);
+}
+
+/** Charge the optional hint budget and the evaluator together. */
+function pay(budget: { steps: number } | undefined, n: number) {
+  if (budget && budget.steps < n) return false;
+  chargeSteps(n);
+  if (budget) budget.steps -= n;
+  return true;
+}
+
+/** Both rules keep the first closest candidate strictly below the limit. A tie at
+ *  the limit also disqualifies an automatic fix under the closed-set rule. */
+function nearest(
+  name: string,
+  candidates: string[] | Env,
+  limit: number,
+  want?: HintTarget,
+  budget?: { steps: number },
+) {
+  // Charge even the names ruled out by type, before allocating a distance row.
+  const names = () => (Array.isArray(candidates) ? candidates : candidates.keys());
+  let columns = 0;
+  for (const c of names()) columns += c.length + 1;
+  const cells = columns * (name.length + 1);
+  if (!pay(budget, cells)) return null;
   let best: string | null = null;
   let bestDist = limit;
   let within = 0;
-  for (const c of near) {
-    const d = indelDistance(name.toLowerCase(), c.toLowerCase());
-    if (d > limit) continue;
-    // A candidate at the limit itself is no suggestion, but it is near enough to doubt one.
-    within++;
+  for (const c of names()) {
+    if (!Array.isArray(candidates)) {
+      const v = candidates.get(c)!;
+      if (c === name || v === POISON || v === BUDGET_SUBSTITUTE) continue;
+      const kind = v.t === "builtin" ? "fn" : v.t;
+      if (want === "assign" ? kind === "fn" : want !== "value" && kind !== want) continue;
+    }
+    const d = want ? editDistance(name, c, 1) : indelDistance(name.toLowerCase(), c.toLowerCase());
+    if (d <= limit) within++;
     if (d < bestDist) {
       bestDist = d;
       best = c;
@@ -1450,26 +1459,19 @@ export function spelling(
   return best === null ? null : { word: best, unique: within === 1 };
 }
 
-/** Added or dropped characters between two short words: `a.length + b.length - 2 * LCS`, so a
- *  changed letter counts two. */
 /** The steps the current resolution has spent (0 outside one): a search that must stay within a
  *  share of the whole run's budget reads it (AF2). */
 export function currentSteps(): number {
-  return meter === null ? 0 : meter.used;
+  return meter?.used ?? 0;
 }
 
+/** A substitution costs a deletion and insertion, equivalent to a.length + b.length - 2 * LCS. */
 export function indelDistance(a: string, b: string): number {
-  let row = new Array<number>(b.length + 1).fill(0);
-  for (let i = 1; i <= a.length; i++) {
-    const next = [0];
-    for (let j = 1; j <= b.length; j++)
-      next[j] = a[i - 1] === b[j - 1] ? row[j - 1]! + 1 : Math.max(row[j]!, next[j - 1]!);
-    row = next;
-  }
-  return a.length + b.length - 2 * row[b.length]!;
+  return editDistance(a, b, 2);
 }
 
-function levenshtein(a: string, b: string): number {
+/** One row of Levenshtein distance, with either spelling rule's substitution cost. */
+function editDistance(a: string, b: string, substitution: 1 | 2): number {
   const m = a.length;
   const n = b.length;
   const dp = Array.from({ length: m + 1 }, (_, i) => i);
@@ -1478,7 +1480,7 @@ function levenshtein(a: string, b: string): number {
     dp[0] = j;
     for (let i = 1; i <= m; i++) {
       const tmp = dp[i]!;
-      dp[i] = Math.min(dp[i]! + 1, dp[i - 1]! + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      dp[i] = Math.min(dp[i]! + 1, dp[i - 1]! + 1, prev + (a[i - 1] === b[j - 1] ? 0 : substitution));
       prev = tmp;
     }
   }

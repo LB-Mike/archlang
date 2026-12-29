@@ -50,7 +50,7 @@ import type { Side } from "../algebra/d4.js";
 import type { ResolvedSheet } from "../sheet.js";
 import type { PaperOpeningTags } from "../opening-schedule.js";
 import type { FloorMaterial } from "../hatches.js";
-import type { ChromeHide } from "../ast.js";
+import type { AutoDimsMode, ChromeHide } from "../ast.js";
 
 export interface RBase {
   kind: ElementKind;
@@ -58,11 +58,10 @@ export interface RBase {
   span?: Span;
   /**
    * Dotted path of the innermost `zone` block this element was written inside
-   * (`"west"`, `"west.galleries"`), or absent when it sits in no zone. Pure declared
-   * metadata — read by `describe().zones` and the grouped room schedule, never by any
-   * geometry. Internal: set during resolve, never serialized into the Scene/SVG/exports
-   * (the `_` prefix keeps it out), so a zoned plan renders byte-identically to the same
-   * plan with the wrappers deleted.
+   * (`"west"`, `"west.galleries"`), or absent when it sits in no zone. Resolve sets this
+   * internal field for `describe().zones` and the grouped room schedule. The `_` prefix
+   * keeps the field itself out of serialized elements. Removing zone wrappers preserves
+   * geometry and room ids but can change the SVG by removing schedule subtotals.
    *
    * A `place`d instance IS implicitly a zone (see {@link RBase._instance}), so an element
    * inside one carries the instance path here too — an author who composes by wing gets
@@ -129,6 +128,8 @@ export interface RZone {
    * `groupRoomsByZone` in `sheet-tables.ts`).
    */
   instance?: boolean;
+  /** The first `fill` written on this path, in lowercase (RM9.80b); absent when none is. */
+  fill?: string;
 }
 
 /**
@@ -153,9 +154,8 @@ export interface Opening {
   /** Opening width along the wall. */
   width: number;
   /**
-   * Which of the three opening elements this is. Append-only, and the wall
-   * lowering does not read it: the hole a door cuts and the hole a window cuts are the
-   * same hole.
+   * Which of the three opening elements this is. Wall lowering reads the
+   * explicit jamb form independently of the kind.
    *
    * It is here because the {@link Opening} list is the ONLY place a wall knows what is in
    * it, and the vertical datum makes that worth knowing — a 2.5D slice through a wall at
@@ -163,6 +163,8 @@ export interface Opening {
    * window (open between {@link sill} and {@link head}).
    */
   kind?: "door" | "window" | "opening";
+  /** Jamb direction on a curved host. */
+  jambs?: import("../geometry/arc.js").JambForm;
   /** The opening element's own id, so a consumer can join this back to `describe()`. */
   ownerId?: string;
   /** Bottom of the opening above this storey's floor, in mm. `0` for a door and a cased
@@ -370,6 +372,8 @@ export interface RBoards {
 
 export interface RRoom extends RBase {
   kind: "room";
+  /** Face-to-face x and y spans in exact decimal millimetres, only for `dims auto rooms clear`. */
+  _clearSize?: readonly [string, string];
   /** `floor <pattern>`, read only by the drawing and the legend. Never reaches `describe()` or `lint()`. */
   floor?: FloorMaterial;
   /** `floor boards …`, read only by the drawing and the legend, as {@link RRoom.floor}. */
@@ -445,6 +449,8 @@ export interface RRoom extends RBase {
 }
 export interface RDoor extends RBase {
   kind: "door";
+  /** Jamb direction on a curved host. */
+  jambs?: import("../geometry/arc.js").JambForm;
   at: Point;
   width: number;
   hinge: DoorHinge;
@@ -573,6 +579,7 @@ export interface WindowCorner {
   with?: string;
 }
 export interface RWindow extends RBase {
+  jambs?: "radial";
   kind: "window";
   at: Point;
   width: number;
@@ -622,6 +629,8 @@ export interface RWindow extends RBase {
 }
 export interface ROpening extends RBase {
   kind: "opening";
+  /** Jamb direction on a curved host. */
+  jambs?: import("../geometry/arc.js").JambForm;
   at: Point;
   width: number;
   host: WallSegment | null;
@@ -904,6 +913,13 @@ export interface REscalator extends RBase {
   _tail?: Side;
 }
 
+/** A roof's selected circuit. Segment i leaves point i, in traversal order. */
+export interface RoofWallRing {
+  ids: string[];
+  points: Point[];
+  segments: { wallId: string; reversed: boolean; thickness: number }[];
+}
+
 /**
  * A resolved roof projection. The ring is ALWAYS concrete — the `overhang` sugar is
  * discharged at resolve into the same explicit vertex list the `polygon` form writes —
@@ -916,6 +932,8 @@ export interface RRoof extends RBase {
   /** The `overhang` form: the id of the closed wall ring it follows, named or inferred.
    *  Read by `describe --facts depends` and by the lint rules `opening-head-slope` and `roof-conflict`. Internal. */
   _follows?: string;
+  /** Ordered support for a list of open walls. Internal. */
+  _wallRing?: RoofWallRing;
   /** Set on a roof whose planes were written and refused by an error of its own: its `planes` alone, or with its
    *  `outline`, which then says nothing about where it lies. Read by `roof_window`. Internal. */
   _refused?: "planes" | "outline";
@@ -1253,7 +1271,7 @@ export interface ResolvedPlan {
    */
   siteBoundary?: Point[];
   /** `dims auto …` — synthesize dimension strings at scene-build (presentation only). */
-  autoDims?: "overall" | "rooms" | "walls" | "all";
+  autoDims?: AutoDimsMode;
   /**
    * Resolved positioning axes (定位轴线) in **label order** — `x` axes `1…n` left-to-right,
    * then `y` axes `A…` bottom-to-top. Absent when the plan declares no `axes` block (or
@@ -1321,6 +1339,8 @@ export interface ResolvedPlan {
    * {@link RBase._zone}; nothing here has geometric meaning.
    */
   zones?: RZone[];
+  /** What this storey's zone `fill`s paint (`src/zone-fill.ts`, RM9.80b). Absent on a storey whose zones write none. */
+  _zoneFills?: import("../zone-fill.js").ZoneFills;
   /** Rounded area unions for overlapping room sets, measured after demolition. */
   _roomUnions?: import("../analyze/room-union.js").StoreyRoomUnions;
   /**

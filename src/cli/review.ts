@@ -18,10 +18,12 @@
  * them and says so in the legend.
  */
 
+import { closedGroundNote } from "../../site-shared/closed-ground-note.js";
 import { resolvePlan } from "../resolve-full.js";
-import { compile, describe, describeLevel, diagnosticToJson, lint } from "../index.js";
-import type { Diagnostic, Scene, SceneNode, World } from "../index.js";
-import { EXTERIOR_NODE } from "../analyze.js";
+import { compile, describe, describeLevel, diagnosticToJson } from "../index.js";
+import { lintAfterCompile } from "../lint.js";
+import type { Diagnostic, DiagnosticJson, Scene, SceneNode, World } from "../index.js";
+import { arcExtremes, arcPieces } from "../geometry/arc.js";
 import { edgeConnector } from "../analyze/door-pair-spans.js";
 import { roomLabelAnchor } from "../elements/room.js";
 import type { Point } from "../ast.js";
@@ -32,6 +34,7 @@ import { roomRing } from "../geometry/room-ring.js";
 import { echoLabel, isCut } from "../element-name.js";
 import { fmt2 } from "../num-format.js";
 import { textWidth } from "../text-metrics.js";
+import { displayExpectationReason } from "../diagnostics-format.js";
 import { xmlText } from "../text-safe.js";
 import { kindsWith } from "../elements/facets.js";
 import { maxOf } from "../many.js";
@@ -88,7 +91,10 @@ export interface ReviewUnringed {
 export interface ReviewMark {
   n: number;
   code: string;
+  /** Original warning text, including for expected warnings. */
   message: string;
+  /** Prefix span and bounded, unfiltered reason, present only on a match. */
+  expectation?: Required<NonNullable<DiagnosticJson["expectation"]>>;
   /** Which pass raised it: a `compile()` warning or a default-ruleset `lint()` one. */
   channel: "compile" | "lint";
   span?: [number, number];
@@ -99,6 +105,13 @@ export interface ReviewMark {
   ringed: ReviewRinged[];
   /** Present when `ringed` is empty, or (a room overlap) when a named room could not be ringed. */
   unringed?: ReviewUnringed;
+}
+
+/** Plain text for the legend and both playground Checks lists. Escape for the container afterwards. */
+export function reviewMessage(mark: ReviewMark): string {
+  if (!mark.expectation) return mark.message;
+  const reason = displayExpectationReason(mark.expectation.reason);
+  return `Expected${reason ? ` (${reason})` : ""} — ${mark.message}`;
 }
 
 /** One close-up of a flagged opening or furniture piece. */
@@ -139,7 +152,7 @@ const box = (b: ReviewBox): ReviewBox => ({ x: num(b.x), y: num(b.y), w: num(b.w
 
 /** The ring geometry of one element; `ext` is the drawn ring's outer box. */
 type Ring =
-  | { t: "outline"; pts: Point[]; closed: boolean; widthMm: number; ext: ReviewBox }
+  | { t: "outline"; pts: Point[]; arcs?: RWall["arcs"]; closed: boolean; widthMm: number; ext: ReviewBox }
   | { t: "circle"; c: Point; r: number; ext: ReviewBox }
   | { t: "rect"; ext: ReviewBox };
 
@@ -168,18 +181,20 @@ function primPoints(n: SceneNode): Point[] {
   }
 }
 
-function extentOf(pts: readonly Point[]): ReviewBox | null {
+function extentOf(pts: readonly Point[], arcs?: RWall["arcs"]): ReviewBox | null {
   if (pts.length === 0) return null;
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  for (const q of pts) {
+  function take(q: Point) {
     if (q.x < minX) minX = q.x;
     if (q.y < minY) minY = q.y;
     if (q.x > maxX) maxX = q.x;
     if (q.y > maxY) maxY = q.y;
   }
+  for (const q of pts) take(q);
+  if (arcs) for (const arc of arcs) if (arc) for (const p of arcExtremes(arc)) take(p);
   return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
 
@@ -220,12 +235,13 @@ function ringOf(e: ResolvedElement, drawn: ReadonlyMap<string, Point[]>, padMm: 
   }
   if (e.kind === "wall") {
     const w = e as RWall;
-    const ext = extentOf(w.points);
+    const ext = extentOf(w.points, w.arcs);
     if (!ext) return null;
     // The band is the wall's thickness plus a pad each side; the box is the band's outer edge.
     return {
       t: "outline",
       pts: w.points,
+      arcs: w.arcs,
       closed: w.closed,
       widthMm: w.thickness + 2 * padMm,
       ext: grow(ext, w.thickness / 2 + padMm),
@@ -297,7 +313,15 @@ function ringSvg(ring: Ring, k: number): string {
     const b = ring.ext;
     return `<rect x="${fmt(b.x)}" y="${fmt(b.y)}" width="${fmt(b.w)}" height="${fmt(b.h)}" rx="${fmt(6 / k)}" fill="none" stroke="${RING}" stroke-width="${sw}"/>`;
   }
-  const d = ring.pts.map((p, i) => `${i === 0 ? "M" : "L"}${fmt(p.x)} ${fmt(p.y)}`).join("") + (ring.closed ? "Z" : "");
+  const path = ring.pts.map((p, i) => {
+    const arc = ring.arcs?.[i - 1];
+    if (!arc) return `${i === 0 ? "M" : "L"}${fmt(p.x)} ${fmt(p.y)}`;
+    // Use the wall renderer's minor pieces, including for major and semicircular sweeps.
+    return arcPieces(arc)
+      .map((a) => `A${fmt(a.r)} ${fmt(a.r)} 0 0 ${a.sweep} ${fmt(a.end.x)} ${fmt(a.end.y)}`)
+      .join("");
+  });
+  const d = path.join("") + (ring.closed ? "Z" : "");
   // A room or wall: its own outline, drawn as a broad translucent band over a thin line.
   return (
     `<path d="${d}" fill="none" stroke="${RING}" stroke-opacity="0.28" stroke-width="${fmt(Math.max(ring.widthMm, 10 / k))}" stroke-linejoin="round"/>` +
@@ -410,7 +434,7 @@ export function reviewSheetAndWarnings(
   const onStorey = (d: Diagnostic): boolean => level === undefined || d.level === undefined || d.level === level;
   const raw: Array<{ d: Diagnostic; channel: ReviewMark["channel"] }> = [];
   for (const d of plain.diagnostics) if (d.severity === "warning" && onStorey(d)) raw.push({ d, channel: "compile" });
-  for (const d of lint(source, world ? { world } : {}))
+  for (const d of lintAfterCompile(source, { world, includeExpectationReason: true }))
     if (d.severity === "warning" && onStorey(d)) raw.push({ d, channel: "lint" });
   const order = raw.map((x, i) => ({ ...x, i }));
   order.sort((a, b) => {
@@ -449,6 +473,7 @@ export function reviewSheetAndWarnings(
       n: i + 1,
       code: d.code ?? "",
       message: d.message,
+      ...(j.expectation ? { expectation: { span: j.expectation.span, reason: j.expectation.reason! } } : {}),
       channel,
       ...(j.span ? { span: j.span } : {}),
       ...(j.line !== undefined ? { line: j.line, col: j.col } : {}),
@@ -510,7 +535,8 @@ export function reviewSheetAndWarnings(
   const doors = elements.filter((e): e is RDoor => e.kind === "door");
   const openings = elements.filter((e): e is ROpening => e.kind === "opening");
   const summary = describe(source, world ? { world } : {});
-  const access = (level !== undefined ? describeLevel(summary, level) : summary).access;
+  const page = level !== undefined ? describeLevel(summary, level) : summary;
+  const access = page.access;
   const nodeAt = new Map<string, Point>(rooms.map((r) => [r.id, roomLabelAnchor(r)]));
   const connectorById = new Map([...doors, ...openings].map((c): [string, RDoor | ROpening] => [c.id, c]));
   // A pair of leaves is one connector, marked at the middle of the pair.
@@ -522,7 +548,7 @@ export function reviewSheetAndWarnings(
   for (const edge of access.edges) {
     const at = connAt.get(edge.doorId);
     if (!at) continue;
-    const ends = edge.between.map((id) => (id === EXTERIOR_NODE ? undefined : nodeAt.get(id)));
+    const ends = edge.between.map((id, i) => (edge.exterior && i === 0 ? undefined : nodeAt.get(id)));
     const dash = edge.ambiguous ? ` stroke-dasharray="${fmt(6 / k)} ${fmt(5 / k)}"` : "";
     const colour = edge.ambiguous ? MUTED : GRAPH;
     for (const end of ends) {
@@ -614,6 +640,17 @@ export function reviewSheetAndWarnings(
     `<text x="${PAD + 86}" y="${ky}" font-size="${LEGEND_FONT}" fill="${MUTED}" dominant-baseline="central">access graph (describe().access): a room reached from an entrance on this storey; one not reached; a door or opening; an entrance. Red: a ringed element and its numbered warnings.</text>`,
   );
   y += LEGEND_LINE + 8;
+  // Once per sheet, even when the only door leads into a court and there is no entrance to label.
+  const ground = closedGroundNote(page);
+  if (ground) {
+    for (const line of wrap(ground, LEGEND_FONT, innerW)) {
+      legend.push(
+        `<text x="${PAD}" y="${fmt(y + 9)}" font-size="${LEGEND_FONT}" fill="${INK}" dominant-baseline="central">${xmlText(line)}</text>`,
+      );
+      y += LEGEND_LINE;
+    }
+    y += 6;
+  }
   const textX = PAD + 34;
   const textW = innerW - 34;
   for (const m of marks) {
@@ -627,7 +664,7 @@ export function reviewSheetAndWarnings(
       `<text x="${textX}" y="${fmt(y + 9)}" font-size="${LEGEND_FONT}" font-weight="700" fill="${INK}" dominant-baseline="central">${xmlText(m.code)}${where}</text>`,
     );
     y += LEGEND_LINE;
-    for (const line of wrap(m.message, LEGEND_FONT, textW)) {
+    for (const line of wrap(reviewMessage(m), LEGEND_FONT, textW)) {
       legend.push(
         `<text x="${textX}" y="${fmt(y + 9)}" font-size="${LEGEND_FONT}" fill="${INK}" dominant-baseline="central">${xmlText(line)}</text>`,
       );

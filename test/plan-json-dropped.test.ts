@@ -5,7 +5,15 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { compile, planToJson, type PlanJsonDropped, type PlanJsonDroppedClause } from "../src/index.js";
+import {
+  compile,
+  describe as describePlan,
+  lint,
+  planFromJson,
+  planToJson,
+  type PlanJsonDropped,
+  type PlanJsonDroppedClause,
+} from "../src/index.js";
 import { cmdCompile } from "../src/cli/commands-render.js";
 import { type Args, makeNodeWorld, nodeIo, parseArgs } from "../src/cli/io.js";
 import { renderArtifact } from "../src/cli/serialize.js";
@@ -293,6 +301,87 @@ describe("every clause is reported on the plan that has it, and alone", () => {
   });
 });
 
+describe("a wall category that names the demolished host on the way back", () => {
+  const door = "door id=d at (2000,0) width 900";
+  const walls = (
+    category: string,
+    status = "demolish",
+  ) => `wall id=${category} ${category} thickness 200 status ${status} { (0,0) (4000,0) }
+  wall id=replacement ${category} thickness 100 status new { (0,0) (4000,0) }`;
+  const plan = (body: string) => `plan "Remodel" {\n  units mm\n  ${body}\n}\n`;
+  const placed = (body: string) => `component bay() {
+    ${body}
+  }
+  place bay() as a at (0,0)
+  place bay() as b at (9000,0) rotate 90 mirror x`;
+
+  function expectRefusal(body: string, ids: string[], level?: number): void {
+    const out = planToJson(plan(body));
+    expect(out.diagnostics).toEqual([]);
+    const doc = level === undefined ? out.json : out.pages?.find((p) => p.level === level)?.json;
+    const back = planFromJson(doc);
+    expect(back.diagnostics).toEqual([]);
+    const errors = compile(back.source!).diagnostics.filter((d) => d.severity === "error");
+    expect(errors.map((d) => d.code)).toEqual(ids.map(() => "E_OPENING_ON_DEMOLISHED_WALL"));
+    expect(out.dropped?.filter((r) => r.clause === "opening host")).toEqual([
+      { clause: "opening host", count: ids.length, ids, ...(level !== undefined ? { level } : {}) },
+    ]);
+  }
+
+  it.each(["exterior", "interior", "partition"])("reports a door on a demolished wall named %s", (category) => {
+    expectRefusal(`${walls(category)}\n  ${door}`, ["d"]);
+  });
+
+  it("checks the exported category even when the old wall had another one", () => {
+    expectRefusal(`${walls("exterior").replace("exterior thickness", "partition thickness")}\n  ${door}`, ["d"]);
+  });
+
+  it("recognises the exterior ring derived from rooms, closer than its replacement", () => {
+    expectRefusal(
+      `${ROOM}
+  walls from rooms exterior 200 partition 100 status demolish
+  wall id=replacement exterior thickness 100 status new { (0,20) (4000,20) }
+  ${door}`,
+      ["d"],
+    );
+  });
+
+  it("checks the local wall name in both placements and reports the plan ids", () => {
+    expectRefusal(placed(`${walls("exterior")}\n    ${door}`), ["a.d", "b.d"]);
+    expectRefusal(`${placed(walls("exterior"))}\n  ${door}`, ["d"]);
+  });
+
+  it("reports only the upstairs door when storeys reuse the same ids", () => {
+    expectRefusal(
+      `level 1 {
+    ${walls("exterior", "existing")}
+    ${door}
+  }
+  level 2 {
+    ${walls("exterior")}
+    ${door}
+  }`,
+      ["d"],
+      2,
+    );
+  });
+
+  it("keeps a namesake standing wall, even when another wall is demolished", () => {
+    const bays = placed(`${walls("exterior", "existing")}\n    ${door}`);
+    const elsewhere = "wall id=old partition thickness 100 status demolish { (0,5000) (4000,5000) }";
+    for (const source of [plan(bays), plan(`${bays}\n  ${elsewhere}`)]) {
+      const out = planToJson(source);
+      expect(out.diagnostics).toEqual([]);
+      expect(out.dropped).toBeUndefined();
+      const back = planFromJson(out.json);
+      expect(back.diagnostics).toEqual([]);
+      const original = compile(source);
+      expect(original.svg).toBeDefined();
+      expect(compile(back.source!).svg).toBe(original.svg);
+    }
+  });
+});
+
 describe("a multi-storey plan answers for the export in hand", () => {
   const TWO_STOREYS = `plan "t" {
   units mm
@@ -473,6 +562,12 @@ describe("the report over the corpus", () => {
   const EXAMPLES = exampleNames();
   const report = (name: string) => planToJson(readFileSync(`examples/${name}`, "utf8"), { world });
 
+  it("names exactly the three drum openings that move onto straight walls in library.arch", () => {
+    expect(report("library.arch").dropped?.filter((r) => r.clause === "opening host")).toEqual([
+      { clause: "opening host", count: 3, ids: ["o_drum_s", "o_drum_n", "o_drum_w"] },
+    ]);
+  });
+
   it("the report leaves the document alone: `dropped` is not in it", () => {
     for (const name of EXAMPLES) {
       const r = report(name);
@@ -525,4 +620,115 @@ describe("the list cannot fall behind the language", () => {
     const kinds = BUILTIN_DEFS.map((d) => d.kind).sort();
     expect(kinds).toEqual([...PROJECTED, ...UNPROJECTED_KINDS].sort());
   });
+});
+
+describe("losing a wall pin or an explicit zone (RM9.648)", () => {
+  const wall = "wall id=w partition thickness 100 { (0,0) (4000,0) }";
+  const door = "door id=d at (2000,0) width 900 wall exterior";
+  const run = (body: string, gainsDoorHost = false) => {
+    const src = `plan "p" {\n${body}\n}`;
+    const out = planToJson(src);
+    expect(out.json, JSON.stringify(out.diagnostics)).toBeDefined();
+    const read = planFromJson(JSON.parse(JSON.stringify(out.json)));
+    expect(read.diagnostics).toEqual([]);
+    const view = (s: string) => {
+      const drawing = compile(s);
+      expect(drawing.svg).toBeTruthy();
+      const facts = describePlan(s);
+      expect(facts.ok).toBe(true);
+      return { svg: drawing.svg, facts, warnings: drawing.diagnostics.map((d) => d.code) };
+    };
+    const before = view(src);
+    const after = view(read.source!);
+    const messages = (s: string) => lint(s).map(({ span: _span, ...rest }) => rest);
+    if (gainsDoorHost) {
+      // Dropping the unmatched pin gives the door a host even outside the placement tolerance.
+      expect(messages(src)).toEqual([
+        {
+          severity: "warning",
+          code: "W_DOOR_OFF_WALL",
+          message: "A door has no host wall.",
+          relatedSpans: [
+            {
+              span: { start: src.indexOf(wall), end: src.indexOf(wall) + wall.length },
+              message: 'nearest wall "w" is here',
+            },
+          ],
+          hints: ["Name the wall the door stands on with `wall <id>`."],
+        },
+      ]);
+      expect(messages(read.source!)).toEqual([]);
+    } else {
+      expect(messages(read.source!)).toEqual(messages(src));
+    }
+    return { dropped: out.dropped, before, after };
+  };
+
+  it.each(["door", "window", "opening"])("reports an unhosted %s that gains the partition", (kind) => {
+    const warning = `W_${kind.toUpperCase()}_OFF_WALL`;
+    for (const y of [0, 150, 151, 10000]) {
+      const { dropped, before, after } = run(
+        `${wall}\n${kind} id=d at (2000,${y}) width 900 wall exterior`,
+        kind === "door",
+      );
+      expect(dropped).toEqual([{ clause: "opening host", count: 1, ids: ["d"] }]);
+      expect(before.warnings).toEqual([warning]);
+      // The nearest segment hosts even outside its 150 mm on-wall tolerance.
+      expect(after.warnings).toEqual(y <= 150 ? [] : [warning]);
+      expect(after.svg).not.toBe(before.svg);
+      if (kind === "window") {
+        expect(before.facts.windows[0]!.facing).toBe(y === 10000 ? "S" : "E");
+        expect(after.facts.windows[0]!.facing).toBe(y <= 150 ? "N" : "S");
+      } else {
+        expect(before.facts.access.edges[0]!.hostWallId).toBeUndefined();
+        expect(after.facts.access.edges[0]!.hostWallId).toBe("w");
+      }
+    }
+  });
+
+  it("keeps no host without walls, and the same host with a satisfied pin", () => {
+    for (const body of [door, `${wall}\n${door.replace("exterior", "partition")}`]) {
+      const { before, after, dropped } = run(body);
+      expect(dropped).toBeUndefined();
+      expect(after).toEqual(before);
+    }
+  });
+
+  it("checks each local point and reports the qualified ids only on the affected floor", () => {
+    const src = `plan "p" {
+      component c() { ${wall} ${door} }
+      level 1 { ${wall} ${door.replace("exterior", "partition")} }
+      level 2 { place c() as a at (0,0) place c() as b at (10000,0) rotate 90 mirror x }
+    }`;
+    const out = planToJson(src);
+    expect(out.dropped?.filter((r) => r.clause === "opening host")).toEqual([
+      { clause: "opening host", count: 2, level: 2, ids: ["a.d", "b.d"] },
+    ]);
+  });
+
+  it.each(["place first", "zone first", "place only"])(
+    "records one explicit zone with the first label intact, %s",
+    (order) => {
+      const place = "place c() as a at (2000,0)";
+      const zone = 'zone a "庭院" { room id=b at (0,0) size 1000x1000 } zone a "Later" {}';
+      const lines =
+        order === "place only" ? place : order === "place first" ? `${place}\n${zone}` : `${zone}\n${place}`;
+      const { before, after, dropped } = run(`component c() { room id=r at (0,0) size 1000x1000 }\n${lines}`);
+      expect(before.svg).toBe(after.svg);
+      if (order === "place only") {
+        expect(dropped).toBeUndefined();
+        expect(after.facts).toEqual(before.facts);
+        return;
+      }
+      expect(dropped).toEqual([{ clause: "zone", count: 1, ids: ["a"] }]);
+      const first = before.facts.zones![0]!;
+      expect(first.label).toBe(order === "zone first" ? "庭院" : undefined);
+      expect(first.rooms).toEqual(order === "zone first" ? ["b", "a.r"] : ["a.r", "b"]);
+      expect(first.floor_area_m2).toBe(2);
+      expect(after.facts).toEqual({
+        ...before.facts,
+        zones: [{ id: "a", path: "a", rooms: ["a.r"], room_count: 1, floor_area_m2: 1 }],
+      });
+    },
+  );
 });

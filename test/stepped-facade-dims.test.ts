@@ -159,6 +159,8 @@ suite("W_OPENING_NOT_DIMENSIONED", () => {
     expect(d[0]!.message).toMatch(/^The window on the exterior wall from/);
     expect(d[0]!.hints![0]).toContain('"win"');
     expect(d[0]!.message).toContain("angled");
+    expect(d[0]!.message).toContain("is not on any automatic dimension chain");
+    expect(d[0]!.message).not.toContain("dims auto");
     expect(d[0]!.span).toBeDefined();
   });
 
@@ -311,7 +313,8 @@ suite("dims auto overall beside an arc-edged room: a bulge past a straight facad
       "h8100",
       "h8100",
       "hR2000",
-      "v200",
+      // The shell's own 200, off the room's floor (card RM9.621).
+      "hWall thickness: exterior 200",
       "v4000",
       "v4200",
     ]);

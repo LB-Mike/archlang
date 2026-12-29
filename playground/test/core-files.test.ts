@@ -9,8 +9,11 @@ import {
   ENTRY,
   FIRST_USE_ENTRY,
   firstUseFiles,
+  KEEP_MEASURES_ENTRY,
+  keepMeasuresFiles,
   LINT_ENTRY,
   lintFiles,
+  resolverFiles,
 } from "../scripts/core-files.mjs";
 
 /** An in-memory dist/: relative path → text. */
@@ -52,9 +55,9 @@ describe("the embed page's own modules (RM9.598)", () => {
 
   it("hold what reads a link and shows a drawing, not what writes a link, words a notice or frames a sheet", () => {
     const embed = reachSrc("embed.ts");
-    const page = reachSrc("main.ts");
+    const page = new Set([...reachSrc("main.ts"), ...reachSrc("actions.ts")]);
     for (const f of ["share.ts", "stage-size.js", "error-status.ts"]) expect(embed, f).toContain(f);
-    for (const f of ["share-write.ts", "stage-frame.js", "notice-core.ts"]) {
+    for (const f of ["share-write.ts", "stage-frame.js", "notice-core.ts", "keep-measures-core.ts", "llm-prompt.ts"]) {
       expect(page, `${f}: the page reads it, so the name is not stale`).toContain(f);
       expect(embed.has(f), `embed.ts statically reaches ${f}`).toBe(false);
     }
@@ -128,6 +131,27 @@ describe("coreFiles (vite.config.js's compiler chunk)", () => {
     expect([...over({})]).toEqual([]);
   });
 
+  it("keepMeasuresFiles is keep-measures-path.js and its imports, transitively, stopping at the compiler chunk's files", () => {
+    // Card RM9.627: what measures a keep is the `keep-measures` chunk's, never the compiler's.
+    const files: Record<string, string> = {
+      "index.js":
+        'import { compile } from "./chunk-A.js";\nimport { k } from "./chunk-K.js";\nexport { compile, k };\n',
+      [ENTRY]: 'import { compile } from "./chunk-A.js";\nexport { compile };\n',
+      [KEEP_MEASURES_ENTRY]: 'import { k } from "./chunk-K.js";\nexport { k };\n',
+      "chunk-A.js": "var compile = 1;\nexport { compile };\n",
+      "chunk-K.js": 'import { compile } from "./chunk-A.js";\nvar k = 2;\nexport { k };\n',
+    };
+    const over = (f: Record<string, string>) => {
+      const read = (rel: string) => f[rel]!;
+      const exists = (rel: string) => rel in f;
+      return keepMeasuresFiles(read, exists, coreFiles(read, exists));
+    };
+    expect([...over(files)]).toEqual([KEEP_MEASURES_ENTRY, "chunk-K.js"]);
+    const { [KEEP_MEASURES_ENTRY]: _entry, ...without } = files;
+    expect(() => over(without)).toThrow(/keep-measures-path\.js is missing/);
+    expect([...over({})]).toEqual([]);
+  });
+
   it("firstUseFiles is first-use-path.js's imports, transitively, stopping at the compiler chunk's files", () => {
     // Card 3.18: diagnosticToJson and lint in two dist chunks (their entry sets differ) still make
     // one `fix-text` chunk; what only a press or edit mode reaches is not in it.
@@ -165,6 +189,23 @@ describe("coreFiles (vite.config.js's compiler chunk)", () => {
         compiler,
       ),
     ).toThrow(/dist\/chunk-L\.js re-exports/);
+  });
+
+  it("keeps the resolver shared with the wall worker out of the lint chunk", () => {
+    const files: Record<string, string> = {
+      "index.js": 'import { lint } from "./chunk-L.js";',
+      "resolve-full.js": 'import { resolvePlan } from "./chunk-R.js";',
+      "chunk-R.js": 'import { parse } from "./chunk-C.js";',
+      "chunk-C.js": "var parse = 1;",
+      "lint-path.js": 'import { lint } from "./chunk-L.js";',
+      "chunk-L.js": 'import { resolvePlan } from "./chunk-R.js";',
+    };
+    const read = (rel: string) => files[rel]!;
+    const exists = (rel: string) => rel in files;
+    const loaded = new Set(["chunk-C.js"]);
+    const shared = resolverFiles(read, exists, loaded);
+    expect([...shared]).toEqual(["chunk-R.js"]);
+    expect([...lintFiles(read, exists, new Set([...loaded, ...shared]))]).toEqual(["chunk-L.js"]);
   });
 
   it("lintFiles is lint-path.js's imports, transitively, stopping at the compiler and fix-text chunks' files", () => {
@@ -205,13 +246,13 @@ describe("coreFiles (vite.config.js's compiler chunk)", () => {
   it("src/compile-path.ts names exactly what the playground's compiler door re-exports", () => {
     // A name the door adds without the entry would land in a lazy-only core chunk, which the
     // compiler chunk would then import statically: the startup gate's walk would count it.
-    // The door's own names, before any `as` (card 3.19: it serves `compileWithoutErrorCard` as `compile`).
+    // The door's own names, before any `as` (card 3.19: it serves `compileDrawing` as `compile`).
     const doorText = readFileSync(join(REPO, "playground/src/compiler.ts"), "utf8");
     const door = reexported(doorText, "imported");
     const entry = reexported(readFileSync(join(REPO, "src/compile-path.ts"), "utf8"));
     expect(door.length).toBeGreaterThan(0);
     expect([...entry].sort()).toEqual([...door].sort());
-    // …read from the entry itself, the one file that exports `compileWithoutErrorCard`.
+    // …read from the entry itself, the one file that exports `compileDrawing`.
     expect(doorText).toMatch(/^export\s*\{[^}]*\}\s*from\s*"archlang\/compile-path";$/m);
   });
 
@@ -220,10 +261,10 @@ describe("coreFiles (vite.config.js's compiler chunk)", () => {
     const text = (rel: string) => readFileSync(join(SRC, rel), "utf8");
     const door = reexported(text("describe-core.ts"), "imported");
     expect(door).toContain("describeWithoutClearHeights");
-    // `captionsIn` is called here and published as `captions` (RM9.510), not re-exported.
-    expect(text("describe-core.ts")).toMatch(/^export const captions = captionsIn\(\);$/m);
+    // `playgroundCaptions` is called here and published as `captions` (RM9.510), not re-exported.
+    expect(text("describe-core.ts")).toMatch(/^export const captions = playgroundCaptions\(\);$/m);
     expect(reexported(readFileSync(join(REPO, "src/describe-path.ts"), "utf8")).sort()).toEqual(
-      ["captionsIn", ...door].sort(),
+      ["playgroundCaptions", ...door].sort(),
     );
     expect(text("describe-core.ts")).toMatch(/^export\s*\{[^}]*\}\s*from\s*"archlang\/describe-path";$/m);
     /** The playground modules `entry` imports or re-exports statically, transitively. */
@@ -265,7 +306,7 @@ describe("coreFiles (vite.config.js's compiler chunk)", () => {
   it("no playground module imports compile() itself, so no path carries its error card (card 3.19)", () => {
     // `compile` from `archlang` is the one that draws `onError: "svg"`'s card, and with it the
     // card's renderer and the catalogue's fix column; the door's `compile` is
-    // `compileWithoutErrorCard`. A module that took the other would put them back on whichever path
+    // `compileDrawing`. A module that took the other would put them back on whichever path
     // loads it (the header actions are on the first use's). The embed draws the card itself, on a
     // broken plan, through its lazy door (error-card.ts).
     const SRC = join(REPO, "playground/src");

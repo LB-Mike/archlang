@@ -7,14 +7,15 @@ export const DXF_BEFORE_RM9_536: ReadonlyArray<readonly [row: string, digest: st
   ["examples/accessible.arch", "a4129468e4aef62a1a4661fcd6c35e2993a3aa5274ae51542538c2087a3ca10e"],
   ["examples/aquarium.arch", "0efd9eda22480e1746e8cea4e4858cb40b3e68a326537288ebdaabcf5ce66a93"], // RM9.520: two openings on arcs move 21 mm onto them (was d8653a51)
   ["examples/attached.arch", "856a7a69e036bed60e0297f2e48bdb53a8a2bf27a6a790a2fe80d05aafa35324"],
-  ["examples/bungalow.arch", "f79a98bcd55d29c332ec9e1479d5d80f9aa872d8b14d38e3019886d3275bbbee"],
-  ["examples/classroom-block.arch", "f15d5ccb12399796c91433c4099c66f3a2be9f4eb4fb1211a3bbc78cf8f1c801"], // RM9.510: a free wall end stops on its last point (was 605d276f). RM9.542: its first pupil pan stands 25 mm along its wall (was 3f4240d6)
-  ["examples/clinic.arch", "bb0307e881c6a16faa2a91394a1ee7cdac093cd9b53a31589c1a2fa52d30dcd0"],
-  ["examples/corner-cafe.arch", "8714677badb662380035d883bff4660c28ba487487065494058e47ad7f862b14"],
-  ["examples/courtyard-family.arch", "23d176ceb64301d2362f8a0bf20827b1b7ea0aa0fc4f9eaffbf01578ee6721bd"],
-  ["examples/courtyard-house.arch", "d2b9ae691a15d65602196a99846a8448fa0ace6cbf55ab67d2958095f1b9967e"],
+  ["examples/bungalow.arch", "d203d5cb6c1c0b2bddf1553c4ae435a3e73614c9e35561a7156d631ef9248e0b"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was f79a98bc)
+  ["examples/classroom-block.arch", "7715883100a23d3b7f1acd415aa79d7f01d740485569c813f079cf50389f73c2"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was f15d5ccb). RM9.510: a free wall end stops on its last point (was 605d276f). RM9.542: its first pupil pan stands 25 mm along its wall (was 3f4240d6)
+  ["examples/clinic.arch", "30c85ba2e62e5c7c4be900711b2b7cecbfcbfa626ac797beb97e4562e77c5f33"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was bb0307e8)
+  ["examples/corner-cafe.arch", "ae390c072d7f1547da0243c47edb70bea1399fafcc4864270c45eda6b550d87d"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 8714677b)
+  // RM9.347: courtyard-family bedroom window moved along the wall (was 23d176ce).
+  ["examples/courtyard-family.arch", "0daaad5d42f6e10848aa38581815d2a27995063c5a8dfb5c79129629959146ca"],
+  ["examples/courtyard-house.arch", "eb5946f4355c130b7d87b263f10a30d8aaf35ac05d1287fe454b60b28ac23339"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was d2b9ae69)
   ["examples/furnished-flat.arch", "ccdebc3ed03f83d03b18bedd40cf10de7e2d2d5125d405d5011558eee70a5863"],
-  ["examples/gallery-l.arch", "26e63719053aff6ba399a5ad88e208cbbf54fafb27ac033e149f001f5a4dbf54"],
+  ["examples/gallery-l.arch", "733ec50ecd116daf3f26609d5dbb5407da286355f9a3de812183f55632df6700"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 26e63719)
   ["examples/garden-house.arch", "983c190e11dc8d67adaecc0d843e4b27596dce4d8ecd4d5b5660778ee9600e5a"], // RM1.5b: -12395.01675 prints -12395.0168, away from zero (was ad9ad0a7)
   ["examples/garden-loft.arch", "3741f49d78dc032ec352fce41c717a437285d6810a25eb738361493c207f2b41"],
   ["examples/hexagon-pavilion.arch", "0a46c758359ad9971c7416eb58eb6e67c783459614a3f727e0d8cd979c636c64"], // RM9.510: a free wall end stops on its last point (was 62e33d1d).
@@ -29,10 +30,10 @@ export const DXF_BEFORE_RM9_536: ReadonlyArray<readonly [row: string, digest: st
   ["examples/museum.arch", "cd1321f04fa57052ab3c505ae53c893b5b2e79d3aac9c36efb10e8eebc6e5f14"],
   ["examples/one-room.arch", "a266f59d6733dd89f53beda1304ccf619da0c32db784d9af307d3eb2cc65b9b1"],
   ["examples/parametric.arch", "b85b038419632e5c9b125542bdda486b1cda0eb18ecb3a146fe044dc788896bc"],
-  ["examples/practice-office.arch", "d3314251e60198accfec7b6bd446435c0dc197bf73e1cee805eb88ee22838f40"],
+  ["examples/practice-office.arch", "4deaeff1bd39f789fc44473f73c23d796df9d4b97d32ecc8e302a871c9c9af57"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was d3314251)
   ["examples/relational.arch", "bd380d0bfd98f5699861effed7caadd9bbcfb4f28f182af2c10fd9688be0f20b"],
   ["examples/remodel.arch", "9bc9c03d142820cb74d51aab7df91333005facfe3520b3277acc535f8a8704a5"],
-  ["examples/sheet-notes.arch", "4369e301f8a230eb43c86f4580ffee4fe17feb157b85e9f391b829d150ec85bb"],
+  ["examples/sheet-notes.arch", "ea1cf9b28a14e93c2d8307ca725d97664c49c1c623b58b9691214ca2f6cd9f6a"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 4369e301)
   ["examples/studio.arch", "d65e6bc45cdef1ce8f6f17407a679bfa57ae1f09db33f934348e61a81c2157e9"],
   ["examples/terrace-row.arch", "1beaa0371ac33df7edd07f40b8e3b739dab7bc8515c768405b5baaacf759930f"],
   ["examples/themed.arch", "9e4d8403096d85c2409837c8390efadf5cdd5fffacc7014aba7a588acaba91cd"],
@@ -41,7 +42,7 @@ export const DXF_BEFORE_RM9_536: ReadonlyArray<readonly [row: string, digest: st
   ["examples/transit-hall.arch", "f9348ac08b7e7c97975ffe804e2ee1bbedda72f8dbf379d362b2c4d61e1d0eb0"],
   ["examples/turning-stair.arch", "680f5ac41ef40354276a0a285ce6fa2b42a97e5c2fc8be8043f67d3689ceb4b1"],
   ["examples/two-bed.arch", "22963798c6c6ac22c27ac563dbfd0c258212687435c7a5115f7b7dff8da15f3c"],
-  ["examples/two-storey.arch", "fddd7b210d0509b0a381560af2dde15d4b801c9bd65a7cc32b9764fb1556d898"],
+  ["examples/two-storey.arch", "5812f588cbcfa1a3ddfd03966676db6d4aa2304df32a0f1f13dc4f466fb10907"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was fddd7b21)
   ["test/fixtures/roof-planes/entry-canopy.arch", "eaf6a4909aa8e586bccec1b00822824caa586f47827388c8f1d73438b8a5409f"],
   ["test/fixtures/roof-planes/gable-room.arch", "b8acfde6ae92e98418b13029501ec095a5266180a1a65144e3f45a6a8e5fa411"],
   [
@@ -89,5 +90,5 @@ export const DXF_BEFORE_RM9_536: ReadonlyArray<readonly [row: string, digest: st
   ["inline:woflv-column-on-floor", "06cb9c665e5a37d70164695bcf5747ebcca136edee348235d01c014fccd4708f"],
   ["inline:woflv-pile-400", "306de29a3df16315aaffd501c6f27e0faa5702c7f9becf851cdd5e69f7a930ef"],
   ["inline:woflv-pile-720", "090c967ddbda16b783e5fbac41f95da6eee3cde626a4e55eb30fd5c34ee6b195"],
-  ["inline:woflv-turning-stair-roof", "680f5ac41ef40354276a0a285ce6fa2b42a97e5c2fc8be8043f67d3689ceb4b1"],
+  ["inline:woflv-turning-stair-roof", "136e18ea2f0e097899f0ba42e13be68c0482d1a9426de51097a9e75069f4cbf7"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 680f5ac4)
 ];

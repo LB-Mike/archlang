@@ -10,10 +10,11 @@
  *   trapezoid has no single width.
  */
 import type { RoomSummary, SceneSummary } from "archlang";
-import { areaText, sourceLines } from "./facts-line.js";
+import { outsideConnectors } from "../../site-shared/outside-connectors.js";
+import { areaText } from "./facts-line.js";
 
 // The facts line's own words live in a plain .js module, which scripts/gen-static.mjs reads too.
-export { areaText, factsLine, sourceLines } from "./facts-line.js";
+export { areaText, factsLine, factsLineAll, sourceLines } from "./facts-line.js";
 
 /** The subset of a describe() room the tooltip and the card read. */
 export type FactsRoom = Pick<
@@ -61,29 +62,6 @@ export function roomTip(r: FactsRoom): string {
   return `${roomName(r)} · ${areaText(r.net_area_m2, r.area_m2)} · ${sizeText(r)}`;
 }
 
-/**
- * The facts line for every storey at once (the 3D preview's combined view, card PG5b): describe()'s
- * per-storey totals (`levels[].totals`) added up, and said to be all of them — "… → 12 rooms ·
- * 141.2 m² (net) · all 3 storeys". describe()'s own top-level totals are the lowest storey's, so
- * they cannot say this. Net when every storey has a net area, else centreline; to 0.01 m², as
- * describe() rounds.
- */
-export function factsLineAll(source: string, levels: readonly Pick<SceneSummary, "totals">[]): string {
-  const lines = sourceLines(source);
-  const rooms = levels.reduce((n, l) => n + l.totals.rooms, 0);
-  const sum = (f: (l: Pick<SceneSummary, "totals">) => number) =>
-    Math.round(levels.reduce((n, l) => n + f(l), 0) * 100) / 100;
-  const allNet = levels.every((l) => l.totals.net_floor_area_m2 !== undefined);
-  const area = areaText(
-    allNet ? sum((l) => l.totals.net_floor_area_m2!) : undefined,
-    sum((l) => l.totals.floor_area_m2),
-  );
-  return (
-    `${lines} line${lines === 1 ? "" : "s"} of ArchLang → ${rooms} room${rooms === 1 ? "" : "s"} · ` +
-    `${area} · all ${levels.length} storeys`
-  );
-}
-
 /** What the room's facts card shows. */
 export interface RoomCardFacts {
   name: string;
@@ -104,8 +82,10 @@ export interface RoomCardFacts {
 /** The card for `room`, its neighbours and openings read from the same summary. */
 export function roomCardFacts(
   room: FactsRoom,
-  summary: Pick<SceneSummary, "rooms" | "doors" | "windows" | "openings">,
+  summary: Pick<SceneSummary, "rooms" | "doors" | "windows" | "openings" | "access">,
 ): RoomCardFacts {
+  const outside = room.id === "exterior" ? outsideConnectors(summary.access.edges) : undefined;
+  const touches = (d: { id: string; between: string[] }) => d.between.includes(room.id, outside?.has(d.id) ? 1 : 0);
   const names = new Map(summary.rooms.map((r) => [r.id, roomName(r)]));
   return {
     name: roomName(room),
@@ -114,9 +94,9 @@ export function roomCardFacts(
     size: sizeText(room),
     use: room.uses.length > 0 ? room.uses.join(", ") : "not stated",
     neighbours: room.adjacent.map((id) => names.get(id) ?? id),
-    doors: summary.doors.filter((d) => d.between.includes(room.id)).length,
+    doors: summary.doors.filter(touches).length,
     windows: summary.windows.filter((w) => w.room === room.id).length,
-    openings: summary.openings.filter((o) => o.between.includes(room.id)).length,
+    openings: summary.openings.filter(touches).length,
   };
 }
 

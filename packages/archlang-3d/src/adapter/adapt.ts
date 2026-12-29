@@ -12,7 +12,7 @@
 import * as core from "@chanmeng666/archlang";
 import type { Diagnostic, PlanNode, Point, RDoor, RWall, World } from "@chanmeng666/archlang";
 import { assetFor, isHandedAsset } from "../mesh/t0.js";
-import { assembleScene, isBypass, type StepsFact, type Storey } from "../scene3d/build.js";
+import { assembleScene, isBypass, type SheetFacts, type StepsFact, type Storey } from "../scene3d/build.js";
 import type { MixedHeightJoint } from "../walls/ownership.js";
 import { type FloorOverlap, floorOverlaps } from "../scene3d/overlap.js";
 import { writtenPolygons } from "../scene3d/polygon-carry.js";
@@ -106,7 +106,7 @@ export function authoredSlabs(
 }
 
 /**
- * Whether any storey keeps a flat roof that follows a wall: written `roof overhang`, without a slope and not
+ * Whether a roof names a list (including a pitched roof), or any storey keeps a flat roof that follows a wall: written `roof overhang`, without a slope and not
  * `status demolish`. The parsed statement tells the form, found by its span as in {@link writtenHeights}; where
  * two files of one plan give two roofs the same span, a `roof polygon` may count too, which costs a question and
  * changes no answer.
@@ -115,17 +115,19 @@ export function followsWall(plan: PlanNode | undefined, storeys: readonly Storey
   const flat = storeys.flatMap((s) =>
     s.ir.elements.filter((e) => e.kind === "roof" && !e.surfaces?.length && e.status !== "demolish"),
   );
-  if (flat.length === 0) return false;
+  if (!flat.length && !storeys.some((s) => s.ir.elements.some((e) => e.kind === "roof"))) return false;
   const at = new Set(flat.map((r) => (r.span ? `${r.span.start}:${r.span.end}` : "")));
   // Nothing says how a roof without its span was written, so the core is asked.
-  if (at.has("")) return true;
+  // Imported roofs may have no matching local statement. Ask the public report in that case too.
+  if (at.has("") || plan?.imports.length) return true;
   const seen = new Set<object>();
   const work: unknown[] = [plan];
   while (work.length > 0) {
     const v = work.pop();
     if (typeof v !== "object" || v === null || seen.has(v)) continue;
     seen.add(v);
-    const n = v as { kind?: unknown; overhang?: unknown; span?: { start: number; end: number } };
+    const n = v as { kind?: unknown; walls?: unknown; overhang?: unknown; span?: { start: number; end: number } };
+    if (n.kind === "roof" && Array.isArray(n.walls)) return true;
     if (n.kind === "roof" && n.overhang !== undefined && n.span && at.has(`${n.span.start}:${n.span.end}`)) return true;
     for (const x of v instanceof Map ? v.values() : Object.values(v)) work.push(x);
   }
@@ -133,27 +135,29 @@ export function followsWall(plan: PlanNode | undefined, storeys: readonly Storey
 }
 
 /**
- * Per storey (by level number, in `levels` order), the wall each `roof overhang` follows, by the roof's id
- * (card RM9.417), read from the core's public `describe()` (`depends`: a roof's `hostWallId`, the wall the
+ * Per storey (by level number, in `levels` order), the wall or ordered walls each `roof overhang` follows, by the roof's id
+ * (card RM9.417), read from the core's public `describe()` (`depends`: a roof's `hostWallIds` or `hostWallId`, the walls the
  * plan names or the core infers). The resolved plan's own copy is an underscore field, outside the core's
  * promise (ADR 0031), so it is not read, and the roof's ring alone cannot tell: it may run parallel to more
  * walls than one. A `roof polygon` follows none. Called only where {@link followsWall} says so
  * or a wing's roof, always a `roof overhang`, meets a main one.
  */
-export function followedWalls(
-  source: string,
-  world: World | undefined,
-  levels: readonly number[],
-): Array<ReadonlyMap<string, string>> {
+export function followedWalls(source: string, world: World | undefined, levels: readonly number[]) {
   const d = core.describe(source, { ...(world ? { world } : {}), facts: ["depends"] });
-  return levels.map((n) => {
+  const roofWallLists: Map<string, string[]>[] = [];
+  const roofWalls = levels.map((n) => {
     const depends = d.levels ? d.levels.find((l) => l.level === n)?.depends : d.depends;
+    const lists = new Map<string, string[]>();
+    for (const row of depends?.elements ?? [])
+      if (row.kind === "roof" && row.hostWallIds) lists.set(row.id, row.hostWallIds);
+    roofWallLists.push(lists);
     return new Map(
       (depends?.elements ?? []).flatMap(
         (e): Array<[string, string]> => (e.kind === "roof" && e.hostWallId !== undefined ? [[e.id, e.hostWallId]] : []),
       ),
     );
   });
+  return { roofWalls, roofWallLists };
 }
 
 /**
@@ -254,7 +258,10 @@ const wallKey = (w: { span?: { start: number; end: number }; category: string })
  * statements take the same span and category, one written with a height equal to the storey's; that
  * wall is read as the storey's.
  */
-export function writtenHeights(plan: PlanNode | undefined): (w: RWall, storeyHeight: number) => boolean {
+export function writtenHeights(
+  plan: PlanNode | undefined,
+  heads?: Set<object>,
+): (w: RWall, storeyHeight: number) => boolean {
   const written = new Set<string>();
   const plain = new Set<string>();
   const seen = new Set<object>();
@@ -267,7 +274,16 @@ export function writtenHeights(plan: PlanNode | undefined): (w: RWall, storeyHei
       for (const x of v.values()) work.push(x);
       continue;
     }
-    const n = v as { kind?: unknown; category?: unknown; height?: unknown; span?: { start: number; end: number } };
+    const n = v as {
+      kind?: unknown;
+      category?: unknown;
+      height?: unknown;
+      head?: unknown;
+      span?: { start: number; end: number };
+    };
+    // A resolved passage keeps its statement's span, including in a loop or a placed component.
+    // Compare the span objects so equal offsets in different imported files stay distinct.
+    if (heads && n.kind === "opening" && n.head !== undefined && n.span) heads.add(n.span);
     if (n.kind === "wall" && typeof n.category === "string") {
       const key = wallKey({ ...(n.span ? { span: n.span } : {}), category: n.category });
       if (key) (n.height !== undefined ? written : plain).add(key);
@@ -289,6 +305,12 @@ export function writtenStoreyHeights(plan: PlanNode, storeys: readonly Storey[])
 }
 
 export function adaptPlan(source: string, opts: AdaptOptions = {}): AdaptResult {
+  return adaptForDrawing(source, opts);
+}
+
+/** A drawing can retain the exact wall outline and distinguish an explicit
+ * passage head from the wall-height default without changing Scene3D. */
+export function adaptForDrawing(source: string, opts: AdaptOptions, sheet?: SheetFacts): AdaptResult {
   // Feature-detect the export instead of failing with a TypeError on a published core that
   // predates ADR 0031 (its downstream contract, item 3).
   const resolvePlan = (core as Partial<typeof core>).resolvePlan;
@@ -359,14 +381,15 @@ export function adaptPlan(source: string, opts: AdaptOptions = {}): AdaptResult 
               : storeys.map(() => new Set<string>()),
           }
         : {}),
-      heightAuthored: writtenHeights(res.plan ?? undefined),
+      heightAuthored: writtenHeights(res.plan ?? undefined, sheet?.written),
+      sheet,
       // Only a roof with planes below another storey can reach it (card RM9.420).
       ...(res.plan && storeys.slice(0, -1).some((s) => s.ir.elements.some((e) => e.kind === "roof" && e.surfaces))
         ? { writtenRoofs: { isPolygon: writtenPolygons(res.plan), heights: writtenStoreyHeights(res.plan, storeys) } }
         : {}),
       ...(valleys?.some((v) => v.meetings.length > 0) || followsWall(res.plan ?? undefined, storeys)
         ? {
-            roofWalls: followedWalls(
+            ...followedWalls(
               source,
               opts.world,
               storeys.map((s) => s.level),

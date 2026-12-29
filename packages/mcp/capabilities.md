@@ -42,16 +42,16 @@ The hosted server (https://mcp.archlang.uk/mcp) adds:
 
 `fix` resolves the codes below; any other code is edited by hand (the `explain` tool says how). The `fix` tool reads `compile`'s and `lint`'s diagnostics, as `archlang fix` does, and proves the same `while` rewrites. A code in two groups says when its edit takes each.
 
-- `machine-applicable`, applied by default: `E_ARC_RADIUS`, `E_ATTACH_POS_RANGE`, `E_DOOR_KIND_CLAUSE`, `E_DOOR_OPEN_RANGE`, `E_HEIGHT_RANGE`, `E_OPENING_ABOVE_WALL`, `E_PARSE` (either the word is none the language or the plan knows and one word of a closed list alone is within the distance limit or a room's `id` is followed by its name with no `=`), `E_ROOM_ALIGN`, `E_ROOM_ALIGN_AXIS`, `E_ROOM_ARC_RADIUS`, `E_SILL_ABOVE_HEAD` (both heights are written the wrong way round and exchanging them fits the wall), `E_WINDOW_KIND_CLAUSE`, `W_ALIAS_MATCH`, `W_DIM_INSIDE`, `W_DIM_OVERLAP`, `W_DOOR_OFF_WALL` (the statement draws one opening at a literal point and one wall is nearest), `W_FIXTURE_BACK_TO_ROOM`, `W_OPENING_OFF_WALL` (the statement draws one opening at a literal point and one wall is nearest), `W_POCKET_RUN`, `W_ROOM_PAST_ROOF`, `W_SWING_OBSTRUCTED`, `W_WHILE_DEPRECATED` (outside any component), `W_WINDOW_OFF_WALL` (the statement draws one opening at a literal point and one wall is nearest)
-- `maybe-incorrect`, applied only with `unsafe:true` (`archlang fix --unsafe`): `E_LAYOUT_REF`, `E_OPENING_DATUM` (a parallel datum edge is swapped for an edge that meets the run at an end), `E_OPENING_HOST_AMBIGUOUS`, `E_OPENING_NIB`, `E_OPENING_NO_SHARED_WALL` (a door moves between the two rooms or a window to the room's one exterior edge), `E_PARSE` (the position expected one word or the word is one the language or the plan knows or another candidate is within the limit or the word is a closed-list word glued to the number after it), `E_SILL_ABOVE_HEAD` (the `sill` is dropped for the default one), `W_DIM_TEXT_MISMATCH`, `W_DOORWAY_BLOCKED`, `W_DOOR_OFF_WALL` (the statement draws one opening at a literal point and two or more walls tie for nearest), `W_FOOTPRINT_TRANSPOSED`, `W_OPENING_OFF_WALL` (the statement draws one opening at a literal point and two or more walls tie for nearest), `W_SEAT_DRAWN_TWICE`, `W_UNKNOWN_FURNITURE`, `W_WHILE_DEPRECATED` (inside a component), `W_WINDOW_OFF_WALL` (the statement draws one opening at a literal point and two or more walls tie for nearest)
-- `has-placeholders`, never applied (the edit holds a `<…>` to fill in): `E_DOOR_WIDTH`, `E_OPENING_DATUM` (the position names no datum or there is no position), `E_OPENING_NO_SHARED_WALL` (a window on a room with two or more exterior edges), `E_OPENING_WIDTH`, `E_WINDOW_WIDTH`
+- `machine-applicable`, applied by default: `E_ARC_DOORWAY_WIDTH`, `E_ARC_RADIUS`, `E_ATTACH_POS_RANGE`, `E_DOOR_KIND_CLAUSE` (the statement fits on one line), `E_DOOR_OPEN_RANGE` (the statement fits on one line), `E_HEIGHT_RANGE`, `E_OPENING_ABOVE_WALL`, `E_PARSE` (either the word is none the language or the plan knows and one word of a closed list alone is within the distance limit or a room's `id` is followed by its name with no `=`), `E_ROOM_ALIGN`, `E_ROOM_ALIGN_AXIS`, `E_ROOM_ARC_RADIUS`, `E_SILL_ABOVE_HEAD` (both heights are written the wrong way round and exchanging them fits the wall), `E_WINDOW_KIND_CLAUSE` (the statement fits on one line), `W_ALIAS_MATCH`, `W_DIM_INSIDE`, `W_DIM_OVERLAP`, `W_DOOR_OFF_WALL` (a single-line statement has a literal point with one nearest placement written as a percentage), `W_FIXTURE_BACK_TO_ROOM`, `W_OPENING_OFF_WALL` (a single-line statement has a literal point with one nearest placement written as a percentage), `W_POCKET_RUN`, `W_ROOM_PAST_ROOF`, `W_SWING_OBSTRUCTED`, `W_WHILE_DEPRECATED` (outside any component), `W_WINDOW_OFF_WALL` (a single-line statement has a literal point with one nearest placement written as a percentage)
+- `maybe-incorrect`, applied only with `unsafe:true` (`archlang fix --unsafe`): `E_DOOR_KIND_CLAUSE` (the rewrite spans lines and could remove a comment), `E_DOOR_OPEN_RANGE` (the rewrite spans lines and could remove a comment), `E_LAYOUT_REF`, `E_OPENING_DATUM` (a bare offset fits from an end or a parallel datum can be replaced), `E_OPENING_HOST_AMBIGUOUS`, `E_OPENING_NIB`, `E_OPENING_NO_SHARED_WALL` (a door moves between the two rooms or a window to the room's one exterior edge), `E_PARSE` (the position expected one word or the word is one the language or the plan knows or another candidate is within the limit or the word is a closed-list word glued to the number after it), `E_SILL_ABOVE_HEAD` (the `sill` is dropped for the default one), `E_WINDOW_KIND_CLAUSE` (the rewrite spans lines and could remove a comment), `W_DIM_TEXT_MISMATCH`, `W_DOORWAY_BLOCKED`, `W_DOOR_OFF_WALL` (the statement spans lines or the fix breaks a tie or changes the nearest wall or needs a distance), `W_FOOTPRINT_TRANSPOSED`, `W_OPENING_OFF_WALL` (the statement spans lines or the fix breaks a tie or changes the nearest wall or needs a distance), `W_SEAT_DRAWN_TWICE`, `W_UNKNOWN_FURNITURE`, `W_WHILE_DEPRECATED` (inside a component), `W_WINDOW_OFF_WALL` (the statement spans lines or the fix breaks a tie or changes the nearest wall or needs a distance)
+- `has-placeholders`, never applied (the edit holds a `<…>` to fill in): `E_DOOR_WIDTH`, `E_OPENING_DATUM` (the position is missing or the offset or percentage needs a manual edit), `E_OPENING_NO_SHARED_WALL` (a window on a room with two or more exterior edges), `E_OPENING_WIDTH`, `E_WINDOW_WIDTH`
 
 ## Lint confidence categories
 
 Each `lint` warning code has one, declared by its rule; `explain` returns it as `category`. A diagnostic does not carry it.
 
-- `correctness` (4 codes): the plan contradicts what it states itself; no judgement threshold is read and nobody intends it
-- `suspicious` (74 codes): very likely a mistake, though a deliberate plan can look like this
+- `correctness` (5 codes): the plan contradicts what it states itself; no judgement threshold is read and nobody intends it
+- `suspicious` (75 codes): very likely a mistake, though a deliberate plan can look like this
 - `style` (7 codes): a drafting convention that sound plans also break
 - `pedantic` (8 codes): a strict or heuristic reading that is often not a defect
 
@@ -66,7 +66,7 @@ Each `lint` warning code has one, declared by its rule; `explain` returns it as 
 
 `compile` returns `svg`, `txt`, `json`, `png` on the npm server (`png` only where its optional renderer is installed), and `svg`, `txt`, `json` on the hosted server.
 
-`compile` also accepts `strict`. Fail, with diagnostics and no output, on a compile or lint warning anywhere in the plan or an export warning on a storey it renders.
+`compile` also accepts `strict`. Fail on unexpected warnings (compile or lint anywhere, export on rendered storeys). Return diagnostics without output.
 
 ## What it does not do
 
@@ -97,7 +97,7 @@ Each `lint` warning code has one, declared by its rule; `explain` returns it as 
 The command-line tool `archlang` (the npm package `@chanmeng666/archlang`, installed separately; CLI reference: https://archlang.uk/cli) also has these commands, which no MCP tool serves:
 
 - `archlang batch`: render many .arch files in one call, concurrently
-- `archlang md`: render every ```arch block in a Markdown file and rewrite to image links
+- `archlang md`: render Markdown arch fences as image links, drawing the lowest storey by default. Put level=2 on a fence to select a declared storey. A missing level, including level=1 on a plan without level blocks, is an error (exit 3)
 - `archlang preview`: render a PNG you can look at (zero-install where the optional binary is present)
 - `archlang watch`: recompile on save (interactive)
 - `archlang takeoff`: quantities as csv or md

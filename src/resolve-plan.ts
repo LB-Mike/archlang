@@ -6,11 +6,12 @@ import { parse, type ParseResult } from "./parser.js";
 import { link } from "./import.js";
 import { resolveAllWith, type PlanResolution, type ResolvedLevel, type ResolvedPlan } from "./ir.js";
 import type { SiteKeepReader } from "./keep.js";
+import { KEEP_MEASURES } from "./keep-measure.js";
 import type { PlanNode } from "./ast.js";
 import { BUILTIN_REGISTRY, createRegistry, type Registry } from "./registry.js";
 import { NULL_WORLD, type World } from "./world.js";
 import { type Diagnostic, capDiagnostics } from "./diagnostics.js";
-import { withoutTerrainMissOnError } from "./terrain.js";
+import { withoutTerrainMissOnError } from "./terrain-diagnostics.js";
 import type { AnalyzeOptions } from "./analyze.js";
 import { PLUGIN_CHECKS } from "./plugin-shape-check.js";
 
@@ -40,7 +41,7 @@ export function resolvePlanWith(
 ): { ir: ResolvedPlan | null; diagnostics: Diagnostic[]; levels: ResolvedLevel[]; plan?: PlanNode } {
   const registry = opts.plugins?.length ? createRegistry(opts.plugins) : BUILTIN_REGISTRY;
   return resolveParsed(source, parse(source, registry), registry, opts.world ?? NULL_WORLD, (a, r, w) =>
-    resolveAllWith(site, a, r, w, PLUGIN_CHECKS),
+    resolveAllWith(site, a, r, w, KEEP_MEASURES, PLUGIN_CHECKS),
   );
 }
 

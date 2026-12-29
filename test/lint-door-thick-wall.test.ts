@@ -4,7 +4,9 @@
  */
 import { describe as suite, expect, it } from "vitest";
 
-import { compile, describe as describePlan, lint } from "../src/index.js";
+import { compile, describe as describePlan, lint, lintWithCoverage, makeVirtualWorld } from "../src/index.js";
+import { buildReviewSheet } from "../src/cli/review.js";
+import { runArch } from "./helpers/cli.js";
 
 const one = (...body: string[]): string => `plan "F" {\n  units mm\n  height 2745\n    ${body.join("\n    ")}\n}\n`;
 const found = (src: string, code: string) => {
@@ -19,13 +21,13 @@ const hints = (src: string, code: string): string =>
 suite("a door at the face of a thick wall (RM9.141)", () => {
   const UNREACHABLE = "W_ROOM_UNREACHABLE";
   /** Hall, Study and Store in a row; the Study's door stands at `x` in a wall `t` thick on x 4000. */
-  const row = (t: number, x: number): string =>
+  const row = (t: number, x: number, gap = 0): string =>
     one(
       "wall id=w exterior thickness 200 { (0,0) (12000,0) (12000,4000) (0,4000) close }",
       `wall id=p partition thickness ${t} { (4000,0) (4000,4000) }`,
       "wall id=q partition thickness 100 { (8000,0) (8000,4000) }",
-      `room id=a at (0,0) size ${4000 - t / 2}x4000 label "Hall"`,
-      `room id=b at (${4000 + t / 2},0) size ${4000 - t / 2}x4000 label "Study"`,
+      `room id=a at (0,0) size ${4000 - t / 2 - gap}x4000 label "Hall"`,
+      `room id=b at (${4000 + t / 2 + gap},0) size ${4000 - t / 2 - gap}x4000 label "Study"`,
       'room id=c at (8000,0) size 4000x4000 label "Store"',
       "door id=d1 at (1000,0) width 900 wall w",
       `door id=d2 at (${x},2000) width 900 wall p`,
@@ -46,8 +48,11 @@ suite("a door at the face of a thick wall (RM9.141)", () => {
 
   it("where no point of the wall is near enough to both, the rooms are what to draw nearer", () => {
     for (const x of [3750, 4000, 4250]) {
-      expect(hints(row(500, x), UNREACHABLE)).toMatch(WHY);
-      expect(hints(row(500, x), UNREACHABLE)).toContain("Draw both rooms to within 200 mm of the wall's centreline");
+      expect(found(row(500, x), UNREACHABLE)).toEqual([]);
+      // One millimetre of daylight beyond each face still breaks the connection.
+      expect(hints(row(500, x, 1), UNREACHABLE)).toMatch(WHY);
+      expect(hints(row(500, x, 1), UNREACHABLE)).toContain("Draw both rooms to within 250 mm of the wall's centreline");
+      expect(hints(row(400, x, 1), UNREACHABLE)).toContain("Draw both rooms to within 200 mm of the wall's centreline");
     }
     const drawn = row(500, 4000)
       .replace("size 3750x4000", "size 4000x4000")
@@ -63,23 +68,25 @@ suite("a door at the face of a thick wall (RM9.141)", () => {
 
   const DISCONNECTED = "W_ROOM_DISCONNECTED";
   /** Hall and Study only: the door in the wall between them is the Study's one door. */
-  const two = (t: number, x: number): string =>
+  const two = (t: number, x: number, gap = 0): string =>
     one(
       "wall id=w exterior thickness 200 { (0,0) (8000,0) (8000,4000) (0,4000) close }",
       `wall id=p partition thickness ${t} { (4000,0) (4000,4000) }`,
-      `room id=a at (0,0) size ${4000 - t / 2}x4000 label "Hall"`,
-      `room id=b at (${4000 + t / 2},0) size ${4000 - t / 2}x4000 label "Study"`,
+      `room id=a at (0,0) size ${4000 - t / 2 - gap}x4000 label "Hall"`,
+      `room id=b at (${4000 + t / 2 + gap},0) size ${4000 - t / 2 - gap}x4000 label "Study"`,
       "door id=d1 at (1000,0) width 900 wall w",
       `door id=d2 at (${x},2000) width 900 wall p`,
     );
 
   it("a room whose one door misses it is told the same", () => {
     for (const x of [3850, 4000, 4150]) expect(found(two(300, x), DISCONNECTED), `${x}`).toEqual([]);
-    const said = found(two(500, 4000), DISCONNECTED).map((d) => d.message);
+    expect(found(two(500, 4000), DISCONNECTED)).toEqual([]);
+    const said = found(two(500, 4000, 1), DISCONNECTED).map((d) => d.message);
     expect(said).toContain('Room "Study" has no door or opening that reaches it — it can\'t be entered.');
     for (const x of [3750, 4000]) {
-      expect(hints(two(500, x), DISCONNECTED)).toMatch(WHY);
-      expect(hints(two(500, x), DISCONNECTED)).toContain("Draw both rooms to within 200 mm");
+      expect(hints(two(500, x, 1), DISCONNECTED)).toMatch(WHY);
+      expect(hints(two(500, x, 1), DISCONNECTED)).toContain("Draw both rooms to within 250 mm");
+      expect(hints(two(400, x, 1), DISCONNECTED)).toContain("Draw both rooms to within 200 mm");
     }
     const [none] = found(two(300, 3850).replace(/ +door id=d2.*\n/, ""), DISCONNECTED);
     expect(none!.message).toContain("has no door or opening — it can't be entered.");
@@ -135,5 +142,75 @@ suite("a door at the face of a thick wall (RM9.141)", () => {
   it("a door on no wall is reported when the plan compiles", () => {
     const { diagnostics } = compile(row(200, 4000).replace("wall p", "wall nosuch"), { noCache: true });
     expect(diagnostics.map((d) => d.code)).toContain("W_DOOR_OFF_WALL");
+  });
+
+  it("reports a missing host in standalone lint and only once alongside compile", async () => {
+    const code = "W_DOOR_OFF_WALL";
+    const good = row(200, 4000);
+    const src = good.replace("wall p", "wall nosuch");
+    const [d] = found(src, code);
+    expect(d?.message).toBe("A door has no host wall.");
+    expect(src.slice(d!.span!.start, d!.span!.end)).toBe("door id=d2 at (4000,2000) width 900 wall nosuch");
+    expect(d!.relatedSpans?.[0]?.span).toEqual(compile(src).diagnostics[0]!.relatedSpans![0]!.span);
+    expect(lintWithCoverage(src).diagnostics).toEqual([d]);
+    expect(found(good, code)).toEqual([]);
+    expect(found(one("door at (0,0) width 900"), code)).toEqual([]);
+    // A distant point still has a nearest segment. That remains a compile warning.
+    expect(compile(row(200, 4600)).diagnostics.map((w) => w.code)).toContain(code);
+    expect(found(row(200, 4600), code)).toEqual([]);
+    for (const args of [
+      ["lint"],
+      ["validate"],
+      ["validate", "--profile", "residential-basic"],
+      ["compile", "--strict"],
+    ]) {
+      const r = await runArch([...args, "-", "--json"], { input: src });
+      expect(JSON.parse(r.stdout).diagnostics.filter((w: { code: string }) => w.code === code)).toHaveLength(1);
+    }
+    const sheet = buildReviewSheet(src);
+    if ("kind" in sheet) throw new Error(sheet.kind);
+    expect(sheet.marks.filter((m) => m.code === code).map((m) => m.channel)).toEqual(["compile"]);
+  });
+
+  it("keeps a missing host after the findings of lower storeys", () => {
+    const src = one(
+      'level 1 { room at (0,0) size 3000x3000 label "Bedroom" uses bedroom }',
+      "level 2 { wall partition thickness 100 { (0,0) (3000,0) } door at (1500,0) width 900 wall absent }",
+    );
+    expect(compile(src).errors).toEqual([]);
+    expect(
+      lint(src)
+        .filter((d) => d.code === "W_NO_ENTRANCE" || d.code === "W_DOOR_OFF_WALL")
+        .map((d) => [d.level, d.code]),
+    ).toEqual([
+      [1, "W_NO_ENTRANCE"],
+      [2, "W_DOOR_OFF_WALL"],
+    ]);
+  });
+
+  it("keeps each imported instance and storey even at a shared door span", () => {
+    const lib = one(
+      "component Bay() {",
+      "wall id=w exterior thickness 200 { (0,0) (4000,0) }",
+      "door id=d at (2000,0) width 900 wall absent",
+      "}",
+    );
+    const src = one(
+      'import "bay.arch": Bay',
+      "level 1 { place Bay() as a at (0,0) rotate 90 }",
+      "level 2 { place Bay() as a at (0,0) mirror x",
+      "place Bay() as b at (6000,0) }",
+    );
+    const read = (text: string) => {
+      const world = makeVirtualWorld({ "bay.arch": text });
+      expect(compile(src, { world }).errors).toEqual([]);
+      return lint(src, { world }).filter((d) => d.code === "W_DOOR_OFF_WALL");
+    };
+    expect(read(lib).map((d) => [d.file, d.level, d.instance])).toEqual([
+      ["bay.arch", 1, "a"],
+      ["bay.arch", 2, "a"],
+      ["bay.arch", 2, "b"],
+    ]);
+    expect(read(lib.replace("wall absent", "wall w"))).toEqual([]);
   });
 });

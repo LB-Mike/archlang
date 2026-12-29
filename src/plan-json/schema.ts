@@ -21,6 +21,7 @@ import {
   USE_KINDS,
   VERTICAL_DIRS,
 } from "../ast.js";
+import { TURNS } from "../furniture-facing.js";
 import { FLOOR_MATERIALS } from "../hatches.js";
 import {
   DOOR_ENUMS,
@@ -128,9 +129,10 @@ export const PLAN_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
     grid: { type: "number", description: "Snap module in millimetres; 0 or omitted disables snapping." },
     scale: {
       type: "string",
-      pattern: "^\\d+:\\d+$",
+      // Match validatePlanJson. This exported constant keeps a literal type.
+      pattern: "^\\d+(?:\\.\\d+)?:\\d+(?:\\.\\d+)?$",
       description:
-        'Drawing scale, e.g. "1:50". Annotation only without `paper`; with it, the operative scale of the sheet.',
+        'Drawing scale, e.g. "1:50". Annotation only without `paper`. On paper, use a positive ratio or omit it for automatic fitting.',
     },
     paper: {
       type: "object",
@@ -355,7 +357,8 @@ export const PLAN_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
           id: { type: "string", description: "Unique wall id." },
           category: {
             type: "string",
-            description: 'Free-form category, e.g. "exterior" or "partition"; also a host reference.',
+            description:
+              'Free-form category such as "exterior" or "partition", also a host reference. The category "id" requires a nonempty id field.',
           },
           points: { type: "array", minItems: 2, description: "Polyline vertices in order.", items: WALL_POINT_SCHEMA },
           thickness: { type: "number", description: "Wall thickness in millimetres." },
@@ -448,7 +451,7 @@ export const PLAN_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
           door_kind: {
             enum: [...DOOR_KINDS],
             description:
-              "Door kind (default `hinged`, in which case this is omitted). A non-hinged kind has no swing arc; `hinge` is not accepted on one.",
+              "Door only. Door kind (default `hinged`, in which case this is omitted). A non-hinged kind has no swing arc; `hinge` is not accepted on one.",
           },
           window_kind: {
             enum: [...WINDOW_KINDS],
@@ -457,7 +460,7 @@ export const PLAN_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
           slide: {
             enum: [...DOOR_ENUMS.slide],
             description:
-              "Which way a sliding-family panel travels to open, along the wall's direction (as `hinge` is). Sliding family only.",
+              "Which way a sliding-family panel travels to open, along the wall's direction (as `hinge` is). Only on a door with a sliding-family `door_kind`.",
           },
           mirror: {
             type: "boolean",
@@ -469,7 +472,7 @@ export const PLAN_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
             minimum: 0,
             maximum: 1,
             description:
-              "How far the panel is DRAWN open, 0–1 (default 0.5). A drawing fact only — no measured output reads it. Sliding family only.",
+              "How far the panel is DRAWN open, 0–1 (default 0.5). A drawing fact only — no measured output reads it. Only on a door with a sliding-family `door_kind`.",
           },
           lift: {
             enum: [...DOOR_LIFTS],
@@ -509,14 +512,24 @@ export const PLAN_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
         required: ["category"],
         properties: {
           instance: INSTANCE_MARKER,
-          category: { type: "string", description: "Furniture category, e.g. bed, sofa, wc, basin, stove." },
+          category: {
+            type: "string",
+            description:
+              "Furniture category, e.g. bed, sofa, wc, basin, stove. The category `id` requires a nonempty id field.",
+          },
           id: { type: "string", description: "Unique furniture id." },
           room: { type: "string", description: "Owning room id (`in <room>`)." },
           x: { type: "number", description: "Top-left corner X in millimetres (resolved footprint)." },
           y: { type: "number", description: "Top-left corner Y in millimetres (resolved footprint)." },
-          width: { type: "number", description: "Plan-axis width in millimetres." },
-          height: { type: "number", description: "Plan-axis height in millimetres." },
-          rotate: { enum: [0, 90, 180, 270], description: "Quarter-turn rotation of the drawn symbol." },
+          width: {
+            type: "number",
+            description: "Plan-axis width in millimetres. Give width and height together or omit both.",
+          },
+          height: {
+            type: "number",
+            description: "Plan-axis height in millimetres. Give width and height together or omit both.",
+          },
+          rotate: { enum: [...TURNS], description: "Quarter-turn rotation of the drawn symbol." },
           mirror: {
             type: "boolean",
             description:
@@ -701,7 +714,7 @@ export const PLAN_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
     components: {
       type: "array",
       description:
-        "The components the plan's placed instances were made from. Present (with `instances`, and with `instance` on every flattened instance row) on a storey that places an instance; a payload with no `place` has neither key. Each body is what one instance resolved to in the component's own frame and names (`liv`, not `west.liv`), with the same row shapes as the root: a `walls from rooms` statement as written, never the walls it derives. A component that took parameters is carried with its arguments already applied; instances that resolved to different bodies are its `variants`. planFromJson prints each as a `component`. Not representable: a nested `place` and an imported component. Such a storey is exported flattened with neither key and its `place`s reported as dropped, or refused (E_JSON_DERIVED_IN_INSTANCE) where an instance derives its walls.",
+        "The components used by the placements in `instances`. The exporter includes both arrays when it can carry at least one placement on this storey and marks each flattened instance row with `instance`. Each body is what one instance resolved to in the component's own frame and names (`liv`, not `west.liv`), with the same row shapes as the root: a `walls from rooms` statement as written, never the walls it derives. A component that took parameters is carried with its arguments already applied; instances that resolved to different bodies are its `variants`. planFromJson prints each as a `component`. Not representable: a nested `place` and an imported component. Such a storey is exported flattened with neither key and its `place`s reported as dropped, or refused (E_JSON_DERIVED_IN_INSTANCE) where an instance derives its walls.",
       items: {
         type: "object",
         additionalProperties: false,
@@ -721,7 +734,7 @@ export const PLAN_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
     instances: {
       type: "array",
       description:
-        "The placed instances, in source order, as `describe().instances` lists them; present exactly when `components` is. planFromJson prints each as `place <component>(…) as <name> at (x,y) [rotate r] [mirror m]`, between the root statements its marked rows stand between, so the rows come back in the order the document holds them.",
+        "The placements this document carries, in source order. This array is present exactly when `components` is present. `describe().instances` also lists placements that draw nothing. The exporter omits them from this array and reports them under `place` in `dropped`. planFromJson prints each as `place <component>(…) as <name> at (x,y) [rotate r] [mirror m]`, between the root statements its marked rows stand between, so the rows come back in the order the document holds them.",
       items: {
         type: "object",
         additionalProperties: false,
@@ -735,7 +748,7 @@ export const PLAN_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
             description: "Which body it resolved to: `n` is `variants[n - 1]` of its component. Omitted for `body`.",
           },
           at: { ...POINT_SCHEMA, description: "Where the component's local (0,0) lands, in plan coordinates." },
-          rotate: { enum: [0, 90, 180, 270], description: "Quarter-turn of the instance (omitted when 0)." },
+          rotate: { enum: [...TURNS], description: "Quarter-turn of the instance (omitted when 0)." },
           mirror: { enum: ["x", "y"], description: "Axis reflection of the instance, applied before the rotation." },
         },
       },

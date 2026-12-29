@@ -23,20 +23,39 @@
  * returned as violations/diagnostics, never thrown.
  */
 
+import { closedGroundNote } from "../site-shared/closed-ground-note.js";
 import { resolvePlan, resolveAllUnmemoised } from "./resolve-full.js";
-import type { Diagnostic } from "./diagnostics.js";
+import { diag as catalogDiag } from "./diag.js";
+import { type Diagnostic, sourceLineAt } from "./diagnostics.js";
 import { describe } from "./describe-full.js";
-import type { DescribeOptions, RoomSummary, SceneSummary, WindowSummary } from "./describe.js";
+import type { DescribeOptions, RoomSummary, SceneSummary } from "./describe.js";
 import { buildingLight, type StoreyLight } from "./analyze/storey-light.js";
 import type { GrossAreaReason } from "./analyze/gross-area.js";
+import { fullCircleArc } from "./geometry/arc.js";
 import { polygonLabelPoint } from "./geometry/polygon.js";
 import { ringWithArcs } from "./geometry/polygon-extra.js";
 import { isCirculationRoom, roomsMatchingConcept } from "./intent-concepts.js";
 import { type InfeasibilityProof, intentRequirements, proveInfeasible } from "./intent-feasibility.js";
 import { makeNaming, type NameableRoom, sizeWords } from "./naming.js";
-import { fmt2, plainDigits, roundAway } from "./num-format.js";
-import { chargeSteps, tryChargeSteps, withStepMeter } from "./expr.js";
+import { areaNeedsPrecision } from "./area-reading.js";
+import { fmt2, MODEL_RANGE_MM, plainDigits, roundAway, roundArea } from "./num-format.js";
+import { chargeSteps, currentSteps, MAX_EVAL_STEPS, tryChargeSteps, withStepMeter } from "./expr.js";
 import { storeyClearSpans } from "./clear-spans.js";
+import {
+  claimByConcept,
+  type Entry,
+  isRoomAsk,
+  missBy,
+  missRooms,
+  type Offer,
+  type Offers,
+  askOrder,
+  readEntries,
+  type RoomAsk,
+  roomOrder,
+  tally,
+} from "./intent-rooms.js";
+import { type MatchInput, matchRooms } from "./intent-match.js";
 import { pure } from "./pure.js";
 import { parse, parseUnmemoised } from "./parser.js";
 import { resolveParsed } from "./resolve-plan.js";
@@ -47,13 +66,15 @@ import { NULL_WORLD, type World } from "./world.js";
 import { DEFAULT_TOL, pointInRoomBox, roomBox } from "./analyze/rooms.js";
 import { rectOf } from "./analyze/size-rect.js";
 import { memoRoomNetAreaMm2, roomKey, storeyNetAreaBands, withNetAreaBudget } from "./analyze/net-area-memo.js";
-import { roomUnion } from "./analyze/room-union.js";
-import { roomAreaMm2, roomExtent } from "./geometry/room-ring.js";
+import { outlineRoomTotal, roomUnion } from "./analyze/room-union.js";
+import { ringArcVertexCount, ringOfCircle, ringOfEdges, roomAreaMm2, roomExtent } from "./geometry/room-ring.js";
+import { checkRoomOverlaps } from "./ir/checks.js";
+import { measureRoomUnions } from "./sheet-tables.js";
 import { canonicalFixture } from "./elements/fixture-families.js";
-import type { RDoor, ResolvedPlan, RFurniture, RRoofWindow, RRoom, RWindow } from "./ir/types.js";
+import type { ResolvedPlan, RFurniture, RRoom } from "./ir/types.js";
 import type { CompassLetter, SiteFacts, SymbolicFacing } from "./site.js";
 import { SYMBOLIC_FACINGS } from "./symbolic-facing.js";
-import { maxOf, minOf, pushAll } from "./many.js";
+import { maxOf, minOf } from "./many.js";
 import { writtenLabel } from "./element-name.js";
 
 /** Bump when predicate kinds or their *corpus judgments* change (pinned by a test).
@@ -269,7 +290,7 @@ export interface AssertionResult {
    *  wall is shared. Absent on every other result. NON-ENUMERABLE: `JSON.stringify` and a spread
    *  leave it out, so a serialized result is byte for byte what it was; read it off the object. */
   contact?: AdjacencyContact;
-  /** Not judged: the storeys that would answer it have too many demolished walls to read. Present only then. */
+  /** Not judged: the plan did not resolve or the requested facts exceeded a counted limit. */
   unread?: true;
   /** On a `room-windows` assertion that fails for too many windows only, so its correction prompt asks to
    *  remove one, not to add one. NON-ENUMERABLE, as {@link contact}. */
@@ -540,6 +561,8 @@ type StoreyFacts = Pick<SceneSummary, "rooms" | "windows" | "input_graph" | "tot
 const storeysOf = (summary: SceneSummary): readonly StoreyFacts[] =>
   summary.levels?.length ? summary.levels : [summary];
 
+const hasEntrance = (summary: SceneSummary): boolean => storeysOf(summary).some((s) => s.access.hasEntrance);
+
 /** The storeys whose demolished walls were too many to read (`access.open_runs_omitted`): which rooms
  *  they joined is unknown, so nothing is found cut off or unconnected there. */
 const unreadStoreys = (summary: SceneSummary): StoreyFacts[] =>
@@ -573,28 +596,28 @@ function totalFloorArea(summary: SceneSummary): number {
  * (card RM9.1): `describe()` rounds each room to 0.01 m² and sums the rounded figures, so five
  * rooms of exactly 40.000 m² print 40.01. The exact area is read back from the geometry the
  * summary already carries unrounded: a `floor_circle` is πR², any other room the shoelace area of
- * its `floor_polygon`, as `roomAreaMm2` measures them. It is a float (a width of `10000 / 7`
- * times seven), so it is rounded ONCE, after any summing, to a whole mm². A figure the geometry
+ * its `floor_polygon`. Straight edges use exact decimal products. A total is rounded ONCE,
+ * after summing, to a whole mm². A figure the geometry
  * does not reproduce, a room whose exact area does not round to its `area_m2` or a storey total
- * that is not its rooms' printed sum, was put there by a caller: it is judged as printed.
+ * that differs from its printed components and rows, is judged as printed.
  */
 
-/** The shoelace area of a ring in mm², as `polygonArea` (`src/geometry/polygon.ts`) measures it,
- *  in the same operation order. Written here rather than imported: the import would make the
- *  playground's `compiler` chunk export `polygonArea` to this lazy one, bytes on the embed path's
- *  budget (`playground/e2e/startup-chunks.baseline.json`). */
-function ringAreaMm2(ring: readonly { x: number; y: number }[]): number {
-  let s = 0;
+/** Shoelace on the summary's decimal coordinates. Keep the signed products
+ * and the final half exact, even far from the origin or on a reflected ring. */
+function ringAreaMm2(ring: readonly { x: number; y: number }[]): Dec {
+  chargeSteps(ring.length);
+  let twice = decOf(0);
   for (let i = 0; i < ring.length; i++) {
     const a = ring[i]!;
     const b = ring[(i + 1) % ring.length]!;
-    s += a.x * b.y - b.x * a.y;
+    const cross = decSub(decMul(decOf(a.x), decOf(b.y)), decMul(decOf(b.x), decOf(a.y)));
+    twice = decAdd(twice, cross);
   }
-  return Math.abs(s) / 2;
+  return decMul(decAbs(twice), { units: 5n, scale: 1 });
 }
 
-/** An arc-edged ring's area in mm² (card ARC2), as `loopArea` (`src/geometry/band.ts`) measures
- *  it: the vertices' shoelace plus each arc's circular segment `(r²/2)(sweep − sin sweep)`. */
+/** An arc-edged ring in mm² (card ARC2). Add each circular segment `(r²/2)(sweep − sin sweep)`
+ *  to the world-coordinate shoelace. Circular segments are floating-point measurements. */
 function arcRingAreaMm2(r: RoomSummary): number {
   const ring = r.floor_polygon;
   let s = 0;
@@ -610,35 +633,97 @@ function arcRingAreaMm2(r: RoomSummary): number {
 
 /** A room's exact floor area in mm², unrounded, or `undefined` when it does not round to the
  *  room's printed `area_m2`. */
-function exactRoomMm2(r: RoomSummary): number | undefined {
+function exactRoomMm2(r: RoomSummary): Dec | undefined {
   const c = r.floor_circle;
-  const mm2 = c ? Math.PI * c.r * c.r : r.floor_arcs ? arcRingAreaMm2(r) : ringAreaMm2(r.floor_polygon);
-  return r2(Math.round(mm2) / 1_000_000) === r.area_m2 ? mm2 : undefined;
+  const mm2 = c ? decOf(Math.PI * c.r * c.r) : r.floor_arcs ? decOf(arcRingAreaMm2(r)) : ringAreaMm2(r.floor_polygon);
+  // Preserve the evidence rule: whole mm² must reproduce the published row.
+  return roundArea(wholeMm2(mm2)) === r.area_m2 ? mm2 : undefined;
 }
 
 /** A room's exact floor area in m², to a whole mm², or its printed `area_m2`. */
 function exactRoomArea(r: RoomSummary): number {
   const mm2 = exactRoomMm2(r);
-  return mm2 === undefined ? r.area_m2 : Math.round(mm2) / 1_000_000;
+  return mm2 === undefined ? r.area_m2 : wholeMm2(mm2) / 1_000_000;
 }
 
-/** The plan's exact total floor area in m²: every room's exact area summed, then rounded once to
- *  a whole mm²; or {@link totalFloorArea} when any figure is not reproduced (never a mix). */
-function exactTotalFloorArea(summary: SceneSummary): number {
-  // A union can round to the same hundredth as the sum. Recovering its area
-  // from separate rooms would count the intersection a second time.
-  if (summary.diagnostics.some((d) => d.code === "W_ROOM_OVERLAP")) return totalFloorArea(summary);
+/** Recover the resolver's room geometry from a summary, including one read back from JSON.
+ * The overlap check needs the canonical chords, the area sweep needs the original arcs. */
+function outlineRoom(row: RoomSummary): RRoom {
+  const { x, y, w, h } = row.bbox;
+  const room: RRoom = { kind: "room", id: row.id, at: { x, y }, size: { w, h } };
+  const { floor_circle: circle, floor_polygon: ring, floor_arcs: arcs } = row;
+  chargeSteps(2 * ring.length);
+  if (circle) {
+    room.circle = { c: { x: circle.cx, y: circle.cy }, r: circle.r };
+    chargeSteps(ringArcVertexCount(fullCircleArc(room.circle.c, circle.r)));
+    room.poly = ringOfCircle(room.circle.c, circle.r);
+  } else if (arcs) {
+    // Both lists are in ring order. Consume each curved edge once, including a closing arc.
+    let next = 0;
+    room.edges = ring.map((a, i) => {
+      const b = ring[(i + 1) % ring.length]!;
+      const edge = arcs[next];
+      if (!edge || edge.from.x !== a.x || edge.from.y !== a.y) return { t: "line", a, b };
+      next++;
+      const { center, r, sweep } = edge;
+      const arc = { a, b, center, r, sweep, start: Math.atan2(a.y - center.y, a.x - center.x) };
+      chargeSteps(ringArcVertexCount(arc));
+      return { t: "arc", arc };
+    });
+    room.poly = ringOfEdges(room.edges);
+  } else if (!rectOfRoom(row)) room.poly = ring;
+  return room;
+}
+
+/** Replay the schedule's component rule on the summary. With no walls the sweep's unrounded
+ * netMm2 is exactly the outline. A union can print the same hundredth as its separate rows.
+ * Check the total against the same rounded contributions before trusting the exact ones. */
+function overlappingTotalMm2(summary: SceneSummary): number | undefined {
+  const storeys = storeysOf(summary);
+  chargeSteps(storeys.length);
   let mm2 = 0;
+  for (const s of storeys) {
+    // Rebuild, check overlaps, verify the printed total and accumulate the exact figures.
+    chargeSteps(4 * s.rooms.length);
+    const rooms = s.rooms.map(outlineRoom);
+    const components = checkRoomOverlaps(rooms, []);
+    const union = components && measureRoomUnions(rooms, undefined, [], storeys.length, () => components)?.all;
+    if (outlineRoomTotal(s.rooms, (r) => r.area_m2, union) !== s.totals.floor_area_m2) return undefined;
+    const seen = new Set<object>();
+    for (const [i, room] of rooms.entries()) {
+      const own = roomAreaMm2(room);
+      if (roundArea(own) !== s.rooms[i]!.area_m2) return undefined;
+      const area = union?.covered.get(room.id);
+      if (!area) mm2 += own;
+      else if (!seen.has(area)) {
+        if (area.netMm2 === undefined) return undefined;
+        seen.add(area);
+        mm2 += area.netMm2;
+      }
+    }
+  }
+  return mm2;
+}
+
+/** The plan's exact total floor area in m², rounded once to a whole mm², or
+ *  {@link totalFloorArea} when any figure is not reproduced (never a mix). */
+function exactTotalFloorArea(summary: SceneSummary): number {
+  if (summary.diagnostics.some((d) => d.code === "W_ROOM_OVERLAP")) {
+    const read = withStepMeter(0, () => overlappingTotalMm2(summary));
+    return "value" in read && read.value !== undefined ? roundArea(read.value, 1_000_000) : totalFloorArea(summary);
+  }
+  let mm2 = decOf(0);
   for (const s of storeysOf(summary)) {
+    chargeSteps(s.rooms.length);
     // `describe()` prints a storey's total as its rooms' printed areas summed, in this order.
     if (r2(s.rooms.reduce((n, r) => n + r.area_m2, 0)) !== s.totals.floor_area_m2) return totalFloorArea(summary);
     for (const r of s.rooms) {
       const x = exactRoomMm2(r);
       if (x === undefined) return totalFloorArea(summary);
-      mm2 += x;
+      mm2 = decAdd(mm2, x);
     }
   }
-  return Math.round(mm2) / 1_000_000;
+  return wholeMm2(mm2) / 1_000_000;
 }
 
 /** Whether `a` and `b` (concept ids) are joined by an interior door/opening in the
@@ -792,7 +877,8 @@ function trialDoor(
   const { registry } = tp;
   const at = level === undefined ? tp.planClose : (tp.levelClose.get(level) ?? -1);
   if (at < 0) return { refused: "E_PARSE" };
-  const trial = `${source.slice(0, at)}\n  ${statement}\n${source.slice(at)}`;
+  const { before } = sourceLineAt(source, at);
+  const trial = `${source.slice(0, at)}${before}  ${statement}${before}${source.slice(at)}`;
   const { diagnostics } = resolveParsed(
     trial,
     parseUnmemoised(trial, registry),
@@ -824,12 +910,17 @@ function checkOne(
       // rooms than the brief's named circulation, because each storey needs its own hall or
       // landing and a brief rarely lists them. A surplus BEDROOM in a plan that already has
       // its hall still fails (the extra room is not circulation).
+      chargeSteps(storeysOf(summary).length);
       const got = storeysOf(summary).reduce((n, s) => n + s.totals.rooms, 0);
       const exactMatch = got === p.exact;
       let pass = exactMatch;
       let note = "";
       const surplus = got - p.exact;
       if (surplus >= 1 && surplus <= storeysOf(summary).length) {
+        for (const s of storeysOf(summary)) {
+          chargeSteps(2 * s.rooms.length);
+          for (const room of s.rooms) chargeSteps(room.label?.length ?? 0);
+        }
         const planCirc = allRooms(summary).filter(isCirculationRoom).length;
         if (planCirc >= p.expectedCirc + surplus) {
           pass = true;
@@ -847,15 +938,18 @@ function checkOne(
       return { predicate: p, pass, detail: `rooms: expected ${p.exact}, got ${got}${note}`, score };
     }
     case "total-area": {
+      if (!summary.ok)
+        return {
+          predicate: p,
+          pass: false,
+          unread: true,
+          detail: "area: cannot measure total floor area: the plan did not resolve",
+        };
       const a = totalFloorArea(summary);
       const exact = exactTotalFloorArea(summary);
       const pass = exact >= p.minM2 && exact <= p.maxM2;
-      // The printed figure, unless it alone would contradict the verdict either way ("40 m² outside
-      // [0, 40]", "40.01 m² within [0, 40]"): then the exact one, in full. Printed as this line
-      // always printed its figure, `${}`: a whole mm² in m² has at most 6 dp, so the shortest
-      // decimal is every digit and never an exponent (no `fmtWritten`, whose import would add an
-      // export to the playground's `compiler` chunk, on the embed path's budget).
-      const shown = (a >= p.minM2 && a <= p.maxM2) !== pass ? exact : a;
+      // The exact figure in m² has at most six decimal places (whole mm²).
+      const shown = areaNeedsPrecision(a, exact, p.minM2, p.maxM2) ? exact : a;
       const detail = pass
         ? `area: total ${shown} m² within ${band(p.minM2, p.maxM2)}`
         : `area: total ${shown} m² outside ${band(p.minM2, p.maxM2)} (${p.source})`;
@@ -872,51 +966,48 @@ function checkOne(
       return { predicate: p, pass, detail };
     }
     case "reachable": {
-      const unreachable = summary.access.rooms.filter((r) => !r.reachable).map((r) => r.id);
-      // Multi-storey: the top-level `access` is the LOWEST storey only, so every storey must
-      // also have a way in — its own exterior door, or a shaft from a reachable storey
-      // (`vertical.reachable_levels`, the room-aware fixpoint in `src/vertical.ts`).
-      // Per room on every other storey too (RM9.10): `levels[i].access.rooms[].reachable` counts
-      // from where a person arrives there (its own door from the ground, or the rooms a shaft
-      // lands in, PS0.3), and none of a storey's rooms when nobody arrives on it. A single-storey
-      // summary has no `levels` and is judged exactly as before.
-      // Judge comparability: no `level` block under eval/, so no judged verdict moves (`JUDGE_VERSION` stays).
-      //
-      // The storey check runs only when the base check found an entrance. Without one the
-      // assertion already fails as "no modeled entrance" (and the lowest storey — the one
-      // whose `access` was read — would be named a second time under another cause), so
-      // the verdict, the detail and the violation code stay exactly the single-storey ones.
-      const reachableLevels = new Set(summary.vertical?.reachable_levels ?? []);
-      const cutOff = summary.access.hasEntrance
-        ? (summary.levels ?? [])
-            .filter((l) => !reachableLevels.has(l.level) && !l.access.hasEntrance)
-            .map((l) => l.level)
-        : [];
-      // The rooms nobody reaches on each storey above the lowest that is not cut off (a cut-off
-      // storey is named once, below, as a storey). Ids repeat across storeys, so each list is
-      // named by its storey.
-      const upstairs = summary.access.hasEntrance
-        ? (summary.levels ?? []).slice(1).flatMap((l) => {
-            if (cutOff.includes(l.level)) return [];
-            const ids = l.access.rooms.filter((r) => !r.reachable).map((r) => r.id);
-            return ids.length > 0 ? [`unreachable on level ${l.level}: ${ids.join(", ")}`] : [];
-          })
-        : [];
-      const found =
-        summary.access.hasEntrance && unreachable.length === 0 && upstairs.length === 0 && cutOff.length === 0;
+      // A level's room facts already include arrivals by live shafts. Only the
+      // entrance test and the success count need to be lifted to the building.
+      const storeys = storeysOf(summary);
+      chargeSteps(6 * storeys.length + (summary.vertical?.reachable_levels.length ?? 0));
+      const entrance = hasEntrance(summary);
+      const reachableLevels = new Set(summary.vertical?.reachable_levels);
+      const cutOff: number[] = [];
+      const causes: string[] = [];
+      let count = 0;
+      if (!entrance) causes.push("no modeled entrance");
+      else {
+        for (const [i, storey] of storeys.entries()) {
+          const level = summary.levels?.[i]?.level;
+          if (level !== undefined && !storey.access.hasEntrance && !reachableLevels.has(level)) {
+            cutOff.push(level);
+            continue;
+          }
+          const rooms = storey.access.rooms;
+          count += rooms.length;
+          chargeSteps(rooms.length);
+          const ids: string[] = [];
+          for (const r of rooms) {
+            if (r.reachable) continue;
+            chargeSteps(1 + r.id.length);
+            ids.push(r.id);
+          }
+          if (ids.length) {
+            const where = i === 0 && storey.access.hasEntrance ? "" : ` on level ${level}`;
+            causes.push(`unreachable${where}: ${ids.join(", ")}`);
+          }
+        }
+      }
+      const found = causes.length === 0 && cutOff.length === 0;
       // Nothing was found cut off, but not everything was read: neither a pass nor a room to blame.
+      // A missing ground check keeps the graph's fallback edges. Unlike unread demolished
+      // walls it does not erase the room nodes. Qualify that result, including a pass.
+      const note = closedGroundNote(summary);
+      const suffix = note ? ` ${note}` : "";
       const unread = found ? unreadStoreys(summary) : [];
       if (unread.length > 0)
-        return { predicate: p, pass: false, detail: `reachable: ${unreadPhrase(unread)}`, unread: true };
+        return { predicate: p, pass: false, detail: `reachable: ${unreadPhrase(unread)}${suffix}`, unread: true };
       const pass = found;
-      // Each cause that holds, in a fixed order; with no storey cut off this is exactly the
-      // single-storey wording.
-      const causes = !summary.access.hasEntrance
-        ? ["no modeled entrance"]
-        : unreachable.length > 0
-          ? [`unreachable: ${unreachable.join(", ")}`]
-          : [];
-      pushAll(causes, upstairs);
       if (cutOff.length > 0) {
         // A shaft can join a cut-off storey and still not count: it is live only from a
         // room you can reach on its other storey (a stair in a sealed store is dead).
@@ -924,119 +1015,145 @@ function checkOne(
           `no way into storey(s): ${cutOff.join(", ")} (no exterior door and no live shaft — a shaft counts only from a room you can reach)`,
         );
       }
-      const detail = pass
-        ? `reachable: all ${summary.access.rooms.length} room(s) reachable`
-        : `reachable: ${causes.join("; ")}`;
-      return { predicate: p, pass, detail };
+      const detail = pass ? `reachable: all ${count} room(s) reachable` : `reachable: ${causes.join("; ")}`;
+      return { predicate: p, pass, detail: detail + suffix };
     }
   }
 }
 
-/** Assign rooms to the brief's `room-exists` predicates under rubric §2's
- *  one-room-one-concept rule. Returns one claim list per predicate index (an entry only
- *  for `room-exists` predicates); every room is claimed by at most one predicate.
- *
- *  Two phases, both deterministic:
- *
- *  1. **Feasibility matching.** Each `room-exists` predicate needs `min` distinct rooms, so
- *     it contributes `min` slots; a maximum bipartite matching of slots to matching rooms
- *     (Kuhn augmenting paths) credits as many of those needs as the plan can meet at once.
- *     Slots are tried in predicate order, so an earlier slot, once matched, stays matched
- *     (it may be moved to another room, never dropped). Each slot ranks its candidates as
- *     the rooms its predicate would have claimed on its own — rooms no EARLIER predicate
- *     matches — then the rest, each group in source order; it takes the first FREE room
- *     in that ranking, and only when none is free walks an augmenting path.
- *  2. **Leftovers.** Every room the matching did not use goes to the FIRST predicate, in
- *     predicate order, that matches it.
- *
- *  A room's first matching predicate is the one the old greedy pass handed it to, so when
- *  greedy already met every `min` the matching only picks rooms greedy gave the same
- *  predicate, and phase 2 hands back the rest — the claims are exactly greedy's. They
- *  differ only when greedy would let a concept swallow a room a later concept needs (rooms
- *  `uses storage` and `uses utility` share a room_type, so greedy lets `storage` claim
- *  both, starving `utility`). */
-function assignRooms(preds: Predicate[], summary: SceneSummary): Map<number, RoomSummary[]> {
+/** The rooms credited to each predicate that reads some, by its place in the list. Every room is claimed by
+ *  at most one entry. */
+type Credited = Map<number, RoomSummary[]>;
+
+const creditClaims = (entries: readonly Entry[], rooms: readonly RoomSummary[], owner: readonly number[]): Credited => {
+  const credited: Credited = new Map();
+  entries.forEach((e, k) => {
+    const claim = e.matches.filter((ri) => owner[ri] === k).map((ri) => rooms[ri] as RoomSummary);
+    credited.set(e.at, claim);
+    for (const { at } of e.asks) credited.set(at, claim);
+  });
+  return credited;
+};
+
+/** The first assignment: by concept alone, in the brief's order ({@link claimByConcept}). It costs little,
+ *  and its verdicts stand where the steps left cannot pay for {@link matchedRooms}. */
+function assignRooms(
+  preds: Predicate[],
+  summary: SceneSummary,
+): { entries: Entry[]; rooms: RoomSummary[]; credited: Credited } {
+  const storeys = storeysOf(summary);
+  chargeSteps(2 * preds.length + storeys.length);
+  for (const s of storeys) chargeSteps(6 * s.rooms.length);
   const rooms = allRooms(summary);
-  const idx = new Map<RoomSummary, number>(rooms.map((r, i) => [r, i]));
+  const entries = readEntries(preds, rooms);
+  return { entries, rooms, credited: creditClaims(entries, rooms, claimByConcept(entries, rooms.length)) };
+}
 
-  // Which rooms each room-exists predicate matches, as source-ordered room indices.
-  const exists: { pi: number; min: number; matches: number[] }[] = [];
-  preds.forEach((p, pi) => {
-    if (p.kind !== "room-exists") return;
-    const matches = roomsMatchingConcept(p.concept, rooms)
-      .map((r) => idx.get(r))
-      .filter((i): i is number => i !== undefined);
-    exists.push({ pi, min: p.min, matches });
-  });
+/** How many more halls the room count excuses (policy B) than the plan has standing free of every entry. */
+function spareHalls(
+  count: AssertionResult | undefined,
+  summary: SceneSummary,
+  halls: readonly boolean[],
+  matched: readonly boolean[],
+): number {
+  if (count?.predicate.kind !== "room-count" || !count.pass) return 0;
+  const surplus = storeysOf(summary).reduce((n, s) => n + s.totals.rooms, 0) - count.predicate.exact;
+  return Math.max(0, surplus - halls.filter((hall, r) => hall && !matched[r]).length);
+}
 
-  // The first predicate (position in `exists`) that matches each room — its greedy owner.
-  const firstOwner = new Array<number>(rooms.length).fill(-1);
-  exists.forEach((e, k) => {
-    for (const ri of e.matches) if (firstOwner[ri] === -1) firstOwner[ri] = k;
-  });
-
-  // Phase 1 — Kuhn's algorithm. `prefs[k]` lists predicate k's candidate rooms in
-  // preference order: the rooms it owns, then the rooms an earlier predicate owns.
-  const prefs = exists.map((e, k) => [
-    ...e.matches.filter((ri) => firstOwner[ri] === k),
-    ...e.matches.filter((ri) => firstOwner[ri] !== k),
-  ]);
-  const slotOwner: number[] = []; // slot → predicate position in `exists`
-  exists.forEach((e, k) => {
-    for (let n = 0; n < e.min; n++) slotOwner.push(k);
-  });
-  const roomSlot = new Array<number>(rooms.length).fill(-1); // room → matched slot
-  const tryAugment = (slot: number, seen: boolean[]): boolean => {
-    const cands = prefs[slotOwner[slot] as number] as number[];
-    // A free room first, so a claim is only moved when no free room will do.
-    for (const ri of cands) {
-      if (!seen[ri] && roomSlot[ri] === -1) {
-        roomSlot[ri] = slot;
-        return true;
-      }
-    }
-    for (const ri of cands) {
-      if (seen[ri]) continue;
-      seen[ri] = true;
-      const held = roomSlot[ri] as number;
-      if (held === -1 || tryAugment(held, seen)) {
-        roomSlot[ri] = slot;
-        return true;
-      }
-    }
-    return false;
-  };
-  for (let slot = 0; slot < slotOwner.length; slot++) {
-    tryAugment(slot, new Array<boolean>(rooms.length).fill(false));
-  }
-
-  // Phase 2 — each room's claimant: its matched slot's predicate, else its first owner.
-  const claimant = rooms.map((_, ri) => {
-    const slot = roomSlot[ri] as number;
-    return slot !== -1 ? (slotOwner[slot] as number) : (firstOwner[ri] as number);
-  });
-  const claims = new Map<number, RoomSummary[]>();
-  exists.forEach((e, k) => {
-    claims.set(
-      e.pi,
-      e.matches.filter((ri) => claimant[ri] === k).map((ri) => rooms[ri] as RoomSummary),
+/**
+ * The assignment by what the rooms offer ({@link matchRooms}), over rooms and entries in the fixed order, so
+ * neither the brief's order nor the source's chooses it. Undefined where the first assignment is the only one
+ * possible, or where `allowance` cannot pay for this one and its checks. When the steps run out on the way it
+ * is the best assignment found by then, and `cut` says so.
+ */
+function matchedRooms(
+  first: { entries: Entry[]; rooms: RoomSummary[] },
+  summary: SceneSummary,
+  plan: { pieces?: StoreyPieces; light?: readonly StoreyLight[] },
+  count: AssertionResult | undefined,
+  allowance: number,
+): { credited: Credited; used: number; cut: boolean } | undefined {
+  const start = MAX_EVAL_STEPS - allowance;
+  let reserve = 0;
+  const setup = withStepMeter(start, () => {
+    const total = first.rooms.length;
+    chargeSteps(storeysOf(summary).length + 4 * total + first.entries.reduce((n, e) => n + e.matches.length, 0));
+    const claims = new Array<number>(total).fill(0);
+    for (const e of first.entries) for (const r of e.matches) claims[r]!++;
+    chargeSteps(first.rooms.reduce((n, r) => n + (r.label?.length ?? 0), 0));
+    const hall = first.rooms.map(isCirculationRoom);
+    const spares = spareHalls(
+      count,
+      summary,
+      hall,
+      claims.map((n) => n > 0),
     );
+    if (spares === 0 && claims.every((n) => n < 2)) return undefined;
+
+    const roomAt = roomOrder(storeysOf(summary).flatMap((s, storey) => s.rooms.map((room) => ({ room, storey }))));
+    const { order: entryAt, text } = askOrder(first.entries);
+    const place = new Array<number>(total);
+    roomAt.forEach((r, i) => {
+      place[r] = i;
+    });
+    const rooms = roomAt.map((r) => first.rooms[r]!);
+    // What the checks charge to read these offers again is at most what reading them costs here.
+    const before = currentSteps();
+    const entries = entryAt.map((at) => {
+      const e = first.entries[at]!;
+      const every = e.matches.map((r) => first.rooms[r]!);
+      const asks = e.asks.flatMap(({ ask }) => {
+        const offers = readOffers(ask, every, summary, plan);
+        return offers ? [{ ask, offers }] : [];
+      });
+      return { need: e.need, matches: e.matches, every, asks };
+    });
+    reserve = currentSteps() - before;
+    chargeSteps(entries.reduce((n, e) => n + e.matches.length * (2 + 2 * Math.ceil(Math.log2(total + 1))), 0));
+    const input: MatchInput = {
+      rooms,
+      entries: entries.map(({ need, matches, every, asks }) => ({
+        need,
+        matches: matches.map((r) => place[r]!).sort((a, b) => a - b),
+        every,
+        asks,
+      })),
+      text: entryAt.map((at) => text[at]!),
+      halls: roomAt.map((r) => hall[r]! && claims[r]! > 0),
+      spares,
+    };
+    return { input, roomAt, entryAt };
   });
-  return claims;
+  if (!("value" in setup) || !setup.value) return undefined;
+  const { input, roomAt, entryAt } = setup.value;
+  let best: readonly number[] | undefined;
+  const search = withStepMeter(setup.used + reserve, () =>
+    matchRooms(input, (owners) => {
+      best = owners;
+    }),
+  );
+  if (!best) return undefined;
+  const owner = new Array<number>(roomAt.length).fill(-1);
+  best.forEach((k, i) => {
+    owner[roomAt[i]!] = k < 0 ? -1 : entryAt[k]!;
+  });
+  return {
+    credited: creditClaims(first.entries, first.rooms, owner),
+    used: ("value" in search ? search.used : search.signal.before) - reserve,
+    cut: !("value" in search),
+  };
 }
 
 /** A `room-exists` check over the rooms {@link assignRooms} credited to this predicate
  *  (rubric §2 one-room-one-concept — a single "WC" room can't clear both a `bathroom` and
- *  a `wc` expectation). Records the claim so this concept's `room-area`/`room-windows`
- *  checks score over exactly the rooms it was credited with. */
+ *  a `wc` expectation). */
 function checkRoomExists(
   p: Extract<Predicate, { kind: "room-exists" }>,
-  assigned: RoomSummary[],
-  claims: Map<string, RoomSummary[]>,
+  assigned: readonly RoomSummary[],
 ): AssertionResult {
-  claims.set(p.concept, assigned);
   const n = assigned.length;
-  const pass = n >= p.min && (p.max === undefined || n <= p.max);
+  const pass = missRooms(p, n) === 0;
   const want = p.max !== undefined ? `${p.min}–${p.max}` : `${p.min}`;
   const detail = pass
     ? `label: concept "${p.concept}" ok (found ${n})`
@@ -1044,37 +1161,98 @@ function checkRoomExists(
   return { predicate: p, pass, detail };
 }
 
+// Keep the exact assignment beside the assertion, like contact. Two entries with
+// the same concept (or ids repeated upstairs) must not pool their net evidence.
+const creditedRooms = Symbol("creditedRooms");
+/** True where fewer of those rooms than the brief asks for meet the band on their net area. */
+const netShort = Symbol("netShort");
+type AreaAssertion = AssertionResult & { [creditedRooms]?: readonly RoomSummary[]; [netShort]?: boolean };
+
+/** What each room offers a `room-area` band, judged on its exact area (RM9.1). */
+function areaOffers(p: Extract<Predicate, { kind: "room-area" }>, rooms: readonly RoomSummary[]): Offers {
+  // Reserve one row per room for this check and one for the net evidence.
+  chargeSteps(2 * rooms.length);
+  const lo = p.minM2 ?? 0;
+  const hi = p.maxM2 ?? INF;
+  return new Map(
+    rooms.map((r) => {
+      const a = exactRoomArea(r);
+      return [r, { n: a >= lo && a <= hi ? 1 : 0, net: netInBand(p, r) === "within" }];
+    }),
+  );
+}
+
 /** A `room-area` check over a concept's ASSIGNED rooms (rubric §2 — the same rooms its
  *  `room-exists` claimed), so an area band is measured against the rooms credited to
- *  this concept, not any room that merely matches it. Falls back to a full match if no
- *  `room-exists` preceded it (compileIntent always emits one, so this is defensive). */
+ *  this concept, not any room that merely matches it. The detail prints counts, not areas. */
 function checkRoomArea(
   p: Extract<Predicate, { kind: "room-area" }>,
-  summary: SceneSummary,
-  claims: Map<string, RoomSummary[]>,
+  assigned: readonly RoomSummary[],
 ): AssertionResult {
   const lo = p.minM2 ?? 0;
   const hi = p.maxM2 ?? INF;
-  const assigned = claims.get(p.concept) ?? roomsMatchingConcept(p.concept, allRooms(summary));
-  // Judged on each room's exact area (RM9.1); the detail prints counts, not areas.
-  const within = assigned.filter((r) => {
-    const a = exactRoomArea(r);
-    return a >= lo && a <= hi;
-  }).length;
-  const pass = within >= p.min;
+  const offers = areaOffers(p, assigned);
+  const count = tally(assigned, offers);
+  const pass = missBy(p, count) === 0;
   const detail = pass
-    ? `area: concept "${p.concept}" ok (${within} within ${band(lo, hi)} m²)`
-    : `area: only ${within} room(s) matching "${p.concept}" within ${band(lo, hi)} m² (needed ${p.min}) (${p.source})`;
-  return { predicate: p, pass, detail };
+    ? `area: concept "${p.concept}" ok (${count.n} within ${band(lo, hi)} m²)`
+    : `area: only ${count.n} room(s) matching "${p.concept}" within ${band(lo, hi)} m² (needed ${p.min}) (${p.source})`;
+  const result = { predicate: p, pass, detail };
+  Object.defineProperty(result, creditedRooms, { value: assigned });
+  const banded = p.minM2 !== undefined || p.maxM2 !== undefined;
+  const short = banded && assigned.filter((r) => offers.get(r)?.net).length < p.min;
+  Object.defineProperty(result, netShort, { value: short });
+  return result;
+}
+
+/** The openings each room offers a `room-windows` ask whose facing resolves to `letter`. A window, glazed
+ *  door or roof window two rooms share is the same element in both. */
+function windowOffers(
+  rooms: readonly RoomSummary[],
+  summary: SceneSummary,
+  letter: CompassLetter | undefined,
+  light: readonly StoreyLight[] | undefined,
+): Offers {
+  chargeSteps(rooms.length + storeysOf(summary).length);
+  const assigned = new Set(rooms);
+  const looks = (f: CompassLetter): boolean => letter === undefined || f === letter;
+  const offers = new Map<RoomSummary, Offer>();
+  storeysOf(summary).forEach((storey, k) => {
+    chargeSteps(3 * storey.rooms.length + storey.windows.length);
+    const lit = new Map<string, { n: number; windows: object[]; doors: object[]; roof: object[] }>();
+    for (const r of storey.rooms) {
+      if (!assigned.has(r)) continue;
+      const o = { n: 0, windows: [], doors: [], roof: [] };
+      lit.set(r.id, o);
+      offers.set(r, o);
+    }
+    const l = light?.[k];
+    if (!l) {
+      // No resolved plan: `describe()`'s windows, each in the first room it touches.
+      for (const w of storey.windows) if (w.room !== null && looks(w.facing)) lit.get(w.room)?.windows.push(w);
+      return;
+    }
+    chargeSteps(l.windows.length + lit.size);
+    for (const { el, rooms: touched } of l.windows) {
+      chargeSteps(touched.length);
+      for (const o of touched) if (looks(o.facing)) lit.get(o.room)?.windows.push(el);
+    }
+    for (const [id, o] of lit) {
+      const other = l.other.get(id);
+      if (!other) continue;
+      chargeSteps(other.doors.length + other.roof.length);
+      for (const d of other.doors) if (looks(d.facing)) o.doors.push(d.el);
+      if (letter === undefined) for (const w of other.roof) o.roof.push(w);
+    }
+  });
+  return offers;
 }
 
 /** A `room-windows` check over a concept's ASSIGNED rooms (same claim pool as
  *  `room-area`): count the plan's windows whose host room is one this concept claimed;
  *  pass when the count is within `[min, max ?? ∞]`. A `facing` on the predicate restricts
- *  the count to windows whose wall faces that compass direction. Falls back to a full
- *  concept match if no `room-exists` preceded it (defensive; compileIntent always emits
- *  one). The no-facing detail strings are unchanged (the `facing` clause only appears when
- *  a facing is asserted).
+ *  the count to windows whose wall faces that compass direction. The `facing` clause of the
+ *  detail only appears when a facing is asserted.
  *
  *  A glazed door to the outside and a window in the roof over the room (`light`, the daylight
  *  rules' own answer) each count towards `min`, the roof window only when no `facing` is asked,
@@ -1089,11 +1267,10 @@ function checkRoomArea(
 function checkRoomWindows(
   p: Extract<Predicate, { kind: "room-windows" }>,
   summary: SceneSummary,
-  claims: Map<string, RoomSummary[]>,
+  assigned: readonly RoomSummary[],
   siteWithoutStreet: boolean,
   light: readonly StoreyLight[] | undefined,
 ): AssertionResult {
-  const assigned = new Set(claims.get(p.concept) ?? roomsMatchingConcept(p.concept, allRooms(summary)));
   const letter = p.facing === undefined ? undefined : facingLetter(p.facing, summary.site);
   // A `site` with no `street` (RM-D144) is declared but names no direction: said so, not "none".
   if (letter === null && siteWithoutStreet) {
@@ -1112,32 +1289,12 @@ function checkRoomWindows(
     };
   }
   // By element: one window, glazed door or roof window may light two rooms of the concept.
-  const wins = new Set<RWindow>();
-  const doors = new Set<RDoor>();
-  const roof = new Set<RRoofWindow>();
-  const looks = (f: CompassLetter): boolean => letter === undefined || f === letter;
-  const count =
-    storeysOf(summary).reduce((n, storey, k) => {
-      const ids = new Set(storey.rooms.filter((r) => assigned.has(r)).map((r) => r.id));
-      const l = light?.[k];
-      // No resolved plan: `describe()`'s windows, each in the first room it touches.
-      if (!l)
-        return (
-          n + storey.windows.filter((w: WindowSummary) => w.room !== null && ids.has(w.room) && looks(w.facing)).length
-        );
-      for (const { el, rooms } of l.windows) if (rooms.some((o) => ids.has(o.room) && looks(o.facing))) wins.add(el);
-      for (const id of ids) {
-        for (const d of l.other.get(id)?.doors ?? []) if (looks(d.facing)) doors.add(d.el);
-        if (letter === undefined) for (const w of l.other.get(id)?.roof ?? []) roof.add(w);
-      }
-      return n;
-    }, 0) + wins.size;
-  const total = count + doors.size + roof.size;
-  const pass = total >= p.min && (p.max === undefined || (p.max === 0 ? total : count) <= p.max);
+  const found = tally(assigned, windowOffers(assigned, summary, letter, light));
+  const pass = missBy(p, found) === 0;
   const want = p.max !== undefined ? `${p.min}–${p.max}` : `${p.min}`;
   const also = [
-    ...(doors.size > 0 ? [`${doors.size} glazed door(s)`] : []),
-    ...(roof.size > 0 ? [`${roof.size} roof window(s)`] : []),
+    ...(found.doors > 0 ? [`${found.doors} glazed door(s)`] : []),
+    ...(found.roof > 0 ? [`${found.roof} roof window(s)`] : []),
   ];
   const others = also.length > 0 ? ` and ${also.join(" and ")}` : "";
   // The letter is spelled out beside a symbolic name, and the bare-letter form is
@@ -1145,10 +1302,11 @@ function checkRoomWindows(
   const facing =
     p.facing === undefined ? "" : p.facing === letter ? ` facing ${letter}` : ` facing ${p.facing} (${letter})`;
   const detail = pass
-    ? `windows: concept "${p.concept}" ok (found ${count}${others && ` window(s)${others}`}${facing})`
-    : `windows: only ${count} window(s)${others}${facing} in room(s) matching "${p.concept}" (needed ${want})`;
+    ? `windows: concept "${p.concept}" ok (found ${found.windows}${others && ` window(s)${others}`}${facing})`
+    : `windows: only ${found.windows} window(s)${others}${facing} in room(s) matching "${p.concept}" (needed ${want})`;
   const out: AssertionResult = { predicate: p, pass, detail };
-  if (!pass && total >= p.min) Object.defineProperty(out, "tooMany", { value: true, enumerable: false });
+  if (!pass && found.windows + found.doors + found.roof >= p.min)
+    Object.defineProperty(out, "tooMany", { value: true, enumerable: false });
   return out;
 }
 
@@ -1193,6 +1351,48 @@ function storeyIrs(source: string, opts: DescribeOptions): ResolvedPlan[] {
   return levels.length > 0 ? levels.map((l) => l.ir) : ir ? [ir] : [];
 }
 
+/** How many pieces of the category's family stand in each room, on its own storey. */
+function pieceOffers(
+  p: Extract<Predicate, { kind: "room-fixtures" }>,
+  rooms: readonly RoomSummary[],
+  summary: SceneSummary,
+  pieces: StoreyPieces,
+): Offers {
+  chargeSteps(rooms.length + storeysOf(summary).length);
+  const assigned = new Set(rooms);
+  const family = familyOf(p.category);
+  const offers = new Map<RoomSummary, Offer>();
+  storeysOf(summary).forEach((storey, k) => {
+    chargeSteps(3 * storey.rooms.length + (pieces[k]?.length ?? 0));
+    const held = new Map<string, Offer>();
+    for (const r of storey.rooms) {
+      if (!assigned.has(r)) continue;
+      const o = { n: 0 };
+      held.set(r.id, o);
+      offers.set(r, o);
+    }
+    for (const x of pieces[k] ?? []) {
+      const o = x.family === family && x.room !== null ? held.get(x.room) : undefined;
+      if (o) o.n++;
+    }
+  });
+  return offers;
+}
+
+/** What each of `rooms` offers one ask, or undefined where no room could answer it: a direction the plan
+ *  gives no value, or pieces nobody gave. */
+function readOffers(
+  p: RoomAsk,
+  rooms: readonly RoomSummary[],
+  summary: SceneSummary,
+  plan: { pieces?: StoreyPieces; light?: readonly StoreyLight[] },
+): Offers | undefined {
+  if (p.kind === "room-area") return areaOffers(p, rooms);
+  if (p.kind === "room-fixtures") return plan.pieces && pieceOffers(p, rooms, summary, plan.pieces);
+  const letter = p.facing === undefined ? undefined : facingLetter(p.facing, summary.site);
+  return letter === null ? undefined : windowOffers(rooms, summary, letter, plan.light);
+}
+
 /** A `room-fixtures` check over a concept's ASSIGNED rooms (same claim pool as `room-windows`):
  *  count the pieces of the category's family that stand in one of them, on each storey; pass
  *  when the count is within `[min, max ?? ∞]`. With no pieces given (a caller of
@@ -1200,7 +1400,7 @@ function storeyIrs(source: string, opts: DescribeOptions): ResolvedPlan[] {
 function checkRoomFixtures(
   p: Extract<Predicate, { kind: "room-fixtures" }>,
   summary: SceneSummary,
-  claims: Map<string, RoomSummary[]>,
+  assigned: readonly RoomSummary[],
   pieces: StoreyPieces | undefined,
 ): AssertionResult {
   if (pieces === undefined)
@@ -1209,13 +1409,9 @@ function checkRoomFixtures(
       pass: false,
       detail: `fixtures: "${p.category}" in room(s) matching "${p.concept}" not counted: no pieces were given`,
     };
-  const assigned = new Set(claims.get(p.concept) ?? roomsMatchingConcept(p.concept, allRooms(summary)));
-  const family = familyOf(p.category);
-  const count = storeysOf(summary).reduce((n, storey, k) => {
-    const ids = new Set(storey.rooms.filter((r) => assigned.has(r)).map((r) => r.id));
-    return n + (pieces[k] ?? []).filter((x) => x.family === family && x.room !== null && ids.has(x.room)).length;
-  }, 0);
-  const pass = count >= p.min && (p.max === undefined || count <= p.max);
+  const found = tally(assigned, pieceOffers(p, assigned, summary, pieces));
+  const count = found.n;
+  const pass = missBy(p, found) === 0;
   const want = p.max === undefined ? `at least ${p.min}` : p.max === p.min ? `${p.min}` : `${p.min}–${p.max}`;
   const detail = pass
     ? `fixtures: concept "${p.concept}" ok (found ${count} "${p.category}")`
@@ -1251,7 +1447,7 @@ const bandResidual = (v: number, lo: number, hi: number): number => (v < lo ? v 
 const r2 = (n: number): number => roundAway(n * 100) / 100;
 
 /** A residual as a signed number: `+200`, `−100`, `0`. */
-const signedText = (n: number): string => (n > 0 ? `+${fmt2(n)}` : n < 0 ? `−${fmt2(-n)}` : "0");
+const signedText = (n: number): string => (n > 0 ? `+${plainDigits(n)}` : n < 0 ? `−${plainDigits(-n)}` : "0");
 
 /** A room's centreline extent when its floor IS an axis-aligned rectangle (a `size` room, or a
  *  four-vertex polygon whose every edge is axis-parallel); `null` for any other floor. Read off
@@ -1268,8 +1464,18 @@ function rectOfRoom(r: RoomSummary): { w: number; h: number } | null {
   }
   const xs = ring.map((p) => p.x);
   const ys = ring.map((p) => p.y);
-  const w = maxOf(xs) - minOf(xs);
-  const h = maxOf(ys) - minOf(ys);
+  // A short side can be the difference of much larger model coordinates.
+  // Remove only arithmetic noise near a short decimal, before both checks.
+  const extent = (values: number[]) => {
+    const hi = maxOf(values);
+    const lo = minOf(values);
+    const length = decimalDifference(hi, lo);
+    const short = roundAway(length * 1e6) / 1e6;
+    const noise = 2 * Number.EPSILON * MODEL_RANGE_MM;
+    return Math.abs(short - length) <= noise ? short : length;
+  };
+  const w = extent(xs);
+  const h = extent(ys);
   return w > 0 && h > 0 ? { w, h } : null;
 }
 
@@ -1438,7 +1644,9 @@ function checkRoomDimension(
     ? "clearSpanMm measures the shorter span only and takes no direction"
     : clear
       ? (readSpan?.(bound.at) ?? "a summary alone has no resolved wall scan")
-      : r2(p.axis === "width" ? bound.rect.w : bound.rect.h);
+      : p.axis === "width"
+        ? bound.rect.w
+        : bound.rect.h;
   if (typeof v === "string") {
     return {
       predicate: p,
@@ -1449,9 +1657,13 @@ function checkRoomDimension(
   }
   const lo = p.minMm ?? 0;
   const hi = p.maxMm ?? INF;
-  const residual = clear ? spanResidual(v, lo, hi) : r2(bandResidual(v, lo, hi));
   const pass = v >= lo && v <= hi;
-  const reading = clear ? `${plainDigits(v)} mm between wall faces` : `${fmt2(v)} mm on centrelines`;
+  const delta = spanResidual(v, lo, hi);
+  // Preserve the usual hundredths unless they hide a miss or change the verdict.
+  const precise = clear || (r2(v) >= lo && r2(v) <= hi) !== pass || (!pass && r2(delta) === 0);
+  const measured = precise ? v : r2(v);
+  const residual = precise ? delta : r2(delta);
+  const reading = clear ? `${plainDigits(v)} mm between wall faces` : `${plainDigits(measured)} mm on centrelines`;
   const miss = clear
     ? residual === 0
       ? "a bound that is not a number"
@@ -1464,7 +1676,7 @@ function checkRoomDimension(
     predicate: p,
     pass,
     detail,
-    measure: { what, unit: "mm", measured: [v], residual: [residual], ...levelOf(bound) },
+    measure: { what, unit: "mm", measured: [measured], residual: [residual], ...levelOf(bound) },
   };
 }
 
@@ -1479,19 +1691,25 @@ function checkRoomSize(
   const what = `${nameOfBound(bound, index)} size`;
   if ("reason" in bound) return unmeasured(p, what, "mm", bound.reason);
   if (!bound.rect) return unmeasured(p, what, "mm", "room-not-rectangular", levelOf(bound).level);
-  const w = r2(bound.rect.w);
-  const h = r2(bound.rect.h);
-  const asWritten = [r2(w - p.w), r2(h - p.h)];
-  const turned = [r2(h - p.w), r2(w - p.h)];
+  const { w, h } = bound.rect;
+  const residuals = (x: number, y: number) => [decimalDifference(x, p.w), decimalDifference(y, p.h)];
+  const asWritten = residuals(w, h);
+  const turned = residuals(h, w);
   const worst = (r: number[]): number => Math.max(Math.abs(r[0]!), Math.abs(r[1]!));
   const isTurned = worst(turned) < worst(asWritten);
-  const residual = isTurned ? turned : asWritten;
-  const measured = isTurned ? [h, w] : [w, h];
-  const pass = worst(residual) <= p.toleranceMm;
-  const tol = p.toleranceMm > 0 ? ` ± ${fmt2(p.toleranceMm)}` : "";
+  const delta = isTurned ? turned : asWritten;
+  const pass = worst(delta) <= p.toleranceMm;
+  const precise =
+    [p.w, p.h, p.toleranceMm].some((n) => r2(n) !== n) ||
+    delta.some((n) => n !== 0 && r2(n) === 0) ||
+    worst(delta.map(r2)) <= p.toleranceMm !== pass;
+  const show = (v: number) => (precise ? v : r2(v));
+  const residual = delta.map(show);
+  const measured = (isTurned ? [h, w] : [w, h]).map(show);
+  const tol = p.toleranceMm > 0 ? ` ± ${plainDigits(p.toleranceMm)}` : "";
   const turnedNote = isTurned ? " (turned)" : "";
-  const got = `${fmt2(w)} × ${fmt2(h)} mm on centrelines`;
-  const want = `${fmt2(p.w)} × ${fmt2(p.h)}${tol} mm`;
+  const got = `${plainDigits(show(w))} × ${plainDigits(show(h))} mm on centrelines`;
+  const want = `${plainDigits(p.w)} × ${plainDigits(p.h)}${tol} mm`;
   const detail = pass
     ? `size: ${what} ${got} matches ${want}${turnedNote}`
     : `size: ${what} ${got}, wanted ${want}${turnedNote}, residual ${signedText(residual[0]!)} × ${signedText(residual[1]!)} mm (${p.source})`;
@@ -1512,9 +1730,10 @@ function checkRoomSize(
 
 /**
  * Check every predicate against a plan summary. `room-exists`/`room-area`/`room-windows`
- * are resolved over a one-room-one-concept assignment (rubric §2) computed up front by
- * {@link assignRooms}: a matching that lets every concept reach its `min` wherever the
- * plan's rooms allow it, then each spare room to the first concept that matches it.
+ * are resolved over a one-room-one-concept assignment (rubric §2) computed by
+ * {@link assignRooms} and then, by what each room offers, by {@link matchedRooms}. Neither the brief's
+ * order nor the source's chooses it. (With a summary alone the room a shared window counts for is the first
+ * one it touches in source order.) Without `pieces` no `room-fixtures` check can pass, so none steers it.
  * `adjacent` deliberately matches over ALL rooms (rubric §4 — required-edge subset
  * semantics); `total-area`/`room-count` are plan-wide. On a plan with `level` blocks all of
  * these read every storey ({@link storeysOf}), so a summary's `levels[]` outranks its
@@ -1534,6 +1753,8 @@ export function checkPredicates(
   return checkWithPlan(preds, summary, plan);
 }
 
+const INTENT_BUDGET = "not measured: the intent check reached its step budget";
+
 function checkWithPlan(
   preds: Predicate[],
   summary: SceneSummary,
@@ -1544,8 +1765,13 @@ function checkWithPlan(
     readSpan?: ReturnType<typeof spanReader>;
   },
 ): AssertionResult[] {
-  const assignment = assignRooms(preds, summary);
-  const claims = new Map<string, RoomSummary[]>();
+  let used = 0;
+  const read = <T>(fn: () => T): T | undefined => {
+    const check = withStepMeter(used, fn);
+    // A refused charge did no work. Keep the remaining steps for other checks.
+    used = "value" in check ? check.used : check.signal.before;
+    return "value" in check ? check.value : undefined;
+  };
   // Built only when a room-bound measure asks for one.
   let rooms: StoreyRoom[] | undefined;
   let names: Map<RoomSummary, string> | undefined;
@@ -1553,17 +1779,66 @@ function checkWithPlan(
     rooms: () => (rooms ??= storeyRooms(summary)),
     names: () => (names ??= roomNames(index.rooms())),
   };
-  return preds.map((p, i) => {
-    if (p.kind === "room-exists") return checkRoomExists(p, assignment.get(i) ?? [], claims);
-    if (p.kind === "room-area") return checkRoomArea(p, summary, claims);
-    if (p.kind === "room-windows")
-      return checkRoomWindows(p, summary, claims, plan.siteWithoutStreet === true, plan.light);
-    if (p.kind === "room-fixtures") return checkRoomFixtures(p, summary, claims, plan.pieces);
-    if (p.kind === "gross-area") return checkGrossArea(p, summary);
-    if (p.kind === "room-dimension") return checkRoomDimension(p, summary, index, plan.readSpan);
-    if (p.kind === "room-size") return checkRoomSize(p, summary, index);
-    return checkOne(p, summary);
+  const unavailable = (p: Predicate): AssertionResult => ({
+    predicate: p,
+    pass: false,
+    unread: true,
+    detail: INTENT_BUDGET,
   });
+  // Read independent checks, including the policy B count, before matching.
+  let needsRooms = false;
+  if (!read(() => tryChargeSteps(2 * preds.length))) return preds.map(unavailable);
+  const independent = preds.map((p) => {
+    if (p.kind === "room-exists") needsRooms = true;
+    if (p.kind === "room-exists" || isRoomAsk(p)) return undefined;
+    return (
+      read(() => {
+        if (p.kind === "gross-area") return checkGrossArea(p, summary);
+        if (p.kind === "room-dimension") return checkRoomDimension(p, summary, index, plan.readSpan);
+        if (p.kind === "room-size") return checkRoomSize(p, summary, index);
+        return checkOne(p, summary);
+      }) ?? unavailable(p)
+    );
+  });
+  /** The checks counted over credited rooms. */
+  const counted = (credited: Credited): (AssertionResult | undefined)[] =>
+    preds.map((p, i) => {
+      if (independent[i]) return undefined;
+      return read(() => {
+        if (p.kind === "room-exists") return checkRoomExists(p, credited.get(i) ?? []);
+        if (!isRoomAsk(p)) return unavailable(p);
+        // An ask with no `room-exists` before it reads every room of its concept (defensive:
+        // compileIntent always emits one).
+        const assigned = credited.get(i) ?? roomsMatchingConcept(p.concept, allRooms(summary));
+        if (p.kind === "room-area") return checkRoomArea(p, assigned);
+        if (p.kind === "room-windows")
+          return checkRoomWindows(p, summary, assigned, plan.siteWithoutStreet === true, plan.light);
+        return checkRoomFixtures(p, summary, assigned, plan.pieces);
+      });
+    });
+  const left = MAX_EVAL_STEPS - used;
+  const first = needsRooms ? read(() => assignRooms(preds, summary)) : undefined;
+  let checked = first || !needsRooms ? counted(first?.credited ?? new Map()) : [];
+  // The first assignment's verdicts are in hand. Where they took at most half of the steps left, the other
+  // half goes to the better matching: a fixed share, so where that stops does not depend on the brief's order.
+  const share = Math.floor(left / 2);
+  if (first && MAX_EVAL_STEPS - used >= left - share) {
+    const count = independent.find((r) => r?.predicate.kind === "room-count");
+    const matched = matchedRooms(first, summary, plan, count, share);
+    if (matched) {
+      used = matched.used;
+      const again = counted(matched.credited);
+      const misses = (rs: typeof again): number => rs.filter((r, i) => !independent[i] && !r?.pass).length;
+      // A miss, a pass, or a pass with every area band met on the net area too, as `intentScope` reads it.
+      const rank = (rs: typeof again): number =>
+        misses(rs) > 0 ? 0 : rs.some((r: AreaAssertion | undefined) => r?.[netShort]) ? 1 : 2;
+      // No bounded search finds every best assignment, so what the first one shows is never taken back. One
+      // cut short may not have come as far as the first either.
+      const whole = again.every((r, i) => r || independent[i]);
+      if (whole && rank(again) >= rank(checked) && !(matched.cut && misses(again) > misses(checked))) checked = again;
+    }
+  }
+  return preds.map((p, i) => independent[i] ?? checked[i] ?? unavailable(p));
 }
 
 /** Fraction of a group of results that passed, or `null` when the group is empty. */
@@ -1590,7 +1865,7 @@ export function projectSubscores(results: AssertionResult[]): Subscores {
   const adjRs = [...of("adjacent"), ...of("reachable")];
 
   return {
-    rooms: roomCount?.score ?? 1,
+    rooms: roomCount?.unread ? 0 : (roomCount?.score ?? 1),
     labels: frac(labelRs) ?? 1,
     area: frac(areaRs),
     adjacency: frac(adjRs),
@@ -1606,64 +1881,69 @@ export function projectSubscores(results: AssertionResult[]): Subscores {
 const DIMENSION_PREFIX = /^(?:rooms|label|area|adjacency|reachable|windows|fixtures|size): /;
 const factOf = (detail: string): string => detail.replace(DIMENSION_PREFIX, "");
 
-/** Blame a failed assertion to a typed, catalogued {@link IntentViolation}. `reachable`
- *  splits by cause: no modeled entrance → `E_INTENT_NO_DOOR`, else `E_INTENT_UNREACHABLE`.
- *  The codes are written as `code:` literals so the catalog-closure test
- *  (`test/explain.test.ts`) sees each one raised. */
+// diag returns its first argument as code, but Diagnostic types that field as
+// optional string. Narrow both sides here so even a catalogued non-intent code
+// is rejected, and project only the two fields an IntentViolation carries.
+const diag = catalogDiag as (
+  code: IntentCode & Parameters<typeof catalogDiag>[0],
+  message: string,
+) => Diagnostic & { code: IntentCode };
+
 function makeViolation(a: AssertionResult, path: string, summary: SceneSummary): IntentViolation {
-  const message = `intent ${path}: ${factOf(a.detail)}`;
-  const gate = a.predicate.gate;
-  const predicate = a.predicate;
+  const { code, message } = blame(a, `intent ${path}: ${factOf(a.detail)}`, summary);
+  const { predicate } = a;
+  return { code, message, gate: predicate.gate, predicate };
+}
+
+/** Blame a failed assertion. With no modeled entrance, reachability fails for
+ *  a different reason from a room cut off inside a plan with an entrance. */
+function blame(a: AssertionResult, message: string, summary: SceneSummary): ReturnType<typeof diag> {
+  const { predicate } = a;
+  if (a.unread) return diag("E_INTENT_UNMEASURED", message);
   switch (predicate.kind) {
     case "room-count":
-      return { code: "E_INTENT_ROOM_COUNT", message, gate, predicate };
+      return diag("E_INTENT_ROOM_COUNT", message);
     case "room-exists":
-      return { code: "E_INTENT_ROOM_MISSING", message, gate, predicate };
+      return diag("E_INTENT_ROOM_MISSING", message);
     case "room-area":
-      return { code: "E_INTENT_ROOM_AREA", message, gate, predicate };
+      return diag("E_INTENT_ROOM_AREA", message);
     case "total-area":
-      return { code: "E_INTENT_TOTAL_AREA", message, gate, predicate };
+      return diag("E_INTENT_TOTAL_AREA", message);
     case "adjacent":
-      return a.unread
-        ? { code: "E_INTENT_UNMEASURED", message, gate, predicate }
-        : { code: "E_INTENT_NOT_ADJACENT", message, gate, predicate };
+      return diag("E_INTENT_NOT_ADJACENT", message);
     case "room-windows":
       // Split by cause, like `reachable` below: a SYMBOLIC facing against a plan with no
       // `site` is an unanswerable question (`E_INTENT_NO_SITE`), not a window that was
       // counted and found missing.
       return predicate.facing !== undefined && facingLetter(predicate.facing, summary.site) === null
-        ? { code: "E_INTENT_NO_SITE", message, gate, predicate }
-        : { code: "E_INTENT_NO_WINDOW", message, gate, predicate };
+        ? diag("E_INTENT_NO_SITE", message)
+        : diag("E_INTENT_NO_WINDOW", message);
     case "room-fixtures":
-      return { code: "E_INTENT_FIXTURE_COUNT", message, gate, predicate };
+      return diag("E_INTENT_FIXTURE_COUNT", message);
     case "reachable":
-      if (a.unread) return { code: "E_INTENT_UNMEASURED", message, gate, predicate };
-      return summary.access.hasEntrance
-        ? { code: "E_INTENT_UNREACHABLE", message, gate, predicate }
-        : { code: "E_INTENT_NO_DOOR", message, gate, predicate };
+      return hasEntrance(summary) ? diag("E_INTENT_UNREACHABLE", message) : diag("E_INTENT_NO_DOOR", message);
     case "gross-area":
     case "room-dimension":
     case "room-size":
       // Split by cause, like `room-windows`: a measure with no value is an unanswerable
       // question (`E_INTENT_UNMEASURED`), not a size that was read and found wrong.
       if (a.measure?.reason !== undefined || a.measure?.clearSpanIssue !== undefined)
-        return { code: "E_INTENT_UNMEASURED", message, gate, predicate };
+        return diag("E_INTENT_UNMEASURED", message);
       return predicate.kind === "gross-area"
-        ? { code: "E_INTENT_GROSS_AREA", message, gate, predicate }
-        : { code: "E_INTENT_ROOM_DIMENSION", message, gate, predicate };
+        ? diag("E_INTENT_GROSS_AREA", message)
+        : diag("E_INTENT_ROOM_DIMENSION", message);
   }
 }
 
 /*
- * The arithmetic an `E_INTENT_INFEASIBLE` message prints is EXACT decimal arithmetic on the numbers
+ * Measurements, residuals and `E_INTENT_INFEASIBLE` arithmetic share the decimal numbers
  * as written: each operand is its shortest round-trip decimal (`plainDigits`, the lossless printer
  * of `src/num-format.ts`), and products and sums are taken on those digits as scaled integers, so
  * `3 × 12.006` prints `36.018` (never `36.02`, never `36.018000000000004`) and the sum a message
- * states is the sum of the operands it shows. Only finite numbers ≥ 0 reach it
- * ({@link intentRequirements} lowers nothing else).
+ * states is the sum of the operands it shows. No epsilon extends a tolerance or band.
  */
 
-/** A finite number ≥ 0 as an exact decimal: `units / 10^scale`. */
+/** A finite number as an exact decimal: `units / 10^scale`. */
 interface Dec {
   units: bigint;
   scale: number;
@@ -1684,6 +1964,15 @@ const decAdd = (a: Dec, b: Dec): Dec => {
   return { units: a.units * 10n ** BigInt(k - a.scale) + b.units * 10n ** BigInt(k - b.scale), scale: k };
 };
 
+const decSub = (a: Dec, b: Dec): Dec => decAdd(a, { ...b, units: -b.units });
+const decAbs = (a: Dec): Dec => (a.units < 0n ? { ...a, units: -a.units } : a);
+
+/** Round a non-negative sum once, with a half mm² going up. */
+function wholeMm2(area: Dec): number {
+  const scale = 10n ** BigInt(area.scale);
+  return Number((2n * area.units + scale) / (2n * scale));
+}
+
 /** An exact decimal printed in full, trailing zeros dropped: `36.018`, `40`, `0.5`. */
 function decText(d: Dec): string {
   if (d.scale === 0) return d.units.toString();
@@ -1693,15 +1982,19 @@ function decText(d: Dec): string {
   return frac === "" ? whole : `${whole}.${frac}`;
 }
 
+function decimalDifference(a: number, b: number): number {
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return a - b;
+  const diff = decSub(decOf(a), decOf(b));
+  return (diff.units < 0n ? -1 : 1) * Number(decText(decAbs(diff)));
+}
+
 /** Preserve even a half-lattice miss without printing floating-point subtraction noise. */
 function spanResidual(value: number, lo: number, hi: number): number {
   if (value >= lo && value <= hi) return 0;
   const bound = value < lo ? lo : value > hi ? hi : NaN;
   // A caller that skips `intentFromJson` can pass a bound that is no number.
   if (!Number.isFinite(bound)) return bandResidual(value, lo, hi);
-  const smaller = decOf(Math.min(value, bound));
-  const diff = decAdd(decOf(Math.max(value, bound)), { ...smaller, units: -smaller.units });
-  return (value < lo ? -1 : 1) * Number(decText(diff));
+  return decimalDifference(value, bound);
 }
 
 /** One summand of a capacity proof, as a person reads it: `3 "bedroom" × at least 12 m² = 36 m²`. */
@@ -1742,13 +2035,11 @@ function infeasibleViolation(
   if (at < 0) at = paths.findIndex((p) => proof.conflicts.includes(p));
   const predicate = predicates[at];
   if (predicate === undefined) return undefined;
-  return {
-    code: "E_INTENT_INFEASIBLE",
-    message: `intent ${proof.conflicts.join(" + ")}: no plan can meet these numbers together: ${proofArithmetic(proof)}`,
-    gate: true,
-    predicate,
-    conflicts: proof.conflicts,
-  };
+  const { code, message } = diag(
+    "E_INTENT_INFEASIBLE",
+    `intent ${proof.conflicts.join(" + ")}: no plan can meet these numbers together: ${proofArithmetic(proof)}`,
+  );
+  return { code, message, gate: true, predicate, conflicts: proof.conflicts };
 }
 
 /**
@@ -1760,7 +2051,7 @@ function infeasibleViolation(
  * `ok` is true when the plan compiled AND no GATING assertion failed (advisory
  * adjacency/reachability misses are listed and scored but never clear `ok`).
  *
- * Before any plan is judged, the contract itself is checked ({@link proveInfeasible} over
+ * The contract itself is checked with the plan's overlap policy ({@link proveInfeasible} over
  * {@link intentRequirements}): when its numbers provably cannot all hold, one
  * `E_INTENT_INFEASIBLE` violation, whose message states the arithmetic, leads `violations`. The
  * band misses it causes are still listed after it, and `satisfied`, `total`, `subscores` and
@@ -1768,10 +2059,15 @@ function infeasibleViolation(
  */
 export function validateIntent(source: string, intent: Intent, opts: DescribeOptions = {}): IntentCheckResult {
   const { predicates, paths } = compileWithPaths(intent);
-  // The contract first, before any plan is read: numbers that cannot all hold are the root
-  // cause of every band they make fail, so that violation leads the list.
-  const infeasible = infeasibleViolation(proveInfeasible(intentRequirements(intent))[0], predicates, paths);
   const summary = describe(source, opts);
+  // Use the same overlap signal as the total-area gate. A shared floor
+  // invalidates additive capacity proofs even when its union cannot be read.
+  const proof = withStepMeter(0, () => {
+    chargeSteps(summary.diagnostics.length + 3 * (intent.roomsInclude?.length ?? 0) + 2);
+    const shared = summary.diagnostics.some((d) => d.code === "W_ROOM_OVERLAP");
+    return proveInfeasible(intentRequirements(intent), shared)[0];
+  });
+  const infeasible = infeasibleViolation("value" in proof ? proof.value : undefined, predicates, paths);
   // A `site` with no `street` (RM-D144) names no direction, which its own wording says; read off the
   // memoised parse `describe()` just used.
   const siteWithoutStreet = parse(source).plan?.siteWithoutStreet !== undefined;
@@ -1799,7 +2095,7 @@ export function validateIntent(source: string, intent: Intent, opts: DescribeOpt
       ? { readSpan: spanReader(source, opts) }
       : {}),
   }).map((a) =>
-    a.pass || a.predicate.kind !== "adjacent"
+    a.pass || a.detail === INTENT_BUDGET || a.predicate.kind !== "adjacent"
       ? a
       : withContact(a, adjacencyContact(a.predicate.a, a.predicate.b, summary, tol, tryDoor)),
   );
@@ -1899,6 +2195,8 @@ function feedbackForViolation(v: IntentViolation, result: IntentCheckResult): st
         return `Adjust the wall faces to meet the brief's shorter clear span (${fact}).`;
       return `Resize that room's \`size\` (on centrelines) to the dimension the brief states; every other number may flex around it (${fact}).`;
     case "E_INTENT_UNMEASURED":
+      if (a?.detail === INTENT_BUDGET) return fact;
+      if (p.kind === "total-area") return `Resolve the plan errors before checking the total floor area (${fact}).`;
       if (p.kind === "reachable" || p.kind === "adjacent")
         return `Draw the walls that come out as fewer, longer segments, or delete those already gone, and check again (${fact}).`;
       if (p.kind === "room-dimension" && p.directional) return fact;
@@ -2307,7 +2605,7 @@ export const INTENT_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
       required: ["source"],
       anyOf: [{ required: ["min"] }, { required: ["max"] }],
       description:
-        'Total floor-area band in square metres, summed over every storey of a plan with `level` blocks. Same band conventions as `areaM2`: "about/~N" or bare N → ±10%; "at least N" → `min` only; qualitative words → omit. At least one of min/max is required. A `max` below what the `roomsInclude` area floors add up to (each times its `count.min`) is reported first as E_INTENT_INFEASIBLE, with the sum: the brief cannot be met, so relax a number rather than redraw.',
+        'Total floor-area band in square metres, summed over every storey of a plan with `level` blocks. Same band conventions as `areaM2`: "about/~N" or bare N → ±10%; "at least N" → `min` only; qualitative words → omit. At least one of min/max is required. E_INTENT_INFEASIBLE reports a proven conflict with room minima first. For reported overlaps the total counts shared floor once, so only a single room minimum can establish this conflict. An unresolved total is unmeasured.',
       properties: {
         min: { type: "number", description: "Lower bound (m²)." },
         max: { type: "number", description: 'Upper bound (m²); omit for an open "at least" band.' },
@@ -2441,7 +2739,7 @@ export interface IntentBasis {
   path: string;
   /** What the number measures, in words. */
   reads: string;
-  /** A room-area band only: each room of the concept on any storey, its net area (inside the wall
+  /** A room-area band only: each room credited to this entry on any storey, its net area (inside the wall
    *  faces, as `describe()` prints it) and whether THAT figure is in the band. The verdict above it
    *  stays the centreline one; this says what the band would say read net. */
   net?: { room: string; net_m2?: number; verdict: NetVerdict }[];
@@ -2490,21 +2788,21 @@ const BASIS_WORDS: Partial<Record<Predicate["kind"], string>> = {
   "room-size": "the room's size on wall centrelines, not its clear span",
 };
 
-/** Half the 0.01 m² a net figure is printed to: a bound this near a printed figure is undecided. */
+/** A printed reading this close to a minimum cannot prove it. A ceiling
+ * already met on centrelines holds net, since walls only deduct area. */
 const NET_PRINT_HALF_STEP = 0.005;
 
-/**
- * A printed net figure against a band, never crediting one within its rounding of the minimum.
- * The maximum is judged on the printed figure: net never exceeds the centreline area, so a band's
- * ceiling the centreline figure met is met net too, and a figure near it is not held against it.
- */
 function netVerdict(net: number | undefined, min: number | undefined, max: number | undefined): NetVerdict {
   if (net === undefined) return "unmeasured";
-  if (min !== undefined && Math.abs(net - min) <= NET_PRINT_HALF_STEP) return "undetermined";
-  return (min === undefined || net > min) && (max === undefined || net <= max + NET_PRINT_HALF_STEP)
+  if (min !== undefined && Math.abs(decimalDifference(net, min)) <= NET_PRINT_HALF_STEP) return "undetermined";
+  return (min === undefined || net > min) && (max === undefined || decimalDifference(net, max) <= NET_PRINT_HALF_STEP)
     ? "within"
     : "outside";
 }
+
+/** The verdict on a room-area band read on the room's net area. */
+const netInBand = (p: Extract<Predicate, { kind: "room-area" }>, r: RoomSummary): NetVerdict =>
+  netVerdict(r.net_area_m2, p.minM2, p.maxM2 === INF ? undefined : p.maxM2);
 
 /** The least and the most a floor can be, in mm²: equal when it was measured. */
 interface AreaRange {
@@ -2523,8 +2821,10 @@ const TOUCH_MM2 = 1e-3;
 
 /** Every pair of `rooms` whose boxes share floor, however little: `W_ROOM_OVERLAP` leaves out an
  *  overlap of 1 mm. Taken along the axis with fewer candidates, which are counted and charged before
- *  any is read; `undefined` when the step budget refuses them. */
-function boxPairs(rooms: readonly RRoom[]): [a: RRoom, b: RRoom, shared: number][] | undefined {
+ *  any is read. Visit each match immediately so even a dense storey holds only O(rooms)
+ *  working space. Return false without any visits if either charge is refused.
+ *  @internal */
+export function boxPairs(rooms: readonly RRoom[], visit: (a: RRoom, b: RRoom, shared: number) => void): boolean {
   const along = (lo: "minX" | "minY", hi: "maxX" | "maxY") => {
     const items = rooms.map((room) => ({ room, box: roomExtent(room) })).sort((a, b) => a.box[lo] - b.box[lo]);
     let pairs = 0;
@@ -2542,20 +2842,19 @@ function boxPairs(rooms: readonly RRoom[]): [a: RRoom, b: RRoom, shared: number]
     });
     return { items, ends, pairs };
   };
-  if (!tryChargeSteps(4 * rooms.length * (1 + Math.ceil(Math.log2(rooms.length + 1))))) return undefined;
+  if (!tryChargeSteps(4 * rooms.length * (1 + Math.ceil(Math.log2(rooms.length + 1))))) return false;
   const x = along("minX", "maxX");
   const y = along("minY", "maxY");
   const { items, ends, pairs } = x.pairs <= y.pairs ? x : y;
-  if (!tryChargeSteps(pairs)) return undefined;
-  const out: [RRoom, RRoom, number][] = [];
+  if (!tryChargeSteps(pairs)) return false;
   for (const [i, a] of items.entries())
     for (let j = i + 1; j < ends[i]!; j++) {
       const b = items[j]!;
       const w = Math.min(a.box.maxX, b.box.maxX) - Math.max(a.box.minX, b.box.minX);
       const h = Math.min(a.box.maxY, b.box.maxY) - Math.max(a.box.minY, b.box.minY);
-      if (w > 0 && h > 0) out.push([a.room, b.room, w * h]);
+      if (w > 0 && h > 0) visit(a.room, b.room, w * h);
     }
-  return out;
+  return true;
 }
 
 /** The floor two rooms share, in mm², or the most it can be (`box`, their boxes') when the step
@@ -2575,8 +2874,9 @@ function sharedFloor(a: RRoom, b: RRoom, box: number): number {
  * counts floor twice where an overlap is too thin for `W_ROOM_OVERLAP` or its union was refused.
  * Here those that share floor are measured together. Past the step budget their floor is at least
  * the largest one's, and at least the sum less what each two share, and at most the sum.
+ * @internal
  */
-function storeyNetRange(ir: ResolvedPlan): AreaRange | undefined {
+export function storeyNetRange(ir: ResolvedPlan): AreaRange | undefined {
   const rooms = ir.elements.filter((e): e is RRoom => e.kind === "room");
   const union = ir._roomUnions?.all;
   if (union && union.net === undefined) return undefined;
@@ -2585,8 +2885,14 @@ function storeyNetRange(ir: ResolvedPlan): AreaRange | undefined {
   const floorOf = new Map<RRoom, KnownFloor>();
   const byArea = new Map<object, KnownFloor & { seen: Set<string> }>();
   for (const [i, r] of rooms.entries()) {
-    const own = nets[i];
+    let own = nets[i];
     if (own === undefined) return undefined;
+    // With no walls to deduct, keep a decimal rectangle product on the
+    // same side of a half-mm² tie as its centreline reading.
+    if (!ir.walls.length && !r.poly && !Number.isInteger(own)) {
+      chargeSteps(1);
+      own = Number(decText(decMul(decOf(r.size.w), decOf(r.size.h))));
+    }
     const area = union?.covered.get(r.id);
     if (!area) {
       floorOf.set(r, { net: own, rooms: [r] });
@@ -2611,18 +2917,12 @@ function storeyNetRange(ir: ResolvedPlan): AreaRange | undefined {
   const range = { lo: 0, hi: 0 };
   const most = (floors: readonly KnownFloor[]) => floors.reduce((n, f) => Math.max(n, f.net), 0);
   const sum = (floors: readonly KnownFloor[]) => floors.reduce((n, f) => n + f.net, 0);
-  const pairs = boxPairs([...floorOf.keys()]);
-  if (!pairs) {
-    // Any of them may share floor with any other.
-    const all = [...groupOf.keys()];
-    return { lo: most(all), hi: sum(all) };
-  }
-  for (const [a, b, box] of pairs) {
+  const admitted = boxPairs([...floorOf.keys()], (a, b, box) => {
     const fa = floorOf.get(a)!;
     const fb = floorOf.get(b)!;
-    if (fa === fb) continue;
+    if (fa === fb) return;
     const shared = sharedFloor(a, b, box);
-    if (shared <= TOUCH_MM2) continue;
+    if (shared <= TOUCH_MM2) return;
     let [into, from] = [groupOf.get(fa)!, groupOf.get(fb)!];
     if (into !== from) {
       if (into.floors.length < from.floors.length) [into, from] = [from, into];
@@ -2633,6 +2933,11 @@ function storeyNetRange(ir: ResolvedPlan): AreaRange | undefined {
       into.shared += from.shared;
     }
     into.shared += shared;
+  });
+  if (!admitted) {
+    // Any of them may share floor with any other.
+    const all = [...groupOf.keys()];
+    return { lo: most(all), hi: sum(all) };
   }
   for (const { floors, shared } of new Set(groupOf.values())) {
     const whole =
@@ -2665,16 +2970,16 @@ function netTotalVerdict(irs: readonly ResolvedPlan[], min: number, max: number)
     lo += range.lo;
     hi += range.hi;
   }
-  lo = Math.round(lo) / 1_000_000;
-  hi = Math.round(hi) / 1_000_000;
+  lo = roundArea(lo, 1_000_000);
+  hi = roundArea(hi, 1_000_000);
   if (hi < min || lo > max) return "outside";
   return lo >= min && hi <= max ? "within" : "undetermined";
 }
 
 /**
  * {@link IntentScope} for `result`, the {@link validateIntent} result of `intent` over `source`
- * (the same `opts`). Pure. A room-area band reads the plan's rooms through `describe()` again
- * (no memo: a second summary), only when the intent has one; a total-area band also reads the
+ * (the same `opts`). Pure. A room-area band reads the rooms credited to its own assertion.
+ * A total-area band reads the printed summary and the
  * resolved storeys' unrounded net floor. `result` must be this intent's
  * result as `validateIntent` returned it: assertions pair with the intent's paths by position.
  */
@@ -2695,11 +3000,7 @@ export function intentScope(
     .filter((a) => !a.pass)
     .map((a) => ({ path: pathOf(a), code: codeOf(a), gate: a.predicate.gate }));
   const unmeasured = unmet.filter((u) => u.code === "E_INTENT_UNMEASURED").map((u) => u.path);
-  const needsFacts = result.assertions.some(
-    (a) => a.predicate.kind === "room-area" || a.predicate.kind === "total-area",
-  );
-  const summary = needsFacts ? describe(source, opts) : undefined;
-  const rooms = summary ? allRooms(summary) : [];
+  const summary = result.assertions.some((a) => a.predicate.kind === "total-area") ? describe(source, opts) : undefined;
   const bases: IntentBasis[] = [];
   for (const a of result.assertions) {
     const p = a.predicate;
@@ -2710,17 +3011,21 @@ export function intentScope(
     if (reads === undefined) continue;
     const base: IntentBasis = { path: pathOf(a), reads };
     if (p.kind === "room-area" && (p.minM2 !== undefined || p.maxM2 !== undefined)) {
-      base.net = roomsMatchingConcept(p.concept, rooms).map((r) => ({
+      const assigned = (a as AreaAssertion)[creditedRooms] ?? [];
+      base.net = assigned.map((r) => ({
         room: r.id,
         ...(r.net_area_m2 !== undefined ? { net_m2: r.net_area_m2 } : {}),
-        verdict: netVerdict(r.net_area_m2, p.minM2, p.maxM2 === INF ? undefined : p.maxM2),
+        verdict: netInBand(p, r),
       }));
       base.needs = p.min;
     }
     if (p.kind === "total-area" && summary) {
       const storeys = storeysOf(summary);
       const nets = storeys.map((st) => st.totals.net_floor_area_m2);
-      const net = nets.every((n) => n !== undefined) ? r2(nets.reduce((t, n) => t! + n!, 0)!) : undefined;
+      const net =
+        summary.ok && !a.unread && nets.every((n) => n !== undefined)
+          ? r2(nets.reduce((t, n) => t! + n!, 0)!)
+          : undefined;
       base.net_total = {
         ...(net !== undefined ? { net_m2: net } : {}),
         verdict: net === undefined ? "unmeasured" : netTotalVerdict(storeyIrs(source, opts), p.minM2, p.maxM2),

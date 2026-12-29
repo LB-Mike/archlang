@@ -14,6 +14,88 @@ are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- A warning matched by `expect` now appears as an **Expected** hint. Hover over the dots
+  in the editor to read the reason. The Problems panel omits hints, and the language
+  server offers no quick fix for them. An unfulfilled prefix still appears as a warning.
+
+## [0.69.0] - 2026-12-28
+
+### Added
+
+- Complete `fill` after a zone id or label to insert a quoted colour or keep one already written.
+  The Problems panel warns when a colour becomes a zone label or a fill has no effect
+  because a placed component already uses the name.
+
+### Changed
+
+- The extension bundles ArchLang 1.83.0.
+
+## [0.68.0] - 2026-12-28
+
+### Added
+
+- The Problems panel labels a matching lint warning **Expected** and shows the reason from its
+  `expect` prefix without control characters. If the warning no longer applies,
+  `W_EXPECT_UNFULFILLED` points to the prefix.
+
+### Changed
+
+- **Rebundled the core at `@chanmeng666/archlang@1.82.0`.**
+
+### Fixed
+
+- Completing a room in `door on bax.old` or `against bax.old` removes the stale suffix.
+  A real edge such as `.top` or `.north` stays in place.
+- The language server preserves CR line endings when formatting CR-only documents. In these
+  documents, line comments stop at the line break and diagnostics use the correct line numbers.
+
+## [0.67.1] - 2026-12-28
+
+### Changed
+
+- **Rebundled the core at `@chanmeng666/archlang@1.81.1`.**
+
+## [0.67.0] - 2026-12-27
+
+### Added
+
+- In Problems, select an ArchLang diagnostic code to open its explanation. Clients that support diagnostic data also
+  receive local compiler and lint fixes with the document version their offsets refer to. A fix group that exceeds
+  the limits leaves room for smaller fixes on later diagnostics.
+
+### Changed
+
+- **Rebundled the core at `@chanmeng666/archlang@1.81.0`.** New codes include `E_ARC_DOORWAY_WIDTH` and
+  `W_BED_HEAD_AT_WINDOW`. Some stair, doorway and grid warnings show in more plans.
+- The Markdown preview draws the storey requested with `arch level=2`. If the level is missing or invalid, it shows the
+  problem and the source.
+- With `archlang.lint.enabled` on, quick fixes include lint suggestions, such as adding `uses wc` to a room labelled "Powder".
+
+### Fixed
+
+- Go to Definition and Rename Symbol work on the right lines in files with CR-only line endings.
+- Completing a room name keeps its edge in `against bay.top` and `door on bay.top`.
+- Point diagnostics stay within their line.
+
+## [0.66.0] - 2026-12-27
+
+### Changed
+
+- **Rebundled the core at `@chanmeng666/archlang@1.80.0`.** New words, highlighted too: `lift standard|high|vertical` on a
+  garage door, `dims auto rooms clear` and `schedule fixtures`. A `keep` may stand in a component's body, and a broken one
+  shows in Problems for each placed instance. New codes are `E_DOOR_LIFT` and `W_DIM_ROOM_CLEAR`. Some warnings show in more
+  plans or in fewer: a door onto a closed courtyard is no entrance, a stair is held to the floors it climbs past, and a
+  window off the `grid` is named. Format Document keeps the parentheses in `size (a + b) x (c / 2)`.
+- **Rename Symbol** is refused for a room with `label ""` when the new id reads as another kind of room, as it was for a
+  room with no `label`.
+
+### Fixed
+
+- Completion offers the modes of `dims auto`, `clear` after `dims auto rooms`, and the subjects of `schedule` before a
+  letter is typed.
+
 ## [0.65.0] - 2026-12-26
 
 ### Added

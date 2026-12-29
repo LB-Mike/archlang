@@ -72,6 +72,7 @@ export const DECIDED: Record<AuthoringStage, string[]> = {
   fixtures: [
     "W_ACCESSIBLE_WC_SIDE_WALL",
     "W_BED_UNDERSIZED",
+    "W_BED_HEAD_AT_WINDOW",
     "W_FURNITURE_ON_STAIR",
     "W_FURNITURE_ON_VOID",
     "W_DOORWAY_BLOCKED",
@@ -107,6 +108,7 @@ export const DECIDED: Record<AuthoringStage, string[]> = {
     "W_DIM_THICKNESS_UNPLACED",
     "W_OPENING_NOT_DIMENSIONED",
     "W_SCALE_WITHOUT_PAPER",
+    "W_EXPECT_UNFULFILLED",
     "W_TITLE_OVERFLOW",
   ],
 };

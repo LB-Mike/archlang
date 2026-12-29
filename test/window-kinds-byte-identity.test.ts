@@ -229,7 +229,7 @@ const BASELINE: [string, string][] = STAIR.digestFirst([
   // RM1.5b: a printed negative half rounds away from zero; RM9.516: a default sill is marked `sill_default` (was d88577a9). net room stamps and basis note (was eab67e76); SR7.37 (was d847b604; tag fill)
   ["inline:window-every-path", "7dadf56291fa2c11b801f38f472581f1af12921c4ba4ab525add581111903ee7"],
   // net room stamps and basis note (was 419ec991)
-  ["inline:window-placed-and-curved", "750fdf78f240f552d5217b1899c0d2270fa39508d8947e90e9858868cf76d736"], // RM9.510: a free wall end stops on its last point (was ec0597f1).
+  ["inline:window-placed-and-curved", "325d96e40576c7a07122578fe079cce6b7d2270a48b4222623ec40b23adf75c3"], // RM9.510: a free wall end stops on its last point (was ec0597f1).
   // RM1.5b: a printed negative half rounds away from zero (was c6ca1598). net room stamps and basis note (was 7eec576f); SR7.37 (was f4212dfd; tag fill)
   ["inline:door-every-older-kind", "847479f0b535fb228ae2034474feb62a0202b63dc6f133c5dc235d55980d46cf"],
   // net room stamps and basis note (was c98fbf32)
@@ -242,7 +242,9 @@ const BASELINE: [string, string][] = STAIR.digestFirst([
   ["inline:balcony-windows", "7694f1d60b361baf57eb91079bc2c20844f2713e13ff78171ebe031fbcb8dd14"],
   // RM1.5b: a printed negative half rounds away from zero (was 21b494e0). net room stamps and basis note (was e17bbe82)
   ["inline:door-narrow-and-double", "f2e5ea1c6edae96de977ebab012cd9ce2e92650c736573112e534c727a662bf2"],
-  ["inline:window-refusals", "f795d7565b9c1e60f7e27f8fd067c030ef15c504152e4b57baf656b846fb00a3"],
+  // RM9.637b (was f795d756). No window edit at (8000,5000). Both straight runs stop at the proposed centre.
+  // RM9.675 (was a709231b). Hint only for the window at the (8000,5000) turn.
+  ["inline:window-refusals", "0d622f7dc0659ae7996b9a691cb5df5e506745fe1117ce24f689807a6f3d4692"],
   // AF4 (was 4685983c): its `E_PARSE` now says what the parser expected at the token it stopped at (`expected`); SVG, lint() and every other key are unchanged, and deleting that key gives 4685983c
   ["inline:window-parse-refusal", "66f56890c7a4ae8a8fe793f3e0543028b6c1078327041f6ca528173224a85772"],
 ]);

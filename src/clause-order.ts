@@ -20,10 +20,20 @@
  * and read past, never thrown.
  */
 
+import { pendRefSpan } from "./id-spans.js";
 import type { Span } from "./diagnostics.js";
 import type { ID_AFTER_KIND_STATEMENTS, ORDER_FREE_STATEMENTS } from "./clause-order-lists.js";
-import type { Token } from "./lexer.js";
+import { describeToken, type Token } from "./lexer.js";
 import type { ParseCtx } from "./registry.js";
+
+/** A group child is a clause. Recover past a well-formed prefix so the rest of the
+ * group is not misread as top-level statements. */
+export function refuseClauseExpectation(ctx: ParseCtx, message: string): void {
+  const { start, end } = ctx.peek();
+  if (ctx.peek(1).type !== "ident" || !ctx.isKeyword("reason", 2) || ctx.peek(3).type !== "string") ctx.fail(message);
+  ctx.diag({ severity: "error", code: "E_PARSE", message, span: { start, end } });
+  for (let i = 0; i < 4; i++) ctx.next();
+}
 
 /**
  * {@link ParseCtx.failNear} where the context has it (the built-in parser does), else
@@ -111,7 +121,12 @@ export function readClauses(ctx: ParseCtx, what: OrderFreeStatement, clauses: re
         relatedSpans: [{ span: first.get(c)!, message: `\`${c.word}\` first written here` }],
         hints: ["delete one of the two"],
       });
-    } else if (!first.has(c)) first.set(c, span);
+    } else if (!first.has(c)) {
+      first.set(c, span);
+      // An opening's width can be an expression with no span of its own. Keep the
+      // clause alongside the statement so a nib fix need not reprint the opening.
+      if (c.word === "width") pendRefSpan("width", span);
+    }
     if (c.rank > rank) rank = c.rank;
   }
 }
@@ -143,12 +158,6 @@ export function missingClause(
   });
 }
 
-/** A token as a parse message names it (the parser's own wording). */
-function describeToken(t: { type: string; value: string }): string {
-  if (t.type === "eof") return "end of input";
-  if (t.type === "string") return `string ${JSON.stringify(t.value)}`;
-  return `"${t.value}"`;
-}
 export type IdAfterKindStatement = (typeof ID_AFTER_KIND_STATEMENTS)[number];
 
 /**

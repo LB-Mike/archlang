@@ -46,6 +46,7 @@ import { BoxTree } from "./box-tree.js";
 import { LEAF_MM } from "./door-leaf.js";
 import type { Shell } from "./types.js";
 import { maxOf, minOf, pushAll } from "../many.js";
+import { roundUm } from "../units.js";
 
 const MM = 1000;
 const clamp = (x: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, x));
@@ -94,7 +95,7 @@ function jambFrame(o: Opening): JambFrame | null {
   const w = Math.hypot(dx, dy);
   if (!(w > 0)) return null;
   const [ux, uy] = [dx / w, dy / w];
-  const at = (u: number, v: number): Pt => [Math.round(j0[0] + u * ux - v * uy), Math.round(j0[1] + u * uy + v * ux)];
+  const at = (u: number, v: number): Pt => [roundUm(j0[0] + u * ux - v * uy), roundUm(j0[1] + u * uy + v * ux)];
   return {
     w,
     at,
@@ -424,7 +425,7 @@ const LEADS_ON = Math.cos((75 * Math.PI) / 180);
 function bareEnds(o: Opening, t: number, head: number, walls: BoxTree<Body>): [string | null, string | null] {
   const f = jambFrame(o);
   if (!f) return [null, null];
-  const sector = cutSector(o.cut, o.jambs, o.centre);
+  const sector = cutSector(o.cut, o.jambs, o.centre, o.jambForm, o.hostCircle);
   const [j0, j1] = o.jambs;
   /** At jamb `k`: the way out of the opening along the wall, and the `+v` side across it. */
   const axes = (k: 0 | 1): { out: Pt; side: Pt } => {
@@ -443,12 +444,12 @@ function bareEnds(o: Opening, t: number, head: number, walls: BoxTree<Body>): [s
   const at = (k: 0 | 1, d: number, v: number): Body[] => {
     const j = o.jambs[k];
     const { out, side } = axes(k);
-    let p: Pt = [Math.round(j[0] + out[0] * d + side[0] * v), Math.round(j[1] + out[1] * d + side[1] * v)];
+    let p: Pt = [roundUm(j[0] + out[0] * d + side[0] * v), roundUm(j[1] + out[1] * d + side[1] * v)];
     if (sector) {
       const [x, y] = [j[0] + side[0] * v - sector.c[0], j[1] + side[1] * v - sector.c[1]];
       const a = ((k === 0 ? -1 : 1) * Math.sign(sector.sweep) * d) / sector.r;
       const [cos, sin] = [Math.cos(a), Math.sin(a)];
-      p = [Math.round(sector.c[0] + x * cos - y * sin), Math.round(sector.c[1] + x * sin + y * cos)];
+      p = [roundUm(sector.c[0] + x * cos - y * sin), roundUm(sector.c[1] + x * sin + y * cos)];
     }
     return walls
       .near([p[0], p[1], p[0], p[1]])
@@ -492,21 +493,41 @@ function bareEnds(o: Opening, t: number, head: number, walls: BoxTree<Body>): [s
     return found;
   };
   const end = (k: 0 | 1): string | null => {
-    if (at(k, MM, 0).length === 0) return "no wall";
-    const reach = t / 2 + FACE_UM;
+    let low = -t / 2,
+      high = t / 2;
+    const chord = o.jambForm === "parallel";
+    if (chord) {
+      // Probe just beyond the two actual ends of the jamb. A chord crosses
+      // the band obliquely, so half the thickness may still be inside it.
+      let lo = Infinity,
+        hi = -Infinity;
+      for (const p of o.cut) {
+        const [u, v] = toFrame(o, p);
+        if (Math.abs(u - k * f.w) > EDGE_UM) continue;
+        lo = Math.min(lo, v);
+        hi = Math.max(hi, v);
+      }
+      if (!(lo < hi)) return "no wall";
+      low = lo;
+      high = hi;
+    }
+    const middle = (low + high) / 2;
+    if (!at(k, MM, middle).length) return "no wall";
+    const reach = Math.max(high, -low) + FACE_UM;
     // A side a little off square starts a little further on there than at the jamb.
     const within = reach * LEADS_ON + MM;
     const beside = (v: number) =>
       [...new Set([...at(k, MM, v), ...at(k, within, v)])]
+        .filter((b) => !chord || b.id !== o.host)
         .map((b) => ({ b, v, ...slant(b, k, v, within) }))
         .filter((m) => m.left <= MM);
-    const [plus, minus] = [beside(reach), beside(-reach)];
+    const [plus, minus] = [beside(high + FACE_UM), beside(low - FACE_UM)];
     const met = [...plus, ...minus];
     if (met.length === 0) return null;
     if (plus.length === 0 || minus.length === 0) {
       if (met.some((m) => m.cos > LEADS_ON)) return null;
       const past = maxOf(met.map((m) => (m.b.thickness + reach * Math.max(0, m.cos)) / m.sin)) + FACE_UM;
-      if (at(k, past, 0).length > 0 && at(k, past, (met[0] as { v: number }).v).length === 0) return null;
+      if (at(k, past, middle).length > 0 && at(k, past, (met[0] as { v: number }).v).length === 0) return null;
     }
     return `wall ${met.map((m) => m.b.id).sort()[0]}`;
   };
@@ -846,6 +867,26 @@ function narrow(d: DoorPlan, face: Face, k: 0 | 1, past: number): void {
   if (face.ends) face.ends[k] = { ...face.ends[k], poly };
 }
 
+/** Clip the actual cut to a strip parallel to the jambs. Keep both curved
+ * faces, including any change of radius under the head. Coordinates are µm. */
+function liningStrip(o: Opening, lo: number, hi: number): Polygon {
+  const clip = (ring: readonly Pt[], edge: number, sign: number): Pt[] => {
+    const out: Pt[] = [];
+    for (const [i, p] of ring.entries()) {
+      const q = ring[(i + 1) % ring.length]!;
+      const a = (toFrame(o, p)[0] - edge) * sign;
+      const b = (toFrame(o, q)[0] - edge) * sign;
+      if (a >= -1) out.push(p);
+      if ((a > 1 && b < -1) || (a < -1 && b > 1)) {
+        const f = a / (a - b);
+        out.push([roundUm(p[0] + f * (q[0] - p[0])), roundUm(p[1] + f * (q[1] - p[1]))]);
+      }
+    }
+    return out;
+  };
+  return { outer: clip(clip(o.cut, lo, 1), hi, -1) };
+}
+
 /** Plans a doorway's lining (built at once: it stands in its own cut) and its casing's candidates. */
 function planDoor(
   input: TrimInput,
@@ -863,11 +904,11 @@ function planDoor(
   const tm = t / MM;
   const kind = o.kind;
   const door = kind === "door";
-  const sector = cutSector(o.cut, o.jambs, o.centre);
+  const sector = cutSector(o.cut, o.jambs, o.centre, o.jambForm, o.hostCircle);
   // No trim where it cannot stand: a cut another opening's overlaps, or a door on a curved host,
   // whose closed leaf is the chord between its jambs (inside the arc's lining).
   const blocked = cutOverlap(o, cuts);
-  if (blocked || (door && sector)) {
+  if (blocked || (door && (sector || o.jambForm === "parallel"))) {
     ledger.push({
       kind,
       id: o.id,
@@ -905,13 +946,20 @@ function planDoor(
         ]
       : []
     : [[-half, half]];
-  const lining: Array<Shell | null> = sector
-    ? curvedLining(sector, l, bands, z0, zh, withHead, prism, stands)
-    : bands.flatMap(([v0, v1]) => [
-        ...(stands[0] ? [prism(f.quad(0, l, v0, v1), z0, zh)] : []),
-        ...(stands[1] ? [prism(f.quad(f.w - l, f.w, v0, v1), z0, zh)] : []),
-        ...(withHead && f.w > 2 * l ? [prism(f.quad(l, f.w - l, v0, v1), zh - l, zh)] : []),
-      ]);
+  const lining: Array<Shell | null> =
+    o.jambForm === "parallel"
+      ? [
+          ...(stands[0] ? [prism(liningStrip(o, 0, l), z0, zh)] : []),
+          ...(stands[1] ? [prism(liningStrip(o, f.w - l, f.w), z0, zh)] : []),
+          ...(withHead && f.w > 2 * l ? [prism(liningStrip(o, l, f.w - l), zh - l, zh)] : []),
+        ]
+      : sector
+        ? curvedLining(sector, l, bands, z0, zh, withHead, prism, stands)
+        : bands.flatMap(([v0, v1]) => [
+            ...(stands[0] ? [prism(f.quad(0, l, v0, v1), z0, zh)] : []),
+            ...(stands[1] ? [prism(f.quad(f.w - l, f.w, v0, v1), z0, zh)] : []),
+            ...(withHead && f.w > 2 * l ? [prism(f.quad(l, f.w - l, v0, v1), zh - l, zh)] : []),
+          ]);
   if (lining.length) parts.push({ part: "lining", shells: lining });
   ledger.push({
     kind,
@@ -924,7 +972,7 @@ function planDoor(
     rule: bands.length ? "door-lining-default" : "door-lining-omitted",
   });
   // The casing, on each face the kind takes it on.
-  const why = o.doorKind === "garage" ? "garage" : sector ? "curved" : null;
+  const why = o.doorKind === "garage" ? "garage" : sector || o.jambForm === "parallel" ? "curved" : null;
   if (why) {
     ledger.push({ kind, id: o.id, field: "casing", value: why, provenance: "default", rule: "door-casing-omitted" });
     return { kind: "none", result };
@@ -1088,7 +1136,7 @@ function planWindow(
     });
     return { kind: "none", result };
   }
-  const sector = cutSector(o.cut, o.jambs, o.centre);
+  const sector = cutSector(o.cut, o.jambs, o.centre, o.jambForm, o.hostCircle);
   const ends = sector ? null : cutEnds(o, f.w);
   const hasSill = o.sill > 0;
   const zs = e + o.sill;

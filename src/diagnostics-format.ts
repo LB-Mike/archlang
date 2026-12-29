@@ -2,22 +2,111 @@
  * A diagnostic as text with its source line, and `--strict`'s reading of a list.
  * Apart because the playground's compiler chunk takes whole files (`src/compile-path.ts`), and no compile reads this.
  */
-import { offsetToLineCol } from "./diagnostics.js";
-import type { Diagnostic } from "./diagnostics.js";
+import { lineStartsOf, offsetToLineCol } from "./diagnostics.js";
+import type { Diagnostic, Span } from "./diagnostics.js";
+import { ECHO_NAME_MAX, echoName } from "./element-name.js";
+import { lex, type Token } from "./lexer.js";
+import { canAddExpectation, expectationTargets } from "./expectation-targets.js";
+import { ownerOfSpan } from "./diagnostic-owner.js";
 
-/** Offset (UTF-16 code units) of the start of the line containing `offset`. */
-function lineStart(source: string, offset: number): number {
-  let k = Math.max(0, Math.min(offset, source.length));
-  while (k > 0 && source[k - 1] !== "\n") k--;
-  // The excerpt of line 1 leaves out a leading byte-order mark, as `offsetToLineCol`'s `col` does.
-  return k === 0 && offset >= 1 && source.charCodeAt(0) === 0xfeff ? 1 : k;
+/** Lint offers only the prefix, safe to paste on the same line as the element.
+ * Explain has no plan and describes the allowed kinds for the code in general. */
+export function expectationExample(code: string, finding?: Diagnostic): string | undefined {
+  const targets = expectationTargets(code);
+  if (!targets || (finding && !canAddExpectation(targets, ownerOfSpan(finding.span)))) return;
+  const prefix = `expect ${code} reason "Explain why"`;
+  return finding
+    ? prefix
+    : `${prefix}  # If intentional, use as the only prefix on the flagged standalone ${targets.join(" or ")}.`;
 }
 
-/** Offset (UTF-16 code units) just past the end of the line containing `offset` (excludes `\n`). */
-function lineEnd(source: string, offset: number): number {
-  let k = Math.max(0, Math.min(offset, source.length));
-  while (k < source.length && source[k] !== "\n") k++;
-  return k;
+/** Display only. Count matches in the requested slice, never in a different stage or filter. */
+export function diagnosticsForDisplay(
+  diags: Diagnostic[],
+  hideExpected?: boolean,
+  select?: (d: Diagnostic) => boolean,
+) {
+  if (!hideExpected) return { shown: select ? diags.filter(select) : diags, hidden: undefined };
+  let hidden = 0;
+  const shown = diags.filter((d) => {
+    if (select && !select(d)) return false;
+    if (!d.expectation || d.severity !== "warning" || !d.code || !expectationTargets(d.code)) return true;
+    hidden++;
+    return false;
+  });
+  return { shown, hidden };
+}
+
+/** Keep word boundaries, script joiners and emoji tags. Drop non-whitespace
+ * controls and invisible direction/spacing controls before folding whitespace.
+ * JSON keeps the decoded excerpt. An empty result still means Expected. */
+export function displayExpectationReason(reason = ""): string {
+  return echoName(reason)
+    .replace(/[^\P{Cc}\s\x85]|[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff]/gu, "")
+    .replace(/[\s\x85]+/gu, " ")
+    .trim();
+}
+
+/** Use the diagnostic's own line table for the excerpt, including in a CR-only file. */
+function lineBounds(source: string, line: number, offset: number): [number, number] {
+  const starts = lineStartsOf(source);
+  const start = starts[line - 1]!;
+  const end = line < starts.length ? starts[line]! - 1 : source.length;
+  // The excerpt of line 1 leaves out a leading byte-order mark, as `offsetToLineCol`'s `col` does.
+  return [start === 0 && offset >= 1 && source.charCodeAt(0) === 0xfeff ? 1 : start, end];
+}
+
+function isReason(token: Token, i: number, tokens: Token[]): boolean {
+  return (
+    token.type === "string" &&
+    tokens[i - 1]?.type === "ident" &&
+    tokens[i - 1]!.value === "reason" &&
+    tokens[i - 2]?.type === "ident" &&
+    tokens[i - 3]?.type === "ident" &&
+    tokens[i - 3]!.value === "expect"
+  );
+}
+
+// A diagnostic on any statement can echo a reason on the same line, including
+// an invalid target or a different warning. Locate the actual string tokens so
+// comments and labels that look like prefixes remain untouched. Share the lexer
+// result across a batch and only visit tokens overlapping the printed line.
+function excerpt(source: string, line: number, span: Span, tokens?: Token[]) {
+  // A 60k reason in a loop must not turn into a 60k source line per copy.
+  // Keep at most one name's worth of context on either side of the location.
+  const [start, end] = lineBounds(source, line, span.start);
+  let ls = tokens ? Math.max(start, span.start - ECHO_NAME_MAX) : start;
+  let le = tokens ? Math.min(end, span.start + ECHO_NAME_MAX) : end;
+  if (tokens && ls > 0 && source.codePointAt(ls - 1)! > 0xffff) ls--;
+  if (tokens && le > 0 && source.codePointAt(le - 1)! > 0xffff) le++;
+  let text = ls > start ? "…" : "";
+  let caretStart = text.length + span.start - ls;
+  let caretEnd = text.length + Math.min(span.end, le) - ls;
+  let cursor = ls;
+  if (tokens) {
+    let lo = 3;
+    let hi = tokens.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (tokens[mid]!.end <= ls) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < tokens.length && tokens[i]!.start < le; i++) {
+      const token = tokens[i]!;
+      if (!isReason(token, i, tokens)) continue;
+      const from = Math.max(token.start + 1, ls);
+      const to = Math.min(token.start + 1 + token.raw!.length, le);
+      const shown = displayExpectationReason(source.slice(from, to));
+      text += source.slice(cursor, from) + shown;
+      cursor = to;
+      const cut = (offset: number) => Math.max(0, Math.min(offset, to) - from - shown.length);
+      caretStart -= cut(span.start);
+      caretEnd -= cut(span.end);
+    }
+  }
+  text += source.slice(cursor, le);
+  if (le < end) text += "…";
+  return { text, caretStart, caretLen: Math.max(1, caretEnd - caretStart) };
 }
 
 /**
@@ -53,9 +142,22 @@ export function strictDiagnostics(diags: Diagnostic[], strict?: boolean): Diagno
  * `line`/`col`).
  */
 export function formatDiagnostic(source: string, d: Diagnostic): string {
+  return diagnosticFormatter(source)(d);
+}
+
+/** Share the token lookup for all the diagnostics of a CLI command. */
+export function diagnosticFormatter(source: string): (d: Diagnostic) => string {
+  const tokens = source.includes("expect") ? lex(source).tokens : undefined;
+  const annotated = tokens?.some(isReason) ? tokens : undefined;
+  return (d) => framedDiagnostic(source, d, annotated);
+}
+
+function framedDiagnostic(source: string, d: Diagnostic, tokens?: Token[]): string {
   const codeTag = d.code ? `[${d.code}]` : "";
-  const header = `${d.severity}${codeTag}: ${d.message}`;
+  const header = `${d.severity}${codeTag}${d.expectation ? " (expected)" : ""}: ${d.message}`;
   const lines: string[] = [header];
+  const reason = displayExpectationReason(d.expectation?.reason);
+  if (reason) lines.push(`  = reason: ${reason}`);
 
   if (d.span && d.file !== undefined) {
     lines.push(` --> ${d.file} [${d.span.start}..${d.span.end}]`);
@@ -64,13 +166,7 @@ export function formatDiagnostic(source: string, d: Diagnostic): string {
     }
   } else if (d.span) {
     const { line, col } = offsetToLineCol(source, d.span.start);
-    const ls = lineStart(source, d.span.start);
-    const le = lineEnd(source, d.span.start);
-    const srcLine = source.slice(ls, le);
-    // Underline within this one line; multi-line spans underline to line end.
-    const caretStart = d.span.start - ls;
-    const caretEnd = Math.min(d.span.end, le) - ls;
-    const caretLen = Math.max(1, caretEnd - caretStart);
+    const { text: srcLine, caretStart, caretLen } = excerpt(source, line, d.span, tokens);
 
     const gutter = String(line);
     const pad = " ".repeat(gutter.length);
@@ -99,11 +195,7 @@ export function formatDiagnostic(source: string, d: Diagnostic): string {
       continue;
     }
     const { line, col } = offsetToLineCol(source, rel.span.start);
-    const ls = lineStart(source, rel.span.start);
-    const le = lineEnd(source, rel.span.start);
-    const srcLine = source.slice(ls, le);
-    const caretStart = rel.span.start - ls;
-    const caretLen = Math.max(1, Math.min(rel.span.end, le) - ls - caretStart);
+    const { text: srcLine, caretStart, caretLen } = excerpt(source, line, rel.span, tokens);
     const gutter = String(line);
     const pad = " ".repeat(gutter.length);
     lines.push(`${pad} --> ${line}:${col}`);

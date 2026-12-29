@@ -74,16 +74,30 @@ a part as `door:<id>:casing`) under a `level:L<n>` node, with its facts in `extr
 of the id is `%3A` and so on in the name, and as written in the facts. The shells are closed, and Khronos
 glTF-Validator reports 0 errors and 0 warnings. The same plan and versions give the same bytes.
 
-To export one storey, count from the lowest as in `view`. For a cellar at `level -1` and a
+GLB positions use single precision. If rounding would flatten or reverse a face, the exporter tries
+local origins. All storeys, including their roofs, share one origin so common corners stay together.
+Each piece of furniture keeps its own origin. If every candidate loses faces, the exporter keeps the
+placement with the fewest losses. Each affected node stores its count of flattened or reversed
+faces in `extras.archlang.float32LostFaces`. The `V-GLTF-02` result in `build --json` and
+`check --json` gives the total in `facts.float32LostFaces` when positive. `build` reports that total
+on stderr as `W3D_GLB_PRECISION` and includes the warning in JSON diagnostics. With `--strict` it
+exits 2 with `E3D_STRICT` before writing the GLB.
+
+For `build` and `view`, count levels with visible nodes from the lowest, starting at 1.
+A level with a hidden roof and nothing else gets no number, even with `view --roof`.
+The roof stays in the combined GLB. With a numeric `--storey`, both commands name such
+skipped levels on stderr (up to 20, then a count), including in an out-of-range error.
+A level with no nodes takes no number. For a cellar at `level -1` and a
 ground floor at `level 0`, `--storey 1` exports the cellar and `--storey 2` the ground floor.
 Each keeps its original position and the same nodes as in the combined GLB. Omit the flag or
 use `--storey all` for the whole building. A number outside the range exits 3 without writing.
 Without `-o` the file is `plan.storey-1.glb`, beside the whole building's `plan.glb`. A stair is
 in the storey it climbs from, and a roof in the storey that declares it. The `--json` report names
 the storey under `view` and gives counts and bounds for the exported nodes: walls, floors, doors, windows, furniture,
-columns, stairs, ground surfaces the plan writes (`outdoor`, not the bare ground of a terrain) and fences, a railing among the fences. Input levels, warnings
-and assumptions still describe the whole build, so `--strict` also refuses for a warning on another
-storey. `-f scene3d` needs all storeys because a roof can extend from one storey into another.
+columns, stairs, ground surfaces the plan writes (`outdoor`, not the bare ground of a terrain) and fences, a railing among the fences. Input levels, scene and mesh warnings,
+and assumptions still describe the whole build, so `--strict` also refuses for those warnings on another
+storey. The GLB precision warning counts faces in the exported nodes. `-f scene3d` needs all storeys
+because a roof can extend from one storey into another.
 
 What a plan does not state is assumed, and `--json` lists each value under `assumptions`. Doors are
 closed unless you pass `--doors plan`, which opens them as the plan draws them: a hinged or double
@@ -110,7 +124,15 @@ with the ground line, level marks, storey heights, the plan's axes and a scale. 
 
 `section` needs a section line in the plan, such as `section A (-1000,2000)->(7000,2000) look north`;
 on a plan with none it prints one you can paste. `--at` may be left out when there is one line. The cut
-runs through the whole building, even when the line is shorter.
+runs through the whole building. The sheet reports how far the building extends past each end
+of the mark, with left and right as seen in the section. For a curved wall it uses the farthest
+point on the outer face in that direction. It rounds to the nearest millimetre and omits ends
+that round to zero.
+
+The top level follows the drawn building outline, including a full-height jamb lining.
+A sheet counts doors, windows and passages cut short under a pitched roof or an upper slab.
+A passage without a written `head` ends with its wall. Writing `head` at wall height requests
+that specific height.
 
 `--side` takes `north`, `south`, `east` or `west` when the plan's north is a whole quarter turn, and the
 plan sheet's own `top`, `bottom`, `left` or `right` on every plan.
@@ -120,7 +142,9 @@ elevation's file takes the compass name when the plan has one, even when you ask
 section lines named `A` and `a`, the later one's file is `plan.section-a-2.svg`.
 
 Stairs are drawn solid, their steps over an assumed 150 mm waist, upright under each step's inner corner,
-and a landing as thick; handrails and balusters are not drawn, and the sheet says so. A stair with a sloping
+and a landing as thick. The sheet explains this and the omission of handrails and balusters
+where the stair shows. An elevation hides the part below ground. A section can expose it
+where the cut reaches below ground. A stair with a sloping
 part that breaks that part's conditions, or two stairs that overlap in plan where they slope, are not drawn,
 and the sheet names each and why. Where the plan gives a ground lower than the floor an outside stair climbs from,
 the preview and these drawings put a plain plinth under the stair's foot, down to that ground. The plan does not
@@ -130,14 +154,21 @@ show it where the plan writes `ground <mm>`: they do not draw a `terrain`, and w
 level ground at the ground floor. Where the foot stands over the steps of a deck there is no plinth and no row: draw
 the stair's foot clear of the steps, or on the deck.
 
+A section or elevation can skip a stair fully hidden behind walls, slab edges or window glass.
+These drawings show glass as opaque. A cut through the stair still shows the steps. If the drawing
+exceeds its work limit, the message can suggest which parts to simplify. For example, a shorter
+picket fence can help when many pickets overlap in the view.
+
 Pitched roofs are drawn at an assumed thickness of 150 mm, taken upright, and the walls and posts under one go up
-to it; the sheet says so. Drawn with them are the boards that close a dormer's sides, the sloping edge of a floor
+to it. The sheet gives the thickness where a pitched roof shows. Drawn with them are the boards that close a dormer's sides, the sloping edge of a floor
 slab under a roof, and the frame and glass of a roof window, cut or seen as a wall's window is. A section also draws
 the lining the roof declares (`ceiling`), where it is cut, as one thin line without a thickness. A roof window opens
 it with sides assumed square to the slope, and a void in the floor above with plumb ones. Not drawn yet: the
 boards that close the sides of a wing's eaves; the sheet says so. Two pitched roofs that cross with no valley
 between them are not drawn, and the sheet names both. A view with too many sloping parts is drawn without those three,
-which the sheet then names (`section-roof-details-over-limit` in the ledger), and one with too many still is drawn without its pitched roofs, and says so. Where the lining alone is too much, the sheet leaves it out and says so
+which the sheet then names (`section-roof-details-over-limit` in the ledger). One with too many still is worked out a
+second way, which skips what is hidden and what has not changed with the height. If that is over the limit too, the
+view is drawn without its pitched roofs, and says so. It is refused if both ways are over the limit even then. Where the lining alone is too much, the sheet leaves it out and says so
 (`section-roof-lining-over-limit`). If telling the seams of a curved wall from its edges is, every line is drawn
 (`section-curved-seams-over-limit`). Under a roof that is not drawn for that reason
 the walls, posts, doors and windows stop at one height, the lowest the roof comes over the outer walls,
@@ -169,8 +200,9 @@ lower than the house is taken for a yard and has no roof: write a `room` in it. 
 (`roof-open-to-sky`, with the `voids` it is open over and `under_voids_mm2`), what is roofed though the plan names no room there (`roof-over-no-room`, from 1 m², on a storey
 with a room or an `outdoor` surface), and where it could not be told (`roof-open-to-sky-unresolved`).
 It lies at the storey height, or on the tallest wall where all of them are lower, a chimney not counted. A flat roof you write with
-`eaves <mm>` and no pitch has its top at that height, and walls and posts keep their own. Any other flat
-`roof overhang` you write lies on the wall it follows. Any other flat `roof polygon` lies at the storey height when a column, or a wall without
+`eaves <mm>` and no pitch has its top at that height, and walls and posts keep their own. Without `eaves`,
+a flat `roof overhang` following one closed wall rests on that wall. A list such as `wall (wn,we,ws,ww)`
+uses the same height and warnings as `roof polygon` with the same outline. Both use the storey height when a column, or a wall without
 a `height` of its own, stands under its outline. Otherwise it takes the height that the greatest length of
 wall inside the outline has, taken along each wall's own line. Lengths within 1 mm of each other are a tie,
 and the lower height is taken. A wall counts when more of it lies inside than the storey's thickest wall is
@@ -284,7 +316,8 @@ building. The section, elevation and roof plan do not draw a terrain.
 
 Eaves levels are taken at the outer wall face for
 `roof overhang` and at the outline's edge for `roof polygon`. The outer wall face is dashed under a
-roof and solid elsewhere. A visible `north` setting adds a north point. The sheet always says
+roof and solid elsewhere. Where the roof meets the inside of a parapet, a gap in the parapet
+can expose the outer face without leaving the building unroofed. A visible `north` setting adds a north point. The sheet always says
 示意，非施工图 / Schematic, not for construction.
 
 Where roofs overlap without meeting at valleys, the higher one at each point hides the other. The sheet explains when the
@@ -347,15 +380,16 @@ door when the mesh could not cut its threshold through the slab or floor finish.
 With that mesh the walk also goes out of a door onto an `outdoor` surface the mesh lays level with the storey's floor: a
 terrace over a room, a balcony up to its railing, a landing. It stops at the door, or at the surface's edge, where the
 ground is lower or slopes, at water, at a fence, where outdoor `steps` begin, and at a landing whose level the
-core does not know. In a yard within the outer walls, water, fences and the places of steps that lead up stop the
-visitor too, but the slab's outline takes such a yard in: where its ground is lower, the visitor still walks it at the
-height of the storey's floor. The playground's walk map fits the rooms and the dry outdoor surfaces the mesh
-lays at floor level. A terrace on the map adds no room to the visit count.
+core does not know. The preview lays a yard within the outer walls at the storey's floor, also where the plan's ground
+is lower, and the walk follows it there; water, fences and the places of steps that lead up stop the visitor. Water
+within the walls does so where the preview builds no roof or storey over the place, and in a yard. Elsewhere it does not:
+a corridor with no `room` under a roof is walked, whatever water the plan draws under the house. The playground's walk map fits the rooms and the dry
+outdoor surfaces the mesh lays at floor level. A terrace on the map adds no room to the visit count.
 
 Two known limits of the walk, both on a stair that climbs past a storey it does not stop on:
 
 - On a storey it passes that draws no `void` over the stair, nothing guards the stair: a visitor on that storey is
-  not stopped at it.
+  not stopped at it. `lint` reports such a floor (`W_STAIR_NO_VOID`).
 - `WalkPose.level` is the storey the climb starts on or the one it arrives at, never one it passes.
 
 In a browser, `writeGlb` comes from `./glb` and returns the same bytes, with no file system

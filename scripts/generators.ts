@@ -10,7 +10,7 @@ import { PLUGIN_MANIFEST, allPluginSkillFiles } from "./gen-plugin.js";
 import { allOutputs } from "./gen-agent-manifests.js";
 import { DOORS_ARTIFACTS, DOORS_PARTIAL } from "./gen-doors.js";
 import { DRAWING_SVGS, README_SVGS, VIEW_SVGS, drawingSvgPath, svgPath } from "./gen-example-svgs.js";
-import { CATALOG_FIXES_PATH, INTENT_CATALOG_FIXES_PATH } from "./gen-error-codes.js";
+import { CATALOG_FIXES_PATH, EXPECTATION_TARGETS_PATH, INTENT_CATALOG_FIXES_PATH } from "./gen-error-codes.js";
 
 /** Where `npm run gen:generated-artifacts` writes this table for `.claude/hooks/local-gate.mjs`. */
 export const GENERATED_ARTIFACTS_JSON = ".claude/hooks/generated-artifacts.json";
@@ -37,7 +37,10 @@ export const GENERATORS: readonly {
       "docs-site/.vitepress/theme/arch-highlight.js",
     ],
   },
-  { script: "gen:errors", artifacts: ["docs/error-codes.md", CATALOG_FIXES_PATH, INTENT_CATALOG_FIXES_PATH] },
+  {
+    script: "gen:errors",
+    artifacts: ["docs/error-codes.md", CATALOG_FIXES_PATH, EXPECTATION_TARGETS_PATH, INTENT_CATALOG_FIXES_PATH],
+  },
   // The spec, its reference-topic table (card AF43) and the typed signatures (card AF18), from the same grammar lines.
   { script: "gen:spec", artifacts: ["spec.llm.md", "src/spec-topics.ts", "src/spec-signatures.ts"] },
   // `gen:llms` also measures the bundle into `src/context-size.ts`, which the manifest's
@@ -84,6 +87,8 @@ export const GENERATORS: readonly {
   // only where it rewrites a block: the docs site's /extend page (from its template) and the served
   // community.json are whole files.
   { script: "gen:doors", artifacts: DOORS_ARTIFACTS, partial: DOORS_PARTIAL },
+  // Both MCP servers resolve Playground imports without reading the caller's files.
+  { script: "gen:mcp-playground-libs", artifacts: ["packages/mcp/src/playground-libs.json"] },
   // The `archlang://capabilities` MCP resource, from the tool registry, the CLI manifest, EXPORT_FORMATS and
   // the fix producers' FIX_PRODUCERS (src/fixable-codes.ts).
   { script: "gen:mcp-capabilities", artifacts: ["packages/mcp/capabilities.md"] },

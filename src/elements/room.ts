@@ -39,21 +39,14 @@ import type { Expr } from "../expr.js";
 import { evaluateIn } from "../evaluator.js";
 import type { ElementDef, ParseCtx, RenderCtx, ResolveCtx, TransformCtx } from "../registry.js";
 import { failExpected, failNear, missingClause, readClauses, type TailClause } from "../clause-order.js";
-import { PLAIN_SHEET_TEXT } from "../sheet-text.js";
-import type { SceneNode } from "../scene.js";
+import { PLAIN_SHEET_TEXT, type SheetText } from "../sheet-text.js";
+import type { RenderSizes, SceneNode, ScenePrim } from "../scene.js";
 import type { RBoards, RelConstraint, RRoom } from "../ir.js";
 import { chargeSteps, closest } from "../expr.js";
 import { fixesFrom, ownStatement, roomAlignAxisFix, roomAlignFix } from "../fix-producers.js";
-import { noteIdUse, recordWordSpan, wordSpanOf } from "../id-spans.js";
+import { noteIdUse, numericEdit, numericSpan, recordWordSpan, wordSpanOf } from "../id-spans.js";
 import { type ClearEdge, type ClearInput, recordClearInput, refuseClear, SHARED_EDGE } from "../room-clear.js";
-import {
-  ARC_STEP_DEG,
-  type Arc,
-  arcExtremes,
-  arcFromChord,
-  minArcRadius,
-  smallestSpanningRadius,
-} from "../geometry/arc.js";
+import { ARC_STEP_DEG, type Arc, arcExtremes, arcFromChord } from "../geometry/arc.js";
 import { type EdgeLoop, loopBBox } from "../geometry/band.js";
 import { toPathLoop } from "../geometry/joinery.js";
 import {
@@ -64,7 +57,7 @@ import {
   roomRing,
 } from "../geometry/room-ring.js";
 import { ROOM_CONTAINMENT_SLACK_MM } from "../analyze/rooms.js";
-import { readArcClause } from "./wall.js";
+import { arcRadiusAdvice, readArcClause } from "./wall.js";
 import {
   effectiveVertices,
   pointInPolygon,
@@ -72,9 +65,19 @@ import {
   polygonLabelPoint,
   polygonSelfIntersects,
 } from "../geometry/polygon.js";
-import { roomStamp } from "../room-stamp.js";
-import { fmt3, fmtMessage, MODEL_RANGE_MM, outOfRangeDiagnostic } from "../num-format.js";
-import { noteMetres, noteSnap, noteSquare, roomSizeLooksMetric } from "../ir/silent-accepts.js";
+import { roomStamp, type StampContext } from "../room-stamp.js";
+import { fmt3, fmtMessage, fmtOutOfRange, MODEL_RANGE_MM, outOfRangeDiagnostic, plainDigits } from "../num-format.js";
+import {
+  noteMetres,
+  notePointSnap,
+  noteSnap,
+  noteSnapLength,
+  noteSnapSummary,
+  noteSquare,
+  parseSnapLength,
+  roomSizeLooksMetric,
+  type VertexSnap,
+} from "../ir/silent-accepts.js";
 import {
   BOARDS_CLAUSE_WORDS,
   BOARDS_MATERIAL,
@@ -91,7 +94,7 @@ import {
   MAX_HATCH_SEGMENTS,
   MIN_BOARDS_PITCH_MM,
 } from "../hatches.js";
-import { LABEL_AREA_DROP, LABEL_NAME_RISE } from "../text-layout.js";
+import { LABEL_AREA_DROP, LABEL_LINE_PITCH, LABEL_NAME_RISE } from "../text-layout.js";
 import type { Theme } from "../theme.js";
 import type { FixtureMaterial } from "./fixtures-glyphs.js";
 import { parseHexColor } from "./glyph-lib.js";
@@ -243,6 +246,31 @@ export function roomLabelAnchor(r: RRoom): Point {
         ? polygonLabelPoint(r.poly)
         : { x: r.at.x + r.size.w / 2, y: r.at.y + r.size.h / 2 })
   );
+}
+
+/** The area and optional clear size move as one label. Sheet fit measures the added
+ * line at the same anchor and type size, leaving the existing area out of its width. */
+export function roomStampPrim(
+  r: RRoom,
+  centre: Point,
+  sizes: RenderSizes,
+  text: SheetText,
+  stamp: string,
+): Extract<ScenePrim, { t: "text" }> {
+  const size = sizes.areaFont;
+  const clear = r._clearSize;
+  const pitch = size * LABEL_LINE_PITCH;
+  const line = clear && `${text.num(clear[0])} × ${text.num(clear[1])} mm`;
+  const y = centre.y + (r.label ? sizes.roomFont * LABEL_AREA_DROP : 0);
+  return {
+    t: "text",
+    at: { x: centre.x, y: line && r.label ? y + pitch / 2 : y },
+    value: line ? `${stamp} ${line}` : stamp,
+    size,
+    anchor: "middle",
+    baseline: "central",
+    ...(line ? { block: { lines: [stamp, line], pitch } } : {}),
+  };
 }
 
 /**
@@ -399,10 +427,10 @@ function parseTail(ctx: ParseCtx, node: RoomNode, start: number, sized = false):
         return node.clear === undefined;
       },
       read(keep) {
-        ctx.next();
+        const keyword = ctx.next();
         const sizeStart = ctx.peek().start;
         const size = ctx.parseDimensions();
-        const sizeSpan = ctx.spanFrom(sizeStart);
+        const sizeSpan = numericSpan(keyword, ctx.spanFrom(sizeStart));
         if (!keep) return;
         node.size = size;
         node.sizeSpan = sizeSpan;
@@ -662,16 +690,19 @@ function boardsOf(b: FloorBoards, ctx: ResolveCtx): RBoards | undefined {
     ctx.diag({
       severity: "error",
       code: "E_FLOOR_BOARDS",
-      message: `Floor boards: ${what} is ${fmtMessage(value)}`,
+      message: `Floor boards: ${what} is ${value > MODEL_RANGE_MM ? fmtOutOfRange(value) : fmtMessage(value)}`,
       span,
     });
     return undefined;
   };
   const limit = MODEL_RANGE_MM;
-  if (!(width > 0 && width <= limit)) return bad("the board width, which must be positive,", width, b.sizeSpan);
-  if (!(length > 0 && length <= limit)) return bad("the board length, which must be positive,", length, b.sizeSpan);
-  if (!(joint >= 0 && joint <= limit))
-    return bad("the joint, which must be zero or more,", joint, b.jointSpan ?? b.sizeSpan);
+  if (!(width > 0)) return bad("the board width, which must be positive,", width, b.sizeSpan);
+  if (width > limit) return bad(`the board width, which must be at most ${fmt3(limit)} mm,`, width, b.sizeSpan);
+  if (!(length > 0)) return bad("the board length, which must be positive,", length, b.sizeSpan);
+  if (length > limit) return bad(`the board length, which must be at most ${fmt3(limit)} mm,`, length, b.sizeSpan);
+  if (!(joint >= 0)) return bad("the joint, which must be zero or more,", joint, b.jointSpan ?? b.sizeSpan);
+  if (joint > limit)
+    return bad(`the joint, which must be at most ${fmt3(limit)} mm,`, joint, b.jointSpan ?? b.sizeSpan);
   if (!Number.isFinite(along))
     return bad("the direction, which must be a finite angle,", along, b.alongSpan ?? b.sizeSpan);
   // A pitch the SVG's two or the DXF's four decimals print as 0 draws no field.
@@ -687,7 +718,7 @@ function boardsOf(b: FloorBoards, ctx: ResolveCtx): RBoards | undefined {
     const off = [origin.x, origin.y, seam.x, seam.y].reduce((m, v) => (Math.abs(v) > Math.abs(m) ? v : m), 0);
     ctx.diag(
       outOfRangeDiagnostic(
-        `Floor boards: the origin, or the seam half a pitch beside it, reaches ${fmt3(off)} mm, outside the modelling range of ±${fmt3(limit)} mm`,
+        `Floor boards: the origin, or the seam half a pitch beside it, reaches ${fmtOutOfRange(off)} mm, outside the modelling range of ±${fmt3(limit)} mm`,
         b.originSpan ?? b.sizeSpan,
       ),
     );
@@ -792,7 +823,7 @@ export const room: ElementDef = {
       ctx.eatKeyword("at");
       const c = ctx.parsePoint();
       ctx.eatKeyword("radius");
-      const r = ctx.parseExpr();
+      const r = parseSnapLength(ctx);
       const node: RoomNode = { kind: "room", id, circle: { c, r }, line: kw.line };
       parseTail(ctx, node, kw.start);
       return node;
@@ -897,7 +928,8 @@ export const room: ElementDef = {
     // than reimplemented; it declines beyond a small edit distance, and the fix declines
     // with it (see `roomAlignFix`).
     if (rel.alignBad) {
-      const hint = closest(rel.alignBad.word, [...REL_ALIGNS]);
+      const guess = closest(rel.alignBad.word, [...REL_ALIGNS]) as RelAlign | null;
+      const hint = guess === null ? null : (relAlignCounterpart(rel.dir, guess) ?? guess);
       ctx.diag({
         severity: "error",
         message:
@@ -968,7 +1000,9 @@ export const room: ElementDef = {
     const r = resolved as RRoom;
     // An arc edge's floor reaches its closed-form extremes, past its chord (card ARC2).
     if (r.edges) return r.edges.flatMap((e) => (e.t === "line" ? [e.a] : arcExtremes(e.arc)));
-    return roomRing(r);
+    // The label anchor is a model point. The scale-dependent ink is measured by
+    // sheetExtents and, after label placement, by dimReach via marginInk.
+    return r._clearSize ? [...roomRing(r), roomLabelAnchor(r)] : roomRing(r);
   },
 
   /** Its authored label anchor, the one coordinate a room carries outside its floor, each arc
@@ -987,7 +1021,7 @@ export const room: ElementDef = {
   },
 
   /**
-   * At most 6 primitives (the drawing budget, `MAX_DRAW_UNITS`): its floor (a polygon or a true
+   * At most 7 units including the optional second line of the stamp: its floor (a polygon or a true
    * circle), its `floor` hatch, its name and its area, and, when its label is led off its floor
    * (card AL3b, `src/label-fit.ts`), the leader's line and dot. Only a named room whose label is not
    * pinned can be led, so only it is charged the two.
@@ -995,10 +1029,10 @@ export const room: ElementDef = {
   drawCost: (resolved) => {
     const r = resolved as RRoom;
     const leader = r.label && r.labelAt === undefined ? 2 : 0;
-    return (r.floor || r.boards ? 4 : 3) + leader;
+    return (r.floor || r.boards ? 4 : 3) + leader + (r._clearSize ? 1 : 0);
   },
 
-  render(resolved, ctx: RenderCtx): SceneNode[] {
+  render(resolved, ctx: RenderCtx & StampContext): SceneNode[] {
     const r = resolved as RRoom;
     const { theme, sizes } = ctx;
     const nodes: SceneNode[] = [];
@@ -1059,7 +1093,10 @@ export const room: ElementDef = {
     const centre = roomLabelAnchor(r);
     const cx = centre.x;
     const cy = centre.y;
-    const net = ctx.netAreaOf?.(r.id);
+    // Only custom contexts start in m². Shift their decimal point before reading the
+    // number: multiplying 8.245 by 1e6 gives slightly less than 8,245,000 mm².
+    const custom = ctx.netMm2 ? undefined : ctx.netAreaOf?.(r.id);
+    const net = custom === undefined ? ctx.netMm2?.(r) : Number(`${plainDigits(custom)}e6`);
     const text = ctx.text ?? PLAIN_SHEET_TEXT;
     const suffix = ctx.areaSuffixOf?.(r.id) ?? (net === undefined ? "" : ` ${text.word("net")}`);
     // The figure is `roomStamp` (`src/room-stamp.ts`): net where a wall was deducted, else the outline. A
@@ -1084,14 +1121,8 @@ export const room: ElementDef = {
     }
     nodes.push({
       layer: "labels",
-      prim: {
-        t: "text",
-        at: { x: cx, y: cy + (r.label ? sizes.roomFont * LABEL_AREA_DROP : 0) },
-        value: stamp,
-        size: sizes.areaFont,
-        anchor: "middle",
-        baseline: "central",
-      },
+      prim: roomStampPrim(r, centre, sizes, text, stamp),
+      ...(r._clearSize ? { marginInk: true } : {}),
       paint: { fill: theme.areaLabel },
     });
     return nodes;
@@ -1152,6 +1183,7 @@ function resolveCircle(n: RoomNode, id: string, ctx: ResolveCtx): RRoom {
   const rv = evaluateIn(ctx, n.circle!.r);
   noteSquare(ctx, `Room "${id}"`, "a circle room's radius", n.circle!.r, rv, n.span);
   const r = ctx.snap(rv) || rv;
+  noteSnapLength(ctx, "Room", n.circle!.r, rv, r, n.span);
   const label = n.label !== undefined ? ctx.evalStr(n.label) : undefined;
   if (!(r > 0)) {
     ctx.diag({
@@ -1198,10 +1230,24 @@ function resolveCircle(n: RoomNode, id: string, ctx: ResolveCtx): RRoom {
  * a centroid or a containment test worth computing.
  */
 function resolvePolygon(n: RoomNode, id: string, ctx: ResolveCtx): RRoom {
-  const written = n.polygon!.map((p) => ctx.snapPt(ctx.evalPt(p)));
+  const snaps: VertexSnap[] = [];
+  const written: Point[] = [];
+  let closes = false;
+  const points = n.polygon!;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i]!;
+    const point = ctx.evalPt(p);
+    const at = ctx.snapPt(point);
+    // The arc back to the first corner uses that vertex once, in both the ring and its reports.
+    if (i >= 2 && i === points.length - 1 && n.arcs?.[i - 1] !== undefined)
+      closes = at.x === written[0]!.x && at.y === written[0]!.y;
+    if (!closes) notePointSnap(ctx, "Room", i, point, at, wordSpanOf(p) ?? n.span, snaps);
+    written.push(at);
+  }
+  noteSnapSummary(ctx, snaps, n.span);
   // A ring with an `arc` (card ARC2) carries its exact `edges` beside the tessellation `poly`;
   // a straight ring is the ring it always was.
-  const curved = n.arcs ? resolveRingArcs(n, id, written, ctx) : undefined;
+  const curved = n.arcs ? resolveRingArcs(n, id, written, closes, ctx) : undefined;
   const poly = curved ? curved.poly : written;
   const effective = effectiveVertices(poly);
   const label = n.label !== undefined ? ctx.evalStr(n.label) : undefined;
@@ -1273,14 +1319,11 @@ function resolveRingArcs(
   n: RoomNode,
   id: string,
   written: Point[],
+  closes: boolean,
   ctx: ResolveCtx,
 ): { edges: EdgeLoop; poly: Point[] } | undefined {
   const specs = n.arcs!;
-  const last = written.length - 1;
-  const first = written[0]!;
-  const end = written[last]!;
-  const closes = last >= 2 && specs[last - 1] !== undefined && end.x === first.x && end.y === first.y;
-  const ring = closes ? written.slice(0, last) : written;
+  const ring = closes ? written.slice(0, -1) : written;
   const m = ring.length;
   const edges: EdgeLoop = [];
   let any = false;
@@ -1288,7 +1331,8 @@ function resolveRingArcs(
     const a = ring[k]!;
     const b = ring[(k + 1) % m]!;
     const spec = specs[k];
-    const solved = spec ? solveRingArc(spec, a, b, [n.polygon![k]!, n.polygon![(k + 1) % m]!], id, n, ctx) : null;
+    // A closing arc still owns the last written point, even if this instance snaps it onto the first.
+    const solved = spec ? solveRingArc(spec, a, b, [n.polygon![k]!, n.polygon![k + 1]!], id, n, ctx) : null;
     const arc = solved && spec && sagWithin(solved, spec, id, n, ctx) ? solved : null;
     if (arc) any = true;
     edges.push(arc ? { t: "arc", arc } : { t: "line", a, b });
@@ -1340,18 +1384,12 @@ function sagWithin(arc: Arc, spec: WallArcNode, id: string, n: RoomNode, ctx: Re
   return false;
 }
 
-/**
- * One ring `arc` clause solved through `arcFromChord` (as a wall's, `resolveArcs` in `./wall.ts`),
- * or `null` after `E_ROOM_ARC_RADIUS`: no circle of the radius passes through both vertices. The
- * fix writes the smallest radius that passes the same predicate once printed, re-parsed and
- * snapped, for the end point as printed, so applying it always clears the error; `chord` is the two
- * vertices as written.
- */
+/** A ring arc uses the same radius check and repair as a wall. */
 function solveRingArc(
   spec: WallArcNode,
   a: Point,
   b: Point,
-  chord: readonly [ExprPoint, ExprPoint],
+  [from, to]: readonly [ExprPoint, ExprPoint],
   id: string,
   n: RoomNode,
   ctx: ResolveCtx,
@@ -1360,35 +1398,21 @@ function solveRingArc(
   const r = ctx.snap(rv) || rv;
   const arc = arcFromChord(a, b, r, spec.dir ?? "ccw", spec.major === true);
   if (arc) return arc;
-  const half = minArcRadius(a, b);
-  const bFixed = ctx.snapPt({ x: Number(fmt3(b.x)), y: Number(fmt3(b.y)) });
-  const printed = (v: number): number => {
-    const p = Number(fmt3(v));
-    return ctx.snap(p) || p;
-  };
-  const min = half > 0 ? smallestSpanningRadius(a, bFixed, ctx.grid >= 0.001 ? ctx.grid : 0.001, printed) : 0;
+  const { problem, hint, min, span } = arcRadiusAdvice(a, b, r, spec, ctx);
   ctx.diag({
     severity: "error",
-    message:
-      r > 0
-        ? `Room "${id}" has an arc edge of radius ${fmt3(r)} spanning a ${fmt3(half * 2)} mm chord — no circle of that radius passes through both vertices (the minimum is ${fmt3(min)})`
-        : `Room "${id}" has an arc edge with a non-positive radius`,
+    message: `Room "${id}" has an arc edge ${problem}`,
     code: "E_ROOM_ARC_RADIUS",
     span: spec.span ?? n.span,
-    hints: [`The radius must be at least half the chord: ${fmt3(min)}.`],
-    ...(spec.span && min > 0 && ownStatement(ctx, [spec.radius, ...chord.flatMap((p) => [p.x, p.y])])
+    hints: [hint],
+    ...(span && min && ownStatement(ctx, [spec.radius, from.x, from.y, to.x, to.y])
       ? {
           fixes: [
             {
-              title: `use the minimum radius ${fmt3(min)}`,
+              title: `use the minimum radius ${min}`,
               applicability: "machine-applicable" as const,
               fixId: "arc-radius-min",
-              edits: [
-                {
-                  span: spec.span,
-                  newText: `arc (${fmt3(b.x)}, ${fmt3(b.y)}) radius ${fmt3(min)}${spec.dir ? ` ${spec.dir}` : ""}${spec.major ? " major" : ""}`,
-                },
-              ],
+              edits: [numericEdit(span, min)],
             },
           ],
         }

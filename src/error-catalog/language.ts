@@ -72,6 +72,27 @@ export const LANGUAGE_ENTRIES = defineEntries({
     'room id=a at (0,0) size 1x1\nroom id=a at (1,0) size 1x1   # error: duplicate id "a"',
     "room id=a at (0,0) size 1x1\nroom id=b at (1,0) size 1x1   # fixed: each id once",
   ),
+  W_ZONE_FILL_LABEL: w(
+    "A zone named `fill` has a colour for its label.",
+    'In `zone fill "#b9d9fa"`, `fill` is the required zone id. The quoted text is a valid label. The drawing still compiles.',
+    "To colour the ground, put an unused id before `fill`.",
+    'zone fill "#b9d9fa" { outdoor paving at (0,0) size 2500x5000 }',
+    'zone west fill "#b9d9fa" { outdoor paving at (0,0) size 2500x5000 }',
+  ),
+  W_ZONE_FILL_INSTANCE: w(
+    "A zone fill on a placed instance has no effect.",
+    "A `place` declared this path first. A later block with the same path joins that instance. Its fill colours neither the component nor surfaces added by the block. Each `outdoor` surface takes its tint from the innermost written zone around it, skipping instance names. A zone without a fill keeps the usual tint.",
+    "Wrap the placement and any extra surfaces in a filled zone with a fresh id.",
+    'component bay() { outdoor paving at (0,0) size 2500x5000 }\nplace bay() as west at (0,0)\nzone west fill "#b9d9fa" { }',
+    'component bay() { outdoor paving at (0,0) size 2500x5000 }\nzone court fill "#b9d9fa" {\n  place bay() as west at (0,0)\n}',
+  ),
+  E_ZONE_FILL_CONFLICT: e(
+    "One zone path is given two different `fill` colours.",
+    "Blocks that open the same zone path are one group, so they share one colour: the first `fill` written on the path tints the whole group, members of an earlier block included. Leaving `fill` out of a later block, or writing the same colour again, is fine. A different colour would leave one of the two unread, so it is refused.",
+    "Delete the later `fill`, or give the later block an id of its own. The related span marks the first.",
+    'zone u8 "Unit 8" fill "#b9d9fa" { outdoor paving at (0,0) size 2500x5000 }\nzone u8 fill "#ffd5a3" { outdoor lawn at (0,5000) size 2500x1000 }   # error: "u8" is already filled',
+    'zone u8 "Unit 8" fill "#b9d9fa" { outdoor paving at (0,0) size 2500x5000 }\nzone u8 { outdoor lawn at (0,5000) size 2500x1000 }   # fixed: one colour for the whole zone',
+  ),
   E_DUP_INSTANCE: e(
     "Duplicate `place … as <name>` instance name.",
     "Two `place` statements claim the same instance name. The name is the id NAMESPACE for everything inside the instance, so reusing it would silently merge two instances' ids.",
@@ -81,8 +102,8 @@ export const LANGUAGE_ENTRIES = defineEntries({
   ),
   E_DOTTED_DECL: e(
     "A dotted name cannot be declared.",
-    "A dotted name like `west.main` addresses an element INSIDE a `place`d instance. The namespace belongs to the `place`, so a dotted name is only ever a reference — it can never be declared with `id=`, `let`, `as`, or `for`.",
-    "Declare the short name and address it from outside as `<instance>.<name>`.",
+    "A dotted name like `west.main` refers to an element in a placed instance. Declarations with `id=`, `let`, `as`, `for` or `zone` and component and function parameters need plain names.",
+    "Use a plain name. The parser suggests `main` for `west.main` and `axis_3` for `axis.3`.",
     "room id=main at (0,0) size 3000x3000   # then, in the plan: furniture bed in west.main centered",
   ),
   E_IMPERIAL_FORM: e(
@@ -112,9 +133,9 @@ export const LANGUAGE_ENTRIES = defineEntries({
     "furniture at (1000,1000) r 400   # `furniture` replaced by a plugin whose resolve returns no `size`: error",
   ),
   E_NON_FINITE: e(
-    "A number is too large to be finite.",
-    "A numeric literal, the result of an arithmetic operation (`+ - * / %`), or a quantity the resolver derives from finite dimensions (an element's extent, a room's area, the plan's total area) is beyond what a floating-point number can hold, so it would be infinite. The check is per operation: an overflowing intermediate is refused even if a later `min()` would have clamped it. A literal or arithmetic result is replaced by 0 so the rest of the plan still resolves and reports; an element whose derived quantity overflows is diagnosed at its element and dropped from the plan, so nothing downstream measures it.",
-    "Use a realistic dimension. A plan is measured in millimetres, and a value above about 1e300 is never a building.",
+    "A number is outside the finite range or a paper scale is unusable.",
+    "A numeric literal, the result of an arithmetic operation (`+ - * / %`), or a quantity the resolver derives from finite dimensions (an element's extent, a room's area, the plan's total area) is beyond what a floating-point number can hold, so it would be infinite. The check is per operation: an overflowing intermediate is refused even if a later `min()` would have clamped it. A literal or arithmetic result is replaced by 0 so the rest of the plan still resolves and reports; an element whose derived quantity overflows is diagnosed at its element and dropped from the plan, so nothing downstream measures it. On a `paper` plan, both terms of `scale` and their quotient must be positive and finite. A zero term or a scale that makes the physical width or height of any page non-finite stops the drawing at `scale`.",
+    "Use realistic dimensions in millimetres. For a paper drawing, give a positive ratio such as `scale 1:100` or omit `scale` to let the drawing fit automatically.",
     /* @__PURE__ */ pure(() => `let k = 1${"0".repeat(60)}\nlet x = k * k * k * k * k * k   # error: 1e360 overflows`),
     "let k = 1000000000000000000000000000000000000000000000000000000000000\nlet x = k * 2   # fixed: stays finite",
   ),
@@ -140,8 +161,8 @@ export const LANGUAGE_ENTRIES = defineEntries({
   ),
   E_REDEF: e(
     "Name already defined in this scope.",
-    "A `let` re-declares a name already bound in the same scope.",
-    "Rename one binding, or use `NAME = …` to reassign instead of redeclaring.",
+    "A `let` repeats a binding in the same scope, or a component or function repeats a parameter name other than `_`.",
+    "Rename the duplicate parameter or binding. To update a binding, use `NAME = …`.",
     "let x = 1\nlet x = 2   # error: redefinition",
     "let x = 1\nlet y = 2   # fixed: a new name",
   ),
@@ -236,8 +257,8 @@ export const LANGUAGE_ENTRIES = defineEntries({
     "let W = 4m\nlet D = 3m\nroom at (0,0) size W x D   # fixed: two lengths",
   ),
   W_GRID_SNAPPED: w(
-    "`grid` moved a written size, or the position of a door or a window.",
-    "`grid <g>` rounds a written value to a multiple of `g` (under `grid 100`, `size 2750x7000` is drawn 2800 deep). Reported for a rectangle room or furniture `size`, a wall thickness (`walls from rooms` too) and the `at (x,y)` of a door or a window, with the value as written and as drawn. The snapping is unchanged. Informational: `validate` ranks it last for `next` (tier `info`).",
+    "The grid rounded a dimension, a polygon room vertex or a door or window coordinate.",
+    "Under `grid 100`, a room written as `size 2750x7000` measures 2800 by 7000 mm. The warning covers rectangular room sizes (including the centreline size from `clear`), furniture sizes, `wall` thickness, the `exterior` and `partition` defaults in `walls from rooms`, circular room radii, polygon room vertices, and door and window widths and explicit `at (x,y)` coordinates. For each polygon room it lists up to three changed vertices and gives the total if more changed. Computed door and window centres are outside this check. The grid can also round values silently, including wall points, room and furniture `at` positions, circle centres, arc radii, `between … thickness` and `open between … width` in `walls from rooms`, sizes of columns, stairs, elevators, voids and outdoor elements, and `width` and `at (x,y)` on a plain `opening`. `validate` ranks this warning last for `next` (tier `info`).",
     "Write a multiple of the grid, or set a finer `grid`.",
     "grid 100\nroom at (0,0) size 2750x3000   # warning: size 2750 x 3000 was snapped to 2800 x 3000",
     "grid 100\nroom at (0,0) size 2800x3000   # fixed: on the grid",

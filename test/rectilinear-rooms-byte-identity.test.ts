@@ -195,8 +195,8 @@ const BASELINE: [string, string][] = SCENE_AND_STEPS.digestFirst([
   "examples/turning-stair.arch",
   "examples/two-bed.arch",
   "examples/two-storey.arch",
-  // net room stamps and basis note (was c4a585b5)
-  ["test/fixtures/axes-grid.arch", "4a178e665d1fa19498f42d0db9e601fd5d1c41cfa04153261b31b91e2a5582be"],
+  // RM9.621: the wall-thickness figures leave the floor for one line of words (was 4a178e66). net room stamps and basis note (was c4a585b5)
+  ["test/fixtures/axes-grid.arch", "de2901d2f5cec7b8f7ca8b2d3c0e4697da88fa6b523c1d5d970f43020e32ddca"],
 
   // net room stamps and basis note (was 5336af35); #367, see test/byte-identity-baseline.ts
   ["test/fixtures/chain30.arch", "ff98b8c5af05b29859f0f115caf5f2a4b262832c679d70403edd133d8f84482a"],
@@ -204,8 +204,9 @@ const BASELINE: [string, string][] = SCENE_AND_STEPS.digestFirst([
   // RM1.5b: a printed negative half rounds away from zero (was e5ebd069). net room stamps and basis note (was cbfb99f4)
   ["test/fixtures/dense-bays.arch", "2a30b39fe333267e06248061ab0c0e6645062a1bb512157eca6c9b372c116f6a"],
 
-  // RM9.299: fridge redrawn (was ef58fa5c). Net stamp precision (was dac04810). single rounding of room stamps (was ef58fa5c); net room stamps and basis note (was 7f7f4f6d); SR.15 (was 7042ab31); AL6: a new row; E.18 (was 56a59d22), see ./byte-identity-baseline.ts
-  ["test/fixtures/dense-office.arch", "0d35966b9c546134463688fc66050f0cace3aa19fe696344ebb2b601196dd5a5"],
+  // RM9.621: the wall-thickness figures leave the floor for one line of words (was 0d35966b). RM9.299: fridge redrawn (was ef58fa5c). Net stamp precision (was dac04810). single rounding of room stamps (was ef58fa5c); net room stamps and basis note (was 7f7f4f6d); SR.15 (was 7042ab31); AL6: a new row; E.18 (was 56a59d22), see ./byte-identity-baseline.ts
+  // RM9.667: round deducted stamps once (was ff5c291a).
+  ["test/fixtures/dense-office.arch", "299428772df76471b90908d55a94ef289edfbe811cfb6f8a4913aea30869c910"],
 
   // net room stamps and basis note (was 3f9b9379)
   ["test/fixtures/diff-a.arch", "7bc922ed5c9f578fb23d7e9e62afb107c4b487f4efb934e0dde5f8655b60d611"],
@@ -231,14 +232,14 @@ const BASELINE: [string, string][] = SCENE_AND_STEPS.digestFirst([
   // RM9.551: lint hints name a change that was tried (was 491aebc4). RM9.552: door hints offer only what fits (was 87b55cda). net room stamps and basis note (was 22c3d60b); RM1.4: the unknown-furniture search is charged to the step meter (+29 steps: `cabinet`, 234 -> 263) (was 947c91d4); AF9 (was ffa5f189): `W_DOORWAY_BLOCKED` on d_d gains a maybe-incorrect move to `at 1570` (its position alone) in lint(); SVG, describe(), the diagnostics and the steps are unchanged, and with that fix taken out the old digest returns
   ["test/fixtures/off-path-bypass.arch", "2e2a46e3c88e2950b8ae09c635f025e3dfa2e7291892f81a3eeea5e85d8bcf1a"],
 
-  // net room stamps and basis note (was 8d32d9e7); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 26996528)
-  ["test/fixtures/schedule-sheet.arch", "bc388751bcace6b81657acb0f45e93caea0615361110929dde6d76c5e6468554"],
+  // RM9.621: the wall-thickness figures leave the floor for one line of words (was bc388751). net room stamps and basis note (was 8d32d9e7); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 26996528)
+  ["test/fixtures/schedule-sheet.arch", "809f45eda32392d08d51304f4f1939a69f5416191a1961baccd83bcb22d6b542"],
 
   // net room stamps and basis note (was 36752947); SR.15 (was 2f0c4e2b); #367, see test/byte-identity-baseline.ts
   ["test/fixtures/star30.arch", "0120329cc2c441e35a63cf10f4489ad73f2bd4398b0c5e9330c374900f268915"],
 
-  // RM1.5b: a printed negative half rounds away from zero; RM9.516: a default sill is marked `sill_default`; RM9.551: lint hints name a change that was tried (was c0efa3aa). RM9.438: lint gains W_FURN_CLEARANCE (was 34bfcc5d). RM9.299: fridge redrawn (was 55bc83a8). net room stamps and basis note (was 292a976f); H10: +12 ring scan, +0 overlap; RM1.3a, see ./byte-identity-baseline.ts; RM1.2a, see ./byte-identity-baseline.ts; RM1.2a review, see ./byte-identity-baseline.ts; RM9.2, see ./byte-identity-baseline.ts; SR7.1b/SR7.1e (was c4068bcf): the fixture now carries 3000 mm eaves, since eaves out to 2000 mm fit once the sheet fit reserves only what the layout places around the drawing; its source and upper storey moved with them, and its `W_DRAWING_OVERFLOW` now quotes 14200×13200 mm against 20025×12150 mm, 1050 mm down, as much as its upper page grows; with main's fixture (1000 mm eaves) put back, this branch gives 2cc34690, in which neither storey warns; SR7.1h (was 134c4c76): the `W_DRAWING_OVERFLOW` message text reworded (the overrun is what is drawn beyond the building's outer faces; no margin gives way first); its numbers, SVG and lint() unchanged; CV11 (was 9d55b519): W_HOB_NO_LANDING registered
-  ["test/fixtures/storeys-eaves-overflow.arch", "ba566586a6a3852475bf13f669366f968acdda46a2fcd93cbc00f0226db136a4"],
+  // RM9.621: the wall-thickness figures leave the floor for one line of words (was ba566586). RM1.5b: a printed negative half rounds away from zero; RM9.516: a default sill is marked `sill_default`; RM9.551: lint hints name a change that was tried (was c0efa3aa). RM9.438: lint gains W_FURN_CLEARANCE (was 34bfcc5d). RM9.299: fridge redrawn (was 55bc83a8). net room stamps and basis note (was 292a976f); H10: +12 ring scan, +0 overlap; RM1.3a, see ./byte-identity-baseline.ts; RM1.2a, see ./byte-identity-baseline.ts; RM1.2a review, see ./byte-identity-baseline.ts; RM9.2, see ./byte-identity-baseline.ts; SR7.1b/SR7.1e (was c4068bcf): the fixture now carries 3000 mm eaves, since eaves out to 2000 mm fit once the sheet fit reserves only what the layout places around the drawing; its source and upper storey moved with them, and its `W_DRAWING_OVERFLOW` now quotes 14200×13200 mm against 20025×12150 mm, 1050 mm down, as much as its upper page grows; with main's fixture (1000 mm eaves) put back, this branch gives 2cc34690, in which neither storey warns; SR7.1h (was 134c4c76): the `W_DRAWING_OVERFLOW` message text reworded (the overrun is what is drawn beyond the building's outer faces; no margin gives way first); its numbers, SVG and lint() unchanged; CV11 (was 9d55b519): W_HOB_NO_LANDING registered
+  ["test/fixtures/storeys-eaves-overflow.arch", "87f0902e9ded5aa3e7b0ab6db2ed5640efc2eb03f45ba65e40f7b7d6eba0ff11"],
 
   // was 5c3ce8b3. D27: this plan's stair stands in no wall, so `bounds()` reaching its break line widens the
   // drawing 156 mm. Only the SVG, the Scene and the overlay moved: with the old ones put back the old digest returns.
@@ -257,7 +258,7 @@ const BASELINE: [string, string][] = SCENE_AND_STEPS.digestFirst([
   ["plans:widen-4500", "fa9c2460121fa4439d7031e8bf7a290ec412666075233a666dec2b889edd2c6f"],
 
   // net room stamps and basis note (was edfac66f); H10: +6 ring scan, +0 overlap; CV-F1 (was 4c78ce0c): only lint()'s W_ROOM_NO_FIXTURE / W_ROOM_MISSING_DEFINING hint text moved (the CV-F1 quote); with that quote turned off the old digest returns
-  ["plans:courtyard", "e3b1677ee605ab7d3b693f53f46030c1d053e6a8df6bcae29418a8949a74855a"],
+  ["plans:courtyard", "1fbfb7a428dde09d0c4bb6357d9435ba8f1c6550ddfc28ba41c0bfd42f877f3c"], // RM9.613: a door onto a walled-in court is no entrance (was e3b1677e)
 
   // RM1.5b: a printed negative half rounds away from zero (was 7ace2991). net room stamps and basis note (was c4953137); CV-F1 (was 0a0cde0f): only lint()'s W_ROOM_NO_FIXTURE / W_ROOM_MISSING_DEFINING hint text moved (the CV-F1 quote); with that quote turned off the old digest returns
   ["plans:void-hole", "e230a329c796ca0d3d924a413cf8e33255f03cb813a7f3c6d788f16fb44b1abc"], // RM9.510: a free wall end stops on its last point (was 02685fd4).
@@ -278,7 +279,7 @@ const BASELINE: [string, string][] = SCENE_AND_STEPS.digestFirst([
   ["plans:open-width", "cea458b097df19b27ba8623f3f98deb9a1d70592825aecd253dca7720b884696"],
 
   // net room stamps and basis note (was 95a9316d); CV-F1 (was f69a63ac): only lint()'s W_ROOM_NO_FIXTURE / W_ROOM_MISSING_DEFINING hint text moved (the CV-F1 quote); with that quote turned off the old digest returns
-  ["plans:open-instances", "0caa455fb6199d9bf87932008a569a3268b7b9fb137f865a1d20996c138cf32a"],
+  ["plans:open-instances", "39d2ac4c647164d32130f7d270ee4629d3a172c83b9d99dd2b25b7fe5ade67d8"],
 
   ["plans:clauses-refused", "6d2f8ec2e8511dd5497f752dabee9f37fbf42905e5d1774dd9de64762eb131c3"],
 
@@ -301,7 +302,11 @@ const BASELINE: [string, string][] = SCENE_AND_STEPS.digestFirst([
   ["inline:door-positions", "b5594f66734a38c712347657a369d0941d6ef0f8642bd5a958691732a25a4613"],
 
   // refused as it was, in the same steps: `E_UNKNOWN_REF` and `E_DATUM_UNPLACED` now name the room the line wrote, not `.top` (#401 residue); AF2 (was 28e9a779): `E_LAYOUT_REF` on room e is spanned on its unknown id `nowhere`, not the statement, and the search for a near room id charges 8 steps (1027 -> 1035); SVG, lint() and every other diagnostic are unchanged, and main's span and steps put back give 28e9a779; AF9 (was afbed95c): `E_OPENING_DATUM` on d4 (no position) and d5 (`at 800`, no datum) gains a has-placeholders fix and `E_OPENING_NIB` on d7 a maybe-incorrect move to `at 600 from start`, in `compile().diagnostics` and `describe().diagnostics`, and the refusal paths' search charges 49 steps (1035 -> 1084); SVG, lint(), every message and hint are unchanged, and with those fixes taken out and main's steps put back the old digest returns
-  ["inline:door-refusals", "6cdcfa1f97c2a35431c91c5f71134d551e753309c512bacb7640885fe254a2fb"],
+  // RM9.657 (was 6cdcfa1f): d5's bare offset gets two checked ends in compile and describe.
+  // 1084 -> 1114 steps (+30): 8 for advice, 1 to evaluate 800, 9 to find the host
+  // (2 walls + 6 points + 1), then 6 per end to check its junctions (5 segments + 1).
+  // Restoring only d5's diagnostic and the step count restores the previous digest.
+  ["inline:door-refusals", "45a3040e21617301f0bb1b7243f006e5fa63a565791cb1d361f05fcf5e463cc0"],
 ]);
 
 /** AF7 (RM-D69): `main`'s digest of each row AF7 re-measured. The law's own digest body, with AF7's

@@ -18,6 +18,7 @@
 import { parse } from "./parser.js";
 import { drawnView, lineWeightOutOfRange, resolveAllWith } from "./ir.js";
 import type { SiteKeepReader } from "./keep.js";
+import type { KeepMeasures } from "./keep-measure.js";
 import type { PluginChecks } from "./plugin-shape-check.js";
 import type { PlanResolution, ResolvedPlan } from "./ir.js";
 import { drawScene, planTheme } from "./scene-build.js";
@@ -43,7 +44,9 @@ import {
 import type { PlanNode } from "./ast.js";
 import type { toIso } from "./view/iso.js";
 import { renderSvg } from "./backends/svg.js";
-import { capDiagnostics, offsetToLineCol } from "./diagnostics.js";
+import { wordSpanOf } from "./id-spans.js";
+import { zoneFillHints } from "./ir/side-tables.js";
+import { capDiagnostics, MAX_DIAGNOSTICS, offsetToLineCol } from "./diagnostics.js";
 import { createRegistry, BUILTIN_REGISTRY } from "./registry.js";
 import type { Runtime } from "./registry.js";
 import { NULL_WORLD } from "./world.js";
@@ -54,15 +57,8 @@ import type { CompileError, CompileOptions, CompilePage, CompileResult } from ".
 import { THEMES } from "./theme.js";
 import { closest } from "./expr.js";
 import { noteAnalysisSteps } from "./analysis-steps.js";
-import { withoutTerrainMissOnError } from "./terrain.js";
+import { withoutTerrainMissOnError } from "./terrain-diagnostics.js";
 import { pushAll } from "./many.js";
-
-/** Project a span-carrying diagnostic onto the legacy `{message, line, col}` shape. */
-function toLegacy(source: string, d: Diagnostic): CompileError {
-  if (!d.span) return { message: d.message };
-  const { line, col } = offsetToLineCol(source, d.span.start);
-  return { message: d.message, line, col };
-}
 
 /**
  * `W_UNKNOWN_THEME` (product-roadmap RM1.4b): the plan's `theme <name>` is neither a built-in
@@ -152,9 +148,10 @@ export type StoreyLayer = (
  * given, writes the caption of an accessible drawing and names its `dims auto` figures, and without it an accessible drawing has an
  * empty `<desc>` (`src/describe/caption.ts`); `site`, when
  * given, measures the plan's site keeps (`siteKeepReader`, `src/keep-site.ts`), and without it each is
- * reported as not checked, never as holding (`evaluateSiteKeeps`, `src/keep.ts`); `checks`
+ * reported as not checked, never as holding (`evaluateSiteKeeps`, `src/keep.ts`); `keeps`
+ * (`KEEP_MEASURES`, `src/keep-measure.ts`) does the same for every other keep; `checks`
  * (`PLUGIN_CHECKS`, `src/plugin-shape-check.ts`) holds a plugin's results to their shape, and a caller that
- * hands none drops `opts.plugins` first (`chunkOptions`, `src/compile-memo.ts`). `opts.onError` is not read here: a plan with an error has
+ * hands none drops `opts.plugins` first (`chunkOptions`, `src/compile-drawing.ts`). `opts.onError` is not read here: a plan with an error has
  * `svg === ""`, as it has when `onError` is unset. `compileUncached` (`compile-uncached.ts`) is
  * this result with `onError: "svg"`'s card drawn into `svg` (card 3.19: in a module of its own, so
  * a bundle which never asks for the card, the playground's compiler chunk, `src/compile-path.ts`,
@@ -169,6 +166,7 @@ export function compileUncachedWithoutErrorCard(
   walks?: CirculationWalks,
   words?: Captions,
   site?: SiteKeepReader,
+  keeps?: KeepMeasures,
   checks?: PluginChecks,
 ): CompileResult {
   // Per-call registry (built-ins + plugins) and runtime — fresh each compile, no
@@ -185,7 +183,7 @@ export function compileUncachedWithoutErrorCard(
   // resolve (AST→IR, the single place semantics live) → render. `resolveAll` is the
   // level-aware resolve: one ResolvedPlan per `level` block (none → one plan, as before).
   const linked = plan ? link(plan, world, registry) : null;
-  const resolved = linked ? resolveAllWith(site, linked.plan, registry, world, checks) : null;
+  const resolved = linked ? resolveAllWith(site, linked.plan, registry, world, keeps, checks) : null;
   // A terrain no wall stands on yields to an error the stages report (parse, import, resolve; RM9.112,
   // RM9.124 (1)): any of them may have dropped the wall that stands on it, and they are the errors
   // `resolvePlan()` sees too. The errors only `compile()` adds below, from its options and budgets (a
@@ -208,6 +206,32 @@ export function compileUncachedWithoutErrorCard(
   // plan that would otherwise be drawn (an error already draws nothing).
   if (plan && resolved && !hasError()) {
     const storeys = resolved.levels.length > 0 ? resolved.levels : [{ ir: resolved.ir }];
+    // Only the drawing explains paint. Keep resolve, describe and lint unchanged. Reserve at most
+    // the ordinary diagnostic slots and one for the truncation marker across all storeys.
+    for (const { ir } of storeys) {
+      const hints = zoneFillHints.get(ir);
+      if (!hints) continue;
+      for (const [zone, file] of hints) {
+        if (all.length > MAX_DIAGNOSTICS) break;
+        all.push({
+          severity: "warning",
+          file,
+          level: ir.level,
+          span: zone.fillSpan ?? wordSpanOf(zone),
+          ...(zone.fill
+            ? {
+                code: "W_ZONE_FILL_INSTANCE",
+                message: "This fill has no effect where a placed instance used the name first",
+                hints: ["Wrap `place` and any extra `outdoor` surfaces in a new filled zone."],
+              }
+            : {
+                code: "W_ZONE_FILL_LABEL",
+                message: "`fill` is the zone id and the colour is its label.",
+                hints: [`Use a different unused id for each colour, e.g. \`zone west fill "${zone.label}"\`.`],
+              }),
+        });
+      }
+    }
     const extra = layer?.(storeys, plan.headerSpan);
     const over = drawBudgetDiagnostic(storeys, registry, plan.headerSpan, extra?.units, room);
     if (over) all.push(over);
@@ -340,14 +364,34 @@ export function compileUncachedWithoutErrorCard(
   // A truncated error still blocks rendering above and yields E_DIAGNOSTIC_LIMIT here; the layer's own
   // error is always kept.
   const diagnostics = capDiagnostics(all, source.length, false, layerError);
-  const legacy = (severity: Diagnostic["severity"]) =>
-    diagnostics.filter((d) => d.severity === severity).map((d) => toLegacy(source, d));
+  // Preserve report order, then resolve each file's spans together so they share one line table.
+  const errors: CompileError[] = [];
+  const warnings: CompileError[] = [];
+  const byFile = new Map<string | undefined, [CompileError, Span | undefined][]>();
+  for (const { message, span, file, severity } of diagnostics) {
+    const out: CompileError = { message };
+    (severity === "error" ? errors : warnings).push(out);
+    let group = byFile.get(file);
+    if (!group) {
+      group = [];
+      byFile.set(file, group);
+    }
+    group.push([out, span]);
+  }
+  for (const [file, group] of byFile) {
+    // Never substitute the entry source for a missing module (e.g. a plugin report).
+    const text = file === undefined ? source : linked?.modules?.get(file)?.src;
+    for (const [out, span] of group) {
+      if (span && text !== undefined) Object.assign(out, offsetToLineCol(text, span.start));
+      if (file !== undefined) out.file = file;
+    }
+  }
 
   // `pages` is spread so a single-storey result has no such key at all (append-only).
   return {
     svg,
-    errors: legacy("error"),
-    warnings: legacy("warning"),
+    errors,
+    warnings,
     diagnostics,
     ast: plan,
     scene,

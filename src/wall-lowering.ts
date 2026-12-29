@@ -38,7 +38,7 @@ import type { HatchSpec } from "./hatches.js";
 import { hatchKey, hatchOf, isNewWork, NEW_WORK_FILL, patternId } from "./hatches.js";
 import { PointInterner, SNAP_MM, blockCut, loopBBox, loopWinding, openingCut, wallBand } from "./geometry/band.js";
 import { costedOverlapIndex, overlapIndex } from "./geometry/grid-index.js";
-import type { EdgeLoop, WallEndFace, WallEnds } from "./geometry/band.js";
+import type { CutLoop, EdgeLoop, WallEndFace, WallEnds } from "./geometry/band.js";
 import { firstOfEach, endsAsWritten, wallEndFaces } from "./geometry/free-ends.js";
 import { wallEndCuts } from "./geometry/wall-ends.js";
 import { carryWallEnds, wallEndsOf } from "./ir/side-tables.js";
@@ -56,7 +56,7 @@ export type JoinableWall = Pick<
 > & { id?: string; _capped?: SceneWall["_capped"] };
 
 /** A resolved wall as {@link Scene.walls} carries it: the joinery's inputs plus `category`;
- *  an opening is only the `at`/`width` it cuts (and its `seg`, where it has one). Arrays are shared with the wall, not copied. */
+ *  an opening is only the `at`/`width` it cuts (and its segment and jamb form where specified). Arrays are shared with the wall, not copied. */
 function sceneWall(w: RWall): SceneWall {
   const capped = wallEndsOf(w)?.kept;
   return {
@@ -81,7 +81,12 @@ function sceneWall(w: RWall): SceneWall {
     material: w.material,
     hatchScale: w.hatchScale,
     hatchAngle: w.hatchAngle,
-    openings: w.openings.map((o) => ({ at: o.at, width: o.width, ...(o.seg !== undefined ? { seg: o.seg } : {}) })),
+    openings: w.openings.map((o) => ({
+      at: o.at,
+      width: o.width,
+      ...(o.seg !== undefined ? { seg: o.seg } : {}),
+      ...(o.jambs === "parallel" ? { jambs: o.jambs } : {}),
+    })),
   };
 }
 
@@ -702,6 +707,7 @@ export function lowerWallSet(
   lineType?: LineType,
   work?: CompileWork,
   kept?: KeptJoin[],
+  covers?: ReadonlyMap<string, SceneNode>,
 ): SceneNode[] {
   // A `status new` wall's fill is its own group, drawn solid in the wall pen after the hatched
   // walls' fills (card SR7.32): a group of the joinery, so where a new wall meets an existing one
@@ -721,6 +727,15 @@ export function lowerWallSet(
     true,
   );
   if (!joined) return [];
+  // A compound reveal follows more than one circle. Share the exact joined
+  // cut with the unpainted cover rather than reconstructing it from one arc. A cut that runs on along a
+  // straight run has more lines than its two jambs, which the ASCII backend reads a cover by: it keeps the host's.
+  if (covers?.size)
+    for (const { opening, loop } of joined.cuts) {
+      if (loop.length <= 4 || opening.jambs !== "parallel" || !opening.ownerId) continue;
+      const cover = covers.get(opening.ownerId);
+      if (cover && !(loop as CutLoop).straight) cover.prim = emitLoops([loop]);
+    }
   const result = joined.result;
   const nodes: SceneNode[] = [];
   for (const h of hatches) {

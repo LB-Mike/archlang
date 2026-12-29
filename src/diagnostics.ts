@@ -172,6 +172,8 @@ export interface Diagnostic {
    * that continue an expression), then the did-you-mean word when there is one. Append-only field.
    */
   expected?: string[];
+  /** Source prefix that predicted this warning, in the same file. */
+  expectation?: { span: Span; reason?: string };
   /** The offset (UTF-16 code units, as {@link Span}) of the token {@link expected} describes, when the diagnostic is spanned
    *  elsewhere (a missing clause is spanned on its statement; card AF4). Append-only field. */
   expectedAt?: number;
@@ -183,8 +185,8 @@ export interface Diagnostic {
 type Cause = NonNullable<Diagnostic["cause"]>;
 
 /** A cause's root key: its code, span, file and the dependent's instance, as JSON (no collisions). */
-const rootKey = (code?: string, span?: Span, file?: string, instance?: string): string =>
-  JSON.stringify([code, span?.start, span?.end, file ?? null, instance ?? null]);
+const rootKey = ({ code, span, file }: Pick<Diagnostic, "code" | "span" | "file">, instance?: string): string =>
+  JSON.stringify([code, span?.start, span?.end, file, instance]);
 
 /**
  * What a dependent says without its cause (RM9.4), keyed by its own `cause` object: its own hints,
@@ -211,8 +213,8 @@ export function causeToDomain(
     const c = d.cause;
     const plain = c && plainOf.get(c);
     if (!c || !plain?.wall) return;
-    const k = rootKey(c.code, c.span, c.file, d.instance);
-    const root = gone.find((r) => rootKey(r.code, r.span, r.file, r.instance) === k);
+    const k = rootKey(c, d.instance);
+    const root = gone.find((r) => rootKey(r, r.instance) === k);
     const to = root && domainOf(root);
     if (!to?.code || !to.span || to.instance !== d.instance || !list.includes(to)) return;
     const cause: Cause = { code: to.code, span: to.span, ...(to.file !== undefined ? { file: to.file } : {}) };
@@ -244,7 +246,7 @@ export function rootsFirst(list: Diagnostic[]): Diagnostic[] {
   if (!list.some((d) => d.cause)) return list;
   const roots = new Map<string, Diagnostic[]>();
   for (const d of list) {
-    const k = rootKey(d.code, d.span, d.file, d.instance);
+    const k = rootKey(d, d.instance);
     const at = roots.get(k);
     if (at) at.push(d);
     else roots.set(k, [d]);
@@ -252,7 +254,7 @@ export function rootsFirst(list: Diagnostic[]): Diagnostic[] {
   const out = new Set<Diagnostic>();
   for (const d of list) {
     const c = d.cause;
-    const rs = c && roots.get(rootKey(c.code, c.span, c.file, d.instance));
+    const rs = c && roots.get(rootKey(c, d.instance));
     if (rs) for (const r of rs) out.add(r);
     out.add(c && !rs ? withoutCause(d, c) : d);
   }
@@ -268,23 +270,36 @@ function withoutCause(d: Diagnostic, c: Cause): Diagnostic {
   return kept?.length ? { ...rest, relatedSpans: kept } : rest;
 }
 
+/** In a CR-only file, CR ends a line. With any LF, keep the existing reading of CR
+ * (including literal CRs in strings and comments) and count a CRLF only at the LF. */
+export function sourceLineBreak(source: string): "\n" | "\r" {
+  return !source.includes("\n") && source.includes("\r") ? "\r" : "\n";
+}
+
 /**
  * The line-start table of a source: `starts[i]` is the offset of the first character of line
- * `i + 1`, so `starts[0]` is `0` and every `\n` at offset `k` adds `k + 1`. Only `\n` ends a
- * line (a `\r` is an ordinary column, as it always was). Built once per source and kept in
- * a small count-bounded FIFO, newest first, so the many `offsetToLineCol` calls one compile
+ * `i + 1`, so `starts[0]` is `0` and each line break at offset `k` adds `k + 1`.
+ * Built once per source and kept in a small count-bounded FIFO, newest first,
+ * so the many `offsetToLineCol` calls one compile
  * makes for its diagnostics share one O(n) scan.
  */
 const lineTables: { src: string; starts: Uint32Array }[] = [];
 const LINE_TABLE_MAX = 8;
 
-function lineStartsOf(source: string): Uint32Array {
+export function lineStartsOf(source: string): Readonly<Uint32Array> {
   for (const t of lineTables) if (t.src === source) return t.starts;
-  let count = 1;
-  for (let k = source.indexOf("\n"); k !== -1; k = source.indexOf("\n", k + 1)) count++;
-  const starts = new Uint32Array(count);
-  let i = 1;
-  for (let k = source.indexOf("\n"); k !== -1; k = source.indexOf("\n", k + 1)) starts[i++] = k + 1;
+  const newline = sourceLineBreak(source);
+  // Count, then fill an exactly sized table for the module or entry file.
+  const scan = (table?: Uint32Array) => {
+    let n = 1;
+    for (let k = source.indexOf(newline); k !== -1; k = source.indexOf(newline, k + 1)) {
+      if (table) table[n] = k + 1;
+      n++;
+    }
+    return n;
+  };
+  const starts = new Uint32Array(scan());
+  scan(starts);
   if (lineTables.length >= LINE_TABLE_MAX) lineTables.pop();
   lineTables.unshift({ src: source, starts });
   return starts;
@@ -295,24 +310,107 @@ export function clearLineTableCache(): void {
   lineTables.length = 0;
 }
 
+/** The full separator immediately before a line start in the lexer's table. */
+function endingBefore(source: string, start: number): string {
+  if (!start) return "\n";
+  if (source[start - 1] === "\r") return "\r";
+  return source[start - 2] === "\r" ? "\r\n" : "\n";
+}
+
+/** Bounds exclude the terminator. Insert above a line with the break before it,
+ * below with the break after it. At either edge borrow the other break, or LF
+ * for a one-line file. A bare CR inside an LF file is still ordinary text. */
+export function sourceLineAt(source: string, offset: number) {
+  const starts = lineStartsOf(source);
+  const line = lineIndexAt(starts, offset);
+  const start = starts[line]!;
+  const next = starts[line + 1];
+  const before = endingBefore(source, start || next || 0);
+  const after = next === undefined ? before : endingBefore(source, next);
+  return { start, end: next === undefined ? source.length : next - after.length, before, after };
+}
+
+/** A whole-document reprint has no splice offsets. Match unchanged lines
+ * first, then pair rewritten statements by leading word in occurrence order.
+ * New lines inherit the preceding break. Never turn a literal CR in the
+ * printer's output into a line break by taking away the file's last LF. */
+export function sourceReprint(source: string, printed: string): string | undefined {
+  if (!source.includes("\r")) return printed;
+  if (sourceLineBreak(source) === "\r") return printed.includes("\r") ? undefined : printed.replaceAll("\n", "\r");
+  if (!source.includes("\r\n")) return printed;
+  if (!/(^|[^\r])\n/.test(source)) return printed.replaceAll("\n", "\r\n");
+
+  const starts = lineStartsOf(source);
+  const key = (s: string) => /^[ \t]*([a-zA-Z_][\w-]*)/.exec(s)?.[1] ?? s.replaceAll(/[ \t]/g, "");
+  // Keep a blank with the line just above it. A new gap after the settings
+  // must not consume a blank from between two later statements.
+  type Ending = { eol: string; blank?: string; reserved?: boolean };
+  const exact = new Map<string, Ending[]>();
+  const byWord = new Map<string, Ending[]>();
+  const add = (index: Map<string, Ending[]>, name: string, ending: Ending) => {
+    const stack = index.get(name);
+    if (stack) stack.push(ending);
+    else index.set(name, [ending]);
+  };
+  let blank: string | undefined;
+  for (let i = starts.length - 1; i > 0; i--) {
+    const next = starts[i]!;
+    const eol = endingBefore(source, next);
+    const line = source.slice(starts[i - 1], next - eol.length);
+    const word = key(line);
+    if (!word) {
+      blank = eol;
+      continue;
+    }
+    const ending = { eol, blank };
+    add(exact, line, ending);
+    add(byWord, word, ending);
+    blank = undefined;
+  }
+  // Reserve all exact matches before a split line can borrow a later line's
+  // ending. Each source entry is popped at most once from each index.
+  const lines = printed.split("\n");
+  const matches = lines.map((line) => {
+    const match = exact.get(line)?.pop();
+    if (match) match.reserved = true;
+    return match;
+  });
+  let previous = endingBefore(source, starts[1]!);
+  blank = undefined;
+  for (let i = 0; i < lines.length - 1; i++) {
+    const line = lines[i]!;
+    let match = matches[i];
+    if (!match && line) {
+      const stack = byWord.get(key(line));
+      do {
+        match = stack?.pop();
+      } while (match?.reserved);
+    }
+    previous = (line ? match?.eol : blank) ?? previous;
+    blank = match?.blank;
+    lines[i] = line + previous;
+  }
+  return lines.join("");
+}
+
 /**
  * Convert an offset in UTF-16 code units (a {@link Span}'s `start` or `end`) into a 1-based
- * `{line, col}`. Offsets are clamped. `line` is one more than the `\n`s before the offset; `col`
+ * `{line, col}`. Offsets are clamped. `line` is one more than the line breaks before the offset; `col`
  * one more than the UTF-16 code units since the last of them. O(log lines) per call after the source's first (see {@link lineStartsOf}). A byte-order
  * mark the source opens with is no column (an editor shows none; the lexer skips it, `BOM` in
  * `src/lexer.ts`), so an offset on line 1 reads the same `col` as in the source without it.
  */
 export function offsetToLineCol(source: string, offset: number): { line: number; col: number } {
-  const at = lineColIn(source, offset);
-  if (at.line === 1 && at.col > 1 && source.charCodeAt(0) === 0xfeff) return { line: 1, col: at.col - 1 };
-  return at;
+  const o = Math.min(Math.ceil(offset), source.length);
+  if (!(o > 0)) return { line: 1, col: 1 }; // includes NaN, which counts no units
+  const starts = lineStartsOf(source);
+  const index = lineIndexAt(starts, o);
+  // At a positive offset, only the first line can lose a column to a BOM.
+  const start = index === 0 && source.charCodeAt(0) === 0xfeff ? 1 : starts[index]!;
+  return { line: index + 1, col: o - start + 1 };
 }
 
-function lineColIn(source: string, offset: number): { line: number; col: number } {
-  const clamped = Math.max(0, Math.min(offset, source.length));
-  if (!(clamped > 0)) return { line: 1, col: 1 }; // 0, and NaN (which counts no units)
-  const o = Math.ceil(clamped); // a fractional offset counts the units below it
-  const starts = lineStartsOf(source);
+function lineIndexAt(starts: Readonly<Uint32Array>, o: number): number {
   // The last line start at or before `o`.
   let lo = 0;
   let hi = starts.length - 1;
@@ -321,7 +419,7 @@ function lineColIn(source: string, offset: number): { line: number; col: number 
     if (starts[mid]! <= o) lo = mid;
     else hi = mid - 1;
   }
-  return { line: lo + 1, col: o - starts[lo]! + 1 };
+  return lo;
 }
 
 /**

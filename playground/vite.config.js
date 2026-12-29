@@ -1,7 +1,15 @@
 import { defineConfig } from "vite";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { coreFiles, describeFiles, firstUseFiles, lintFiles, siteKeepsFiles } from "./scripts/core-files.mjs";
+import {
+  coreFiles,
+  describeFiles,
+  firstUseFiles,
+  keepMeasuresFiles,
+  lintFiles,
+  resolverFiles,
+  siteKeepsFiles,
+} from "./scripts/core-files.mjs";
 
 /** The built core's directory, as rolldown spells module ids (forward slashes). */
 const CORE_DIST = `${resolve(__dirname, "../dist").replace(/\\/g, "/")}/`;
@@ -20,6 +28,17 @@ const CORE_FILES = coreFiles(
   (rel) => existsSync(CORE_DIST + rel),
 );
 const isCompiler = (id) => id === CORE_DOOR || (id.startsWith(CORE_DIST) && CORE_FILES.has(id.slice(CORE_DIST.length)));
+// What measures a plan's keeps but the site's (src/keep-measures-path.ts, card RM9.627) and the
+// playground's door to it (src/keep-measures-core.ts), in one `keep-measures` chunk: the compiler
+// takes it as an argument, so the embed page loads it only for a source that writes a keep.
+const KEEP_MEASURES_FILES = keepMeasuresFiles(
+  (rel) => readFileSync(CORE_DIST + rel, "utf8"),
+  (rel) => existsSync(CORE_DIST + rel),
+  CORE_FILES,
+);
+const KEEP_MEASURES_DOOR = resolve(__dirname, "src/keep-measures-core.ts").replace(/\\/g, "/");
+const isKeepMeasures = (id) =>
+  id === KEEP_MEASURES_DOOR || (id.startsWith(CORE_DIST) && KEEP_MEASURES_FILES.has(id.slice(CORE_DIST.length)));
 // `describe()`'s built files beyond the compiler's (card RM9.285: src/describe-path.ts) and the
 // playground's door to them (src/describe-core.ts), in one `describe` chunk: the page
 // loads it once a plan is drawn, so no first drawing waits for it (compilerPathBudget,
@@ -27,7 +46,7 @@ const isCompiler = (id) => id === CORE_DOOR || (id.startsWith(CORE_DIST) && CORE
 const DESCRIBE_FILES = describeFiles(
   (rel) => readFileSync(CORE_DIST + rel, "utf8"),
   (rel) => existsSync(CORE_DIST + rel),
-  CORE_FILES,
+  new Set([...CORE_FILES, ...KEEP_MEASURES_FILES]),
 );
 const DESCRIBE_DOOR = resolve(__dirname, "src/describe-core.ts").replace(/\\/g, "/");
 const isDescribe = (id) =>
@@ -42,24 +61,40 @@ const isDescribe = (id) =>
 const FIRST_USE_FILES = firstUseFiles(
   (rel) => readFileSync(CORE_DIST + rel, "utf8"),
   (rel) => existsSync(CORE_DIST + rel),
-  new Set([...CORE_FILES, ...DESCRIBE_FILES]),
+  new Set([...CORE_FILES, ...KEEP_MEASURES_FILES, ...DESCRIBE_FILES]),
 );
 const FIX_TEXT_DOOR = resolve(__dirname, "src/fix-text.ts").replace(/\\/g, "/");
 const isFixText = (id) =>
   id === FIX_TEXT_DOOR || (id.startsWith(CORE_DIST) && FIRST_USE_FILES.has(id.slice(CORE_DIST.length)));
-// What measures a plan's `keep site …` (src/site-keeps-path.ts, ADR 0038) and the playground's door
-// to it (src/site-keeps-core.ts), in one `site-keeps-core` chunk: no compile or describe carries the
-// reader, so the page loads this chunk with the first source that writes such a keep, and the
+// Walk the site reader back to the compiler and keep measures. Stopping at describe instead
+// would let it take the shared geometry helpers and make every survey wait for all of describe.
+// Group the intersection first, leaving the reader and its door together in site-keeps-core.
+// The page loads this chunk with the first source that writes a site keep or terrain, and the
 // compile worker imports it by its own URL (`SITE_KEEPS_URL`), as it does `lint`. The door must be
 // the chunk's own module for that URL. `lint` hands the reader in itself, so its chunk imports this one.
 const SITE_KEEPS_FILES = siteKeepsFiles(
   (rel) => readFileSync(CORE_DIST + rel, "utf8"),
   (rel) => existsSync(CORE_DIST + rel),
-  new Set([...CORE_FILES, ...DESCRIBE_FILES, ...FIRST_USE_FILES]),
+  new Set([...CORE_FILES, ...KEEP_MEASURES_FILES]),
 );
 const SITE_KEEPS_DOOR = resolve(__dirname, "src/site-keeps-core.ts").replace(/\\/g, "/");
 const isSiteKeeps = (id) =>
   id === SITE_KEEPS_DOOR || (id.startsWith(CORE_DIST) && SITE_KEEPS_FILES.has(id.slice(CORE_DIST.length)));
+// The wall worker uses the public resolvePlan from index.js. Its implementation
+// also serves lint. Give that common code its own chunk for a view-mode wall click.
+const BEFORE_LINT = new Set([
+  ...CORE_FILES,
+  ...KEEP_MEASURES_FILES,
+  ...DESCRIBE_FILES,
+  ...FIRST_USE_FILES,
+  ...SITE_KEEPS_FILES,
+]);
+const RESOLVER_FILES = resolverFiles(
+  (rel) => readFileSync(CORE_DIST + rel, "utf8"),
+  (rel) => existsSync(CORE_DIST + rel),
+  BEFORE_LINT,
+);
+const isResolver = (id) => id.startsWith(CORE_DIST) && RESOLVER_FILES.has(id.slice(CORE_DIST.length));
 // `lint`'s built files beyond those (card 3.19b: the chunks `lint-path.js` imports,
 // src/lint-path.ts) and the playground's door to them (src/lint-core.ts), in one `lint` chunk: edit
 // mode imports the door statically, and the compile worker imports that chunk by its own URL
@@ -70,7 +105,7 @@ const isSiteKeeps = (id) =>
 const LINT_FILES = lintFiles(
   (rel) => readFileSync(CORE_DIST + rel, "utf8"),
   (rel) => existsSync(CORE_DIST + rel),
-  new Set([...CORE_FILES, ...DESCRIBE_FILES, ...FIRST_USE_FILES, ...SITE_KEEPS_FILES]),
+  new Set([...BEFORE_LINT, ...RESOLVER_FILES]),
 );
 const LINT_DOOR = resolve(__dirname, "src/lint-core.ts").replace(/\\/g, "/");
 const isLint = (id) => id === LINT_DOOR || (id.startsWith(CORE_DIST) && LINT_FILES.has(id.slice(CORE_DIST.length)));
@@ -183,13 +218,15 @@ export default defineConfig({
       // neither: it rides the `fix-text` chunk, which no first use waits for (card RM9.447).
       // e2e/startup-chunks.baseline.json measures the paths.
       "archlang/error-catalog": resolve(__dirname, "../dist/error-catalog.js"),
-      // The compiler door's build entry (src/compile-path.ts, card 3.19): `compileWithoutErrorCard`,
+      // The compiler door's build entry (src/compile-path.ts, card 3.19): `compileDrawing`,
       // which `dist/index.js` does not export, so the compiler chunk carries no error card and no
       // catalogue fix column. A core file (scripts/core-files.mjs), likewise before the bare name.
       "archlang/compile-path": resolve(__dirname, "../dist/compile-path.js"),
       // The site keeps' reader (src/site-keeps-path.ts): a lazy chunk of its own, loaded with the
       // first source that writes `keep site` (src/site-keeps-core.ts), likewise before the bare name.
       "archlang/site-keeps-path": resolve(__dirname, "../dist/site-keeps-path.js"),
+      // What measures the other keeps (src/keep-measures-path.ts, card RM9.627), likewise.
+      "archlang/keep-measures-path": resolve(__dirname, "../dist/keep-measures-path.js"),
       // The describe door's build entry (src/describe-path.ts, card RM9.285), likewise.
       "archlang/describe-path": resolve(__dirname, "../dist/describe-path.js"),
       // The PDF door's build entry (src/pdf-path.ts, backlog U.18), likewise: the exporter in a
@@ -219,6 +256,14 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
+    modulePreload: {
+      // Both pages already have the compiler and its runtime when they request the site reader.
+      // Keep the parallel preload of the shared geometry, without listing the compiler twice.
+      resolveDependencies: (file, deps) =>
+        file.startsWith("assets/site-keeps-core-")
+          ? deps.filter((dep) => !/^assets\/(compiler|rolldown-runtime)-/.test(dep))
+          : deps,
+    },
     rolldownOptions: {
       // Two pages: the full playground (index.html) and the chrome-less embed
       // renderer (embed.html) that third-party pages iframe in.
@@ -260,9 +305,19 @@ export default defineConfig({
             { name: "preload-helper", test: (id) => id.includes("vite/preload-helper") },
             { name: "pdfkit", test: (id) => PDF_MODULES.test(id) },
             { name: "compiler", test: (id) => isCompiler(id.replace(/\\/g, "/")) },
+            { name: "keep-measures", test: (id) => isKeepMeasures(id.replace(/\\/g, "/")) },
+            // Neither lazy entry should fetch the other just to use their common helpers.
+            {
+              name: "site-shared",
+              test: (id) => {
+                const path = id.replaceAll("\\", "/");
+                return isSiteKeeps(path) && isDescribe(path);
+              },
+            },
             { name: "describe", test: (id) => isDescribe(id.replace(/\\/g, "/")) },
             { name: "fix-text", test: (id) => isFixText(id.replace(/\\/g, "/")) },
             { name: "site-keeps-core", test: (id) => isSiteKeeps(id.replace(/\\/g, "/")) },
+            { name: "resolver", test: (id) => isResolver(id.replaceAll("\\", "/")) },
             { name: "lint", test: (id) => isLint(id.replace(/\\/g, "/")) },
           ],
         },

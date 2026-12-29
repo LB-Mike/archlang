@@ -7,6 +7,8 @@
  * `Diagnostic` type (structurally identical).
  */
 
+import { TextDocument } from "vscode-languageserver-textdocument";
+
 /** LSP DiagnosticSeverity numeric codes. */
 export const Severity = { Error: 1, Warning: 2, Information: 3, Hint: 4 } as const;
 
@@ -30,6 +32,9 @@ export interface LspDiagnostic {
   message: string;
   code?: string;
   source: string;
+  codeDescription?: { href: string };
+  /** Opaque LSP data. As in the core, edits use UTF-16 offsets into this version of the document. */
+  data?: { fixes: Fixes };
   /**
    * The diagnostic's related spans (`Diagnostic.relatedSpans`: an id's first declaration, the
    * `place` behind an instance), each a location in the document `uri` names. Present only when
@@ -55,54 +60,109 @@ export type CompileFn = typeof import("@chanmeng666/archlang", { with: { "resolu
  */
 export type LintFn = typeof import("@chanmeng666/archlang", { with: { "resolution-mode": "import" }}).lint;
 
+type Fixes = NonNullable<ReturnType<CompileFn>["diagnostics"][number]["fixes"]>;
+
+type DisplayReason = typeof import("@chanmeng666/archlang", { with: {
+  "resolution-mode": "import",
+}}).displayExpectationReason;
+
+interface DiagnosticOptions {
+  displayReason?: DisplayReason;
+  codeDescriptionSupport?: boolean;
+  dataSupport?: boolean;
+}
+
+/**
+ * Built-in compile and lint codes are catalogued by contract. The site publishes docs/error-codes.md
+ * at /errors and VitePress turns underscores into hyphens. Keep other text out of the URL.
+ */
+export function codeDescription(code: string | undefined, support?: DiagnosticOptions) {
+  if (support?.codeDescriptionSupport && code && /^[EW]_[A-Z0-9]+(?:_[A-Z0-9]+)*$/.test(code))
+    return { href: `https://archlang.uk/errors#${code.toLowerCase().replaceAll("_", "-")}` };
+  return undefined;
+}
+
+/**
+ * Fix data travels both ways on the wire. Bound the extra metadata across one publication,
+ * charging each alternative and edit before attaching anything. Never send a partial choice,
+ * a partial multi-edit fix or offsets from another file. Quick fixes use server results
+ * for the current document, even when the client sends back stale or modified data.
+ */
+export function publishableFixes(documentLength: number, displayReason?: DisplayReason) {
+  let items = 1024;
+  let units = 32_768;
+  return (fixes: Fixes, marker?: Marker): boolean => {
+    // A rejected group leaves both allowances available to later diagnostics.
+    let groupItems = fixes.length;
+    let groupUnits = 0;
+    if (groupItems > items) return false;
+    // Each action echoes the marker. Diagnostic data itself only adds the fixes.
+    if (marker) {
+      let length = marker.message.length + expectationLabel(marker, displayReason).length;
+      for (const hint of marker.hints ?? []) length += "\nhelp: ".length + hint.length;
+      groupUnits += length * fixes.length;
+    }
+    for (const fix of fixes) {
+      groupItems += fix.edits.length;
+      groupUnits += fix.title.length + (fix.fixId?.length ?? 0);
+      if (fix.file !== undefined || !fix.edits.length || groupItems > items || groupUnits > units) return false;
+      for (const { span, newText } of fix.edits) {
+        groupUnits += newText.length;
+        if (groupUnits > units || !(span.start >= 0 && span.start <= span.end && span.end <= documentLength))
+          return false;
+      }
+    }
+    items -= groupItems;
+    units -= groupUnits;
+    return true;
+  };
+}
+
+interface Marker {
+  message: string;
+  hints?: readonly string[];
+  expectation?: { reason?: string };
+}
+
+function expectationLabel(d: Marker, displayReason?: DisplayReason): string {
+  if (!d.expectation) return "";
+  const reason = displayReason?.(d.expectation.reason);
+  return `Expected${reason ? ` (${reason})` : ""} — `;
+}
+
 /**
  * A diagnostic's message as the editor shows it: the message, then each hint on its own line,
  * `help: <hint>`, the words `archlang validate` prints after `= ` (`formatDiagnostic`), so an
  * `E_UNKNOWN_REF` carries the CLI's "did you mean" (RM9.53).
  */
-export function messageWithHints(d: { message: string; hints?: readonly string[] }): string {
-  return [d.message, ...(d.hints ?? []).map((h) => `help: ${h}`)].join("\n");
+export function messageWithHints(d: Marker, displayReason?: DisplayReason): string {
+  return [expectationLabel(d, displayReason) + d.message, ...(d.hints ?? []).map((h) => `help: ${h}`)].join("\n");
 }
 
-/** 0-based line/character for a source offset. */
+/** The server already has a line index. A standalone request builds one at most once. */
+export function documentOf(source: string | TextDocument): TextDocument {
+  return typeof source === "string" ? TextDocument.create("", "arch", 0, source) : source;
+}
+
 export function offsetToPosition(text: string, offset: number): LspPosition {
-  const clamped = Math.max(0, Math.min(offset, text.length));
-  let line = 0;
-  let lineStart = 0;
-  for (let i = 0; i < clamped; i++) {
-    if (text[i] === "\n") {
-      line++;
-      lineStart = i + 1;
-    }
-  }
-  return { line, character: clamped - lineStart };
+  return documentOf(text).positionAt(offset);
 }
 
-/** Source offset for a 0-based line/character position (inverse of the above). */
-export function positionToOffset(text: string, pos: LspPosition): number {
-  let i = 0;
-  let line = 0;
-  while (i < text.length && line < pos.line) {
-    if (text[i] === "\n") line++;
-    i++;
-  }
-  return Math.min(text.length, i + Math.max(0, pos.character));
+/** LSP range for a UTF-16 span. */
+export function spanToRange(doc: TextDocument, span: { start: number; end: number }): LspRange {
+  return { start: doc.positionAt(span.start), end: doc.positionAt(span.end) };
 }
 
-/** LSP range for a byte-offset span. */
-export function spanToRange(text: string, span: { start: number; end: number }): LspRange {
-  return { start: offsetToPosition(text, span.start), end: offsetToPosition(text, span.end) };
-}
-
-/** A span's LSP range, widened to one character when it is empty so the editor can show it. */
-function visibleRange(text: string, span: { start: number; end: number } | undefined): LspRange {
-  const start = span ? offsetToPosition(text, span.start) : { line: 0, character: 0 };
-  const end = span ? offsetToPosition(text, span.end) : start;
-  return {
-    start,
-    end:
-      end.line === start.line && end.character === start.character ? { ...start, character: start.character + 1 } : end,
-  };
+/** Widen a point only when there is another character on this line. */
+function visibleRange(doc: TextDocument, span: { start: number; end: number } | undefined): LspRange {
+  const { start, end } = spanToRange(doc, span ?? { start: 0, end: 0 });
+  if (
+    end.line === start.line &&
+    end.character === start.character &&
+    start.character < doc.getLineRange(start.line).end.character
+  )
+    return { start, end: { ...start, character: start.character + 1 } };
+  return { start, end };
 }
 
 /**
@@ -112,24 +172,37 @@ function visibleRange(text: string, span: { start: number; end: number } | undef
  * validate` lists them (compile, then lint); `lint()` is silent on a plan that does not resolve, as
  * there. Each message carries its hints ({@link messageWithHints}).
  */
-export function lspDiagnostics(compile: CompileFn, text: string, uri?: string, lint?: LintFn): LspDiagnostic[] {
+export function lspDiagnostics(
+  compile: CompileFn,
+  source: string | TextDocument,
+  uri?: string,
+  lint?: LintFn,
+  options?: DiagnosticOptions,
+): LspDiagnostic[] {
+  const doc = documentOf(source);
+  const text = doc.getText();
   const { diagnostics } = compile(text, { noCache: true });
-  const all = lint ? [...diagnostics, ...lint(text)] : diagnostics;
+  const all = lint ? [...diagnostics, ...lint(text).filter((d) => d.code !== "W_DOOR_OFF_WALL")] : diagnostics;
+  const canSend = options?.dataSupport && publishableFixes(text.length);
   return all.map((d) => {
     const out: LspDiagnostic = {
-      range: visibleRange(text, d.span),
-      severity: d.severity === "error" ? Severity.Error : Severity.Warning,
-      message: messageWithHints(d),
+      range: visibleRange(doc, d.span),
+      severity: d.severity === "error" ? Severity.Error : d.expectation ? Severity.Hint : Severity.Warning,
+      message: messageWithHints(d, options?.displayReason),
       code: d.code,
       source: "archlang",
     };
+    const link = codeDescription(d.code, options);
+    if (link) out.codeDescription = link;
+    if (canSend && !d.expectation && d.file === undefined && d.fixes?.length && canSend(d.fixes))
+      out.data = { fixes: d.fixes };
     if (uri !== undefined) {
       // A span naming another `file` (`RelatedSpan.file`) addresses that module's bytes, not this
       // document's. Read through `in`, so the adapter also typechecks against a built core older than
       // the field (a worktree whose `node_modules` is a junction resolves the primary's `dist/`).
       const related = (d.relatedSpans ?? [])
         .filter((r) => !("file" in r && r.file !== undefined))
-        .map((r) => ({ location: { uri, range: visibleRange(text, r.span) }, message: r.message }));
+        .map((r) => ({ location: { uri, range: visibleRange(doc, r.span) }, message: r.message }));
       if (related.length) out.relatedInformation = related;
     }
     return out;

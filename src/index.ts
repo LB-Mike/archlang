@@ -57,7 +57,7 @@ export type {
   Severity,
 } from "./types.js";
 export { offsetToLineCol } from "./diagnostics.js";
-export { formatDiagnostic, strictDiagnostics } from "./diagnostics-format.js";
+export { displayExpectationReason, formatDiagnostic, strictDiagnostics } from "./diagnostics-format.js";
 // The remedy a diagnostic shows: its code's fix in the caller's table, or the root-first one when it
 // names a `cause` (RM9.4) — what the JSON, the CLI, the error cards and the playground panel show.
 export { diagnosticFix } from "./catalog-fix.js";
@@ -571,6 +571,7 @@ export type { AuthoringStage, KindOf, StageView } from "./stages.js";
 // `describe()` never read it.
 export {
   taste,
+  lintForValidation,
   TASTE_ADVICE,
   TASTE_BUDGET,
   TASTE_PROFILE_NAMES,

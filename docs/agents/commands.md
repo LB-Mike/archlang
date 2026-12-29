@@ -5,13 +5,15 @@ index of what the names and headers don't say.
 
 ## Non-obvious scripts
 
-- `npm run check:quick` (`scripts/check-quick.mjs`, selection in `scripts/gate-select.mjs`) is the local
-  pre-push check; its header says what it runs. It refuses at once: an uncommitted merge, a new file
-  not `git add`ed, a tool not at the lockfile's version, a running `docs:build`. With a train head
-  merged in, pass the `--base` it prints. It runs `size:embed` for playground inputs, the 3D pins for core geometry. CI's alone: guards that scan a folder no selection rule reads,
-  `typecheck:all`, slow corpus pins (`rendered-theme`; `keep-byte-identity` but for the catalogue): a quick pass
-  is never merge evidence. Commit and push only after reading `check:quick EXIT=0` on the exact tree you
-  commit: a chained `check; commit; push` ignores a red gate.
+- `npm run check:quick` (`scripts/check-quick.mjs`, selection in `scripts/gate-select.mjs`) gates local pushes.
+  It refuses unfinished merges, unstaged new files, tools off lock, concurrent `docs:build` or stale `dist/`
+  (run `npm run build`). For a merged train head, pass the printed `--base`. Beyond `--max` it checks
+  release compatibility, public types and samples (80 s shared by types and samples, `docs/testing.md` § 1),
+  offline tool checks, `size:embed` and 3D pins for geometry and 3D `src/`. CI alone runs `typecheck:all`,
+  other scans and slow pins like `rendered-theme` and (except for catalogue edits)
+  `keep-byte-identity`. A quick pass is never merge evidence.
+  Read `check:quick EXIT=0` on the exact tree before committing and pushing. Chaining commands with
+  `;` ignores a red gate. See the script header.
 - `npm run backlog:archive` and `npm run sync:showcase` read the sibling checkouts `archlang-lab` and
   `archlang-showcase` in `CHANMENG_ROOT` (default the parent folder; `scripts/cloud-setup.sh` clones the
   ones `CLOUD_SIBLINGS` names) and stop with a message when one is absent. In the lab,
@@ -31,8 +33,8 @@ index of what the names and headers don't say.
   outside the list.
 - `*:build:only` scripts skip the core rebuild; `npm run build` must have run. `npm run dev` is
   `tsup --watch`, not a web server (`playground:dev` / `docs:dev` are the sites).
-- `npm run size:embed` prints the playground's embed, compiler and
-  first-use path sizes against their budgets, by the startup-chunks gate's walk. `npm run size:estimate`
+- `npm run size:embed` checks embed, compiler and first-use budgets and names the chunk and marker
+  on a startup content violation. `npm run size:estimate`
   compares one entry with `main` in seconds: an estimate, never the verdict.
 - `npm run sync:main` (`scripts/sync-main.mjs`; `.github/workflows/sync.yml` runs it for a PR by number) and the train (`scripts/merge-train.mjs`, run by
   `.github/workflows/train.yml`; `npm run train` where GraphQL works): § Merging a PR. The focus `sync:main` prints says where to look first, never that the review can be skipped.
@@ -60,7 +62,7 @@ a merge queue needs an organization-owned repo). `main` is protected: the requir
 names `Node 18`, `Node 20`, `Node 22`, `Workspace builds`, `Windows (tests + drift)`, the two E2E legs,
 `3D package (check:3d)` and CodeQL's two `Analyze` legs, strict (a PR must contain `main`'s tip; no
 reviews). A new push to a PR cancels that PR's running CI; a push to `main` is never cancelled. The
-job map is `ci.yml` itself: its header and each job's comment.
+job map is in the `ci.yml` comments. See [which tests pin each part](ci-pins.md).
 
 - **Record-only PRs.** `changes` sets `code=false` when every changed path is a record (the negated globs
   of its `dorny/paths-filter` step: unpublished Markdown, never a published page, an ADR, the README,
@@ -88,11 +90,9 @@ job map is `ci.yml` itself: its header and each job's comment.
   answers read-only; `test/ci-proven.test.ts` pins `FULL_RUN_JOBS` and the step guards to `ci.yml`).
 - **E2E shards** run explicit spec lists balanced by measured seconds (`test/e2e-shards.test.ts`: each
   spec in exactly one list); rebalance from a run's log when a shard drifts.
-- **Vitest shard balance** comes from `test/.durations.json` (`test/sequencer.ts`). Refresh as the median
-  of three runs: `gh run download <run id> -p 'test-durations-*' -D <dir>` for each, then
-  `node scripts/gen-test-durations.mjs -o test/.durations.json --median <dir1> <dir2> <dir3>`
-  (`test/.durations.README.md`), when the same shard index is the slowest in three runs, or about monthly.
-  One run's spread is not a trigger.
+- **Vitest shard balance.** Refresh `test/.ci.durations.json` from three green PR runs about monthly
+  or when the same shard is slowest three times (see [instructions](../../test/.durations.README.md)).
+  Leave `test/.durations.json` for `check:quick` and `digest:preview`.
 - **A break on a main-only leg** shows in the red push run of the code push that caused it (a records
   push skips those legs, so a platform break a record causes shows first in nightly), in nightly's
   pinned issue, and blocks a release (`.claude/commands/release-check.md` item 5; `release.yml`'s guard
@@ -100,9 +100,10 @@ job map is `ci.yml` itself: its header and each job's comment.
   `gh issue list -l ci-red` is the first thing a session checks. While `main` is red (its newest decisive
   `ci.yml` push run failed; `scripts/main-red.mjs`), the train (build and `--land`) and the hook
   `.claude/hooks/red-main-gate.mjs` (a `gh pr merge` into this repository) refuse to merge, naming the run.
-  The merge that is the fix declares it: `--fixes-red-main` on the train (`fixes_red_main=true` in `train.yml`), the comment `#fixes-red-main` at
-  the end of the `gh pr merge` command line. When `gh` cannot answer, both warn and go on; the hook waits
-  at most 3 s for `gh` plus 2 s for each of its one or two `git remote` reads, the train 5 s.
+  For the fix, use `--fixes-red-main` on the train (`fixes_red_main=true` in `train.yml`) or end
+  the `gh pr merge` command with the comment `#fixes-red-main`. Both warn and proceed if `gh` cannot answer.
+  The hook allows 3 s for `gh` and 2 s per `git remote` read (up to two).
+  The train allows 34 s per check (four 5 s reads and 2, 4, 8 s waits).
 - **apt caches.** The E2E legs' system-deps step follows the apt mirror; every apt install sits between
   the `apt-debs` restore and save steps (`.github/actions/apt-debs`; `apt-cache-warm.yml` keeps them warm
   on `main`). To reset a set (the only remedy for a corrupt deb):
@@ -160,10 +161,11 @@ One train at a time across sessions. Never name an ordinary same-repo branch `tr
    - **High** adds the coordinator's safety judgement (owner's standing approval "判断是否能够合并，如果能，那就自动合并").
      High covers review policy, workflows, root `package.json`, merge and CI proof scripts, baselines,
      owner rules, frozen artifacts, manifests and deploy config. Under `.claude/`, settings, hooks,
-     `agents/` and all `.mjs` are high. Gates in `scripts/` include `direct-run.ts`,
-     `ci-push-range.mjs`, `docs-leg.mjs`, `release-ci-run.mjs`, `release-guard.sh`, `gitleaks-selftest.sh` and `playwright-flaky.mjs`.
+     `agents/` and all `.mjs` are high. High-risk files in `scripts/` include `direct-run.ts`,
+     `ci-push-range.mjs`, `docs-leg.mjs`, `release-ci-run.mjs`, `release-guard.sh`, `gitleaks-selftest.sh`,
+     `playwright-flaky.mjs` and `playwright-flaky-issues.mjs`.
 
-   Executors never merge their PRs. Release decisions, paid eval and the npmjs account stay owner-only.
+   Executors never merge their PRs and never release. Paid eval and the npmjs account stay owner-only.
    Green Dependabot patches and minors ride the train by tier. Check workflow pins (high)
    against upstream tags. Majors await the owner. After two red runs, close with a card.
 1. Review the diff as soon as the PR opens, never after CI; post `reviewed <full sha>` on the PR.
@@ -189,8 +191,8 @@ One train at a time across sessions. Never name an ordinary same-repo branch `tr
    - **Red train:** read the failing job (`gh run view <id> --log-failed`). If one member is clearly the
      cause, `mode=abandon` with the train PR (`--abandon`) and build again without it; if not, halve. `main`
      moved before landing (`--land` says "rebuild"): abandon and build again (a dispatch that waited behind
-     a run while `main` moved stops with "dispatch again": do so); the members' reviews hold,
-     the new train head needs its own unless `law 3:` says not.
+     a run while `main` moved stops with "dispatch again": do so); member reviews hold unless withdrawn.
+     The new head needs its own unless `law 3:` says not.
 3. **A PR dropped from a train** (if it conflicted with an earlier member, first let that member land),
    or one landing alone while BEHIND: dispatch `.github/workflows/sync.yml` with the PR number (its header
    has the call). It pushes only a fully resolved merge and lists hand conflicts in the log and the PR.
@@ -218,8 +220,8 @@ One train at a time across sessions. Never name an ordinary same-repo branch `tr
 `.claude/commands/release-check.md` is the checklist, the gate order (its items 5 and 6) and the human
 steps. `release.yml` publishes the MCP shim (npm and registry), `@chanmeng666/arch-plan`, archlang-3d, archlang-markdown and
 the MCPB bundle in their own jobs after the core, so a failure in one never blocks another; a step that fails after npm has
-published is finished by re-running the run (idempotent). The owner says "release" for each release;
-the agent then runs the whole path (release PR, tag, publish, Marketplace, Open VSX) and reports. A PR
+published is finished by re-running the run (idempotent). The owner's yes is standing (RM-D470);
+the coordinator runs the whole path (release PR, tag, publish, Marketplace, Open VSX) and reports. A PR
 merged after a release reaches the npm and Marketplace pages only at the next one.
 
 ## CLI contract

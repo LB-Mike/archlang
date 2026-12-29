@@ -28,11 +28,13 @@ import {
   rankFixes,
 } from "@chanmeng666/archlang";
 import { PNG_MAX_WIDTH, PNG_MIN_WIDTH } from "../src/png.js";
-import { decodePlanHash, PLAYGROUND_ORIGIN, planLinks } from "@chanmeng666/archlang/link";
+import { decodePlanHash, PLAYGROUND_ORIGIN, planLinks, playgroundLibs } from "@chanmeng666/archlang/link";
 import { describe, expect, it } from "vitest";
 import pkg from "../package.json" with { type: "json" };
 // @ts-expect-error plain repository example outside the TypeScript program
 import { startingPlan } from "../../../tools/editor-host/shared-wall.mjs";
+import { PLAYGROUND_LIBRARY_REFRESH, playgroundLibraryJson } from "../../../scripts/gen-mcp-playground-libs.js";
+import { PINNED_ZLIB } from "../../../test/helpers/zlib-bytes.js";
 import { loadPlanLinks } from "../src/server.js";
 import {
   ACC_ID_PREFIX_MAX,
@@ -104,6 +106,22 @@ const LABEL_OVER_WC = readFileSync(
 // ---------------------------------------------------------------------------
 
 describe("lint tool", () => {
+  it("includes spelling warnings in CLI order and clears them when corrected", async () => {
+    const client = await connect();
+    for (const [theme, kind, expected] of [
+      ["Rendered", "grand_pianno", ["W_UNKNOWN_FURNITURE", "W_UNKNOWN_THEME"]],
+      ["rendered", "grand_pianno", ["W_UNKNOWN_FURNITURE"]],
+      ["Rendered", "grand_piano", ["W_UNKNOWN_THEME"]],
+      ["rendered", "grand_piano", []],
+    ] as const) {
+      const source = `plan "宅" { theme ${theme} furniture ${kind} at (0,0) size 1500x1500 }`;
+      const out = await call(client, "lint", { source });
+      expect(Object.keys(out)).toEqual(["ok", "diagnostics", "source_hash"]);
+      expect(out.ok).toBe(true);
+      expect(codes(out)).toEqual(expected);
+    }
+  });
+
   it("returns no diagnostics for a sound plan", async () => {
     const out = await call(await connect(), "lint", { source: CLEAN });
     expect(out.ok).toBe(true);
@@ -558,14 +576,36 @@ const NIB_TWO_WAYS = `plan "nib-two-ways" {
 }
 `;
 
-/**
- * The ROLLBACK fixture. The wall nearest the off-wall door is explicitly `id=exterior`,
- * which collides with the `exterior` *category* of the second wall — so the off-wall
- * fix's `on exterior at …` rewrite resolves to TWO walls and raises `E_ATTACH_WALL_REF`.
- * Applying a machine-applicable fix therefore takes the plan from 0 errors to 1, which
- * is exactly the `errAfter > errBefore` guard the handler exists to enforce.
- */
+/** With the original regression input the door fix is safe, but deleting the first chair
+ * would invalidate `facing chair_3`. Even unsafe mode should never propose that deletion. */
+const NUMBERED_CHAIRS = `plan "Roll" {
+  wall id=shell exterior thickness 200 { (0,0) (6000,0) (6000,4000) (0,4000) close }
+  room id=a at (0,0) size 6000x4000 label "Living" uses living
+  door id=d1 at (2000,4700) width 900
+  furniture dining_table at (3500,1000) size 2000x2000
+  furniture chair at (4275,1050) size 450x450
+  furniture chair at (975,600) size 450x450
+  furniture tv_unit at (600,2600) size 1200x400 facing chair_3
+}
+`;
+
+/** Swapping the bed to its catalogue footprint moves its right edge from x=2500 to
+ * x=2000, left of the TV's centre at x=2250. The unsafe pass must roll back both
+ * that swap and the off-wall door's otherwise safe move. */
 const ROLLBACK = `plan "Roll" {
+  wall id=shell exterior thickness 200 { (0,0) (6000,0) (6000,4000) (0,4000) close }
+  room id=a at (0,0) size 6000x4000 label "Living" uses living
+  door id=d1 at (2000,4700) width 900
+  furniture id=b bed at (500,600) size 2000x1500
+  furniture tv_unit at (1650,3000) size 1200x400 facing b
+}
+`;
+
+/**
+ * The wall nearest the off-wall door is `id=exterior`, which is also the category of the second wall, so
+ * `on exterior at …` would match two walls and raise `E_ATTACH_WALL_REF`. No fix is offered (RM9.637).
+ */
+const BLOCKED_OFF_WALL = `plan "Roll" {
   wall id=exterior exterior thickness 200 { (0,0) (5000,0) (5000,4000) (0,4000) close }
   wall exterior thickness 200 { (8000,0) (12000,0) }
   room id=r1 at (0,0) size 5000x4000 label "Living" uses living
@@ -688,30 +728,69 @@ describe("fix tool (bounded fixpoint)", () => {
     }
   }, 30000);
 
+  it("keeps a later facing target while fixing the door, even with unsafe enabled", async () => {
+    const client = await connect();
+    const out = await call(client, "fix", { source: NUMBERED_CHAIRS, unsafe: true });
+    expect(out).toMatchObject({
+      ok: true,
+      passes: 1,
+      applied: [{ code: "W_DOOR_OFF_WALL", applicability: "machine-applicable" }],
+    });
+    expect(out.source).toContain("furniture chair at (4275,1050)");
+    expect(out.source).toContain("facing chair_3");
+    const fixed = await call(client, "compile", { source: out.source });
+    expect(fixed.ok).toBe(true);
+    expect(codes(fixed)).not.toContain("W_DOOR_OFF_WALL");
+    const broken = NUMBERED_CHAIRS.replace("  furniture chair at (4275,1050) size 450x450\n", "");
+    expect(codes(await call(client, "compile", { source: broken }))).toContain("E_FACING_TARGET");
+  });
+
   it("(iv) rolls back a pass that would RAISE the error count", async () => {
     const client = await connect();
-    // Precondition: the plan has a machine-applicable fix and zero errors…
+    // Precondition: the plan has fixes and zero errors…
     const before = await call(client, "compile", { source: ROLLBACK });
     expect(before.ok).toBe(true);
     const diags = before.diagnostics as Array<{ code?: string; severity: string; fix?: unknown }>;
     expect(diags.some((d) => d.code === "W_DOOR_OFF_WALL")).toBe(true);
     expect(diags.every((d) => d.severity !== "error")).toBe(true);
 
-    // …and applying it would introduce one, so the guard reverts the whole pass.
-    const out = await call(client, "fix", { source: ROLLBACK });
+    // The door alone is safe. Only the unsafe pass also swaps the bed dimensions.
+    const safe = await call(client, "fix", { source: ROLLBACK });
+    expect(safe).toMatchObject({
+      ok: true,
+      passes: 1,
+      applied: [{ code: "W_DOOR_OFF_WALL", applicability: "machine-applicable" }],
+    });
+    expect(codes(await call(client, "compile", { source: safe.source }))).not.toContain("W_DOOR_OFF_WALL");
+
+    // Adding the size swap would introduce an error, so the guard reverts the whole pass.
+    const out = await call(client, "fix", { source: ROLLBACK, unsafe: true });
     expect(out.passes).toBe(0);
     expect(out.applied).toEqual([]);
     expect(out.source).toBe(ROLLBACK); // byte-identical: nothing was written
     expect(out.ok).toBe(true); // the UNCHANGED source is still error-free
 
     // Proof the guard is what saved us: applying that same fix by hand errors.
-    const wouldBe = ROLLBACK.replace(
-      "door id=d1 at (2000,5200) width 900 hinge left swing in",
-      "door id=d1 on exterior at 66.667% width 900 hinge left swing in",
-    );
+    const wouldBe = ROLLBACK.replace("2000x1500", "1500x2000");
     const broken = await call(client, "compile", { source: wouldBe });
     expect(broken.ok).toBe(false);
-    expect(codes(broken)).toContain("E_ATTACH_WALL_REF");
+    expect(codes(broken)).toContain("E_FACING_MISS");
+  });
+
+  it("(iv b) offers no move onto a wall name that would match two walls (RM9.637)", async () => {
+    const client = await connect();
+    const out = await call(client, "fix", { source: BLOCKED_OFF_WALL });
+    expect(out).toMatchObject({ ok: true, passes: 0, applied: [], source: BLOCKED_OFF_WALL });
+    expect(out.unfixedWarnings).toContainEqual(
+      expect.objectContaining({
+        code: "W_DOOR_OFF_WALL",
+        message: 'Door "d1" does not lie on any wall',
+        reason: "hint only: The wall name is ambiguous.",
+      }),
+    );
+    // The move it does not offer is the one that errs.
+    const moved = BLOCKED_OFF_WALL.replace("at (2000,5200)", "on exterior at 66.667%");
+    expect(codes(await call(client, "compile", { source: moved }))).toContain("E_ATTACH_WALL_REF");
   });
 
   it("(vii) applies a lint warning's machine-applicable fix, as `archlang fix` does (RM9.126 (7))", async () => {
@@ -782,7 +861,7 @@ describe("fix tool (bounded fixpoint)", () => {
     // A run that applies a fix explains nothing, as the CLI's does not.
     expect(await call(client, "fix", { source: AMBIGUOUS, unsafe: true })).not.toHaveProperty("unfixedWarnings");
     // A rolled-back pass is the reason its admissible fix was not applied.
-    expect(await call(client, "fix", { source: ROLLBACK })).toMatchObject({
+    expect(await call(client, "fix", { source: ROLLBACK, unsafe: true })).toMatchObject({
       unfixedWarnings: expect.arrayContaining([
         expect.objectContaining({
           code: "W_DOOR_OFF_WALL",
@@ -806,6 +885,23 @@ describe("compile tool", () => {
     expect(payload(result)).toMatchObject({ ok: false, error_kind: "source" });
     expect(codes(payload(result))).toEqual(["W_GLYPH_UNSUPPORTED"]);
   });
+  it("strict keeps the compiler's warning once per unhosted door and the independent lint findings", async () => {
+    const client = await connect();
+    const source = `plan "Door" {
+  wall id=w exterior thickness 200 { (0,0) (6000,0) (6000,4000) (0,4000) close }
+  room id=r at (0,0) size 6000x4000 label "Living" uses living
+  door id=d at (3000,4000) width 900 wall nosuch
+}`;
+    const code = "W_DOOR_OFF_WALL";
+    const plain = await call(client, "compile", { source });
+    expect(codes(plain)).toEqual([code]);
+    expect(codes(await call(client, "lint", { source }))).toContain(code);
+    const strict = await call(client, "compile", { source, strict: true });
+    expect(strict).toMatchObject({ ok: false, error_kind: "source" });
+    expect(codes(strict)).toContain("W_NO_ENTRANCE");
+    expect((strict.diagnostics as { code: string }[]).filter((d) => d.code === code)).toEqual(plain.diagnostics);
+  });
+
   it("strict refuses new output on compile and lint warnings, while clean output is identical", async () => {
     const client = await connect();
     for (const [source, code] of [
@@ -997,6 +1093,24 @@ describe("compile tool", () => {
     // The core's own limit is the same number: a longer prefix draws exactly what its first 64 do.
     const long = coreCompile(TWO_ROOMS, { noCache: true, accessible: { idPrefix: "p".repeat(65_000) } }).svg;
     expect(long).toBe(coreCompile(TWO_ROOMS, { noCache: true, accessible: { idPrefix: at } }).svg);
+  });
+
+  it("rejects drawing options on Plan JSON and accepts the suggested SVG call", async () => {
+    const client = await connect();
+    const source = 'plan "p" {room at (0,0) size 3000x4000}';
+    for (const option of [{ accessible: true }, { overlay: "circulation" }, { overlays: ["headroom", "woflv"] }]) {
+      const refused = await call(client, "compile", { source, format: "json", ...option });
+      expect(refused).toMatchObject({ ok: false, error_kind: "arguments", diagnostics: [] });
+      expect(refused.error).toContain(Object.keys(option)[0]!);
+      expect(refused.error).toContain('"svg"');
+      expect(refused).not.toHaveProperty("output");
+      expect(await call(client, "compile", { source, format: "svg", ...option })).toMatchObject({ ok: true });
+    }
+    for (const args of [{}, { accessible: false }])
+      expect(await call(client, "compile", { source, format: "json", ...args })).toMatchObject({
+        ok: true,
+        output: planToJson(source).json,
+      });
   });
 
   it("annotate changes nothing for txt, which always compiled with it", async () => {
@@ -1349,6 +1463,28 @@ describe("describe tool: what a failure says (RM9.18)", () => {
 // ---------------------------------------------------------------------------
 
 describe("validate tool", () => {
+  it("retains a predicted warning without failing strict validate or compile", async () => {
+    const client = await connect();
+    const source =
+      'plan "A" { expect W_ROOM_TOO_SMALL reason "Store" room id=a at (0,0) size 1500x2000 walls from rooms exterior 100 partition 100 door on a.bottom at center width 800 }';
+    const listed = (await client.listTools()).tools;
+    expect(listed.find((t) => t.name === "validate")?.description).toContain("fails on unexpected warnings");
+    for (const name of ["compile", "validate"]) {
+      const strict = listed.find((t) => t.name === name)?.inputSchema.properties?.strict;
+      expect(strict).toMatchObject({ description: expect.stringContaining("unexpected warnings") });
+    }
+    for (const tool of ["validate", "compile"]) {
+      expect(await call(client, tool, { source, strict: true })).toMatchObject({
+        ok: true,
+        diagnostics: [{ code: "W_ROOM_TOO_SMALL", expectation: { span: [11, 49] } }],
+      });
+      expect(await call(client, tool, { source: source.replace("1500", "4000"), strict: true })).toMatchObject({
+        ok: false,
+        diagnostics: [{ code: "W_EXPECT_UNFULFILLED" }],
+      });
+    }
+  });
+
   it("`graph` passes when the intended adjacency matches the interior doors", async () => {
     const out = await call(await connect(), "validate", { source: TWO_ROOMS, graph: { a: ["b"], b: ["a"] } });
     expect(out.ok).toBe(true);
@@ -1458,6 +1594,57 @@ describe("validate tool", () => {
 const payloadOf = (url: unknown): string => /^#z=([A-Za-z0-9_-]+)/.exec(new URL(url as string).hash)?.[1] ?? "";
 
 describe("link tool", () => {
+  it("bundles exactly the CLI Playground modules and resolves only those modules", async () => {
+    const refresh = PLAYGROUND_LIBRARY_REFRESH;
+    const packed = readFileSync(new URL("../src/playground-libs.json", import.meta.url), "utf8");
+    const generated = playgroundLibraryJson();
+    // CI pins the compressed bytes. System zlib can encode the same module differently.
+    if (PINNED_ZLIB) expect(packed, refresh).toBe(generated);
+    const originals = playgroundLibs();
+    for (const archive of [packed, generated]) {
+      const payloads = JSON.parse(archive) as Record<string, string>;
+      const modules = Object.fromEntries(Object.entries(payloads).map(([path, z]) => [path, decodePlanHash(z)]));
+      expect(modules, refresh).toEqual(originals);
+    }
+    const client = await connect();
+    const source = 'plan "p" { import "lib/bathrooms.arch": bathroom }';
+    expect(await call(client, "link", { source })).toEqual({
+      ok: true,
+      ...planLinks(source),
+      warning: expect.stringMatching(/Playground library.*\/svg\/.*\/dxf\//),
+      source_hash: sha256(source),
+    });
+    const missing = source.replace("bathrooms", "missing");
+    expect(await call(client, "link", { source: missing })).toMatchObject({
+      ok: false,
+      errors: 1,
+      ...planLinks(missing),
+    });
+    expect(codes(await call(client, "compile", { source }))).toContain("E_IMPORT_NOT_FOUND");
+  });
+
+  it.each(["p", "宅"])("checks the uncompressed UTF-8 size for %s before minting either URL", async (name) => {
+    const client = await connect();
+    const plan = `plan "${name}" {}`;
+    const source = plan + " ".repeat(1_048_576 - Buffer.byteLength(plan));
+    const at = await call(client, "link", { source });
+    expect(at.ok).toBe(true);
+    for (const key of ["playground", "embed"]) expect(decodePlanHash(payloadOf(at[key]))).toBe(source);
+    const over = await call(client, "link", { source: source + " " });
+    expect(over).toMatchObject({ ok: false, error_kind: "arguments", argument: "source" });
+    expect(over.error).toMatch(/1048577.*1048576/);
+    expect(over.diagnostics).toEqual([
+      {
+        severity: "error",
+        code: "E_INPUT_TOO_LARGE",
+        message: expect.stringMatching(/1048577.*1048576/),
+        fix: ERROR_CATALOG.E_INPUT_TOO_LARGE!.fix,
+      },
+    ]);
+    expect(over).not.toHaveProperty("playground");
+    expect(over).not.toHaveProperty("embed");
+  });
+
   it("returns the playground and embed URLs, both carrying the plan in the fragment", async () => {
     const client = await connect();
     const out = await call(client, "link", { source: CLEAN });

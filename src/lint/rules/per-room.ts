@@ -10,7 +10,8 @@
  * are off, ask for no access graph and file no skip, so default `lint()` is byte-identical.
  */
 
-import { EXTERIOR_NODE, pointInRoomBox, pointOnRoomEdge, roomAreaMm2 } from "../../analyze.js";
+import { openingContact } from "../../analyze/connector-facts.js";
+import { EXTERIOR_NODE, pointInRoomBox, roomAreaMm2 } from "../../analyze.js";
 import { largestPerimeterGapEdges } from "../../analyze/edge-cover.js";
 import { rectOf } from "../../analyze/size-rect.js";
 import { isBedroom, isKitchen, isWetRoom, roomUses } from "../../analyze/room-uses.js";
@@ -25,7 +26,8 @@ import { litOtherwise, type OtherLight, otherLight } from "../../analyze/dayligh
 import type { WallSegment } from "../../geometry.js";
 import type { Diagnostic } from "../../diagnostics.js";
 import { zoneFixtureCategories } from "../../fixtures-catalog-facts.js";
-import { fmt2 } from "../../num-format.js";
+import { areaNeedsPrecision } from "../../area-reading.js";
+import { fmt2, fmtWritten, plainDigits, roundArea } from "../../num-format.js";
 import { deficitMm, mm, shortfall } from "../measure.js";
 import { missedDoorHints } from "../missed-doors.js";
 import type { UseKind } from "../../ast.js";
@@ -72,8 +74,7 @@ const onLanding = (c: LintContext["connectors"][number]): boolean => c.kind === 
  */
 export function hasWayIn(ctx: LintContext, r: RRoom): boolean {
   const rect = ctx.roomRects.get(r.id)!;
-  const onEdge = (c: { at: { x: number; y: number } }): boolean => pointOnRoomEdge(c.at, rect, ctx.rules.tolMm);
-  if (ctx.connectors.some((c) => !onLanding(c) && onEdge(c))) return true;
+  if (ctx.connectors.some((c) => !onLanding(c) && openingContact(c, rect, ctx.roomRects, ctx.rules.tolMm))) return true;
   if (ctx.openRuns.some((c) => c.openRun?.between.includes(r.id))) return true;
   if (shaftRooms(ctx).has(r.id)) return true;
   return ctx.connectors.some(onLanding) && ctx.access().edges.some((e) => e.on && e.between.includes(r.id));
@@ -86,17 +87,7 @@ export const WET_FIX = zoneFixtureCategories("wet");
 export const KITCHEN_FIX = zoneFixtureCategories("kitchen");
 
 /** Square metres of a room (exact for a polygon too), rounded to 2 decimals. */
-export const areaM2 = (r: RRoom): number => Math.round((roomAreaMm2(r) / 1_000_000) * 100) / 100;
-
-/**
- * A room's net floor in m² (ADR 0027: its floor less every part a wall stands on), rounded to 2
- * decimals exactly as `describe().rooms[].net_area_m2` is, from the same memo; `undefined` where
- * describe omits it (past the net-area budgets).
- */
-export function netAreaM2(ctx: LintContext, r: RRoom): number | undefined {
-  const mm2 = memoRoomNetAreaMm2(r, storeyNetAreaBands(ctx.ir.walls));
-  return mm2 === undefined ? undefined : Math.round((mm2 / 1_000_000) * 100) / 100;
-}
+export const areaM2 = (r: RRoom): number => roundArea(roomAreaMm2(r));
 
 /** Why a room's net area is omitted under the storey's meter (`netAreaOmission`), or `null`. */
 export function netAreaOmissionOf(ctx: LintContext, r: RRoom): "budget" | "cap" | null {
@@ -240,7 +231,14 @@ export function noFixturePaste(ctx: LintContext, r: RRoom): ReturnType<typeof pa
 const noun = (r: RRoom): string => (isWetRoom(r) ? (roomUses(r).has("bath") ? "bathroom" : "WC") : "kitchen");
 
 /** Why {@link pasteFixture} could quote no statement, as the clause a hint ends with. */
-export function pasteFailureWhy(ctx: LintContext, failure: PasteFailure): string {
+export function pasteFailureWhy(ctx: LintContext, failure: PasteFailure, category?: string): string {
+  if (
+    failure === "no-room" &&
+    (category === "bed" || category === "double_bed") &&
+    ctx.windows.length > 0 &&
+    ctx.rules.bedHeadSillMm !== null
+  )
+    return "no position tried on its walls cleared the doors and furniture while keeping the headboard away from low windows, so place the bed by hand or make room first";
   if (failure === "stove-unverified")
     return "this lint run reached its limit for checking stove placements between worktops, so place the stove by hand";
   return failure === "grid"
@@ -345,14 +343,16 @@ export function roomClearShortSideMm(ctx: LintContext, r: RRoom): number | null 
 export function garageClearDepth(ctx: LintContext, r: RRoom): { mm: number; door: RDoor } | "no-door" | null {
   if (r.poly || r.circle) return null;
   const rect = ctx.roomRects.get(r.id)!;
-  const tol = ctx.rules.tolMm;
   const face = (e: "top" | "bottom" | "left" | "right"): number | null =>
     innerFaceOfRoomEdge(rect, e, ctx.ir.walls, ctx.rules.fixtureWallTolMm, ctx.wallSegs);
   let best: { mm: number; door: RDoor } | null = null;
   for (const d of ctx.doors) {
-    if (d.doorKind !== "garage" || !pointOnRoomEdge(d.at, rect, tol)) continue;
-    const onSide = Math.abs(d.at.x - rect.x) <= tol || Math.abs(d.at.x - (rect.x + rect.w)) <= tol;
-    const onEnd = Math.abs(d.at.y - rect.y) <= tol || Math.abs(d.at.y - (rect.y + rect.h)) <= tol;
+    if (d.doorKind !== "garage") continue;
+    const tol = ctx.rules.tolMm;
+    const at = openingContact(d, rect, ctx.roomRects, tol);
+    if (!at) continue;
+    const onSide = Math.abs(at.x - rect.x) <= tol || Math.abs(at.x - (rect.x + rect.w)) <= tol;
+    const onEnd = Math.abs(at.y - rect.y) <= tol || Math.abs(at.y - (rect.y + rect.h)) <= tol;
     // At a corner the door stands on both edges; its host wall's run says which one it is in.
     const across =
       onSide && onEnd && d.host
@@ -576,7 +576,8 @@ export const perRoomRules: LintRule = {
 
     for (const r of rooms) {
       const rect = roomRects.get(r.id)!;
-      const onEdge = (p: { x: number; y: number }): boolean => pointOnRoomEdge(p, rect, rules.tolMm);
+      const onEdge = (c: LintContext["connectors"][number]): boolean =>
+        !!openingContact(c, rect, roomRects, rules.tolMm);
       // The bedroom, wet-room, kitchen and garage checks below ask a room's use; a room with
       // none is not asked (coverage, PS2.13).
       if (roomUses(r).size === 0) ctx.skip("no-uses", r);
@@ -588,12 +589,25 @@ export const perRoomRules: LintRule = {
       // per-use floor is measured on the room's net floor (ADR 0027), as the clauses measure it;
       // the drawn area stands in, said in a hint, only where the net area is omitted.
       const byNet = rules.roomAreaMeasure === "net" && floor !== null && floor.use !== null;
-      const net = byNet ? netAreaM2(ctx, r) : undefined;
+      const net = byNet ? memoRoomNetAreaMm2(r, storeyNetAreaBands(ir.walls)) : undefined;
       // Where the net area is omitted, the coverage report says why: the storey's total or the room's own cap.
       const omitted = byNet && net === undefined ? netAreaOmissionOf(ctx, r) : null;
       if (omitted !== null) ctx.skip(omitted === "budget" ? "net-area-budget" : "net-area-cap", r);
-      const a = net ?? areaM2(r);
+      const mm2 = net ?? roomAreaMm2(r);
+      // Limits keep their historical precision, independently of the printed area.
+      // Residential profiles use whole mm², outline rules use hundredths after conversion.
+      // Preserve the original rectangle product for this comparison only.
+      const m2 = (byNet || r.poly || r.circle || r.edges ? mm2 : r.size.w * r.size.h) / 1_000_000;
+      const a = byNet ? roundArea(mm2, 1_000_000) : Math.round(m2 * 100) / 100;
       if (floor !== null && a < floor.m2) {
+        const printed = roundArea(mm2);
+        // Quote at most whole mm². If that would erase the shortfall, use the
+        // reading that triggered the warning, which is strictly below the limit.
+        const whole = byNet ? a : roundArea(mm2, 1_000_000);
+        const precise = whole < floor.m2 ? whole : a;
+        const expand = areaNeedsPrecision(printed, precise, floor.m2);
+        const shown = expand ? fmtWritten(precise) : String(printed);
+        const limit = expand ? plainDigits(floor.m2) : byNet ? fmtWritten(floor.m2) : fmt2(floor.m2);
         const noun = floor.double
           ? "a double bedroom"
           : floor.use === null
@@ -617,8 +631,8 @@ export const perRoomRules: LintRule = {
             ...at(r),
             message:
               floor.use === null
-                ? `${capFirst(nameOf(r, "room"))} is only ${a} m² (under ${rules.minRoomAreaM2} m²).`
-                : `${capFirst(nameOf(r, "room"))} is only ${a} m²${net !== undefined ? " of net floor" : ""} (under ${fmt2(floor.m2)} m², the floor for ${noun}).`,
+                ? `${capFirst(nameOf(r, "room"))} is only ${shown} m² (under ${rules.minRoomAreaM2} m²).`
+                : `${capFirst(nameOf(r, "room"))} is only ${shown} m²${net !== undefined ? " of net floor" : ""} (under ${limit} m², the floor for ${noun}).`,
             hints:
               floor.use === null
                 ? ["Increase its `size`, or merge it into an adjacent space."]
@@ -639,7 +653,7 @@ export const perRoomRules: LintRule = {
       // No door or opening on its perimeter, so it can't be entered (a run a demolished wall
       // leaves open is a way in, B3a).
       if (!hasWayIn(ctx, r)) {
-        const above = connectors.filter((c) => onLanding(c) && onEdge(c.at));
+        const above = connectors.filter((c) => onLanding(c) && onEdge(c));
         const missed = missedDoorHints(ctx, r.id);
         out.push({
           severity: "warning",
@@ -804,7 +818,7 @@ export const perRoomRules: LintRule = {
       // or more want one GARAGE_DOOR_DOUBLE_MM door or two single ones (a double garage with a
       // door per bay is sound). The OPENING only: door swing per bay stays `W_GARAGE_TOO_NARROW`'s.
       if (isGarage(r) && !r.poly && !r.circle) {
-        const vehicle = ctx.doors.filter((d) => d.doorKind === "garage" && onEdge(d.at));
+        const vehicle = ctx.doors.filter((d) => d.doorKind === "garage" && onEdge(d));
         if (vehicle.length > 0) {
           const widest = vehicle.reduce((a, b) => (b.width > a.width ? b : a));
           const cars = parkedCars(ctx, rect);

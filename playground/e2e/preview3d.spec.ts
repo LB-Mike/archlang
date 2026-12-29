@@ -6,6 +6,18 @@ import { expect, type Page, test } from "@playwright/test";
 // browser-free module of the package, so the specs' typecheck never pulls its Node entry.
 import { SWIFTSHADER_ARGS } from "../../packages/archlang-3d/src/replay/swiftshader.js";
 import { chunkWalkOf, DYNAMIC } from "../scripts/chunk-walk.mjs";
+import {
+  BOOT,
+  bootImports,
+  LABEL,
+  LAZY,
+  LINT_ONLY,
+  PRESS_ONLY,
+  PROVENANCE,
+  PURE_DROPPED,
+  SENTINELS,
+  startupViolation,
+} from "../scripts/startup-contents.mjs";
 import { srcFromHash } from "../src/share.js";
 import {
   BROKEN_PLAN,
@@ -45,8 +57,6 @@ test.use({ launchOptions: { args: SWIFTSHADER_ARGS } });
 
 const DIST = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
 // The PS-D12 line and the limits line (public-surfaces card X1), as the package exports them.
-const LABEL =
-  "Same source, plan and 3D preview. The 3D preview is extruded from the same .arch file by the separate archlang-3d package, and checked against the plan: every 3D element comes from the plan's elements, and every solid is closed.";
 const LIMITS =
   "3D preview: walls, openings, floors, stairs, furniture, outdoor surfaces and fences in plain colours, and the terrain a plan writes; any other ground is the viewer's, not part of the building and not in the file; the viewer hides the roof until you show it, and it is pitched where the plan declares its slopes; no sections, elevations or BIM.";
 
@@ -2094,7 +2104,8 @@ test.describe("startup chunks", () => {
     };
     // The walk through the built files, shared with `npm run size:embed` (card EB.1): one copy, so
     // the script's numbers are the gate's. What it follows and why: `playground/scripts/chunk-walk.mjs`.
-    const { pageRoots, imports, staticImports, reach, size, embedPath: embedWalk, indexPaths } = chunkWalkOf(DIST);
+    const walk = chunkWalkOf(DIST);
+    const { pageRoots, imports, staticImports, reach, size, embedPath: embedWalk, indexPaths } = walk;
     // A page's own module script and modulepreloads, as index.html / embed.html name them.
     const { scripts, preloads } = pageRoots("index.html");
 
@@ -2114,9 +2125,6 @@ test.describe("startup chunks", () => {
     const pdfkit = one(/^pdfkit[-.][\w.-]+\.js$/, "one pdfkit chunk");
     const pdfExport = one(/^pdf-export-[\w-]+\.js$/, "one PDF-exporter chunk");
     const takeoff = one(/^takeoff-panel-[\w-]+\.js$/, "one takeoff chunk");
-    expect(readFileSync(join(DIST, lazy3d), "utf8"), "the 3D chunk carries no GLB writer").not.toContain(
-      "glTF-Transform",
-    );
     // The compiler: neither preloaded with the page nor its script (card MP5): it loads on first use.
     expect(preloads, "the compiler is not preloaded").not.toContain(compiler);
     expect(scripts, "the compiler is not the page's module script").not.toContain(compiler);
@@ -2157,16 +2165,9 @@ test.describe("startup chunks", () => {
     // check only: the compiler is already in `compilerPathBudget`, and the rest (the example
     // sources, the actions) load with the first compile by design, outside PG-D7's startup.
     const mainTs = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "src", "main.ts"), "utf8");
-    const entryDynamic = imports(scripts[0] as string, DYNAMIC);
-    // The compile job and its worker (card MP6) load with the compiler, so they are a boot import too.
-    const boot = ["compiler", "describe-core", "examples", "samples", "actions", "compile-worker"].map((name) => {
+    for (const name of BOOT)
       expect(mainTs, `main.ts imports ./${name}.js on first use`).toContain(`import("./${name}.js")`);
-      // The door's chunk is the `describe` group's (vite.config.js).
-      const chunk = name === "describe-core" ? "describe" : name;
-      const found = entryDynamic.filter((f) => new RegExp(`^assets/${chunk}-[\\w-]+\\.js$`).test(f));
-      expect(found, `the built entry imports one ${name} chunk dynamically`).toHaveLength(1);
-      return found[0] as string;
-    });
+    const boot = bootImports(walk);
     expect(boot, "the boot import of ./compiler.js is the compiler chunk").toContain(compiler);
     // The worker imports the compiler statically. It cannot run the view path, which needs a
     // document. It imports describe by URL once the page has it, and lint for the editor (card
@@ -2205,17 +2206,7 @@ test.describe("startup chunks", () => {
     expect(booted, "the press-only core is loaded by no boot import").not.toContain(pressCore);
     // Its code, not only its door: for each of the five, a string only it writes, checked in its
     // source first, is in what press-core.js reaches and in nothing a first use or a boot import loads.
-    const PRESS_ONLY: [string, string, string][] = [
-      ["finish", "src/furnish.ts", "is outside the furnish table"],
-      ["repair", "src/repair.ts", "is centred on a wall"],
-      // The blank-line test's regex source, not formatter output: what format() prints is ArchLang,
-      // which the example sources on the first use's path could hold verbatim.
-      ["format", "src/format.ts", String.raw`\r?\n[ \t]*\r?\n`],
-      ["toDxf", "src/export/dxf.ts", "AcDbAlignedDimension"],
-      ["renderAscii", "src/backends/ascii.ts", "┼"],
-    ];
     const pressReach = reach([pressCore]);
-    const firstUseOrBooted = new Set([...firstUsePath, ...booted]);
     for (const [fn, src, sentinel] of PRESS_ONLY) {
       expect(
         readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", src), "utf8"),
@@ -2223,8 +2214,6 @@ test.describe("startup chunks", () => {
       ).toContain(sentinel);
       const holds = (file: string) => readFileSync(join(DIST, file), "utf8").includes(sentinel);
       expect(pressReach.filter(holds), `press-core.js reaches ${fn}'s code`).not.toEqual([]);
-      for (const file of firstUseOrBooted)
-        expect(holds(file), `${file} carries ${fn}'s code ("${sentinel}"), which only a press loads`).toBe(false);
     }
     // Card RM9.447: the fix texts a copied prompt quotes load after the first render (actions.ts
     // `loadFixText`), through the actions' other dynamic import, off the first use's path and in no
@@ -2252,6 +2241,18 @@ test.describe("startup chunks", () => {
     expect(viewDynamic, "the view path imports the site keeps' reader dynamically").toContain(siteKeeps);
     expect(firstUsePath, "the site keeps' reader is not on the first use's path").not.toContain(siteKeeps);
     expect(booted, "the site keeps' reader is loaded by no boot import").not.toContain(siteKeeps);
+    // On a plan with a survey or site keep, these extra files also precede its first drawing.
+    expect(describeReach, "ordinary facts do not fetch the site reader").not.toContain(siteKeeps);
+    const siteReach = reach([siteKeeps]);
+    expect(siteReach, "a survey or site keep must draw before describe() loads").not.toContain(describes);
+    const describeMarkers = SENTINELS.filter(([, , owner]) => owner === "describe");
+    expect(describeMarkers.length, "at least one marker for describe code").toBeGreaterThan(0);
+    for (const file of siteReach) {
+      const text = readFileSync(join(DIST, file), "utf8");
+      // Also catch a split that puts the implementation here and leaves only its door in describe.
+      for (const [, marker] of describeMarkers) expect(text, `${file} carries describe code`).not.toContain(marker);
+      for (const marker of LAZY.editor) expect(text, `${file} carries editor code`).not.toContain(marker);
+    }
     // Every chunk the worker runs, whether it imports it by name or by URL, reaches none of the view
     // path's: one that does needs a document, the worker fails and the page compiles in its place.
     for (const chunk of [compiler, describes, lintChunk, siteKeeps])
@@ -2260,7 +2261,6 @@ test.describe("startup chunks", () => {
     // Its code, not only its door: a string only a lint rule (and the catalogue and suggest, which
     // edit mode loads) writes, checked in its source first, is in what the lint chunk reaches and
     // in nothing a first use or a boot import loads.
-    const LINT_ONLY = "is reachable only through a bedroom.";
     expect(
       readFileSync(
         join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "lint", "rules", "reachability.ts"),
@@ -2270,8 +2270,12 @@ test.describe("startup chunks", () => {
     ).toContain(LINT_ONLY);
     const holdsLint = (file: string) => readFileSync(join(DIST, file), "utf8").includes(LINT_ONLY);
     expect(lintReach.filter(holdsLint), "the lint chunk reaches lint's rules").not.toEqual([]);
-    for (const file of firstUseOrBooted)
-      expect(holdsLint(file), `${file} carries lint's rules ("${LINT_ONLY}"), which no first use loads`).toBe(false);
+    const walls = one(/^wall-paths-[\w-]{8}\.js$/, "one on-demand wall worker");
+    const wallReach = reach([walls]);
+    expect(wallReach).not.toContain(lintChunk);
+    expect(wallReach.filter(holdsLint), "a wall click downloads no lint rules").toEqual([]);
+    expect(firstUsePath).not.toContain(walls);
+    for (const file of viewPath) expect(wallReach).not.toContain(file);
     // The built chunk, run: what the worker does after its import by URL, read where it reads it.
     // The chunk's exports carry the bundler's short names (`export { … as c }`), which is why the
     // worker reads `globalThis.__archlangLint` (lint-core.ts `LINT_KEY`), not `.lint`; it must be
@@ -2313,12 +2317,6 @@ test.describe("startup chunks", () => {
     expect(JSON.stringify(built!.describe!(BEDROOM, { noCache: true })), "the built describe is the core's").toBe(
       JSON.stringify((core as unknown as { describe: Facts }).describe(BEDROOM, { noCache: true })),
     );
-    // Card NR.10: the compile path neither raises nor carries an intent violation's code; their
-    // fixes are a table off it (src/error-catalog-fixes-intent.ts, test/compile-path-intent.test.ts).
-    expect(readFileSync(join(DIST, compiler), "utf8"), "the compiler chunk carries no E_INTENT_ code").not.toContain(
-      "E_INTENT_",
-    );
-
     // The embed (embed.html, the iframe other pages show): it imports the core statically
     // (embed.ts), so it walks into the compiler the way index.html's preload does.
     const embedPath = embedWalk();
@@ -2335,38 +2333,29 @@ test.describe("startup chunks", () => {
     // Card RM9.285: the embed draws and never describes, so describe()'s chunk is not on its path.
     expect(embedPath, "describe() is not on the embed path").not.toContain(describes);
     const cardReach = reach([errorCard]);
-    const firstUseAndEmbed = [...firstUseOrBooted, ...embedPath];
-    // Check each string on the path that uses it too, so removing or renaming a marker fails.
-    const sentinels: [string, string, readonly string[], readonly string[]][] = [
-      ["src/describe.ts", "this build has no reader of", describeReach, [...embedPath, ...firstUsePath, ...inWorker]],
-      [
-        "src/analyze/gross-area.ts",
-        "exterior-ring-subdivided",
-        describeReach,
-        [...embedPath, ...firstUsePath, ...inWorker],
-      ],
-      ["src/backends/error-svg.ts", "could not render", cardReach, firstUseAndEmbed],
-      ["src/error-catalog-fixes.ts", "alongside `units`/`north`", cardReach, firstUseAndEmbed],
-      ["src/error-catalog-fixes.ts", "alongside `units`/`north`", reach([fixText]), firstUseAndEmbed],
-      // RM9.447: the deprecated axonometric (`compile()`'s `view`), which no page asks for.
-      ["src/view/iso.ts", "plan-oblique axonometric", pressReach, firstUseAndEmbed],
-      ["src/lint/rules/circulation-facts.ts", "the bottleneck is the", lintReach, firstUseAndEmbed],
-      ["src/lint/rules/doors.ts", "Pocket door has nowhere to slide", lintReach, firstUseAndEmbed],
-      ["src/plan-json/to-json.ts", "Plan JSON cannot carry the walls", reach([lazy3d]), firstUseAndEmbed],
-      // The opt-in clear-height and net floor ring readers that the door's `describe` leaves out.
-      ["src/analyze/headroom.ts", "uncovered_reason", reach([editor]), firstUseAndEmbed],
-      ["src/analyze/woflv.ts", "open-air", reach([editor]), firstUseAndEmbed],
-      ["src/describe/net-floor.ts", "net_floor_rings:", reach([editor]), firstUseAndEmbed],
-    ];
-    for (const [src, sentinel, consumer, kept] of sentinels) {
+    // Card RM9.627: what measures a plan's keeps is on the first use's path, and the embed loads it
+    // through a dynamic import, for a source that writes a keep.
+    const keepMeasures = one(/^keep-measures-[\w-]{8}\.js$/, "one keep-measures chunk");
+    expect(imports(embedChunk, DYNAMIC), "the embed imports the keep measures dynamically").toContain(keepMeasures);
+    expect(embedPath, "the keep measures are not on the embed path").not.toContain(keepMeasures);
+    expect(firstUsePath, "the keep measures are on the first use's path").toContain(keepMeasures);
+    const consumers: Record<string, string[]> = {
+      describe: describeReach,
+      keep: [keepMeasures],
+      card: cardReach,
+      fix: reach([fixText]),
+      press: pressReach,
+      lint: lintReach,
+      three: reach([lazy3d]),
+      editor: reach([editor]),
+    };
+    for (const [src, sentinel, consumer] of SENTINELS) {
       expect(
         readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", src), "utf8"),
         `the sentinel "${sentinel}" is in ${src}`,
       ).toContain(sentinel);
       const holds = (file: string) => readFileSync(join(DIST, file), "utf8").includes(sentinel);
-      expect(consumer.some(holds), `the lazy consumer reaches ${src}'s code`).toBe(true);
-      for (const file of new Set(kept))
-        expect(holds(file), `${file} carries ${src}'s code ("${sentinel}")`).toBe(false);
+      expect(consumers[consumer].some(holds), `the lazy consumer reaches ${src}'s code`).toBe(true);
     }
 
     const lazy: [string, string][] = [
@@ -2386,20 +2375,12 @@ test.describe("startup chunks", () => {
         expect(reach([editor]), `${what} is not statically imported by the editor`).not.toContain(chunk);
     }
 
-    const markers: [string, string][] = [
-      ...["WebGLRenderer", "PerspectiveCamera", LABEL].map((m): [string, string] => [m, lazy3d]),
-      ...["cm-content", "cm-gutters"].map((m): [string, string] => [m, editor]),
-      ["glTF-Transform", glb],
-      ["PDFKit", pdfkit],
-      ["PDF export: unhandled scene primitive", pdfExport],
-    ];
-    for (const [m, chunk] of markers) {
-      expect(readFileSync(join(DIST, chunk), "utf8"), `the marker "${m}" is in ${chunk}`).toContain(m);
+    const chunks = { lazy3d, editor, glb, pdfkit, pdfExport };
+    for (const [role, chunk] of Object.entries(chunks)) {
+      for (const m of LAZY[role as keyof typeof LAZY])
+        expect(readFileSync(join(DIST, chunk), "utf8"), `the marker "${m}" is in ${chunk}`).toContain(m);
     }
-    for (const file of new Set([...booted, ...embedPath])) {
-      const text = readFileSync(join(DIST, file), "utf8");
-      for (const [m] of markers) expect(text, `${file} carries 3D, editor or PDF code ("${m}")`).not.toContain(m);
-    }
+    expect(startupViolation(DIST, walk, paths, boot)).toBeUndefined();
     // The lint provenance table (`src/lint/provenance.ts`, card RM1.6b) is read only by the CLI and
     // the MCP tools (`diagnosticRule`, `lint --rules`): the playground never attaches a `rule`, so no
     // built file of it carries the table. Its first leak rode the lazy chunk at +3,868 B gzip, inside
@@ -2410,32 +2391,17 @@ test.describe("startup chunks", () => {
       join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "lint", "provenance.ts"),
       "utf8",
     );
-    const PROVENANCE = ["Nationally Described Space Standard", "lint-rules/v0"];
     for (const m of PROVENANCE)
       expect(provenanceSrc, `the provenance sentinel "${m}" is in src/lint/provenance.ts`).toContain(m);
-    for (const f of assets) {
-      const text = readFileSync(join(DIST, "assets", f), "utf8");
-      for (const m of PROVENANCE)
-        expect(text, `assets/${f} carries the lint provenance table ("${m}")`).not.toContain(m);
-    }
     // A tree-shake regression net, NOT the `pure()` guard (that is `test/pure-guard.test.ts` for the
     // marks in the source and `playground/test/pure-bundle.test.ts` for what rolldown does with
     // them, red-first). The two JSON Schemas (`INTENT_JSON_SCHEMA`, `PLAN_JSON_SCHEMA`) are read by
     // no startup code, so a string only they write must be in no built asset. Measured: rolldown
     // drops them even with the `pure()` marks removed, so this proves nothing about the marks. Each
     // string is checked in its source first, so a renamed `$id` fails here, not vacuously.
-    const PURE_DROPPED: [string, string][] = [
-      ["src/intent.ts", "https://archlang.uk/intent.schema.json"],
-      ["src/plan-json/schema.ts", "https://archlang.uk/plan.schema.json"],
-    ];
     for (const [file, m] of PURE_DROPPED) {
       const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", file), "utf8");
       expect(src, `the pure() sentinel "${m}" is in ${file}`).toContain(m);
-      for (const f of assets)
-        expect(
-          readFileSync(join(DIST, "assets", f), "utf8"),
-          `assets/${f} carries a value pure() wraps ("${m}" from ${file}), which the playground never reads`,
-        ).not.toContain(m);
     }
 
     const view = size(viewPath);
@@ -2535,7 +2501,7 @@ test.describe("3D inspection", () => {
     await dock.getByRole("button", { name: "Plan", exact: true }).click();
     await expect(page.locator('#storeys [data-level="2"]')).toHaveAttribute("aria-pressed", "true");
     const sheet = page.locator(".pz-stage svg");
-    await expect(sheet).toHaveAttribute("viewBox", "-7762.5 -12850 29700 42000");
+    await expect(sheet).toHaveAttribute("viewBox", "-7762.5 -12750 29700 42000");
     /** The sheet's margins inside the stage, px: top, bottom, left, right. */
     const margins = () =>
       sheet.evaluate((el) => {

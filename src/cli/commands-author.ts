@@ -20,7 +20,6 @@ import {
   rerollChecked,
   astToJson,
   completion,
-  parseRefactor,
   refactor,
   diagnosticToJson,
   unifiedDiff,
@@ -33,6 +32,7 @@ import { parse } from "../parser.js";
 // `fmt` needs to know when the formatter refused a source (AF6); `format()` on the public
 // surface returns the text alone, so the CLI reaches for the checked form directly.
 import { formatChecked } from "../format.js";
+import { sourceReprint } from "../diagnostics.js";
 import { repairErrors } from "../repair-check.js";
 // The W7 `while`→`for` fix is proved OUTSIDE `compile()` (see `src/while-fix.ts`'s
 // header): only `arch fix` and the MCP `fix` tool call it.
@@ -51,6 +51,7 @@ import {
   usageErrorFor,
   withSource,
 } from "./io.js";
+import { parseFixRefactor, relativeRoom, roomDiff } from "./refactor-room.js";
 import { closest } from "../expr.js";
 import { readGuarded, sha256Hex, withGuardedSource } from "./source-hash.js";
 
@@ -87,10 +88,10 @@ export function cmdAst(args: Args, io: CliIo): number {
  * items in scope at that source offset (UTF-16 code units, not bytes). Missing/invalid `--at` is a usage error.
  */
 export function cmdComplete(args: Args, io: CliIo): number {
-  if (args.at === undefined || !Number.isFinite(args.at) || args.at < 0) {
+  if (args.at === undefined || !Number.isSafeInteger(args.at) || args.at < 0) {
     return usageError(io, "complete needs --at <offset> (a non-negative integer, in UTF-16 units)");
   }
-  const offset = Math.trunc(args.at);
+  const offset = args.at;
   return withSource(io, args, (source) => {
     const items = completion(source, offset);
     if (args.json) {
@@ -122,12 +123,16 @@ export function cmdComplete(args: Args, io: CliIo): number {
 export function cmdFmt(args: Args, io: CliIo): number {
   return withGuardedSource(io, args, "fmt", (read, input) => {
     const { source } = read;
-    const { formatted, parsed, diagnostics } = formatChecked(source);
+    const { formatted, parsed, diagnostics, refusal: reason } = formatChecked(source, { preserveLineEndings: true });
     const changed = formatted !== source;
-    const refusal = parsed ? {} : { diagnostics: diagnostics.map((d) => diagnosticToJson(source, d)) };
+    const refusal = parsed ? {} : { refusal: reason, diagnostics: diagnostics.map((d) => diagnosticToJson(source, d)) };
     // Suppressed by `--quiet`, as `emitDiagnosticsHuman` is; the exit code still says it.
     const note = (): void => {
       if (parsed || args.quiet) return;
+      if (reason === "readback") {
+        io.stderr.write(`✗ ${input === "-" ? "stdin" : input} not formatted: ${diagnostics[0]!.message}\n`);
+        return;
+      }
       const n = diagnostics.filter((d) => d.severity === "error").length;
       io.stderr.write(
         `✗ ${input === "-" ? "stdin" : input} not formatted: ${n} parse error${n === 1 ? "" : "s"}, the source is unchanged (\`archlang validate\` lists them)\n`,
@@ -194,6 +199,14 @@ export function cmdRepair(args: Args, io: CliIo): number {
     // Compile in the output file's import context: relocating even an unchanged
     // plan can break a relative import. JSON above is a report and writes no plan.
     const fileOutput = target && target !== "-";
+    if (fileOutput && r.changed) {
+      const text = sourceReprint(source, r.source);
+      if (text === undefined) {
+        if (!args.quiet) io.stderr.write("Repair would turn a literal CR into a line break. Nothing was written.\n");
+        return EXIT.USER;
+      }
+      r.source = text;
+    }
     const inputDir = baseDirOf(io, input);
     const outputDir = fileOutput ? baseDirOf(io, target) : inputDir;
     const world = makeNodeWorld(outputDir);
@@ -289,7 +302,7 @@ export async function cmdFix(args: Args, io: CliIo): Promise<number> {
     const compiled = compile(src, { noCache: true, world });
     compiledErrors = compiled.diagnostics.filter((d) => d.severity === "error").length;
     const linted = lint(src, { world });
-    const ds = [...compiled.diagnostics, ...linted];
+    const ds = [...compiled.diagnostics, ...linted.filter((d) => d.code !== "W_DOOR_OFF_WALL")];
     // `fix` (here and in the MCP tool) proves a `while`→`for` rewrite, never `compile()` itself (see
     // `src/while-fix.ts`'s header), so this is where a `W_WHILE_DEPRECATED`
     // diagnostic gains a `fixes` array, matched back onto it by span. `compiled`/`linted`
@@ -344,7 +357,7 @@ export async function cmdFix(args: Args, io: CliIo): Promise<number> {
       skipped.push({ code: codeOf.get(s.suggestion), reason: s.reason });
       declined.set(s.suggestion, s.reason);
     }
-    if (report.applied.length === 0) break; // zero progress (all skipped/placeholders)
+    if (report.output === current) break; // Even an accepted edit can replace text with itself.
 
     // Compile's errors on both sides: with lint's in the count before, an error only lint raises
     // (a fixture check past its meter) hid one the pass added.
@@ -362,9 +375,15 @@ export async function cmdFix(args: Args, io: CliIo): Promise<number> {
       break;
     }
 
+    const before = current;
     current = report.output;
     passes++;
     for (const f of report.applied) {
+      // A productive pass can also contain no-ops. Spans refer to the pre-pass text.
+      const unchanged = f.edits.every(
+        ({ span, newText }) => span.end - span.start === newText.length && before.startsWith(newText, span.start),
+      );
+      if (unchanged) continue;
       applied.push({ code: codeOf.get(f), title: f.title, applicability: f.applicability });
       changeLog.push(`applied ${codeOf.get(f) ? `[${codeOf.get(f)}] ` : ""}${f.title}`);
     }
@@ -441,8 +460,8 @@ export async function cmdFix(args: Args, io: CliIo): Promise<number> {
 
 /**
  * `arch fix --refactor <name>`: one named refactoring (card AF16) through `fix`'s write path, so
- * `--dry-run`, `-o`, `--backup` and `--expected-hash` mean what they mean there. The library proves that
- * every page's SVG, `describe()` and `lint()` are the same before and after; a refusal writes nothing,
+ * `--dry-run`, `-o`, `--backup` and `--expected-hash` mean what they mean there. A relative room
+ * changes only its placement and two counts in `describe().freedom`. A refusal writes nothing,
  * says which output moved and where, and exits 2 (3 when the request itself cannot be read).
  */
 function fixRefactor(
@@ -454,10 +473,19 @@ function fixRefactor(
 ): number {
   for (const flag of ["unsafe", "force"] as const)
     if (args[flag]) return usageErrorFor(io, "fix", `--${flag} chooses among fixes; --refactor applies none`);
-  const request = parseRefactor(args.refactor ?? "");
+  const request = parseFixRefactor(args.refactor ?? "");
   if ("error" in request) return usageErrorFor(io, "fix", `--refactor: ${request.error}`);
+  const target = args.o ?? input;
+  if (request.kind === "relative-room") {
+    if (args._.length !== 1) return usageErrorFor(io, "fix", "relative-room takes exactly one input file");
+    if (target === "-" && args.backup)
+      return usageErrorFor(io, "fix", "--backup needs a file to back up, but the target is stdout");
+  }
   const { source } = read;
-  const r = refactor(source, request, { world });
+  const r =
+    request.kind === "relative-room"
+      ? relativeRoom(source, request.name, { world }, sha256Hex(source) === read.hash)
+      : refactor(source, request, { world });
   const label = args.refactor ?? "";
 
   if (!r.ok) {
@@ -492,14 +520,12 @@ function fixRefactor(
     return EXIT.USER;
   }
 
-  const target = args.o ?? (input === "-" ? "-" : input);
-  const wrote = !args.dryRun;
-  const diff = unifiedDiff(
-    source,
-    r.source,
-    `a/${input === "-" ? "stdin" : input}`,
-    `b/${target === "-" ? "stdout" : target}`,
-  );
+  // With JSON on stdout and no file target the caller receives only the diff.
+  const wrote = !args.dryRun && !(r.kind === "relative-room" && target === "-" && args.json);
+  const from = `a/${input === "-" ? "stdin" : input}`;
+  const to = `b/${target === "-" ? "stdout" : target}`;
+  const diff =
+    r.kind === "relative-room" ? roomDiff(source, r.edits[0]!, from, to) : unifiedDiff(source, r.source, from, to);
   let backup: string | undefined;
   if (wrote && target !== "-") {
     const w = writeBack({ io, args, read, target, bytes: r.source, backup: args.backup });
@@ -509,7 +535,9 @@ function fixRefactor(
   const what =
     r.kind === "inline-let"
       ? `inlined \`${r.name}\` at ${r.replaced} read${r.replaced === 1 ? "" : "s"}`
-      : `named ${r.replaced} number${r.replaced === 1 ? "" : "s"} \`${r.name}\``;
+      : r.kind === "relative-room"
+        ? `placed \`${r.name}\` using \`${r.edits[0]!.text}\``
+        : `named ${r.replaced} number${r.replaced === 1 ? "" : "s"} \`${r.name}\``;
   if (args.json) {
     const out: Record<string, unknown> = {
       ok: true,
@@ -533,7 +561,11 @@ function fixRefactor(
     if (target === "-" && wrote) io.stdout.write(r.source);
     if (!args.quiet) {
       io.stderr.write(diff);
-      io.stderr.write(`  ${what}; ${r.pages} page${r.pages === 1 ? "" : "s"}, describe() and lint() identical\n`);
+      const proof =
+        r.kind === "relative-room"
+          ? "SVG and lint() identical, only placement and its two counts changed in describe().freedom"
+          : `${r.pages} page${r.pages === 1 ? "" : "s"}, describe() and lint() identical`;
+      io.stderr.write(`  ${what}; ${proof}\n`);
       if (r.mentions)
         io.stderr.write(
           `  a comment still names \`${r.name}\` on line ${r.mentions.slice(0, 5).join(", ")}${r.mentions.length > 5 ? ` and ${r.mentions.length - 5} more` : ""} of the text read; kept as written\n`,

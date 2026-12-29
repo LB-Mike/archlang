@@ -72,6 +72,10 @@ Save as `window.mjs` and run `node window.mjs`. Expect `light 1200 mm`, then
 A source error prints its diagnostic and exits 1. If the window cannot be attributed
 to the workshop, the check stops with `unknown`.
 
+To tell repeated units apart, read `instance` on the window, door or cased opening
+returned by `describe()`. For example, `place wing() as west at (0,0)` gives the
+wing's windows `instance: "west"`. The plan-level window below has no `instance`.
+
 ```js
 import { compile, describe, formatDiagnostic } from "@chanmeng666/archlang";
 
@@ -132,7 +136,9 @@ draw("plain.svg", workshop);
 
 The package omits the longer examples, sample files and installed-host check in
 [`tools/extend-without-fork`](https://github.com/ChanMeng666/archlang/tree/main/tools/extend-without-fork).
-That link needs a connection and follows the development branch.
+The [receiver examples](https://github.com/ChanMeng666/archlang/tree/main/tools/receiver)
+count furniture, check a door order and read Plan JSON and GeoJSON in Python. They compare
+the hob warning in two npm releases. Both links need a connection and follow the development branch.
 <!-- extension:end -->
 
 #### Preview a local edit

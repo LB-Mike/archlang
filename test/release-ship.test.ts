@@ -11,6 +11,7 @@ const { later, merge, ownersYes, PACKAGES, parseArgs, prRefusals, runState, tagR
 const SHA = "a".repeat(40);
 const WORDS = "发布新版本";
 const pull = (over: object = {}) => ({
+  number: 7,
   state: "open",
   merged: false,
   draft: false,
@@ -26,6 +27,110 @@ describe("release:ship", () => {
   it("ships a reviewed release PR that quotes the owner, and one already merged", () => {
     expect(refusals(pull())).toEqual([]);
     expect(refusals(pull({ state: "closed", merged: true }))).toEqual([]);
+  });
+
+  const withdrawn = review({ body: `withdrawn ${SHA}\r\nReason` });
+  it("refuses a withdrawal after approval for the same head", () => {
+    expect(refusals(pull(), [review(), withdrawn])).toEqual([expect.stringContaining("withdrawn")]);
+    expect(refusals(pull(), [withdrawn])).toEqual([expect.stringContaining("withdrawn")]);
+  });
+
+  it.each([
+    `withdrawn ${SHA}: B1 found`,
+    `withdrawn ${SHA}\r\nB1 found`,
+    `Withdrawn ${SHA}`,
+    `\n  withdrawn: ${SHA}`,
+    `\`withdrawn ${SHA}\``,
+    `withdrawn \`${SHA.slice(0, 7)}\``,
+    `WITHDRAWN ${SHA.toUpperCase()}`,
+    "withdrawn",
+    "Withdrawn, see B1",
+    `withdrawn ${SHA.slice(0, 6)}`,
+    `withdrawn ${SHA}0`,
+    `withdrawn ${"b".repeat(40)}`,
+  ])("honours the train withdrawal %j until the owner approves again", (body) => {
+    const held = [review(), review({ body })];
+    expect(refusals(pull(), held)).toEqual([expect.stringMatching(/withdraw/i)]);
+    expect(refusals(pull(), [...held, review({ author_association: "COLLABORATOR" })])).toHaveLength(1);
+    expect(refusals(pull(), [...held, review()])).toEqual([]);
+  });
+
+  it("treats an old comment edited into a withdrawal as a hold", () => {
+    const created_at = "2026-12-01T00:00:00Z";
+    const approval = review({ created_at: "2026-12-02T00:00:00Z" });
+    const old = { ...withdrawn, created_at, updated_at: created_at };
+    expect(refusals(pull(), [old, approval])).toEqual([]);
+    const edited = { ...old, updated_at: "2026-12-03T00:00:00Z" };
+    expect(refusals(pull(), [edited, approval])).toEqual([expect.stringMatching(/withdraw/i)]);
+  });
+
+  it("explains how to resolve an edited hold and re-approve the full release head", () => {
+    const hold = {
+      ...withdrawn,
+      body: `withdrawn ${SHA.slice(0, 7)}`,
+      author_association: "COLLABORATOR",
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-02T00:00:00Z",
+    };
+    const later = review({ created_at: "2026-12-03T00:00:00Z" });
+    for (const body of [hold.body, "withdrawn ???", `withdrawn ${SHA} ${"x".repeat(60_000)}`]) {
+      const [message] = refusals(pull(), [withdrawn, { ...hold, body }, later]);
+      expect(message).toContain("edited withdrawal");
+      expect(message).toContain("author prefix the comment with `Resolved: `");
+      expect(message).toContain("the owner must post");
+      expect(message).toContain("release PR #7");
+      expect(message).toContain(`first line \`reviewed ${SHA}\``);
+      expect(message.length).toBeLessThan(700);
+    }
+    const resolved = { ...hold, body: `Resolved: ${hold.body}` };
+    expect(refusals(pull(), [resolved, { ...later, author_association: "COLLABORATOR" }])).toHaveLength(1);
+    expect(refusals(pull(), [resolved, later])).toEqual([]);
+    expect(refusals(pull(), [withdrawn])[0]).not.toContain("edited withdrawal");
+  });
+
+  it("requires a review of the current head without asking to clear another known pin's hold", () => {
+    const other = "b".repeat(40);
+    const thread = [
+      review({ body: `reviewed ${other}` }),
+      review({ body: `withdrawn ${other}`, updated_at: "2026-12-02T00:00:00Z" }),
+    ];
+    const [message] = refusals(pull(), thread);
+    expect(message).toContain(`first line \`reviewed ${SHA}\``);
+    expect(message).not.toContain("Resolved:");
+    expect(refusals(pull(), [...thread, review()])).toEqual([]);
+  });
+
+  it("honours collaborator holds but only the owner's exact first line can approve", () => {
+    const hold = { ...withdrawn, author_association: "COLLABORATOR" };
+    expect(refusals(pull(), [review(), hold])).toHaveLength(1);
+    expect(refusals(pull(), [review(), hold, review()])).toEqual([]);
+    expect(refusals(pull(), [review({ author_association: "COLLABORATOR" })])).toHaveLength(1);
+    for (const body of [` reviewed ${SHA}`, `reviewed ${SHA}: ok`, `Reviewed ${SHA}`, `reviewed ${SHA.slice(0, 7)}`])
+      expect(refusals(pull(), [review({ body })]), body).toHaveLength(1);
+  });
+
+  it("accepts review after withdrawal, including a renewed review", () => {
+    expect(refusals(pull(), [withdrawn, review()])).toEqual([]);
+    expect(refusals(pull(), [review(), withdrawn, review()])).toEqual([]);
+  });
+
+  it("uses the owner's creation times across pages, then comment order for ties", () => {
+    const early = { created_at: "2026-12-01T00:00:00Z" };
+    const late = { created_at: "2026-12-01T00:01:00Z" };
+    expect(refusals(pull(), [{ ...withdrawn, ...late }, review(early)])).toEqual([
+      expect.stringContaining("withdrawn"),
+    ]);
+    expect(refusals(pull(), [review(late), { ...withdrawn, ...early }])).toEqual([]);
+    expect(refusals(pull(), [review(early), { ...withdrawn, ...early }])).toEqual([
+      expect.stringContaining("withdrawn"),
+    ]);
+    const noise = [
+      { ...withdrawn, author_association: "NONE" },
+      review({ body: `not withdrawn ${SHA}` }),
+      review({ body: `FYI\nwithdrawn ${SHA}` }),
+    ];
+    expect(refusals(pull(), [review(), ...noise])).toEqual([]);
+    expect(refusals(pull(), [review(), withdrawn, review({ author_association: "NONE" })])).toHaveLength(1);
   });
 
   it.each([
@@ -45,6 +150,7 @@ describe("release:ship", () => {
     ["an ordinary branch", pull({ head: { ...pull().head, ref: "fix/x" } }), [review()], /release\/<version>/],
     ["a moved head", pull({ head: { ...pull().head, sha: "b".repeat(40) } }), [review()], /not the reviewed/],
     ["no review", pull(), [], /reviewed/],
+    ["a nonbreaking space after the head", pull(), [review({ body: `reviewed ${SHA}\u00a0` })], /reviewed/],
     ["a review of another head", pull(), [review({ body: `reviewed ${"b".repeat(40)}` })], /reviewed/],
     ["a stranger's review", pull(), [review({ author_association: "NONE" })], /reviewed/],
     ["a review line that is not first", pull(), [review({ body: `ok\nreviewed ${SHA}` })], /reviewed/],
@@ -119,6 +225,7 @@ function fakeGitHub(over: Record<string, unknown> = {}) {
     pulls: [pull({ mergeable_state: "clean" })] as Record<string, unknown>[],
     runs: [[ciRun(1, "success")]] as object[][],
     tags: [] as object[],
+    comments: [[review()]] as object[][],
     npm: "1.75.0",
     main: { red: false } as object,
     ...over,
@@ -132,7 +239,7 @@ function fakeGitHub(over: Record<string, unknown> = {}) {
       return JSON.stringify({ sha: MERGE });
     }
     if (path.startsWith("contents/package.json")) return '{"version":"1.76.0"}';
-    if (path.startsWith("issues/7/comments")) return JSON.stringify([review()]);
+    if (path.startsWith("issues/7/comments")) return JSON.stringify(next(state.comments));
     if (path === "pulls/7") return JSON.stringify(next(state.pulls));
     if (path.startsWith("actions/runs")) return JSON.stringify({ workflow_runs: next(state.runs) });
     if (path.startsWith("git/matching-refs")) return JSON.stringify(state.tags);
@@ -154,6 +261,16 @@ describe("release:ship, the steps that write", () => {
     });
     expect(await merge(args, io)).toEqual({ version: "1.76.0", commit: MERGE });
     expect(writes).toEqual([{ path: "pulls/7/merge", body: { sha: SHA, merge_method: "merge" } }]);
+  });
+
+  it("refuses a withdrawal on the next page during the CI wait before writing anything", async () => {
+    const page = [review(), ...Array.from({ length: 99 }, () => review({ body: "status" }))];
+    const { io, writes } = fakeGitHub({
+      comments: [[review()], page, [review({ body: `withdrawn ${SHA}` })]],
+      runs: [[ciRun(1, null)], [ciRun(1, "success")]],
+    });
+    await expect(merge(args, io)).rejects.toThrow(/withdrawn/);
+    expect(writes).toEqual([]);
   });
 
   it("waits for CI even when GitHub already calls the PR clean", async () => {
@@ -200,18 +317,183 @@ describe("release:ship, the steps that write", () => {
     expect(writes).toEqual([]);
   });
 
+  it("rechecks the release head after merge CI, immediately before creating a tag", async () => {
+    const hold = review({ body: `Withdrawn ${SHA.slice(0, 7)}: blocker` });
+    const { io, writes } = fakeGitHub({
+      pulls: [pull({ merged: true, state: "closed", merge_commit_sha: MERGE })],
+      comments: [[review()], [review(), hold]],
+    });
+    expect(await merge(args, io)).toEqual({ version: "1.76.0", commit: MERGE });
+    await waitRun(MERGE, "ci.yml", 1, io);
+    expect(() => tagRelease("v1.76.0", MERGE, io, args)).toThrow(/withdraw/i);
+    expect(writes).toEqual([]);
+  });
+
+  const merged = pull({ state: "closed", merged: true, merge_commit_sha: MERGE });
+  const tag = { ref: "refs/tags/v1.76.0", object: { type: "commit", sha: MERGE } };
+  const held = [review(), review({ body: `withdrawn ${SHA}` })];
+
+  function release(over: Record<string, unknown>, live = "1.75.0", onStage?: () => void) {
+    const { io, writes } = fakeGitHub({
+      pulls: [merged],
+      runs: [[ciRun(1, "success"), ciRun(2, "success", "release.yml"), ciRun(3, "success", "publish-openvsx.yml")]],
+      ...over,
+    });
+    const steps: string[] = [];
+    const report: string[] = [];
+    const waits: string[] = [];
+    const run = () =>
+      ship.main(["7", "--sha", SHA, "--yes", WORDS], {
+        ...io,
+        waitRun: (commit: string, path: string, minutes: number) => {
+          waits.push(`${commit} ${path} ${minutes}`);
+          return waitRun(commit, path, minutes, io);
+        },
+        verify: async (name: string, _version: string, advise: (text: string) => void) => {
+          steps.push(`verify ${name}`);
+          if (over.missingBundle) advise("gh run rerun --job <id>");
+          return !over.missingBundle;
+        },
+        clawhub: (args: string[]) => {
+          if (args[0] === "inspect") steps.push("inspect");
+          if (args[0] === "skill") steps.push(args.join(" "));
+          return { status: 0, stdout: live };
+        },
+        stageSkill: (name: string) => {
+          steps.push(`stage ${name}`);
+          onStage?.();
+          return "staged";
+        },
+        openaiZip: (commit: string) => {
+          steps.push(`ZIP ${commit}`);
+          return { ok: true, note: "OpenAI ZIP ready" };
+        },
+        report: (line: string) => report.push(line),
+      });
+    return { run, writes, steps, report, waits };
+  }
+
+  it("keeps a withdrawn release stopped up to the tag, including on resume with no matching tag", async () => {
+    for (const over of [
+      { comments: [[review()], held] },
+      { comments: [held] },
+      { comments: [held], tags: [{ ...tag, object: { type: "commit", sha: SHA } }] },
+      { comments: [held], tags: [{ ...tag, ref: `${tag.ref}-rc` }] },
+      { comments: [held], tags: [tag], pulls: [clean] },
+      { comments: [held], tags: [tag], pulls: [{ ...merged, draft: true }] },
+      { comments: [[]], tags: [tag] },
+    ]) {
+      const r = release(over);
+      await expect(r.run()).rejects.toThrow(/may not ship/);
+      expect([r.writes, r.steps, r.report]).toEqual([[], [], []]);
+    }
+  }, 5_000);
+
+  it("finishes read-back and instructions but withholds ClawHub after a withdrawal on a new or existing tag", async () => {
+    for (const fresh of [true, false]) {
+      const comments = [[review()]];
+      const r = fresh
+        ? release({ comments }, "1.75.0", () => {
+            comments[0] = held; // After verification and staging, just before the last possible write.
+          })
+        : release({
+            comments: [held],
+            tags: [{ ...tag, object: { type: "tag", sha: "d".repeat(40) } }],
+            npm: "1.76.0",
+          });
+      await expect(r.run()).rejects.toThrow(/ClawHub/);
+      expect(r.writes).toEqual(fresh ? [{ path: "git/refs", body: { ref: tag.ref, sha: MERGE } }] : []);
+      expect(r.waits).toEqual([`${MERGE} ci.yml 40`, `${MERGE} release.yml 60`, `${MERGE} publish-openvsx.yml 30`]);
+      expect(r.steps).toEqual(["verify v1.76.0", "inspect", ...(fresh ? ["stage v1.76.0"] : []), `ZIP ${MERGE}`]);
+      const summary = r.report.join("\n");
+      expect(summary).toContain(`withdrawn ${SHA}`);
+      expect(summary).toContain("release PR #7");
+      expect(summary).toContain("ClawHub publication skipped");
+      expect(summary).toContain("registry workflows are unaffected");
+      expect(summary).toContain("OpenAI ZIP ready");
+      expect(summary).toContain("Do not upload");
+      expect(summary).toContain(".vsix");
+      expect(summary).toContain("arch-plan-demo.html");
+    }
+  }, 5_000);
+
+  it("reports a held tag before failed workflow URLs and gives no retry command", async () => {
+    const runs = [
+      [ciRun(1, "success"), ciRun(2, "failure", "release.yml"), ciRun(3, "failure", "publish-openvsx.yml")],
+    ];
+    for (const comments of [[held], [[review()], held], [[review()], null]]) {
+      const r = release({ comments, tags: [tag], runs });
+      const message = await r.run().then(
+        () => {
+          throw new Error("a failed workflow must stop release:ship");
+        },
+        (e: Error) => e.message,
+      );
+      expect(message.split("\n")[0]).toContain(comments.at(-1) === null ? "Could not verify" : `withdrawn ${SHA}`);
+      expect(message).toContain("release.yml failed: run/2");
+      expect(message).toContain("publish-openvsx.yml failed: run/3");
+      expect([message, ...r.report].join("\n")).not.toMatch(/gh run rerun|--failed|then this command/);
+      expect([r.writes, r.steps]).toEqual([[], []]);
+    }
+    const redCi = release({ comments: [held], tags: [tag], runs: [[ciRun(4, "failure")]] });
+    await expect(redCi.run()).rejects.toThrow(/withdrawn .*\nci\.yml failed: run\/4$/);
+    const approved = release({ tags: [tag], runs });
+    await expect(approved.run()).rejects.toThrow(/gh run rerun 2 --failed/);
+  }, 5_000);
+
+  it("only suggests retrying a missing bundle while approval stands", async () => {
+    for (const comments of [[held], [[review()], held], [[review()]]]) {
+      const r = release({ comments, tags: [tag], missingBundle: true }, "1.76.0");
+      const blocked = comments.at(-1) === held;
+      await expect(r.run()).rejects.toThrow(blocked ? /ClawHub/ : /not done/);
+      expect(r.report.includes("gh run rerun --job <id>")).toBe(!blocked);
+    }
+  }, 5_000);
+
+  it("holds the skill on an unreadable post-tag review and still reports the ZIP", async () => {
+    const r = release({ comments: [[review()], null], tags: [tag] });
+    await expect(r.run()).rejects.toThrow(/ClawHub/);
+    expect(r.writes).toEqual([]);
+    expect(r.steps).toEqual(["verify v1.76.0", "inspect", "stage v1.76.0", `ZIP ${MERGE}`]);
+    expect(r.report.join("\n")).toContain(`Could not verify approval of ${SHA} on release PR #7`);
+  }, 5_000);
+
+  it("reports a skill already live without staging or publishing it on a held resume", async () => {
+    const r = release({ comments: [held], tags: [tag] }, "1.76.0");
+    await expect(r.run()).rejects.toThrow(/review hold/);
+    expect(r.writes).toEqual([]);
+    expect(r.steps).toEqual(["verify v1.76.0", "inspect", `ZIP ${MERGE}`]);
+    expect(r.report.join("\n")).toContain("ClawHub: 1.76.0 is live");
+    expect(r.report.join("\n")).toContain(`withdrawn ${SHA}`);
+  }, 5_000);
+
+  it("still publishes the skill after a fresh owner approval and never writes the existing tag again", async () => {
+    const r = release({ comments: [[...held, review()]], tags: [tag] });
+    await r.run();
+    expect(r.writes).toEqual([]);
+    expect(r.steps).toEqual([
+      "verify v1.76.0",
+      "inspect",
+      "stage v1.76.0",
+      'skill publish "staged" --slug archlang --name ArchLang --version 1.76.0',
+      `ZIP ${MERGE}`,
+    ]);
+    expect(r.report.join("\n")).toContain("ClawHub: 1.76.0 submitted");
+    expect(r.report.join("\n")).toContain("Upload the ZIP");
+  }, 5_000);
+
   it("creates the tag on the merge commit, keeps one already there, and refuses one elsewhere", () => {
     const tag = (type: string, sha: string) => [{ ref: "refs/tags/v1.76.0", object: { type, sha } }];
     const fresh = fakeGitHub({ tags: [{ ref: "refs/tags/v1.76.0-rc", object: { type: "commit", sha: SHA } }] });
-    tagRelease("v1.76.0", MERGE, fresh.io);
+    tagRelease("v1.76.0", MERGE, fresh.io, args);
     expect(fresh.writes).toEqual([{ path: "git/refs", body: { ref: "refs/tags/v1.76.0", sha: MERGE } }]);
     for (const tags of [tag("commit", MERGE), tag("tag", "d".repeat(40))]) {
       const kept = fakeGitHub({ tags });
-      tagRelease("v1.76.0", MERGE, kept.io);
+      tagRelease("v1.76.0", MERGE, kept.io, args);
       expect(kept.writes).toEqual([]);
     }
     const elsewhere = fakeGitHub({ tags: tag("commit", SHA) });
-    expect(() => tagRelease("v1.76.0", MERGE, elsewhere.io)).toThrow(/already exists/);
+    expect(() => tagRelease("v1.76.0", MERGE, elsewhere.io, args)).toThrow(/already exists/);
     expect(elsewhere.writes).toEqual([]);
   });
 

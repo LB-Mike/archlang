@@ -8,8 +8,7 @@
   an explicit command that returns new source and a change log),
   [ADR 0024](0024-finish-as-explicit-transform.md) (`finish` and its stages)
 - **Amended (owner ruling, 2026-12-11):** decision 5, a kitchen's wall run beside walls that have
-  no id. Accepted, not built yet: until the stage implements it, `finish` behaves as decision 5's
-  own text says.
+  no id. Implemented 2026-12-27.
 - **Scope:** the `furnish` stage of `finish()` / `arch finish`. No language syntax, no change to
   `compile()`, `describe()` or `lint()`, no new fixture category and no new symbol.
 
@@ -81,7 +80,7 @@ the stove, on the same wall, and the sink is placed only where the stove can fol
 a run. When a use's required pieces cannot be placed together, that use is left out whole and
 reported; its pieces are never scattered round the other uses.
 
-> *Amended 2026-12-11 (owner ruling). Accepted; not built yet.* Under
+> *Amended 2026-12-11 (owner ruling). Implemented 2026-12-27.* Under
 > `walls from rooms`, the recommended way to write a plan, no derived wall has an id, so the
 > paragraph above gives no kitchen a run there: a room whose only use is a kitchen is left empty,
 > and a room with several uses (`uses kitchen living`) gets its other pieces with the kitchen left
@@ -191,7 +190,7 @@ piece that cannot be placed is left out.
 > makes a double; the shipped examples gain one (`sheet-notes`, `uk`, net areas). A planned change (not built yet):
 > `furnish --profile <name>` would hold the law under that profile.
 
-> *Amended 2026-12-08 (owner ruling).* One code is named instead of refused:
+> *Amended 2026-12-08 (owner ruling).* The first named exception is
 > `W_HOB_NO_LANDING` (a hob without the worktop NKBA guideline 17 asks either side;
 > `NAMED_NOT_GATED`, `src/furnish.ts`). The comparison does not count it, so the stage furnishes a
 > kitchen exactly as it would without the rule; it then tries the hob between two worktops (the
@@ -200,8 +199,14 @@ piece that cannot be placed is left out.
 > one piece past `MAX_PIECES_PER_ROOM`. Only where none lands the hob may the finished plan hold the
 > code more often than the plan did, and then only in a room whose note in `unresolved` names
 > `W_HOB_NO_LANDING`. Like `W_ROOM_MISSING_DEFINING`, which the comparison also leaves to a
-> judgement per room (`JUDGED_BY_PIECES`), it is decided room by room and always named; no other
-> code is treated this way.
+> judgement per room (`JUDGED_BY_PIECES`), it is decided room by room and always named.
+
+> *Amended 2026-12-27 (owner ruling).* The comparison allows a bed placement to
+> increase `W_BED_HEAD_AT_WINDOW` only when `finish` names that code in `unresolved` for
+> the affected room on the same storey. This exception applies to no other code or furniture.
+> The search considers the 1500 mm bed, including positions by windows, before the 900 mm
+> bed. A narrower bed might fit against solid wall. The note records the chosen placement.
+> The search order and the hob upgrade are unchanged.
 
 **8. This version furnishes rectangular rooms of single-storey plans.** A polygon or circular
 room, and every empty room of a plan with `level` blocks, is reported in `unresolved` and left
@@ -273,7 +278,7 @@ result a stage would edit again is not returned, and the source comes back untou
 | Law | Statement |
 |---|---|
 | Fixpoint | a second run changes nothing |
-| Never worse | no compile error, no new diagnostic code under the default ruleset or a universal lint profile, on any storey, no new furniture conflict (drafting-layer codes and the residential-advisory profiles excepted, see the 2026-10-24 and 2026-10-25 amendments to §7; `W_HOB_NO_LANDING` only in a room whose `unresolved` note names it, see the 2026-12-08 amendment) |
+| Never worse | no compile error, no new diagnostic code under the default ruleset or a universal lint profile, on any storey, no new furniture conflict (drafting-layer codes and the residential-advisory profiles excepted, see the 2026-10-24 and 2026-10-25 amendments to §7). The only named exceptions are `W_HOB_NO_LANDING` and `W_BED_HEAD_AT_WINDOW`. Each requires an `unresolved` note naming the code for that room on that storey (see the amendments of 2026-12-08 and 2026-12-27). |
 | Run | a use's wall fixtures sit on one wall, each touching the next |
 | Fill only | a furnished room is untouched; an all-furnished plan is a byte no-op |
 | Named | a room the run leaves empty has a note in `unresolved`, whatever left it empty (2026-10-31) |

@@ -13,7 +13,9 @@ import { PLAYGROUND_EDIT_FLAG, toBase64Url } from "archlang/share";
 // the same tables as the VS Code grammar and the playground's CodeMirror mode — so this
 // widget can never colour a keyword the parser doesn't have, or miss one it does.
 import { highlightArch } from "../arch-highlight.js";
+import { livePage } from "../live-level.js";
 import { factsText } from "../facts-text.js";
+import { editorTouched, leaveQueue, rehearse, watchSleeper, wokeUp } from "../wake-queue.js";
 
 // Only /examples passes a build-time preview alongside the source. The data belongs
 // to that page's bundle, not this shared component.
@@ -32,7 +34,13 @@ interface ExamplePreview {
 // `page` — an example's basename (`examples/<page>.arch`): the bar then links to that plan's
 // static page on the playground host, a plain `<a>` in the served bytes a crawler can follow
 // (test/playground-examples-rows.test.ts asserts every example on /examples passes one).
-const props = defineProps<{ src?: string | ExamplePreview; b64?: string; rows?: number; page?: string }>();
+const props = defineProps<{
+  src?: string | ExamplePreview;
+  b64?: string;
+  rows?: number;
+  page?: string;
+  level?: string | number;
+}>();
 const staticPage = computed(() =>
   props.page ? `https://playground.archlang.uk/examples/${encodeURIComponent(props.page)}.html` : "",
 );
@@ -54,6 +62,7 @@ const served = galleryId && typeof document !== "undefined" ? document.getElemen
 const labels = ref(example?.labels ?? served?.querySelector(".archlive-svg span")?.textContent);
 const initial = typeof props.src === "string" ? props.src : props.src?.source ?? "";
 const source = ref((props.b64 ? decodeB64(props.b64) : initial).trim());
+const shipped = source.value;
 // What the drawing is compiled from: the source, 150 ms after the last keystroke (U11), so typing
 // is the textarea's and the highlighter's alone and a compile never sits under a key. Its first
 // value is the source itself, so the server's render is unchanged.
@@ -79,11 +88,37 @@ const mounted = ref(false);
 // document load, whereas the gallery also needs to stay light on in-site navigation.
 const widget = ref<HTMLElement | null>(null);
 const plainEl = ref<HTMLElement | null>(null);
-const preview = shallowRef(example);
-let observer: IntersectionObserver | undefined;
+// Gallery previews always show the lowest storey.
+const preview = shallowRef(props.level === undefined ? example : null);
 function stopObserving(): void {
-  observer?.disconnect();
+  if (widget.value) leaveQueue(widget.value);
   document.removeEventListener("selectionchange", activate);
+}
+// Where a press on the preview's text landed, for the caret of the editor that replaces it.
+let pressedAt: number | undefined;
+function press(event: MouseEvent): void {
+  const { clientX: x, clientY: y } = event;
+  const doc = document as Document & { caretRangeFromPoint?(x: number, y: number): Range | null };
+  const caret = doc.caretPositionFromPoint?.(x, y);
+  const range = caret ? null : doc.caretRangeFromPoint?.(x, y);
+  const node = caret?.offsetNode ?? range?.startContainer;
+  // The preview is one text node, so an offset in it is an offset in the source.
+  pressedAt =
+    node?.nodeType === Node.TEXT_NODE && plainEl.value?.contains(node) ? (caret?.offset ?? range?.startOffset) : undefined;
+}
+// The facts on screen came with the page. Describing the plan only readies the analysis for an edit
+// here, so a plan that woke in idle time has it in idle time too, and an edited one needs none.
+let described = false;
+function describeShipped(): void {
+  if (!described && source.value === shipped) factsOf(shipped);
+  described = true;
+}
+/** One round of what an edit runs. */
+function practiseEdit(round: number): void {
+  // The parser remembers a source it has seen; a trailing line makes it a new one.
+  const again = shipped + "\n".repeat(round);
+  compile(again, { noCache: true });
+  factsOf(again);
 }
 function activate(event?: Event): void {
   const pane = plainEl.value;
@@ -100,12 +135,18 @@ function activate(event?: Event): void {
   stopObserving();
   const focused = document.activeElement === pane;
   const { scrollTop, scrollLeft } = pane;
+  void result.value; // its own step in idle time, and kept by the computed
   preview.value = null;
+  if (widget.value) {
+    wokeUp(widget.value, described ? [] : [describeShipped]);
+    if (source.value === shipped) rehearse(widget.value, shipped.length, practiseEdit);
+  }
   if (!initialHref) void refreshHref();
   void nextTick(() => {
     const editor = taEl.value;
     if (!editor) return;
     if (focused) editor.focus({ preventScroll: true });
+    if (focused && pressedAt !== undefined) editor.setSelectionRange(pressedAt, pressedAt);
     editor.scrollTop = scrollTop;
     editor.scrollLeft = scrollLeft;
     syncScroll();
@@ -126,14 +167,16 @@ onMounted(() => {
   }
   // Tab may have landed before Vue installed the focus listener.
   if (document.activeElement === plainEl.value || typeof IntersectionObserver === "undefined") return activate();
-  observer = new IntersectionObserver(
-    (entries) => {
-      // A fast scroll can queue multiple crossings before delivery.
-      if (entries.at(-1)?.isIntersecting) activate();
+  watchSleeper(widget.value, {
+    chars: shipped.length,
+    // The plan in hand is described at once, as an edit of it may be next.
+    wake() {
+      describeShipped();
+      activate();
     },
-    { rootMargin: "600px" },
-  );
-  observer.observe(widget.value);
+    // Reading a computed keeps its value, so activation finds the compile done.
+    steps: () => [() => void result.value, () => activate()],
+  });
 });
 onBeforeUnmount(stopObserving);
 
@@ -144,6 +187,7 @@ const rendered = ref(false);
 const result = computed(() =>
   compile(compiled.value, rendered.value ? { noCache: true, theme: THEMES.rendered } : { noCache: true }),
 );
+const selectedPage = computed(() => livePage(result.value, result.value.pages, props.level));
 // The last drawing that compiled, and its facts (U10): a typing error keeps it on screen, dimmed
 // (`is-stale`), and says what is wrong in the strip under it, as the playground and the embed do,
 // so the widget never changes height under the reader.
@@ -152,16 +196,22 @@ function factsOf(src: string): string | null {
     // No `noCache`: `describe()` takes `DescribeOptions` (plugins/world/tolerance) and
     // has no result cache to bypass — it re-derives from `parse()`, whose memo is keyed
     // on the source text. The option was an ignored excess property (caught by vue-tsc).
-    const t = describe(src).totals;
+    const summary = describe(src);
+    const t = livePage(summary, summary.levels, props.level)?.totals;
     return t ? factsText(t) : null;
   } catch {
     return null;
   }
 }
+// A gallery preview's facts were computed from this very source at build time.
+const shippedFacts = preview.value ? factsText(preview.value.totals) : null;
+const compiledFacts = computed(() =>
+  shippedFacts !== null && compiled.value === shipped ? shippedFacts : factsOf(compiled.value),
+);
 const good = computed(() =>
-  preview.value || result.value.errors.length
+  preview.value || result.value.errors.length || !selectedPage.value
     ? null
-    : { svg: result.value.svg, facts: factsOf(compiled.value), rendered: rendered.value },
+    : { svg: selectedPage.value.svg, facts: compiledFacts.value, rendered: rendered.value },
 );
 // One last good drawing per colour scheme. A drawing of the other scheme is never INLINED in its
 // place (the rendered SVG would redefine `id="poche"` and restyle every other widget); when the
@@ -200,7 +250,13 @@ const renderedSrc = computed(() => (rendered.value && svg.value ? svgDataUri(svg
 /** The first error, as the CLI prints it: `E_CODE message line:col`. */
 const errorMsg = computed(() => {
   const e = result.value.errors[0];
-  if (!e) return "";
+  if (!e) {
+    if (selectedPage.value) return "";
+    if (props.level === "") return "level= needs a whole storey number, for example level=2";
+    return result.value.pages?.length
+      ? `Level ${String(props.level).slice(0, 32)} is not a storey of this plan`
+      : "This plan has no level blocks to select from";
+  }
   const code = result.value.diagnostics.find((d) => d.severity === "error")?.code;
   const at = e.line !== undefined ? ` ${e.line}:${e.col ?? 1}` : "";
   return `${code ? `${code} ` : ""}${e.message}${at}`;
@@ -273,6 +329,13 @@ const initialHref = example?.href
   ? `${example.href}&${PLAYGROUND_EDIT_FLAG}`
   : served?.querySelector(".archlive-open")?.getAttribute("href");
 const openHref = ref(initialHref ?? srcUrl());
+// Apply the selection to every kind of edit link, including the synchronous one
+// shown before compression completes. Leave the plan encoder independent of the view.
+const editHref = computed(() => {
+  const n = Number(props.level);
+  const valid = Number.isSafeInteger(n) && String(n) === String(props.level);
+  return valid ? `${openHref.value}&level=${n}` : openHref.value;
+});
 let hrefTimer: ReturnType<typeof setTimeout> | undefined;
 let hrefTicket = 0;
 async function refreshHref(): Promise<void> {
@@ -310,7 +373,7 @@ onBeforeUnmount(() => clearTimeout(hrefTimer));
       <!-- One scrollable, searchable text block with no JS. The live editor uses
            the same font, row count and padding when it comes into view. -->
       <div v-if="preview" class="archlive-code">
-        <pre ref="plainEl" class="archlive-plain" tabindex="0" :style="{ '--rows': rows ?? 12 }"><code>{{ source }}</code></pre>
+        <pre ref="plainEl" class="archlive-plain" tabindex="0" @mousedown="press" :style="{ '--rows': rows ?? 12 }"><code>{{ source }}</code></pre>
       </div>
       <div v-else class="archlive-code">
         <!-- The colour layer. aria-hidden because the textarea beside it exposes the
@@ -326,6 +389,9 @@ onBeforeUnmount(() => clearTimeout(hrefTimer));
           spellcheck="false"
           aria-label="ArchLang source (editable)"
           @scroll="syncScroll"
+          @focus="editorTouched"
+          @keydown="editorTouched"
+          @input="editorTouched"
         ></textarea>
       </div>
     </div>
@@ -377,7 +443,7 @@ onBeforeUnmount(() => clearTimeout(hrefTimer));
           <!-- `plan-open`: a control, not a prose link, so doc-pages.css's prose-link rules leave it be. -->
           <a
             class="archlive-open plan-open"
-            :href="openHref"
+            :href="editHref"
             target="_blank"
             rel="noopener"
             @pointerenter="refreshHref"

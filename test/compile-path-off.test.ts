@@ -32,6 +32,7 @@ const SPLIT: ReadonlyArray<readonly [off: string, on: string | null]> = [
   ["src/elements/furniture-frame.ts", "src/elements/furniture.ts"],
   ["src/fixture-backing.ts", "src/fixture-orientation.ts"],
   ["src/fixtures-catalog-facts.ts", "src/fixtures-catalog.ts"],
+  ["src/geometry/swing-overlap.ts", "src/geometry/swing-pair.ts"],
   ["src/geometry/dim-side.ts", "src/geometry.ts"],
   ["src/geometry/door-rects.ts", "src/geometry/rect.ts"],
   ["src/geometry/polygon-extra.ts", "src/geometry/polygon.ts"],
@@ -52,7 +53,9 @@ const SPLIT: ReadonlyArray<readonly [off: string, on: string | null]> = [
   ["src/lint/shaft-climbs.ts", "src/lint/shaft-neighbours.ts"],
   ["src/lint/storey-allowance.ts", null],
   ["src/resolve-plan.ts", null],
-  ["src/terrain-above.ts", "src/terrain.ts"],
+  ["src/terrain-above.ts", "src/terrain-diagnostics.ts"],
+  ["src/scene-copy.ts", "src/scene-memo.ts"],
+  ["src/lint/passing-climbs.ts", "src/lint/shaft-neighbours.ts"],
 ];
 
 /** What the full `compile()` reads for a view or an overlay that `compileWithoutErrorCard` drops (`src/compile-memo.ts`):
@@ -72,6 +75,13 @@ const FULL_COMPILE_ONLY = [
   ...CIRCULATION_ONLY,
   // The checks of a plugin's results: the playground hands no plugins (RM9.598).
   "src/plugin-shape-check.ts",
+  "src/cursor-reads.ts",
+  // What measures a plan's keeps, which move nothing: the playground hands it in (RM9.627).
+  "src/keep-measure.ts",
+  "src/keep-naming.ts",
+  "src/keep-clear.ts",
+  // The site reader checks the survey and measures the ground (RM9.662).
+  "src/terrain.ts",
   // What only an accessible drawing's caption reads (RM9.510).
   "src/analyze/edge-cover.ts",
   "src/describe/caption.ts",
@@ -96,6 +106,7 @@ const FULL_COMPILE_ONLY = [
   "src/num-format-ratio.ts",
   "src/elements/fixture-families.ts",
   "src/elements/roof-dormer-exterior.ts",
+  "src/roof-support.ts",
   "src/vertical-entry.ts",
   "src/vocabulary-match.ts",
   "src/wall-join.ts",

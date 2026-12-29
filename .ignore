@@ -32,7 +32,9 @@ docs/showcase.md
 docs/showcase.json
 src/error-catalog-fixes.ts
 src/error-catalog-fixes-intent.ts
+src/expectation-targets.ts
 packages/mcp/capabilities.md
+packages/mcp/src/playground-libs.json
 packages/mcp-worker/http-contract.openapi.json
 .claude/hooks/generated-artifacts.json
 test/INDEX.md
@@ -41,7 +43,8 @@ docs/agents/module-map.md
 docs/agents/workspace-seams.md
 playground/worker/plan-names.ts
 grammars/archlang.gbnf
-schemas/*.schema.json
+schemas/plan.schema.json
+schemas/intent.schema.json
 editors/archlang.tmLanguage.json
 playground/src/arch-language.js
 docs-site/.vitepress/theme/arch-highlight.js

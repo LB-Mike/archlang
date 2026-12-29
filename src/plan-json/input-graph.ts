@@ -1,5 +1,5 @@
 /** Interior-door adjacency shared by describe(), planToJson() and checkGraph(). */
-import { DEFAULT_TOL, EXTERIOR_NODE, type AccessGraph } from "../analyze.js";
+import { DEFAULT_TOL, type AccessGraph } from "../analyze.js";
 import { buildDoorAccessGraph } from "../analyze/access-graph.js";
 import type { RDoor, ROpening, RRoom } from "../ir.js";
 
@@ -23,14 +23,13 @@ export function buildInputGraph(
   for (const e of access.edges) {
     if (e.ambiguous) continue;
     const [a, b] = e.between;
-    if (a === EXTERIOR_NODE || b === EXTERIOR_NODE || a === "" || b === "") continue;
+    if (e.exterior || a === "" || b === "") continue;
     if (!adj.has(a) || !adj.has(b)) continue;
     adj.get(a)!.add(b);
     adj.get(b)!.add(a);
   }
-  const out: Record<string, string[]> = {};
-  for (const id of order) {
-    out[id] = [...adj.get(id)!].sort((x, y) => (rank.get(x) ?? 0) - (rank.get(y) ?? 0));
-  }
-  return out;
+  // Define own data properties even for a room named `__proto__`.
+  return Object.fromEntries(
+    order.map((id) => [id, [...adj.get(id)!].sort((x, y) => (rank.get(x) ?? 0) - (rank.get(y) ?? 0))]),
+  );
 }

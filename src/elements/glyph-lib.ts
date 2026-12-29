@@ -60,7 +60,16 @@
 
 import type { Point } from "../ast.js";
 import { rectRing } from "../geometry/polygon.js";
-import { type Arc, type ArcOpeningSpan, arcOpeningSpan, arcPieces, spanArc } from "../geometry/arc.js";
+import {
+  type Arc,
+  type ArcOpeningSpan,
+  arcOpeningSpan,
+  arcPieces,
+  type JambForm,
+  jambHalf,
+  jambsFit,
+  spanArc,
+} from "../geometry/arc.js";
 import { offCurve } from "../geometry.js";
 import { MODEL_RANGE_MM } from "../num-format.js";
 import type { LineWeight, PathEdge, PathLoop, RenderSizes, SceneNode, ScenePrim } from "../scene.js";
@@ -151,6 +160,9 @@ export interface GlyphCtx {
    * shape; several loops draw as ONE node (holes by opposite winding, fill-rule nonzero).
    */
   path(loops: PathLoop | readonly PathLoop[], fill: string, weight?: GlyphWeight): void;
+  /** Axis-aligned detail strokes, in the same point order as seg. */
+  horizontal(y: number, x0: number, x1: number, dashed?: boolean): void;
+  vertical(x: number, y0: number, y1: number, dashed?: boolean): void;
   /** A single straight segment. `dashed` names the line type AND its dash pattern. */
   seg(a: Point, b: Point, weight?: GlyphWeight, dashed?: boolean): void;
   /**
@@ -338,6 +350,14 @@ export function glyphCtx(theme: Theme, sizes: RenderSizes, material?: FamilyMate
         paint: { fill, stroke: tone(weight), width: width(weight) },
         lineWeight: weight,
       });
+    },
+
+    horizontal(y, x0, x1, dashed) {
+      this.seg({ x: x0, y }, { x: x1, y }, "extraThin", dashed);
+    },
+
+    vertical(x, y0, y1, dashed) {
+      this.seg({ x, y: y0 }, { x, y: y1 }, "extraThin", dashed);
     },
 
     seg(a, b, weight = "thin", dashed = false) {
@@ -602,14 +622,14 @@ export function arcPrims(arc: Arc): Extract<ScenePrim, { t: "arc" }>[] {
 
 /**
  * The annular sector an opening on a curved wall spans ({@link arcOpeningSpan}), between radii
- * `r0` and `r1` about the wall's centre: along `r0` from jamb to jamb, radially across, back
- * along `r1`, radially home. The jambs are the span's own (the cut's), so a cover drawn with it
- * fills the cut exactly. The ASCII backend reads this shape (arc edges, one line, arc edges, one
+ * `r0` and `r1` about the wall's centre: along `r0` from jamb to jamb, across, back
+ * along `r1`, then home. The jambs are the span's own (the cut's), so a cover drawn with it
+ * fills a single-arc cut. Wall lowering supplies compound covers from the joined cut. The ASCII backend reads this shape (arc edges, one line, arc edges, one
  * line) to carve the opening along its centreline.
  */
-export function spanSectorLoop(span: ArcOpeningSpan, r0: number, r1: number): PathLoop {
+export function spanSectorLoop(span: ArcOpeningSpan, r0: number, r1: number, span1 = span): PathLoop {
   const out = spanArc(span, r0);
-  const back = spanArc(span, r1, true);
+  const back = spanArc(span1, r1, true);
   return {
     start: out.a,
     edges: [...arcEdges(out), { t: "line", to: back.a }, ...arcEdges(back), { t: "line", to: out.a }],
@@ -621,11 +641,17 @@ export function spanSectorLoop(span: ArcOpeningSpan, r0: number, r1: number): Pa
  * wall's half-extent ({@link spanSectorLoop}), where a straight wall's is its rectangle. Null on a
  * straight host, and where the joinery makes no annular cut (`openingCut`, `src/geometry/band.ts`).
  */
-export function openingCover(seg: { arc?: Arc; thickness: number }, at: Point, width: number): ScenePrim | null {
+export function openingCover(
+  seg: { arc?: Arc; thickness: number },
+  at: Point,
+  width: number,
+  jambs?: JambForm,
+): ScenePrim | null {
   const arc = seg.arc;
   const h = seg.thickness / 2;
-  if (!arc || !(arc.r > h) || offCurve(seg, at)) return null;
-  return { t: "path", loops: [spanSectorLoop(arcOpeningSpan(arc, at, width), arc.r + h, arc.r - h)] };
+  if (!arc || !(arc.r > h) || offCurve(seg, at) || !jambsFit(arc, width, seg.thickness, jambs)) return null;
+  const on = (rho: number) => arcOpeningSpan(arc, at, width, jambHalf(arc, width, jambs, rho));
+  return { t: "path", loops: [spanSectorLoop(on(arc.r + h), arc.r + h, arc.r - h, on(arc.r - h))] };
 }
 
 /**
@@ -814,6 +840,57 @@ export interface ChairSpot {
   readonly w: number;
   readonly vis: number;
   readonly tuck: number;
+}
+
+/** The chair-zone band of a seated table, as a fraction of the footprint's short side. */
+export const CHAIR_BAND = 0.22;
+
+/** The spacing of a seated table's chairs along a side, in chair-zone bands. */
+const CHAIR_PITCH = 2.2;
+
+/**
+ * The fraction of a dining chair's depth that is tucked under the table top. Only the part in
+ * front of the table edge is drawn, so a seat meets the top instead of floating beside it.
+ */
+const CHAIR_TUCK = 0.3;
+
+/** Long sides first, then one chair at either end. Only the cap differs between dining and meeting tables. */
+export function tableChairs(r: Rect, maxPerSide: 4 | 6): ChairSpot[] {
+  const band = shortSide(r) * CHAIR_BAND;
+  const top = insetRectXY(r, band, band);
+  const horizontal = r.w >= r.h;
+  const runLen = horizontal ? top.w : top.h;
+  const perSide = clampCount(runLen / (CHAIR_PITCH * band), 1, maxPerSide);
+  const cw = band * 0.9;
+  const vis = band * (1 - CHAIR_TUCK); // a chair is a band deep; this much shows
+  // Every chair is placed by its centre's OFFSET from the footprint centre, and counterpart
+  // chairs get exactly negated or swapped offsets: `along(n−1−i)` is `−along(i)` exactly (an
+  // integer numerator negates), and the two sides of the table share one `±(half + vis/2)`. So
+  // a mirror, a half-turn and — on a square — a quarter-turn carry each chair onto a chair
+  // built from the very same numbers, not onto one that took a different rounding path.
+  const C = centerOf(r);
+  const out = (half: number): number => half + vis / 2;
+  const along = (i: number): number => (runLen * (2 * i + 1 - perSide)) / (2 * perSide);
+  const spots: ChairSpot[] = [];
+  const at = (off: Point, back: SeatBack): void => void spots.push({ c: C, off, back, w: cw, vis, tuck: CHAIR_TUCK });
+  for (let i = 0; i < perSide; i++) {
+    const u = along(i);
+    if (horizontal) {
+      at({ x: u, y: -out(top.h / 2) }, "top");
+      at({ x: u, y: out(top.h / 2) }, "bottom");
+    } else {
+      at({ x: -out(top.w / 2), y: u }, "left");
+      at({ x: out(top.w / 2), y: u }, "right");
+    }
+  }
+  if (horizontal) {
+    at({ x: -out(top.w / 2), y: 0 }, "left");
+    at({ x: out(top.w / 2), y: 0 }, "right");
+  } else {
+    at({ x: 0, y: -out(top.h / 2) }, "top");
+    at({ x: 0, y: out(top.h / 2) }, "bottom");
+  }
+  return spots;
 }
 
 /** Draw each chair of a layout, in its order, with {@link chairAt}. */

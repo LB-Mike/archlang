@@ -8,7 +8,8 @@
 import { readFileSync, existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { resolve as resolvePath, dirname, isAbsolute, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { formatDiagnostic, EXPORT_FORMATS, planFromJson, buildManifest, ERROR_CATALOG } from "../index.js";
+import { diagnosticFormatter, expectationExample } from "../diagnostics-format.js";
+import { EXPORT_FORMATS, planFromJson, buildManifest, ERROR_CATALOG } from "../index.js";
 import { diagnosticFix } from "../catalog-fix.js";
 import type { Diagnostic, World, ExportFormat, ManifestCommand, ManifestFlag, ViewName, Theme } from "../index.js";
 import type { WorldRefusal } from "../world.js";
@@ -111,6 +112,8 @@ export interface Args {
   force?: boolean;
   profile?: string;
   strict?: boolean;
+  /** Omit matched warnings from the listing, after all verdicts have been computed. */
+  hideExpected?: boolean;
   /** `--rules`: (lint) print the effective ruleset with each number's provenance, lint nothing. */
   rules?: boolean;
   /** `-j/--jobs`: max concurrent renders for `batch`. */
@@ -215,7 +218,7 @@ export interface Args {
   theme?: string;
   /** `--import-root <dir>`: the directory an `import` may read from (default: the working directory). */
   importRoot?: string;
-  /** `--template <name>`: (new) the shipped plan to write; `""` when no value follows the flag. */
+  /** `--template <name>`: (new) the shipped plan to write. */
   template?: string;
   /** `--list`: (new) print the template names instead of writing one. */
   listTemplates?: boolean;
@@ -223,10 +226,14 @@ export interface Args {
   checkUpdates?: boolean;
   /** `--help`/`-h`: print the command's help instead of running it (handled in `runCli`). */
   help?: boolean;
+  /** First malformed value, kept even if a later occurrence would overwrite it. Help still wins. */
+  valueError?: string;
   /** Value-taking flags given more than once (the last value stands): `edit` refuses them. */
   repeatedFlags?: string[];
-  /** Tokens that look like flags but this command does not accept — `main` exits 3 on any. */
+  /** Rejected tokens, including the `--flag=` marker for an empty number. */
   unknownFlags?: string[];
+  /** First actual unknown option for spelling suggestions, excluding empty-number markers. */
+  firstUnknownFlag?: string;
 }
 
 /** How a flag token is parsed: which {@link Args} field it fills, and with what. */
@@ -235,9 +242,6 @@ export interface FlagSpec {
   kind: "string" | "number" | "boolean";
   /** A command that reads this flag differently (`context --level starter` vs `describe --level 2`). */
   perCommand?: Record<string, { key: keyof Args; kind: "string" | "number" | "boolean" }>;
-  /** A string flag whose missing value is "", never undefined, so the command refuses it instead of
-   * reading the flag as absent (`context --for` must not fall back to printing the full bundle). */
-  valueRequired?: true;
   /** A string flag that may be given more than once: each value joins the earlier ones as a
    * comma list (`--overlay headroom --overlay woflv` is `--overlay headroom,woflv`). */
   repeatable?: true;
@@ -275,7 +279,7 @@ export const FLAG_KEYS: Record<string, FlagSpec> = {
   "--at": { key: "at", kind: "number" },
   "--charset": { key: "charset", kind: "string" },
   "--profile": { key: "profile", kind: "string" },
-  "--overlay": { key: "overlay", kind: "string", valueRequired: true, repeatable: true },
+  "--overlay": { key: "overlay", kind: "string", repeatable: true },
   "--old": { key: "old", kind: "string" },
   "--via": { key: "via", kind: "string" },
   "--room": { key: "room", kind: "string" },
@@ -286,7 +290,7 @@ export const FLAG_KEYS: Record<string, FlagSpec> = {
   "--code": { key: "code", kind: "string" },
   "--severity": { key: "severity", kind: "string" },
   "--section": { key: "section", kind: "string" },
-  "--for": { key: "contextFor", kind: "string", valueRequired: true },
+  "--for": { key: "contextFor", kind: "string" },
   "--set": { key: "set", kind: "string" },
   "--against": { key: "against", kind: "string" },
   "--lock": { key: "lock", kind: "string" },
@@ -323,10 +327,11 @@ export const FLAG_KEYS: Record<string, FlagSpec> = {
   "--accessible": { key: "accessible", kind: "boolean" },
   "--acc-id-prefix": { key: "accIdPrefix", kind: "string" },
   "--annotate": { key: "annotate", kind: "boolean" },
+  "--hide-expected": { key: "hideExpected", kind: "boolean" },
   "--strict": { key: "strict", kind: "boolean" },
   "--fail-on-warning": { key: "strict", kind: "boolean" },
   "--rules": { key: "rules", kind: "boolean" },
-  "--template": { key: "template", kind: "string", valueRequired: true },
+  "--template": { key: "template", kind: "string" },
   "--list": { key: "listTemplates", kind: "boolean" },
   "--check-updates": { key: "checkUpdates", kind: "boolean" },
 };
@@ -345,6 +350,38 @@ const GLOBAL_FLAG_NAMES: readonly string[] = flagNames(buildManifest("0.0.0").gl
 export function allowedFlags(command: ManifestCommand): string[] {
   const names = [...new Set([...flagNames(command.flags), ...GLOBAL_FLAG_NAMES, ...HELP_FLAGS])];
   return names.flatMap((n) => [n, ...Object.keys(FLAG_KEYS[n]?.forms?.[command.name] ?? {}).map((w) => `${n}=${w}`)]);
+}
+
+/** A separate option-looking word stays an option. Show how to pass it literally instead. */
+function missingValue(name: string, next: string | undefined, command?: ManifestCommand): string {
+  const reason = name === "--overlay" ? "--overlay needs a name" : `${name} needs a value`;
+  if (next === undefined) return reason;
+  const flag = name.startsWith("--") ? name : command?.flags.find((f) => f.alias === name)?.flag;
+  if (!flag) return reason;
+  // Keep the example short and avoid suggesting a shell command with unquoted metacharacters.
+  const example = /^[\w./-]{1,80}$/.test(next) ? next : "-name";
+  return `${reason}. Write \`${flag}=${example}\` for a value that starts with \`-\``;
+}
+
+/** Render options are shared by several commands. Transform's decimal --scale is a separate key. */
+function invalidValue(key: keyof Args, name: string, raw: string, value: string | number): string | undefined {
+  if (typeof value === "string") {
+    if (key === "charset" && raw !== "ascii" && raw !== "unicode")
+      return `${name} needs ascii or unicode, got "${displayName(raw)}"`;
+    // An empty path or filter can silently skip a check or hide its diagnostics.
+    if (
+      raw === "" &&
+      ["o", "graph", "intent", "brief", "against", "section", "facts", "select", "room", "zone", "code"].includes(key)
+    )
+      return `${name} needs a value`;
+    if (raw === "" && key === "template") return `--template needs a name (\`${CLI_NAME} new --list\` prints them all)`;
+    return undefined;
+  }
+  if ((key === "width" || key === "scale") && (!Number.isFinite(value) || value <= 0))
+    return `${name} needs a finite positive number, got "${displayName(raw)}"`;
+  if ((key === "jobs" || key === "cols") && (!Number.isInteger(value) || value <= 0))
+    return `${name} needs a positive integer, got "${displayName(raw)}"`;
+  return undefined;
 }
 
 /**
@@ -381,34 +418,44 @@ export function parseArgs(argv: string[], command?: ManifestCommand): Args {
     if (spec && (!allowed || allowed.has(name)) && !(eq > 0 && spec.kind === "boolean")) {
       if (spec.kind === "boolean") bag[spec.key] = true;
       else {
-        const raw = eq > 0 ? a.slice(eq + 1) : argv[++i];
-        // `--level=` and `--level ""`: `Number("")` is 0, which would write storey 0 unasked.
-        if (spec.kind === "number" && raw?.trim() === "") {
-          res.unknownFlags = [...(res.unknownFlags ?? []), `${name}=`];
+        // Look ahead before consuming: leave options (including --help) to the next
+        // iteration. A stream, a negative number or an explicit --out=--name is a value.
+        const raw = eq > 0 ? a.slice(eq + 1) : argv[i + 1];
+        if (raw === undefined || (eq < 0 && raw !== "-" && raw.startsWith("-") && Number.isNaN(Number(raw)))) {
+          // A trailing --for already has a dedicated exit-3 response with the available topics.
+          if (raw === undefined && spec.key === "contextFor") res.contextFor = "";
+          else {
+            res.valueError ??= missingValue(name, raw, command);
+            // Direct command callers also check for an own property (e.g. --expected-hash).
+            bag[spec.key] = undefined;
+          }
           continue;
         }
-        // A per-command or value-required string flag with no value after it is "", never
-        // undefined: the command can then refuse it (`context --level` and `context --for` must
-        // not fall back to printing the full bundle).
-        const refusable = spec !== base || base?.valueRequired === true;
+        if (eq < 0) i++;
+        // `--level=` and `--level ""`: `Number("")` is 0, which would write storey 0 unasked.
+        if (spec.kind === "number" && raw.trim() === "") {
+          res.valueError ??= `${name} needs a value`;
+          res.unknownFlags ??= [];
+          res.unknownFlags.push(`${name}=`);
+          continue;
+        }
+        const value = spec.kind === "number" ? Number(raw) : raw;
+        res.valueError ??= invalidValue(spec.key, name, raw, value);
         const prev = base?.repeatable === true ? bag[spec.key] : undefined;
-        if (base?.repeatable !== true && Object.hasOwn(bag, spec.key))
-          res.repeatedFlags = [...(res.repeatedFlags ?? []), name];
-        bag[spec.key] =
-          spec.kind === "number"
-            ? Number(raw)
-            : typeof prev === "string"
-              ? `${prev},${raw ?? ""}`
-              : refusable
-                ? (raw ?? "")
-                : raw;
+        if (base?.repeatable !== true && Object.hasOwn(bag, spec.key)) {
+          res.repeatedFlags ??= [];
+          res.repeatedFlags.push(name);
+        }
+        bag[spec.key] = typeof prev === "string" ? `${prev},${raw}` : value;
       }
       continue;
     }
     // A `-`-leading token that isn't a flag this command takes is an error, never a
     // filename. Bare `-` stays the stdin sentinel. No value is consumed for it.
     if (a !== "-" && a.startsWith("-")) {
-      res.unknownFlags = [...(res.unknownFlags ?? []), a];
+      res.unknownFlags ??= [];
+      res.unknownFlags.push(a);
+      res.firstUnknownFlag ??= a;
     } else res._.push(a);
   }
   return res;
@@ -604,11 +651,28 @@ function catalogFixLine(d: Diagnostic): string {
   return fix ? `\n  = fix: ${fix}` : "";
 }
 
-/** Print diagnostics as framed snippets to stderr (unless quiet), each followed by
- *  the error catalog's `fix` line when the code has one. */
-export function emitDiagnosticsHuman(io: CliIo, source: string, diags: Diagnostic[], quiet?: boolean): void {
-  if (quiet) return;
-  for (const d of diags) io.stderr.write(`${formatDiagnostic(source, d)}${catalogFixLine(d)}\n\n`);
+/** Print snippets and catalog fixes. Collect at most one pasteable example for lint's footer. */
+export function emitDiagnosticsHuman(
+  io: CliIo,
+  source: string,
+  diags: Diagnostic[],
+  quiet?: boolean,
+  suggestExpectation = false,
+): string | undefined {
+  if (quiet || !diags.length) return;
+  const format = diagnosticFormatter(source);
+  let example: string | undefined;
+  for (const d of diags) {
+    io.stderr.write(`${format(d)}${catalogFixLine(d)}\n\n`);
+    if (suggestExpectation && d.severity === "warning" && !d.expectation && d.code)
+      example ??= expectationExample(d.code, d);
+  }
+  return example;
+}
+
+/** Count even a zero so a caller can tell that the display option took effect. */
+export function emitHiddenExpected(io: CliIo, count: number | undefined): void {
+  if (count !== undefined) io.stderr.write(`${count} expected warning${count === 1 ? "" : "s"} hidden.\n`);
 }
 
 export const hasErrors = (diags: Diagnostic[]): boolean => diags.some((d) => d.severity === "error");
@@ -681,6 +745,16 @@ export function stdoutMultiPage(io: CliIo, command: string, levels: readonly num
     `\`-o -\` streams a single drawing, but this plan has ${levels.length} levels (${levels.join(", ")}) and renders one file per level — ` +
       `add \`--level <n>\` to stream one storey, or give \`-o <file>\` to write <stem>.L<level> files`,
   );
+}
+
+/** How many candidates a usage error may echo before it stops being bounded itself. */
+const ECHO_CAP = 20;
+
+/** `a, b, c, … (+N more)` — an error message that lists options must stay small. */
+export function echoList(items: readonly (string | number)[]): string {
+  const shown = items.slice(0, ECHO_CAP);
+  const more = items.length - shown.length;
+  return `${shown.join(", ")}${more > 0 ? `, … (+${more} more)` : ""}`;
 }
 
 /** The exit-3 usage error for a `--level <n>` that the plan does not declare. */
@@ -937,7 +1011,7 @@ export function refuseCombineLevels(io: CliIo, args: Args, format: Format, comma
   );
 }
 
-/** Normalize the `--charset` flag to the text backend's union (unknown → unicode). */
+/** Default an omitted `--charset` to Unicode after argument validation. */
 export const asciiCharset = (args: Args): "unicode" | "ascii" => (args.charset === "ascii" ? "ascii" : "unicode");
 
 export function usageError(io: CliIo, msg: string): number {
@@ -966,10 +1040,11 @@ export function usageErrorFor(io: CliIo, command: string, msg: string): number {
  * exactly what the self-describing CLI surface exists to prevent.
  */
 export function stdoutJsonConflict(io: CliIo, command: string): number {
+  const remedy = command === "repair" ? "drop --json or omit -o" : "drop --json or give `-o <file>`";
   return usageErrorFor(
     io,
     command,
-    "`-o -` (stream to stdout) conflicts with --json (the JSON envelope owns stdout) — drop --json or give `-o <file>`",
+    `\`-o -\` (stream to stdout) conflicts with --json (the JSON envelope owns stdout) — ${remedy}`,
   );
 }
 
@@ -1050,7 +1125,7 @@ export function writeBack(o: {
     const path = resolvePath(o.target);
     if (existsSync(path)) {
       try {
-        writeOutput(`${path}.bak`, readFileSync(path, "utf8"));
+        writeOutput(`${path}.bak`, readFileSync(path));
         backup = `${o.target}.bak`;
       } catch (e) {
         return { code: ioError(o.io, (e as Error).message, o.args.json) };

@@ -207,7 +207,8 @@ Try a change through the CLI rather than by looking at SVG:
 ## Quality gates
 
 **Before you open a PR**, run `npm run check:quick`: Biome, the typecheck the change needs, the
-generated-file drift check and the nearest tests, on the files you changed. After a `docs/*.md` or
+generated-file drift check, the nearest tests and [offline tool checks](docs/testing.md#offline-tool-checks)
+that fit the local budgets. After a `docs/*.md` or
 `docs-site/` edit, also run `npm run docs:build` (the test suite never compiles the site).
 
 CI runs everything else on the PR: the full suite, the drift check, every workspace's typecheck,
@@ -259,6 +260,8 @@ values live in the brand token block (byte-identical in `playground/src/styles/t
 - **An element for your own program** needs no fork and no pull request: pass it to
   `compile(source, { plugins })`. [`tools/extend-without-fork/`](tools/extend-without-fork/) has a
   complete example.
+- **A program that reads a plan** can use the [receiver examples](tools/receiver/). They compare
+  two recorded npm releases offline and show how to check the objects and units a program receives.
 - **A new language form** ships with a byte-identity test: plans that do not use it render,
   describe and lint exactly as before.
 - **The compiler stays pure**: no I/O, clock, randomness or Node APIs in `src/` outside the CLI, and

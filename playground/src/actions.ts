@@ -7,11 +7,12 @@
  */
 import type { Scene } from "archlang";
 import { compile } from "./compiler.js";
+import { KEEP_MEASURES } from "./keep-measures-core.js";
 import { copyText, TextNotReady } from "./copy-text.js";
 import { worldFor } from "./lib-world.js";
-import { siteKeepsNow } from "./site-keeps.js";
+import { siteKeepsNow, terrainUnchecked } from "./site-keeps.js";
 import { exampleNameFor } from "./examples.js";
-import { buildChatPrompt, buildLlmPrompt, CHAT_HOSTS, type ChatHost, chatHostUrl, isChatHost } from "./llm-prompt.js";
+import { buildChatPrompt, CHAT_HOSTS, type ChatHost, chatHostUrl, isChatHost } from "./llm-prompt.js";
 import { createShortLink, encodeSrc, set3dFlag, shareableHref, updateHash } from "./share-write.js";
 import { closeMenu as closeMenuAnimated } from "./menu-motion.js";
 import { COPY_FAILED, type FlashOpts, undoable } from "./notice-core.js";
@@ -85,8 +86,8 @@ interface ActionsCtx {
   getSource: () => string;
   loadSource: (src: string, refit?: boolean) => void;
   flash: (msg: string, opts?: FlashOpts) => void;
-  /** The export-clean SVG (annotations stripped); empty when nothing is rendered. */
-  getCleanSvg: () => string;
+  /** Export-clean SVG, empty if there is no drawing, undefined if exports are blocked (notice shown). */
+  getCleanSvg: () => string | undefined;
   getScene: () => Scene | null | undefined;
   /**
    * The storey currently previewed, or `null` for a single-storey plan. Every export
@@ -201,7 +202,11 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
   // Format (idempotent, comment-preserving) — rewrite the source in place.
   els.formatBtn?.addEventListener("click", () =>
     onPress("Format", (core, src) => {
-      const out = core.format(src);
+      const { formatted: out, refusal, diagnostics } = core.format(src, { checked: true });
+      if (refusal) {
+        flash(refusal === "readback" ? diagnostics[0]!.message : "Fix the syntax errors before formatting.");
+        return;
+      }
       if (out === src) {
         flash("Already formatted");
         return;
@@ -376,17 +381,19 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
   /**
    * The full paste-ready prompt (source + facts + diagnostics) for the current plan: the text, or,
    * while `describe()`, or the fix texts of a plan with diagnostics, are not in yet, a promise of it.
-   * Either way it is the plan as it is now.
+   * A survey that could not be checked cannot supply a complete prompt.
    */
-  function llmPrompt(): string | Promise<string> {
+  function llmPrompt(): string | Promise<string> | undefined {
     const source = getSource();
     // A plan that imports reads the bundled library modules (libs.ts, card SR8.2), as its render did.
     const world = worldFor(source);
-    const { diagnostics } = compile(source, world, siteKeepsNow());
-    const prompt = ({ describe }: Describes, texts: FixText | undefined) =>
-      buildLlmPrompt({
+    const site = siteKeepsNow();
+    const { diagnostics, ast } = compile(source, world, site, undefined, KEEP_MEASURES);
+    if (terrainUnchecked(ast, site)) return undefined;
+    const prompt = ({ describe, llmPromptText }: Describes, texts: FixText | undefined) =>
+      llmPromptText({
         source,
-        facts: describe(source, world, siteKeepsNow()),
+        facts: describe(source, world, site),
         diagnostics: texts ? (diagnostics ?? []).map((d) => texts.diagnosticToJson(source, d)) : [],
       });
     const core = getCore();
@@ -405,6 +412,10 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
   async function copyPrompt(): Promise<boolean> {
     try {
       const prompt = llmPrompt();
+      if (prompt === undefined) {
+        flash("Couldn't copy the prompt because terrain checks did not load. Reload the page to try again.");
+        return false;
+      }
       const copied = copyText(prompt);
       if (typeof prompt === "string") await copied;
       else {
@@ -571,14 +582,13 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
    * plan the 3D package refuses says why, in the status on the stage, as the 3D view does.
    */
   let glbBusy = false;
-  async function downloadGlb() {
+  async function downloadGlb(source: string) {
     glbBusy = true;
     const buttons = els.downloadBtns.filter((b) => b.dataset.download === "glb");
     for (const b of buttons) b.setAttribute("aria-busy", "true");
     try {
       await preparing("GLB", async () => {
         const [plan3d, writer] = await loadGlbExport();
-        const source = getSource();
         await writer.downloadPlanGlb(plan3d, source, worldFor(source).world);
       });
     } finally {
@@ -602,12 +612,12 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
     // One GLB at a time: a double click writes one file.
     if (format === "glb" && glbBusy) return;
     const clean = getCleanSvg();
-    // A GLB is built from the source, not from the drawing.
-    if (!clean && format !== "glb") return;
+    // A GLB needs no SVG, but the same export block applies. Take the source before the writer loads.
+    if (clean === undefined || (!clean && format !== "glb")) return;
     const level = getLevel();
     try {
       if (format === "glb") {
-        await downloadGlb();
+        await downloadGlb(getSource());
       } else if (format === "svg") {
         saveBlob(new Blob([clean], { type: "image/svg+xml" }), "svg", level);
       } else if (format === "dxf") {

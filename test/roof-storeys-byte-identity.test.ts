@@ -31,6 +31,7 @@
  * A digest here moving is a finding to explain before it is a diff to re-measure.
  */
 
+import { withoutExpect } from "./helpers/without-expect.js";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe as suite, expect, it } from "vitest";
@@ -220,10 +221,12 @@ const BASELINE: [string, string][] = WHOLE.rows([
   ["inline:slope-reassigned-after-roof", "8ad06fdabb16d1baed81561d579c39c587e371c5607bf7a4427d4466d55a4f9a"],
   ["inline:slope-called-after-roof", "b6fa7ba4895953097cf59afe2b48756f208a8413dea8b05afcef2546c12c640e"],
   // roof status (was 8361f0c7): its `E_PARSE.expected` gains `status`, a new roof clause; taking it back out of every `expected` gives 8361f0c7
-  ["inline:slope-after-flat", "360232154bc5bf752d7ea5d8f75dadc345b12fac78c26362dd47549cfe2d8472"],
+  // AF12b (was 36023215, now 8551e2d5): `expect` can start a plan statement here. Removing it from `E_PARSE.expected` restores the old digest.
+  ["inline:slope-after-flat", "8551e2d55a3867d5de6474f0b0d608ad9ad1d403929c6bbc8f7a32004f17b2e8"],
   // roof status (was 6600d7fe): its `E_PARSE.expected` gains `status`, a new roof clause; taking it back out of every `expected` gives 6600d7fe
-  ["inline:malformed-after-ceiling", "e7179989e5fa480cb902079ba30a5cc0d52eff632375dd0dc4fca753a6bd3489"],
-  ["inline:placed-gable-turned", "6c5015c500c4b801c1426bc1b796618329941c0e9e7573effe8512a98ac0146a"],
+  // AF12b (was e7179989, now 4a412f48): `expect` can start a plan statement here. Removing it from `E_PARSE.expected` restores the old digest.
+  ["inline:malformed-after-ceiling", "4a412f4873733a657980a55c2540476616141d356651f2666172136ca37bb5da"],
+  ["inline:placed-gable-turned", "1c0367cca055ee0809dffc86fb3db4f30a96f1b8c7696e4230aaee0528a2fdb2"],
   ["inline:collar-edge-snap", "279d0bef3c0fff1ef0a561e5cff29f528c69fcecab6683fe40114ae8ff9e5186"],
   ["inline:attic-before", "bfd36afc58af85d4f182540a28ec674956000752ab619d069792c67a447c0a22"],
   ["inline:attic-flat-2000", "bfd36afc58af85d4f182540a28ec674956000752ab619d069792c67a447c0a22"],
@@ -267,10 +270,12 @@ const CLEAR_HEIGHT_ROWS: [string, string][] = CLEAR_HEIGHT.rows([
   // RM9.588: "1.00 m" leaves the gap over "Nook" for a leader (was 1abaf425; putting the old SVG back gives it). RM9.201: the label moves, lines broken at a name (was bf4fffe5)
   ["inline:slope-called-after-roof", "d123f52f6a5f2015b1aac56bbe90ae5cc330568156ecb2ea8c797e4f887c8eae"],
   // roof status (was e66b2017): its `E_PARSE.expected` gains `status`, a new roof clause; taking it back out of every `expected` gives e66b2017
-  ["inline:slope-after-flat", "f3d6b6bf1dd392cdfc4bab5d217882406378591a9b98747adc09cbf165152053"],
+  // AF12b (was f3d6b6bf, now 98d27bb4): `expect` can start a plan statement here. Removing it from `E_PARSE.expected` restores the old digest.
+  ["inline:slope-after-flat", "98d27bb4ce3916a6e4f7f32cfbdccea7381b2c27711e9bd7f40467912aeb865c"],
   // roof status (was f397ed28): its `E_PARSE.expected` gains `status`, a new roof clause; taking it back out of every `expected` gives f397ed28
-  ["inline:malformed-after-ceiling", "4b3d2561ab741be44ee4791303cbb484f03d47b823df5608e77cfe07202352cd"],
-  ["inline:placed-gable-turned", "ccee6c2519012f1dc9d6721a9717f9781770b6a31fa95be511ada337e1202c2b"],
+  // AF12b (was 4b3d2561, now fe1d7079): `expect` can start a plan statement here. Removing it from `E_PARSE.expected` restores the old digest.
+  ["inline:malformed-after-ceiling", "fe1d70797dde4913282cde5033f4d2d7c29b9f902960d4c21ec06ea4b13951ea"],
+  ["inline:placed-gable-turned", "b8a03213438822627cd26ec6751632c4df980e36458037c67ef1ca174ac1ed1d"],
   ["inline:collar-edge-snap", "64e0cf0a06f47710add1dcc33dbc56dd469bfdefff8d4f3911cf8ee4ffede702"],
   ["inline:attic-before", "289376508fbb058bcae479f9dc85cb4b03457249f3810a46d0f299cc32bc1c41"],
   ["inline:attic-flat-2000", "2425329125fbfe2d4fe87e0e59cf7a0c3517a04f60fb6521988b351567ffd137"],
@@ -302,17 +307,20 @@ const CLEAR_HEIGHT_ROWS: [string, string][] = CLEAR_HEIGHT.rows([
   ["inline:woflv-escalator", "df2b57e94615a43defca3b1c6114314286d2133484331f54229eaf25ec7a4102"],
   ["inline:woflv-sliver", "08b474ca7c6c5acfc1213599f4c0942c1adbcff464f6bfb22a6496521d5d1289"],
   // RM9.201: a line broken at a text (was ce2428a9)
-  ["inline:woflv-l-stair", "df4d40a250d48db74f7949177748ad3390b8d20c67fa5f968bbeaa67800cd9a0"],
+  // RM9.667: round deducted stamps once (was df4d40a2).
+  ["inline:woflv-l-stair", "be59f35f8aded736fea60d33bd69aa9daeee114ab93f14b14c008bc1f22d1ba5"],
   ["inline:woflv-column-in-wall", "a1077b2b119b8366364ae0b51b0f51c360ad87dc5b550b5ef5194dcf0b3a8217"],
   ["inline:woflv-column-in-partition", "ba782b6739577caf55b979c71710646f973b48830b78d499d79eb77fcb42890c"],
   ["inline:woflv-stair-in-partition", "393296c375715f8702b6025f5e25269b4f8031185530a157f9b0174288c8ab06"],
   ["inline:woflv-column-on-floor", "6b9b22fe1a7dcdf7d17cd488b3405141bc4772cff1c30f96c9d2068ed31da378"],
   // RM9.201: lines and ridge broken at texts, spent reads named (was 91c9eeb6)
-  ["inline:woflv-pile-400", "692c13ae941d6f3ae9ead0be59f80687cb7213f24d6f6619f665fb56ce60b636"],
+  // RM9.651: the 9.15 and 9.45 m² outlines print as 9.2 and 9.5 (was 692c13ae).
+  ["inline:woflv-pile-400", "ff3b36e5a60ae3c28c6ed78e05bb1288c74af95697ccd537d2b14fdcd0a945b6"],
   // RM9.201: lines and ridge broken at texts, spent reads named (was 58d9f07b)
-  ["inline:woflv-pile-720", "9e912f1d8ac0cbc48f72648f13f830fe50bb939dac85b0d01c17cf11dd0131da"],
-  // RM9.516: a default sill is marked `sill_default` (was 2a8e5e4b). RM9.201: a short 2.00 m line gets its label (was 9e1ef036)
-  ["inline:woflv-turning-stair-roof", "efb7cfef0648ca88bb1b90733164fe12fd82bbf782218c82a277f37ccdc45919"],
+  // RM9.651: the 9.15, 9.45, 10.65 and 10.95 m² outlines round up at tenths (was 9e912f1d).
+  ["inline:woflv-pile-720", "8a5488c4d2dcd8f32a37773965e92bb022410b51ce1cdb2a702f880401591d5b"],
+  // RM9.621: the wall-thickness figures leave the floor for one line of words, and the height line is no longer broken round a figure (was efb7cfef). RM9.516: a default sill is marked `sill_default` (was 2a8e5e4b). RM9.201: a short 2.00 m line gets its label (was 9e1ef036)
+  ["inline:woflv-turning-stair-roof", "64bd65a12a287046979c52ef3d3bc6c3002deac13f5b977931608a698a3394da"],
   "inline:stairs-attic",
 ]);
 
@@ -355,12 +363,26 @@ const planedOrRefused = (name: string): boolean => {
 };
 
 suite("a roof carried across storeys — the byte-identity law", () => {
+  it.each([
+    ["inline:slope-after-flat", "360232154bc5bf752d7ea5d8f75dadc345b12fac78c26362dd47549cfe2d8472"],
+    ["inline:malformed-after-ceiling", "e7179989e5fa480cb902079ba30a5cc0d52eff632375dd0dc4fca753a6bd3489"],
+  ])("%s: restores the pre-expect digest for default output", (name, was) => {
+    expect(defaultDigest(withoutExpect(API), ROWS.get(name)!.src, worldOf(name))).toBe(was);
+  });
+
+  it.each([
+    ["inline:slope-after-flat", "f3d6b6bf1dd392cdfc4bab5d217882406378591a9b98747adc09cbf165152053"],
+    ["inline:malformed-after-ceiling", "4b3d2561ab741be44ee4791303cbb484f03d47b823df5608e77cfe07202352cd"],
+  ])("%s: restores the pre-expect digest for clear height", (name, was) => {
+    expect(clearHeightDigest(withoutExpect(API), ROWS.get(name)!.src, worldOf(name))).toBe(was);
+  });
+
   it("the table and the rows are the same set", () => {
     expect(BASELINE.map(([name]) => name)).toEqual([...ROWS.keys()]);
   });
 
   it("pins every roof plane except the gable with flues, plus the original refusals", () => {
-    expect(allRows.size).toBe(615); // ST.4: a stair that ends on winders, no roof (was 614); RM9.376: two appliance pairs (was 610)
+    expect(allRows.size).toBe(617); // RM9.347 adds two plans without roofs (was 615). ST.4: a stair that ends on winders, no roof (was 614); RM9.376: two appliance pairs (was 610)
     const due = [...allRows.keys()].filter(planedOrRefused);
     expect(CLEAR_HEIGHT_ROWS.map(([name]) => name)).toEqual(due.filter((name) => name !== GABLE));
     expect(due.filter((name) => !CLEAR.has(name))).toEqual([GABLE]);

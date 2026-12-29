@@ -18,16 +18,20 @@ import {
   statSync,
   symlinkSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+// @ts-expect-error — a zero-dep .mjs script with no type declarations.
+import { noteReading, stamp } from "../scripts/dist-fresh.mjs";
 import {
   ALWAYS_GUARDS,
   ALWAYS_MAX_SECS,
   alwaysGuards,
+  assetNote,
   BUDGET_PICKS,
   BUDGET_SCALES,
   budgetMisses,
@@ -61,6 +65,7 @@ import {
   planTests,
   playgroundNodeMissing,
   nodeMeets,
+  SAMPLE_SECS,
   scannedTrees,
   scanningGuards,
   stemRank,
@@ -78,22 +83,30 @@ import {
   // @ts-expect-error — a zero-dep .mjs script with no type declarations.
 } from "../scripts/gate-select.mjs";
 // @ts-expect-error — a zero-dep .mjs script with no type declarations.
-import { nearestTests } from "../scripts/nearest-tests.mjs";
+import { gitPaths, nearestTests, selectionInputs } from "../scripts/nearest-tests.mjs";
 import { digestFiles, EXCLUDED, readTree } from "../scripts/digest-preview/select.js";
 import { EXTS as SURFACE_EXTS } from "../scripts/gen-surface.js";
 import { INDEX_PATHSPECS } from "../scripts/gen-test-index.js";
+import { sha256 } from "./helpers/digest.js";
+import { withTmpDir } from "./helpers/tmp.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const tracked = (): string[] =>
-  execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: ROOT, encoding: "utf8" })
-    .split("\n")
-    .map((f) => f.trim().replace(/\\/g, "/"))
-    .filter(Boolean);
+// Only the real checkout is immutable across cases. Temporary trees get fresh selections after edits.
+let files: string[];
+let inputs: ReturnType<typeof selectionInputs>;
+beforeAll(() => {
+  files = gitPaths(ROOT, "ls-files", "-z", "--cached", "--others", "--exclude-standard");
+  inputs = selectionInputs(ROOT, files);
+});
+const nearest = (changed: string[]) => nearestTests(ROOT, changed, [], inputs);
 type Pick = { file: string; secs?: number; why?: string; rule?: string };
 const files_ = (l: Pick[]): string[] => l.map((g) => g.file);
 
 describe("driftWanted", () => {
-  const artifacts = generatedArtifacts(ROOT);
+  let artifacts: Set<string>;
+  beforeAll(() => {
+    artifacts = generatedArtifacts(ROOT);
+  });
 
   it("runs for any change outside a test folder", () => {
     expect(driftWanted(["src/lint.ts"], artifacts)).toBe(true);
@@ -139,7 +152,10 @@ describe("driftWanted", () => {
 });
 
 describe("missingBuild", () => {
-  const dir = mkdtempSync(join(tmpdir(), "missing-build-"));
+  let dir: string;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "missing-build-"));
+  });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
   it("names each exported type entry that is not on disk, once", () => {
@@ -203,6 +219,40 @@ const gitIn =
       cwd: dir,
       stdio: "pipe",
     });
+
+type SlowRow = { file: string; test: string; ms: number; limit?: number };
+/**
+ * Stand-ins for `npx` and `npm` in the repository `dir`: each logs its call and exits as `fails` says, 0 by default. A
+ * gate run in a temporary repository that gets as far as a step needs them: with no `node_modules` there, the real
+ * `npx` installs whatever package has the tool's name from the registry.
+ */
+function standIns(dir: string, fails: Record<string, number> = {}, slow: SlowRow[] | null = []) {
+  const bin = join(dir, ".git", "bin");
+  mkdirSync(bin);
+  const log = join(dir, ".git", "calls.log");
+  writeFileSync(
+    join(bin, "tool.mjs"),
+    `import { appendFileSync, writeFileSync } from "node:fs";\nconst args = process.argv.slice(2).join(" ");\n` +
+      `appendFileSync(${JSON.stringify(log)}, args + "\\n");\n` +
+      // vitest's own report, as `--only` reads it back.
+      `const at = (k) => process.argv.filter((a) => a.startsWith(k)).map((a) => a.slice(k.length).replaceAll('"', ""));\n` +
+      `const [report] = at("--outputFile.json=");\n` +
+      `if (report) writeFileSync(report, JSON.stringify({ testResults: at("test/").map((f) => ({ name: process.cwd() + "/test/" + f })) }));\n` +
+      // What the gate's own reporter leaves (scripts/slow-tests-reporter.mjs).
+      `const slowOut = process.env.SLOW_TESTS_OUT;\n` +
+      `if (slowOut && ${slow !== null}) writeFileSync(slowOut, ${JSON.stringify(JSON.stringify(slow))});\n` +
+      `for (const [k, v] of Object.entries(${JSON.stringify(fails)})) if (args.includes(k)) process.exit(v);\n`,
+  );
+  for (const t of ["npx", "npm"]) {
+    writeFileSync(join(bin, t), `#!/bin/sh\nexec "${process.execPath}" "${join(bin, "tool.mjs")}" ${t} "$@"\n`, {
+      mode: 0o755,
+    });
+    writeFileSync(join(bin, `${t}.cmd`), `@"${process.execPath}" "${join(bin, "tool.mjs")}" ${t} %*\r\n`);
+  }
+  const path = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  const env: NodeJS.ProcessEnv = { ...process.env, [path]: `${bin}${delimiter}${process.env[path]}` };
+  return { env, calls: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []) };
+}
 
 describe("check-quick.mjs refuses to run inside an uncommitted merge", () => {
   it.each(["merge", "squash", "missing guards"])(
@@ -353,12 +403,14 @@ describe("check-quick.mjs refuses in a second what used to fail after minutes (R
     git("add", "-A");
     git("commit", "-q", "-m", "base");
     git("switch", "-q", "-c", "mine");
+    const { env, calls } = standIns(dir);
     const run = (...args: string[]) =>
       spawnSync(process.execPath, [join(dir, "scripts", "check-quick.mjs"), ...args, "--base", "main"], {
         cwd: dir,
         encoding: "utf8",
+        env,
       });
-    return { dir, git, write, run };
+    return { dir, git, write, run, calls };
   };
 
   it("refuses a staged page over its cap and names the separate untracked file in the same run", () => {
@@ -557,6 +609,229 @@ describe("check-quick.mjs refuses in a second what used to fail after minutes (R
     }
   }, 30_000);
 
+  it("a dist/ built from another src/: refuses before any step and names the one command (RM9.629)", () => {
+    const { dir, git, write, run, calls } = repo();
+    const flags = ["--base", "HEAD", "--no-drift", "--no-tests"];
+    /** The calls the run made, after checking that it was let through and passed. */
+    const passes = (first: string) => {
+      const before = calls().length;
+      const r = run(...flags);
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      expect(r.stdout.slice(r.stdout.indexOf("▶")).split("\n")[0]).toBe(`▶ ${first}`);
+      expect(r.stderr).not.toContain("dist/");
+      return calls().slice(before);
+    };
+    const refuses = () => {
+      const before = calls().length;
+      const r = run(...flags);
+      expect(r.status, r.stdout).toBe(2);
+      expect(r.stderr).toContain("dist/ was built from another src/");
+      expect(r.stderr).toContain("Run `npm run build` first");
+      expect(r.stdout).not.toContain("▶");
+      expect(calls().slice(before)).toEqual([]);
+      expect(run(...flags, "--list").status).toBe(0);
+    };
+    const dev = "npx tsc -p tsconfig.dev.json --noEmit";
+    try {
+      write("package.json", JSON.stringify({ workspaces: ["pkg"], exports: { ".": { types: "./dist/index.d.ts" } } }));
+      write("pkg/package.json", "{}\n");
+      write("src/a.ts", "export const a = 1;\n");
+      write("dist/index.d.ts", "export {};\n");
+      write(".gitignore", "dist\n");
+      git("add", "-A");
+      git("commit", "-q", "-m", "a core");
+      // No record yet: a source newer than the build says "behind".
+      utimesSync(join(dir, "dist/index.d.ts"), 1000, 1000);
+
+      // Changes whose typecheck reads no build go on whatever dist/ holds: a page (no step), then src/ alone.
+      write("docs/a.md", "a\n");
+      git("add", "-A");
+      const page = run(...flags);
+      expect(page.status, page.stderr).toBe(0);
+      expect(page.stdout).toContain("check:quick passed");
+      write("src/a.ts", "export const a = 2;\n");
+      expect(passes("biome (1 files)")).toContain("npx tsc --noEmit");
+
+      // A script, then a workspace: each typecheck reads the core through dist/.
+      write("scripts/x.mjs", "export const x = 1;\n");
+      git("add", "-A");
+      refuses();
+      // What `npm run build` leaves: the record of this source.
+      const build = () => {
+        noteReading(dir);
+        stamp(dir);
+      };
+      build();
+      expect(passes("biome (2 files)")).toContain(dev);
+      git("commit", "-qam", "a script");
+      write("src/a.ts", "export const a = 3;\n");
+      write("pkg/b.ts", "export const b = 1;\n");
+      git("add", "-A");
+      refuses();
+      build();
+      expect(passes("biome (2 files)")).toContain("npm -w pkg run typecheck");
+      // An edit after the build is another source again, and undoing it is not.
+      write("src/a.ts", "export const a = 4;\n");
+      refuses();
+      write("src/a.ts", "export const a = 3;\n");
+      passes("biome (2 files)");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("runs ignore-generators beyond the cap for additions and rename destinations, even outside scanner roots", () => {
+    const { dir, git, write, run } = repo();
+    try {
+      const guard = "test/ignore-generators.test.ts";
+      write(guard, "");
+      write("old.json", "{}");
+      git("add", "-A");
+      git("commit", "-q", "-m", "guard and existing file");
+      const picks = () => {
+        const result = run("--base", "HEAD", "--list", "--max", "0");
+        expect(result.status, result.stderr).toBe(0);
+        return result.stdout.split("\n").filter((line) => line.includes(`+ ${guard} `));
+      };
+      write("old.json", "[]");
+      expect(picks()).toEqual([]);
+      write("schemas/手写.json", "{}");
+      git("add", "-A");
+      expect(picks()).toEqual([expect.stringContaining("schemas/手写.json")]);
+      git("commit", "-q", "-m", "schema");
+      git("mv", "old.json", "another.json");
+      expect(picks()).toEqual([expect.stringContaining("another.json")]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("ranks importers of deleted and renamed files, never a deleted test or a replaced module", () => {
+    const { dir, git, write, run } = repo();
+    try {
+      write("src/old.ts", "export {};");
+      write("src/旧文件.ts", "export {};");
+      write("src/live.ts", "export {};");
+      write("src/helper.ts", 'import "./旧文件.js";');
+      write("test/direct.test.ts", 'import "../src/old.js";');
+      write("test/indirect.test.ts", 'import "../src/helper.js";');
+      write("test/other.test.ts", 'import "../src/live.js";');
+      write("test/deleted.test.ts", 'import "../src/old.js";');
+      write("test/data.test.ts", 'read("old-data.txt");');
+      write("old-data.txt", "data");
+      git("add", "-A");
+      git("commit", "-q", "-m", "inputs");
+      git("mv", "src/old.ts", "src/new.ts");
+      git("rm", "-q", "src/旧文件.ts", "old-data.txt");
+      git("commit", "-q", "-m", "rename and delete");
+      unlinkSync(join(dir, "test/deleted.test.ts"));
+      const listed = run("--base", "HEAD~1", "--list");
+      expect(listed.status, listed.stderr).toBe(0);
+      expect(listed.stdout).toContain("test/direct.test.ts");
+      expect(listed.stdout).toContain("test/indirect.test.ts");
+      expect(listed.stdout).toContain("test/data.test.ts");
+      expect(listed.stdout).not.toContain("test/deleted.test.ts");
+      expect(listed.stdout).not.toContain("test/other.test.ts");
+      const deleted = ["src/old.ts", "src/旧文件.ts", "old-data.txt", "test/deleted.test.ts"];
+      expect(nearestTests(dir, [], deleted)).toEqual([
+        "test/data.test.ts",
+        "test/direct.test.ts",
+        "test/indirect.test.ts",
+      ]);
+      expect(nearestTests(dir, [])).toEqual([]); // Non-gate callers see only their own inputs.
+      // A live replacement wins even when a missing .ts was the old resolution.
+      write("src/old.mjs", "export {};");
+      expect(nearestTests(dir, [], ["src/old.ts"])).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("omits a branch-only tool suite deleted without staging the deletion", () => {
+    const { dir, git, write, run } = repo();
+    try {
+      const suite = "test/tools-楼梯.test.ts";
+      write("tools/楼梯/check.mjs", "");
+      write(suite, 'import "../tools/楼梯/check.mjs";');
+      git("add", "tools", suite);
+      git("commit", "-qm", "new tool");
+      unlinkSync(join(dir, suite));
+
+      const listed = run("--list");
+      expect(listed.status, listed.stderr).toBe(0);
+      expect(listed.stdout).toContain("offline tool checks: 0 selected, 0 skipped (unrelated), 0 left to CI");
+      expect(listed.stdout).not.toContain(suite);
+      expect(listed.stdout).not.toContain("without Python");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("keeps following live fixtures after an unstaged deletion of a branch-only example", () => {
+    const { dir, git, write, run } = repo();
+    try {
+      const missing = "tools/remodel/new.arch";
+      const live = "tools/remodel/live.arch";
+      write("test/tools-remodel.test.ts", 'read("new.arch"); read("cases.json");');
+      write("tools/remodel/check.py", "");
+      write("tools/remodel/cases.json", '["live.arch"]');
+      write(live, "before");
+      git("add", "tools", "test");
+      git("commit", "-qm", "tool with nested fixtures");
+      write(missing, "new");
+      git("add", missing);
+      git("commit", "-qm", "new example");
+      unlinkSync(join(dir, missing));
+      write(live, "after");
+
+      const listed = run("--list", "--base", "HEAD~1");
+      expect(listed.status, listed.stderr).toBe(0);
+      expect(listed.stdout).toContain("offline tool checks: 1 selected");
+      expect(listed.stdout).toContain(`test/tools-remodel.test.ts (tools/remodel/check.py for ${live}`);
+      expect(listed.stdout).toContain("skips locally without Python");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("uses the gate's chosen base for live edits and deletions with two best merge bases", () => {
+    const { dir, git, write, run } = repo();
+    try {
+      write("src/removed.ts", "export {};");
+      write("test/uses.test.ts", 'import "../src/removed.js";');
+      write("with space.txt", "data");
+      write("test/data.test.ts", 'read("with space.txt");');
+      git("add", "-A");
+      git("commit", "-qm", "shared inputs");
+      // Each branch merged the other's first commit, independently.
+      git("branch", "peer");
+      git("commit", "--allow-empty", "-qm", "left");
+      const left = git("rev-parse", "HEAD").toString().trim();
+      git("switch", "-q", "peer");
+      git("commit", "--allow-empty", "-qm", "right");
+      const right = git("rev-parse", "HEAD").toString().trim();
+      git("merge", "--no-ff", "-qm", "right then left", left);
+      git("switch", "-q", "mine");
+      git("merge", "--no-ff", "-qm", "left then right", right);
+      const bases = git("merge-base", "--all", "HEAD", "peer").toString().trim().split(/\r?\n/);
+      expect(bases.sort()).toEqual([left, right].sort());
+
+      write("with space.txt", "changed");
+      const live = run("--list", "--base", "peer");
+      expect(live.status, live.stderr).toBe(0);
+      expect(live.stdout).toContain("test/data.test.ts");
+      expect(live.stdout).not.toContain("test/uses.test.ts");
+      git("rm", "-q", "-f", "with space.txt");
+      unlinkSync(join(dir, "src/removed.ts"));
+      const removed = run("--list", "--base", "peer");
+      expect(removed.status, removed.stderr).toBe(0);
+      expect(removed.stdout).toContain("test/uses.test.ts");
+      expect(removed.stdout).toContain("test/data.test.ts");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it("a merged train head: the branch's own test stays under --max 1, and the plan names the --base to use", () => {
     const { dir, git, write, run } = repo();
     try {
@@ -585,7 +860,7 @@ describe("check-quick.mjs refuses in a second what used to fail after minutes (R
 
 describe("check-quick.mjs runs every step and reports the failures together (RM9.573)", () => {
   /** The gate over a tiny repository with stand-ins for `npx` and `npm`: each logs its call and exits as told. */
-  const rig = (fails: Record<string, number>, slow: { file: string; test: string; ms: number }[] | null = []) => {
+  const rig = (fails: Record<string, number>, slow: SlowRow[] | null = []) => {
     const dir = mkdtempSync(join(tmpdir(), "check-quick-all-"));
     copyGate(dir);
     const git = gitIn(dir);
@@ -597,38 +872,14 @@ describe("check-quick.mjs runs every step and reports the failures together (RM9
     mkdirSync(join(dir, "test"), { recursive: true });
     writeFileSync(join(dir, "test", "mine.test.ts"), "export {};\n");
     git("add", "-A");
-    const bin = join(dir, ".git", "bin");
-    mkdirSync(bin);
-    const log = join(dir, ".git", "calls.log");
-    writeFileSync(
-      join(bin, "tool.mjs"),
-      `import { appendFileSync, writeFileSync } from "node:fs";\nconst args = process.argv.slice(2).join(" ");\n` +
-        `appendFileSync(${JSON.stringify(log)}, args + "\\n");\n` +
-        // vitest's own report, as `--only` reads it back.
-        `const at = (k) => process.argv.filter((a) => a.startsWith(k)).map((a) => a.slice(k.length).replaceAll('"', ""));\n` +
-        `const [report] = at("--outputFile.json=");\n` +
-        `if (report) writeFileSync(report, JSON.stringify({ testResults: at("test/").map((f) => ({ name: process.cwd() + "/test/" + f })) }));\n` +
-        // What the gate's own reporter leaves (scripts/slow-tests-reporter.mjs).
-        `const slowOut = process.env.SLOW_TESTS_OUT;\n` +
-        `if (slowOut && ${slow !== null}) writeFileSync(slowOut, ${JSON.stringify(JSON.stringify(slow))});\n` +
-        `for (const [k, v] of Object.entries(${JSON.stringify(fails)})) if (args.includes(k)) process.exit(v);\n`,
-    );
-    for (const t of ["npx", "npm"]) {
-      writeFileSync(join(bin, t), `#!/bin/sh\nexec "${process.execPath}" "${join(bin, "tool.mjs")}" ${t} "$@"\n`, {
-        mode: 0o755,
-      });
-      writeFileSync(join(bin, `${t}.cmd`), `@"${process.execPath}" "${join(bin, "tool.mjs")}" ${t} %*\r\n`);
-    }
-    const path = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
-    const env = { ...process.env, [path]: `${bin}${delimiter}${process.env[path]}` };
+    const { env, calls } = standIns(dir, fails, slow);
     const run = (...args: string[]) => {
       const r = spawnSync(process.execPath, [join(dir, "scripts", "check-quick.mjs"), ...args], {
         cwd: dir,
         encoding: "utf8",
         env,
       });
-      const calls = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
-      return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls };
+      return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls: calls() };
     };
     return { dir, run };
   };
@@ -743,6 +994,8 @@ describe("check-quick.mjs runs every step and reports the failures together (RM9
       expect(r.status, r.stderr).toBe(1);
       expect(r.stderr).toContain("✗ size:embed");
       expect(r.stderr).toContain("a raise is the owner's");
+      expect(r.stderr).toContain("chunk and marker");
+      expect(r.stderr).toContain("load it on demand");
       expect(r.stdout).not.toContain("check:quick passed");
 
       // Another version of a package builds another `dist/` from the same source.
@@ -813,6 +1066,20 @@ describe("check-quick.mjs runs every step and reports the failures together (RM9
     }
   }, 60_000);
 
+  it("a test of the branch's near the limit it was given fails the gate, another's does not (RM9.629)", () => {
+    const row = (file: string) => ({ file, test: `near in ${file}`, ms: 18_900, limit: 30_000 });
+    const { dir, run } = rig({}, [row("test/mine.test.ts"), row("test/agent-text-hygiene.test.ts")]);
+    try {
+      const r = run("--base", "main", "--no-drift");
+      expect(r.status, r.stderr).toBe(1);
+      const end = r.stderr.slice(r.stderr.indexOf("steps failed"));
+      expect(end).toContain("near in test/mine.test.ts (18.9 s of its 30 s limit, 63 %)");
+      expect(r.stderr).not.toContain("near in test/agent-text-hygiene.test.ts");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it("a test run that leaves no word on its slow tests is no pass (RM9.591)", () => {
     const { dir, run } = rig({}, null);
     try {
@@ -874,13 +1141,42 @@ describe("check-quick.mjs runs every step and reports the failures together (RM9
 });
 
 describe("check-quick.mjs --only under the real vitest (RM9.573)", () => {
+  // A nested worktree can run this suite on an ancestor's Vitest. The scratch repo can
+  // only link the worktree's own install, or npx may fetch a different major version.
+  const runner = process.platform === "win32" ? "vitest.cmd" : "vitest";
+  function localModules(root: string): string {
+    const modules = join(root, "node_modules");
+    const bin = join(modules, ".bin", runner);
+    if (!statSync(bin, { throwIfNoEntry: false })?.isFile()) {
+      const links = linkedModules(root);
+      const warning = links.length ? "Remove only the node_modules links before installing. " : "";
+      throw new Error(
+        `Missing local Vitest at ${bin}. ${warning}Run \`npm ci\` in this worktree (${root}) before check:quick.`,
+      );
+    }
+    return modules;
+  }
+
+  it("requires the worktree's own Vitest even when its parent has one", async () => {
+    await withTmpDir((parent) => {
+      const root = join(parent, "worktree");
+      mkdirSync(root);
+      mkdirSync(join(parent, "node_modules", ".bin"), { recursive: true });
+      writeFileSync(join(parent, "node_modules", ".bin", runner), "");
+      expect(() => localModules(root)).toThrow(/Missing local Vitest.*npm ci.*worktree/);
+      mkdirSync(join(root, "node_modules"));
+      expect(() => localModules(root)).toThrow(/npm ci/);
+    });
+  });
+
   it("runs the file you named and not one whose path holds its path; a file it did not foresee is an error", () => {
+    const modules = localModules(ROOT);
     // `given` is the path the system hands out, on a Windows runner with an 8.3 short name in it (`RUNNER~1`).
     const given = mkdtempSync(join(tmpdir(), "check-quick-only-real-"));
     const dir = realpathSync.native(given);
     try {
       copyGate(dir);
-      symlinkSync(join(ROOT, "node_modules"), join(dir, "node_modules"), "junction");
+      symlinkSync(modules, join(dir, "node_modules"), "junction");
       const put = (f: string, text = "") => {
         mkdirSync(dirname(join(dir, f)), { recursive: true });
         writeFileSync(join(dir, f), text);
@@ -1029,8 +1325,6 @@ describe("treeGuards: the scanners no import reaches", () => {
   it("pins the ceiling on files: raising it is the owner's call, so a change must be deliberate", () => {
     expect(TREE_MAX_FILES).toBe(36);
   });
-
-  const files = tracked();
 
   it("finds a scan in a helper and leaves unrelated paths out of the source scan", () => {
     const scripts = files_(treeGuards(ROOT, ["scripts/gen-doors.ts"], files));
@@ -1183,6 +1477,14 @@ describe("treeGuards: the scanners no import reaches", () => {
       expect(names(treeGuards(dir, ["src/x.ts"], all(), 3, 100))).toEqual(["a", "b", "c"]);
     });
 
+    it("keeps a dedicated scanner ahead of a free wider scan at the file ceiling", () => {
+      const pair = ["test/wide.test.ts", "test/f.test.ts"] as const;
+      const take = (secs: number) =>
+        names(treeGuards(dir, ["src/x.ts"], pair, 1, secs, { [pair[0]]: 0.9, [pair[1]]: 1 }));
+      expect(take(1)).toEqual(["f"]);
+      expect(take(0.9)).toEqual(["wide"]);
+    });
+
     it("costs a scanner with no record at a small default, not at infinity", () => {
       const got = treeGuards(dir, ["src/x.ts"], ["test/h.test.ts"]) as Pick[];
       expect(got.map((g) => g.secs)).toEqual([0.5]);
@@ -1198,8 +1500,6 @@ describe("treeGuards: the scanners no import reaches", () => {
 });
 
 describe("namedTests", () => {
-  const files = tracked();
-
   it("a rule module wakes the test named after it", () => {
     expect(files_(namedTests(["src/lint/rules/room-contents.ts"], files))).toContain("test/lint-room-contents.test.ts");
   });
@@ -1278,25 +1578,33 @@ describe("handTests: the expectations written by hand (RM9.573)", () => {
   });
 
   describe("on a temp tree", () => {
-    const dir = mkdtempSync(join(tmpdir(), "gate-hand-"));
+    let dir: string;
     afterAll(() => rmSync(dir, { recursive: true, force: true }));
-    mkdirSync(join(dir, "test"));
+    const pathOf = (name: string) => `test/${name}.test.ts`;
     const put = (name: string, text = "expect(1).toBe(1);") => {
-      const f = `test/${name}.test.ts`;
+      const f = pathOf(name);
       writeFileSync(join(dir, f), text);
       return f;
     };
-    // Written so this file does not read as a snapshot test itself.
-    const matcher = ["toMatch", "Snapshot"].join("");
-    const doors = put("doors");
-    const corner = put("door-corner");
-    const lint = put("lint-door");
-    const roof = put("roof");
-    const far = put("door-far");
-    const pinned = put("lint-door-pinned", `expect(h).toBe("${"a".repeat(64)}");`);
-    const snap = put("caption-page", `expect(svg).${matcher}();`);
-    const inline = put("words", `expect(() => f()).${matcher.replace("Match", "ThrowErrorMatchingInline")}();`);
+    const doors = pathOf("doors");
+    const corner = pathOf("door-corner");
+    const lint = pathOf("lint-door");
+    const roof = pathOf("roof");
+    const far = pathOf("door-far");
+    const pinned = pathOf("lint-door-pinned");
+    const snap = pathOf("caption-page");
+    const inline = pathOf("words");
     const all = [doors, corner, lint, roof, far, pinned, snap, inline];
+    beforeAll(() => {
+      dir = mkdtempSync(join(tmpdir(), "gate-hand-"));
+      mkdirSync(join(dir, "test"));
+      for (const f of [doors, corner, lint, roof, far]) writeFileSync(join(dir, f), "expect(1).toBe(1);");
+      // Written so this file does not read as a snapshot test itself.
+      const matcher = ["toMatch", "Snapshot"].join("");
+      writeFileSync(join(dir, pinned), `expect(h).toBe("${"a".repeat(64)}");`);
+      writeFileSync(join(dir, snap), `expect(svg).${matcher}();`);
+      writeFileSync(join(dir, inline), `expect(() => f()).${matcher.replace("Match", "ThrowErrorMatchingInline")}();`);
+    });
     const reached = all.filter((f) => f !== far);
     const secs = { [doors]: 9, [corner]: 5, [lint]: 1, [roof]: 2, [snap]: 1, [inline]: 2 };
     const hand = (changed: string[], related = reached): Hand[] => handTests(dir, changed, all, related, secs);
@@ -1420,15 +1728,20 @@ describe("handTests: the expectations written by hand (RM9.573)", () => {
   });
 
   const planOf = (changed: string[]) => {
-    const p = planTests({ ROOT, changed, files: tracked(), related: nearestTests(ROOT, changed) });
-    return p as { picked: string[]; unrun: Hand[] };
+    const p = planTests({ ROOT, changed, files, related: nearest(changed), inputs });
+    return p as { picked: string[]; unrun: Hand[]; unrunSamples: Pick[] };
   };
   /** A real change that went red outside the session: `run` are in the plan, `said` at least named as not run. */
-  it.each<[string, string[], { run: string[]; said?: string[] }]>([
+  it.each<[string, string[], { run: string[]; said?: string[] | RegExp }]>([
     [
       "#2405",
       ["src/elements/door.ts", "src/elements/window.ts", "src/elements/opening.ts", "src/fixable-codes.ts"],
       { run: ["test/doors.test.ts", "test/window-opening-fix-charge.test.ts", "test/fixable-codes.test.ts"] },
+    ],
+    [
+      "a families law helper",
+      ["test/helpers/new-families-law.ts"],
+      { run: ["test/new-families-byte-identity.test.ts"] },
     ],
     // The six a reviewer found by reading on 2026-12-25.
     ["a new import in ir.ts", ["src/ir.ts"], { run: ["test/compile-path-intent.test.ts"] }],
@@ -1475,7 +1788,7 @@ describe("handTests: the expectations written by hand (RM9.573)", () => {
       ["src/repair.ts", "src/lint/rules/room-contents.ts", "src/geometry/joinery.ts"],
       {
         run: ["test/repair.test.ts"],
-        said: tracked().filter((f) => /^test\/(?:.*-)?repair(?:-.*)?\.test\.ts$/.test(f)),
+        said: /^test\/(?:.*-)?repair(?:-.*)?\.test\.ts$/,
       },
     ],
   ])(
@@ -1484,17 +1797,19 @@ describe("handTests: the expectations written by hand (RM9.573)", () => {
       expect(run.length).toBeGreaterThan(0);
       const p = planOf(changed);
       expect(run.filter((f) => !p.picked.includes(f))).toEqual([]);
-      const heard = new Set([...p.picked, ...names(p.unrun)]);
-      expect(said.filter((f) => !heard.has(f))).toEqual([]);
+      const heard = new Set([...p.picked, ...names(p.unrun), ...names(p.unrunSamples)]);
+      const expected = said instanceof RegExp ? files.filter((f) => said.test(f)) : said;
+      if (said instanceof RegExp) expect(expected.length).toBeGreaterThan(0);
+      expect(expected.filter((f) => !heard.has(f))).toEqual([]);
     },
     30_000,
   );
 
   it("in a change as wide as an integration branch, every module still runs a test of its own name", () => {
-    const modules = tracked().filter((f) => /^src\/.*\.ts$/.test(f));
+    const modules = files.filter((f) => /^src\/.*\.ts$/.test(f));
     const changed = [...new Set(["src/impact.ts", ...modules.filter((_, i) => i % 4 === 0)])];
     const p = planOf(changed);
-    const reach = nearestTests(ROOT, changed) as string[];
+    const reach = nearest(changed) as string[];
     const starved: string[] = [];
     let judged = 0;
     for (const f of changed) {
@@ -1571,8 +1886,12 @@ describe("corpusPins", () => {
     "test/block-stair-frames.test.ts",
     "test/plan-json-dropped.test.ts",
   ];
-  const cheap = Array.from({ length: 4000 }, (_, i) => ({ file: `test/cheap-${i}.test.ts`, pins: true }));
-  const prices = Object.fromEntries(cheap.map(({ file }) => [file, 0.1]));
+  let cheap: { file: string; pins: boolean }[];
+  let prices: Record<string, number>;
+  beforeAll(() => {
+    cheap = Array.from({ length: 4000 }, (_, i) => ({ file: `test/cheap-${i}.test.ts`, pins: true }));
+    prices = Object.fromEntries(cheap.map(({ file }) => [file, 0.1]));
+  });
   for (const file of surfaces) {
     it(`keeps ${file} ahead of cheaper pins, only when reached and within budget`, () => {
       const all = [...cheap, { file, pins: true }];
@@ -1586,11 +1905,10 @@ describe("corpusPins", () => {
   }
 
   it("the real lint change reaches each surface and the clause-order change reaches its law", () => {
-    const files = tracked();
     const guards = scanningGuards(ROOT, ["examples"], files);
     const pins = new Set(files_(guards.filter((g: { pins: boolean }) => g.pins)));
     for (const file of PIN_SURFACES.keys()) expect(pins.has(file), file).toBe(true);
-    const related = nearestTests(ROOT, ["src/lint.ts"]);
+    const related = nearest(["src/lint.ts"]);
     const cost = Object.fromEntries(surfaces.map((file) => [file, 4]));
     const got = corpusPins([...guards, ...cheap], [...related, ...Object.keys(prices)], PIN_SECS, {
       ...prices,
@@ -1604,7 +1922,7 @@ describe("corpusPins", () => {
   }, 30_000);
 
   it("finds keep-digests among the example pins of the real tree", () => {
-    const keep = scanningGuards(ROOT, ["examples"], tracked()).filter(
+    const keep = scanningGuards(ROOT, ["examples"], files).filter(
       (g: { file: string }) => g.file === "test/keep-digests.test.ts",
     );
     expect(keep).toHaveLength(1);
@@ -1630,13 +1948,12 @@ describe("nodeMeets, and the playground's own range (RM9.602)", () => {
 
 describe("pins3d: the 3D package's pins, for a change to the core's geometry (RM9.602)", () => {
   type Pins = { take: Pick[]; cut: Pick[] };
-  const files = tracked();
   const of = (
     changed: string[],
     durations: Record<string, number> = {},
     held = new Set<string>(),
     secs = PINS_3D_SECS,
-  ) => pins3d(ROOT, changed, files, durations, held, secs) as Pins;
+  ) => pins3d(ROOT, changed, files, durations, held, secs, [], inputs) as Pins;
   const JOINERY = "src/geometry/joinery.ts";
   const at = (n: string) => `packages/archlang-3d/test/${n}.test.ts`;
 
@@ -1685,9 +2002,40 @@ describe("pins3d: the 3D package's pins, for a change to the core's geometry (RM
     expect(files_(held.cut)).not.toContain(at("glb"));
   }, 30_000);
 
+  it("a change to the package's own src/ takes the pins that import it, and names the rest (RM9.629)", () => {
+    const plan = (changed: string[], pins3dSecs = PINS_3D_SECS) =>
+      planTests({ ROOT, changed, files, related: nearest(changed), pins3dSecs, inputs }) as {
+        extras: Pick[];
+        picked: string[];
+        unrun3d: Pick[];
+      };
+    const holders = files_(of([JOINERY], {}, new Set(), Infinity).take);
+    // The round walls' cuts #2512 changed, and a module of the mesh.
+    for (const f of ["packages/archlang-3d/src/walls/ownership.ts", "packages/archlang-3d/src/mesh/openings.ts"]) {
+      expect(files, f).toContain(f);
+      const p = plan([f]);
+      expect(p.picked, f).toContain(at("site-ground"));
+      // Each pin holder that imports the module runs or is named, never neither.
+      const reached = nearest([f]);
+      const want = holders.filter((h) => reached.includes(h));
+      expect(want.length, f).toBeGreaterThan(5);
+      expect(
+        want.filter((h) => !p.picked.includes(h) && !files_(p.unrun3d).includes(h)),
+        f,
+      ).toEqual([]);
+      const none = plan([f], 0);
+      expect(none.extras.some((e) => e.rule === "pins3d")).toBe(false);
+      for (const g of none.picked) expect(p.picked, g).toContain(g);
+    }
+    // One holder imports the command line's own module; the shape's pins do not.
+    const cli = ["packages/archlang-3d/src/cli/run.ts"];
+    expect(plan(cli).picked).not.toContain(at("site-ground"));
+    expect(plan([at("curves"), "packages/archlang-3d/README.md"]).extras.some((e) => e.rule === "pins3d")).toBe(false);
+  }, 60_000);
+
   it("planTests adds them beyond --max, moves no other pick, and names each one left out once", () => {
     const run = (pins3dSecs: number) =>
-      planTests({ ROOT, changed: [JOINERY], files, related: nearestTests(ROOT, [JOINERY]), max: 3, pins3dSecs }) as {
+      planTests({ ROOT, changed: [JOINERY], files, related: nearest([JOINERY]), max: 3, pins3dSecs, inputs }) as {
         extras: Pick[];
         picked: string[];
         unrun: Pick[];
@@ -1765,14 +2113,507 @@ describe("scanningGuards (moved from check-quick.mjs, behaviour unchanged)", () 
 });
 
 describe("planTests: what the gate runs for a change set", () => {
-  const files = tracked();
   const plan = (changed: string[], related: string[], extra: Record<string, unknown> = {}) =>
-    planTests({ ROOT, changed, files, related, ...extra }) as {
+    planTests({ ROOT, changed, files, related, inputs: extra.ROOT ? undefined : inputs, ...extra }) as {
       own: string[];
       extras: Pick[];
       picked: string[];
       total: number;
     };
+
+  it("names the 3D refresh for comment-only source and library edits until the hashes match", async () => {
+    await withTmpDir((dir) => {
+      copyGate(dir);
+      const git = gitIn(dir);
+      git("init", "-q");
+      const file = "examples/showcase/卧室.arch";
+      const library = "examples/showcase/lib/part.arch";
+      const other = "examples/other.arch";
+      const manifest = "docs-site/public/3d/manifest.json";
+      const put = (path: string, text: string) => {
+        mkdirSync(dirname(join(dir, path)), { recursive: true });
+        writeFileSync(join(dir, path), text);
+      };
+      const old = 'plan "A" { room at (0,0) size 3000x4000 label "卧室" }';
+      const edit = "# comment only\n" + old;
+      const refresh = (text: string) => {
+        const imports = [{ path: "lib/part.arch", sha256: sha256(text) }];
+        put(manifest, JSON.stringify({ assets: [{ source: { path: file, sha256: sha256(text), imports } }] }));
+      };
+      put("package.json", '{"workspaces":[]}');
+      for (const path of [file, library, other]) put(path, old);
+      refresh(old);
+      git("add", "-A");
+      git("commit", "-qm", "base");
+      // Only the integration checks need a Git-backed --list. Exercise
+      // the other hash transitions directly, without starting Git again.
+      put(other, edit);
+      expect(assetNote(dir, [other])).toBeUndefined();
+      put(file, edit);
+      expect(assetNote(dir, [file])).toContain("npm run gen:3d-assets");
+      put(library, edit);
+      expect(assetNote(dir, [library])).toContain(library);
+      const report = execFileSync(process.execPath, ["scripts/check-quick.mjs", "--list", "--base", "HEAD"], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+      const notes = report
+        .trim()
+        .split("\n")
+        .filter((line) => line.includes("npm run gen:3d-assets"));
+      expect(notes).toHaveLength(2);
+      expect(notes[0]).toContain(file);
+      expect(notes[0]).toContain(library);
+      expect(notes[0]).not.toContain(other);
+      expect(report.trim().split("\n").at(-2)).toBe(notes[0]);
+      refresh(edit);
+      expect(assetNote(dir, [file, library, other])).toBeUndefined();
+      put(manifest, "<<<<<<< HEAD\n{}\n=======\n{}\n>>>>>>> main\n");
+      const bad = spawnSync(process.execPath, ["scripts/check-quick.mjs", "--list", "--base", "HEAD"], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+      expect(bad.status).toBe(2);
+      expect(bad.stderr).toMatch(/resolve.*3d\/manifest\.json/i);
+      expect(bad.stderr).not.toContain("SyntaxError");
+    });
+  }, 30_000);
+
+  it("wakes release-compat beyond the cap for a widened public output through type re-exports", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gate-public-"));
+    const compat = "test/release-compat.test.ts";
+    const output = "src/result.ts";
+    try {
+      copyGate(dir);
+      mkdirSync(join(dir, "src"));
+      writeFileSync(join(dir, compat), "");
+      writeFileSync(join(dir, "src/index.ts"), 'export type { Result } from "./api.js";');
+      writeFileSync(join(dir, "src/api.ts"), 'export type { Result } from "./result.js";');
+      writeFileSync(join(dir, "src/private.ts"), "export type Private = number;");
+      const before = "export interface Result { depth: number | null }";
+      writeFileSync(join(dir, output), before);
+      const git = gitIn(dir);
+      git("init", "-q");
+      git("add", "src");
+      writeFileSync(join(dir, output), before.replace("number | null", "number | null | string"));
+      const run = (changed: string[], gone: string[] = []) =>
+        plan(changed, ["test/near.test.ts", compat], {
+          ROOT: dir,
+          files: [...ALWAYS_GUARDS, compat],
+          max: 1,
+          gone,
+        }).picked;
+      const changed = execFileSync("git", ["diff", "--name-only"], { cwd: dir, encoding: "utf8" }).trim().split("\n");
+      expect(changed).toEqual([output]);
+      expect(run(changed)).toEqual(expect.arrayContaining(["test/near.test.ts", compat]));
+      expect(run(["src/index.ts"])).toContain(compat);
+      expect(run(["src/private.ts"])).not.toContain(compat);
+      rmSync(join(dir, output));
+      expect(run([], [output])).toContain(compat);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it.each(["js", "mjs", "cjs", "tsx", "mts", "cts", "json"])(
+    "follows .%s inputs of both public guards and lint",
+    async (ext) => {
+      await withTmpDir((dir) => {
+        copyGate(dir);
+        mkdirSync(join(dir, "src"));
+        const input = `src/data.${ext}`;
+        const compat = "test/release-compat.test.ts";
+        const surface = "test/public-surface.test.ts";
+        const reader = "test/read.test.ts";
+        const read = `import "./data.${ext}";`;
+        writeFileSync(join(dir, "src/index.ts"), read);
+        writeFileSync(join(dir, "src/lint.ts"), read);
+        writeFileSync(join(dir, input), "{}");
+        writeFileSync(join(dir, reader), 'expect(lint(readFileSync("dataset/p.arch"))).toEqual([]);');
+        for (const test of [compat, surface]) writeFileSync(join(dir, test), "");
+        const files = [...ALWAYS_GUARDS, compat, surface, reader];
+        const extra = { ROOT: dir, files, max: 0 };
+        expect(plan([input], [], extra).picked).toEqual(expect.arrayContaining(files));
+        expect(plan([`src/other.${ext}`], [], extra).picked).toEqual(ALWAYS_GUARDS);
+        rmSync(join(dir, input));
+        expect(plan([], [], { ...extra, gone: [input] }).picked).toEqual(expect.arrayContaining(files));
+      });
+    },
+  );
+
+  it("follows an MCP-only non-TS import from release-compat", async () => {
+    await withTmpDir((dir) => {
+      copyGate(dir);
+      const compat = "test/release-compat.test.ts";
+      const api = "server.mjs";
+      writeFileSync(join(dir, compat), 'import "../server.mjs";');
+      writeFileSync(join(dir, api), "");
+      const near = "test/near.test.ts";
+      const p = plan([api], [near, compat], { ROOT: dir, files: [...ALWAYS_GUARDS, compat], max: 1 });
+      expect(p.picked).toEqual(expect.arrayContaining([near, compat]));
+    });
+  });
+
+  it("keeps release-compat when the MCP compile format changes and the nearest 20 slots are full", () => {
+    const compat = "test/release-compat.test.ts";
+    const near = Array.from({ length: 20 }, (_, i) => `test/near-${i}.test.ts`);
+    const changed = ["packages/mcp/src/tools.ts", "packages/mcp/capabilities.md"];
+    const p = plan(changed, [...near, compat], { files: [...ALWAYS_GUARDS, compat] });
+    expect(p.extras).toContainEqual(expect.objectContaining({ file: compat, rule: "wakeRules" }));
+    expect(p.picked).toEqual(expect.arrayContaining([...near, compat]));
+  }, 30_000);
+
+  describe("public types and published samples (RM9.656)", () => {
+    const surface = "test/public-surface.test.ts";
+    const samples = [
+      "playground/test/samples.test.ts",
+      "test/tools-extend-without-fork.test.ts",
+      "test/tools-reusable-parts.test.ts",
+      "test/cli-transform.test.ts",
+      "test/tools-dishwasher-door.test.ts",
+      "test/cli-new-template.test.ts",
+    ];
+    const near = Array.from({ length: 20 }, (_, i) => `test/near-${i}.test.ts`);
+    const inventory = [...ALWAYS_GUARDS, surface, ...samples];
+
+    it("charges the five required checks first, then fills the exact remaining seconds cheapest first", () => {
+      const required = [surface, ...samples.slice(0, 4)];
+      const costly = "test/tools-dishwasher-door.test.ts";
+      const cheap = "test/cli-new-template.test.ts";
+      const durations = {
+        ...Object.fromEntries(required.map((f) => [f, 2])),
+        "test/tools-extend-without-fork.test.ts": 40,
+        [costly]: 1.2,
+        [cheap]: 0.7,
+      };
+      const pick = (sampleSecs: number) =>
+        planTests({
+          ROOT,
+          inputs,
+          files: inventory,
+          changed: ["src/lint/rules/bed-head-at-window.ts"],
+          related: [...required, cheap, ...near],
+          sampleSecs,
+          durations,
+          handSecs: 0,
+          pinSecs: 0,
+        });
+      const zero = pick(0);
+      expect(zero.picked).toEqual(expect.arrayContaining([...required]));
+      expect(files_(zero.unrunSamples)).toEqual([costly]);
+      expect(zero.picked).toContain(cheap); // Independently selected by import distance.
+      const exact = pick(48.7);
+      expect(exact.picked).toEqual(expect.arrayContaining([...required, cheap, ...near]));
+      expect(exact.picked).not.toContain(costly);
+      expect(files_(exact.unrunSamples)).toEqual([costly]);
+      expect(new Set(exact.picked).size).toBe(exact.picked.length);
+      expect(pick(49.9).unrunSamples).toEqual([]);
+    });
+
+    it("charges the missing table rows and keeps the four sample regressions under the default budget", () => {
+      expect(SAMPLE_SECS).toBe(80);
+      const p = planTests({
+        ROOT,
+        inputs,
+        files: inventory,
+        changed: ["src/lint/rules/bed-head-at-window.ts"],
+        related: near,
+        durations: { [surface]: 6.6, "playground/test/samples.test.ts": 1.6 },
+      });
+      expect(p.picked).toEqual(expect.arrayContaining([...near, surface, ...samples.slice(0, 4)]));
+      expect(p.unrunSamples).toEqual([
+        expect.objectContaining({ file: "test/cli-new-template.test.ts", secs: 8.3 }),
+        expect.objectContaining({ file: "test/tools-dishwasher-door.test.ts", secs: 36.5 }),
+      ]);
+      expect(p.picked).not.toContain("test/tools-dishwasher-door.test.ts");
+    });
+
+    it.each([
+      ["through a variable", "const found = lint(s); expect(found).toEqual([]);"],
+      ["through a typed variable", "const found: readonly Diagnostic[] = lint(s); expect(found.length).toBe(0);"],
+      ["after await", "const found = await lint(s); expect(found).toEqual([]);"],
+      ["directly after await", "expect(await lint(s)).toEqual([]);"],
+      ["after a parenthesised await", "expect((await lint(s)).length).toBe(0);"],
+      ["in an awaited spread", "const found = [...(await lint(s))]; expect(found).toEqual([]);"],
+      ["by destructuring", "const [first] = lint(s); expect(first).toBeUndefined();"],
+      ["by rest binding", "const [...all] = lint(s); expect(all).toEqual([]);"],
+      ["in a tuple", "const [other, found] = [compile(s), lint(s)]; expect(found).toEqual([]);"],
+      ["in a spread", "const found = [...lint(s)]; expect(found).toHaveLength(0);"],
+      [
+        "beside filtered diagnostics",
+        `const found = [
+        ...compile(s, { noCache: true }).diagnostics.filter(isError),
+        ...lint(s)
+      ].map((d) => d.code); expect(found).toEqual([]);`,
+      ],
+      ["before filtered diagnostics", "expect([...lint(s), ...other.filter(isError)]).toEqual([]);"],
+      ["in an awaited tuple", "const [found] = await Promise.all([lint(s)]); expect(found).toEqual([]);"],
+      ["beside a filter", "expect(lint(s), names.filter(ok).join()).toEqual([]);"],
+      ["before a filter", "if (plans.filter(ok).length) expect(lint(s)).toEqual([]);"],
+      ["across lines", "expect(\n  lint(s),\n  'fixed plan',\n).toHaveLength(\n  0,\n);"],
+    ])("recognises a complete clean result %s without accepting a filtered list", async (_, check) => {
+      await withTmpDir((dir) => {
+        copyGate(dir);
+        const input = "dataset/plan.arch";
+        const reader = "test/new-reader.test.ts";
+        const filtered = "test/filtered.test.ts";
+        const read = `const s = readFileSync("${input}");\n`;
+        writeFileSync(join(dir, reader), read + check);
+        writeFileSync(join(dir, filtered), read + check.replace("lint(s)", "lint(s).filter(isError)"));
+        const extra = { ROOT: dir, files: [...ALWAYS_GUARDS, reader, filtered], max: 0 };
+        expect(plan([input], [], extra).picked).toEqual([...ALWAYS_GUARDS, reader]);
+      });
+    });
+
+    it("finds the placement lesson's combined diagnostics beyond the nearest slots", () => {
+      const sample = "docs/lessons/pages/placement.arch";
+      const reader = "test/docs-page-pictures.test.ts";
+      const p = plan([sample], [], { files: [...ALWAYS_GUARDS, reader], max: 0 });
+      expect(p.extras).toContainEqual({
+        file: reader,
+        rule: "publishedSamples",
+        why: `published sample checks depend on ${sample}`,
+      });
+    });
+
+    it("matches lesson sources and a filter inside the call but leaves filtered warnings out", async () => {
+      await withTmpDir((dir) => {
+        copyGate(dir);
+        const path = "docs/lessons/repair.arch";
+        const reader = "test/read.test.ts";
+        const subset = "test/subset.test.ts";
+        const read = `const s = readFileSync("${path}");`;
+        writeFileSync(join(dir, reader), read + "expect(lint(s, { rules: all.filter(ok) })).toEqual([]);");
+        writeFileSync(join(dir, subset), read + "expect(lint(s).map(code).filter(ok)).toEqual([]);");
+        const extra = { ROOT: dir, files: [...ALWAYS_GUARDS, reader, subset], max: 0 };
+        expect(plan([path], [], extra).picked).toEqual([...ALWAYS_GUARDS, reader]);
+        expect(plan(["docs/lessons/other.md"], [], extra).picked).toEqual(ALWAYS_GUARDS);
+      });
+    });
+
+    it("keeps the dataset reader ahead of required samples triggered only by a non-TS change", () => {
+      const dataset = "test/dataset.test.ts";
+      const opts = { files: [...inventory, dataset], max: 0 };
+      const original = plan(["dataset/plan.arch"], [], opts).picked;
+      expect(original).toContain(dataset);
+      const changed = ["dataset/plan.arch", "src/lint/NOTES.md"];
+      expect(plan(changed, [], opts).picked).toEqual(expect.arrayContaining(original));
+      expect(plan([...changed].reverse(), [], opts).picked).toEqual(expect.arrayContaining(original));
+    });
+
+    it("adds new readers only in spare sample budget, even if a new reader is cheaper", async () => {
+      await withTmpDir((dir) => {
+        copyGate(dir);
+        const path = "dataset/plan.arch";
+        const old = "test/old.test.ts";
+        const added = "test/added.test.ts";
+        const read = `const s = readFileSync("${path}");`;
+        writeFileSync(join(dir, old), read + "expect(lint(s)).toEqual([]);");
+        writeFileSync(join(dir, added), read + "expect(await lint(s)).toEqual([]);");
+        const opts = {
+          ROOT: dir,
+          files: [...ALWAYS_GUARDS, old, added],
+          changed: [path],
+          related: [],
+          max: 0,
+          durations: { [old]: 2, [added]: 1 },
+        };
+        const tight = planTests({ ...opts, sampleSecs: 2 });
+        expect(tight.picked).toEqual([...ALWAYS_GUARDS, old]);
+        expect(files_(tight.unrunSamples)).toEqual([added]);
+        expect(planTests({ ...opts, sampleSecs: 3 }).picked).toEqual([...ALWAYS_GUARDS, old, added]);
+      });
+    });
+
+    it("charges new required readers only after the original sample on an exact budget", async () => {
+      await withTmpDir((dir) => {
+        copyGate(dir);
+        const old = "test/old.test.ts";
+        const added = "test/cli-transform.test.ts";
+        writeFileSync(join(dir, old), 'expect(lint(readFileSync("dataset/p.arch"))).toEqual([]);');
+        writeFileSync(join(dir, added), "");
+        const opts = {
+          ROOT: dir,
+          files: [...ALWAYS_GUARDS, old, added],
+          changed: ["dataset/p.arch", "src/lint/reader.mjs"],
+          related: [],
+          max: 0,
+          durations: { [old]: 2, [added]: 1 },
+        };
+        const tight = planTests({ ...opts, sampleSecs: 2 });
+        expect(tight.picked).toEqual([...ALWAYS_GUARDS, old]);
+        expect(files_(tight.unrunSamples)).toEqual([added]);
+        expect(planTests({ ...opts, sampleSecs: 3 }).picked).toEqual([...ALWAYS_GUARDS, old, added]);
+      });
+    });
+
+    it("does not let a new public-surface edge displace an old dataset assertion", async () => {
+      await withTmpDir((dir) => {
+        copyGate(dir);
+        mkdirSync(join(dir, "src"));
+        // A module named "public" would independently wake the surface test by name.
+        writeFileSync(join(dir, "src/index.ts"), 'import "./codec-edge.mjs";');
+        writeFileSync(join(dir, "src/codec-edge.mjs"), "");
+        writeFileSync(join(dir, surface), "");
+        const old = "test/old.test.ts";
+        writeFileSync(join(dir, old), 'expect(lint(readFileSync("dataset/p.arch"))).toEqual([]);');
+        const opts = {
+          ROOT: dir,
+          files: [...ALWAYS_GUARDS, old, surface],
+          changed: ["dataset/p.arch", "src/codec-edge.mjs"],
+          related: [],
+          max: 0,
+          durations: { [old]: 2, [surface]: 1 },
+        };
+        const tight = planTests({ ...opts, sampleSecs: 2 });
+        expect(tight.picked).toEqual([...ALWAYS_GUARDS, old]);
+        expect(files_(tight.unrunSamples)).toEqual([surface]);
+        expect(planTests({ ...opts, sampleSecs: 3 }).picked).toEqual(expect.arrayContaining([surface, old]));
+      });
+    });
+
+    it("keeps an existing named pick when a new reader also has a matching name", async () => {
+      await withTmpDir((dir) => {
+        copyGate(dir);
+        const named = Array.from({ length: 6 }, (_, i) => `test/reader-${i}.test.ts`);
+        const added = "test/reader-new.test.ts";
+        const old = "test/record-check.test.ts";
+        const changed = ["dataset/new.arch", "scripts/reader.mjs", "scripts/record.mjs"];
+        for (const file of [...named, old]) writeFileSync(join(dir, file), "");
+        writeFileSync(join(dir, added), 'expect(await lint(readFileSync("dataset/new.arch"))).toEqual([]);');
+        const extra = {
+          ROOT: dir,
+          files: [...ALWAYS_GUARDS, ...named, added, old],
+          durations: { [old]: 3, [added]: 1, [named[0]!]: 1 },
+          max: 0,
+        };
+        // Seven hits are a family and don't wake namedTests. A new sample match
+        // must not change the membership seen by the other selectors.
+        expect(plan(changed, [], extra).picked).toEqual([...ALWAYS_GUARDS, old, added]);
+        // A newly recognised lint dependency can wake an existing assertion, too.
+        writeFileSync(join(dir, added), 'expect(lint(readFileSync("dataset/new.arch"))).toEqual([]);');
+        expect(plan(["src/lint/other.mjs", ...changed.slice(1)], [], extra).picked).toEqual([
+          ...ALWAYS_GUARDS,
+          old,
+          added,
+        ]);
+      });
+    });
+
+    it("finds the strict-clean generated rows on dataset and lint changes", () => {
+      const dataset = "test/dataset.test.ts";
+      for (const path of ["dataset/generate.ts", "src/lint.ts"]) {
+        const p = plan([path], [], { files: [...ALWAYS_GUARDS, dataset], max: 0 });
+        expect(p.extras, path).toContainEqual(expect.objectContaining({ file: dataset, rule: "publishedSamples" }));
+      }
+    });
+
+    it("reads literal Git paths for a staged sample and an untracked sample and names every cut", async () => {
+      await withTmpDir((dir) => {
+        copyGate(dir);
+        const git = gitIn(dir);
+        git("init", "-q");
+        writeFileSync(join(dir, "package.json"), '{"workspaces":[]}');
+        const staged = "tools/卧室/房间.arch";
+        const other = "tools/厨房/房间.arch";
+        const reader = "test/卧室.test.ts";
+        const cut = ["test/贵.test.ts", "test/慢.test.ts"];
+        for (const f of [staged, other]) mkdirSync(dirname(join(dir, f)), { recursive: true });
+        for (const f of [reader, ...cut]) {
+          writeFileSync(join(dir, f), `expect(lint(readFileSync("${f === reader ? staged : other}"))).toEqual([]);`);
+        }
+        writeFileSync(join(dir, "test/.durations.json"), JSON.stringify(Object.fromEntries(cut.map((f) => [f, 999]))));
+        git("add", "-A");
+        git("commit", "-qm", "base");
+        writeFileSync(join(dir, staged), "a");
+        git("add", staged);
+        writeFileSync(join(dir, other), "b");
+        const args = ["scripts/check-quick.mjs", "--base", "HEAD", "--list", "--max", "0"];
+        const out = execFileSync(process.execPath, args, { cwd: dir, encoding: "utf8" });
+        expect(out).toContain("2 changed files");
+        expect(out).toContain(`+ ${reader} (published sample checks depend on ${staged}`);
+        for (const file of cut) {
+          expect(out).toContain(`NOT run: ${file}`);
+          expect(out).not.toContain(`+ ${file}`);
+        }
+      });
+    }, 5_000);
+
+    it("gives the refusal step table for #2522 priority over cheaper import walkers inside HAND_SECS", () => {
+      const af9 = "test/af9-fixes.test.ts";
+      const other = "test/compile-path-intent.test.ts";
+      const choose = (handSecs: number) =>
+        plan(["src/ir.ts", "src/resolve-full.ts", "src/ir/side-table-reads.ts"], [other, af9], {
+          files: [...ALWAYS_GUARDS, other, af9],
+          durations: { [af9]: 12.6, [other]: 1.2 },
+          max: 0,
+          handSecs,
+        }).picked;
+      expect(choose(12.6)).toEqual([...ALWAYS_GUARDS, af9]);
+      expect(choose(12.5)).toEqual([...ALWAYS_GUARDS, other]);
+    });
+
+    it.each([
+      ["RM9.630", "src/geometry/arc.ts", [surface]],
+      ["RM9.347", "src/lint/rules/bed-head-at-window.ts", samples],
+    ] as const)("%s keeps its regression tests beyond all 20 ordinary slots", (_, path, expected) => {
+      // All six readers fit at these prices. The default-budget case above covers real cuts.
+      const durations = Object.fromEntries(inventory.map((f) => [f, 1]));
+      const p = plan([path], [...near, ...expected], { files: inventory, durations, pinSecs: 0, handSecs: 0 });
+      expect(files_(p.extras)).toEqual(expect.arrayContaining([...expected]));
+      expect(p.picked).toEqual(expect.arrayContaining(near));
+      expect(new Set(p.picked).size).toBe(p.picked.length);
+    });
+
+    it("distinguishes a page edit from the surface map, and leaves even the first nearest slot free", () => {
+      const pick = (path: string) => plan([path], [surface, ...near], { files: inventory, max: 1 });
+      const page = plan(["docs/analysis.md"], [], { files: inventory, max: 0 });
+      expect(page.picked).toEqual(ALWAYS_GUARDS);
+      expect(pick("docs/agents/public-surface.md").picked).toEqual([...ALWAYS_GUARDS, surface, near[0]]);
+    });
+
+    it("keeps the playground and tool inputs separate and counts a renamed-away sample", () => {
+      const pick = (changed: string[], gone: string[] = []) =>
+        plan(changed, [], { files: inventory, max: 0, gone }).picked;
+      expect(pick(["playground/src/samples.ts"])).toEqual([...ALWAYS_GUARDS, "playground/test/samples.test.ts"]);
+      expect(pick([], ["tools/reusable-parts/parts/bedroom.arch"])).toEqual([
+        ...ALWAYS_GUARDS,
+        "test/tools-reusable-parts.test.ts",
+      ]);
+    });
+
+    it("discovers a new recipe through its helper and follows finish and repair past a cycle", async () => {
+      await withTmpDir((dir) => {
+        copyGate(dir);
+        const sample = "tools/example-kit/卧室.arch";
+        const reader = "test/new-reader.test.ts";
+        const other = "test/compile-only.test.ts";
+        const tree = {
+          "src/finish.ts": 'import "./shared.js";',
+          "src/shared.ts": 'import "./finish.js";',
+          "src/repair.ts": 'import "./move.js";',
+          "src/move.ts": "",
+          "src/index.ts": 'export type { Room } from "./types.js";',
+          "src/types.ts": "export type Room = string;",
+          [surface]: "",
+          "test/read.ts": `export const plan = readFileSync("${sample}", "utf8");`,
+          [reader]: 'import { plan } from "./read.js";\nexpect(lint(plan)).toHaveLength(0);',
+          [other]: 'import { plan } from "./read.js"; expect(compile(plan).errors).toEqual([]);',
+        };
+        mkdirSync(join(dir, "src"));
+        for (const [path, text] of Object.entries(tree)) writeFileSync(join(dir, path), text);
+        const pick = (changed: string[], gone: string[] = []) =>
+          plan(changed, [], { ROOT: dir, files: [...ALWAYS_GUARDS, ...Object.keys(tree)], gone, max: 0 }).picked;
+        for (const path of [sample, "src/shared.ts", "src/move.ts"]) {
+          expect(pick([path]), path).toEqual([...ALWAYS_GUARDS, reader]);
+        }
+        expect(pick([], [sample])).toEqual([...ALWAYS_GUARDS, reader]);
+        expect(pick(["tools/other-kit/卧室.arch"])).toEqual(ALWAYS_GUARDS);
+        expect(pick(["src/unrelated.ts"])).toEqual(ALWAYS_GUARDS);
+        expect(pick(["src/types.ts"])).toEqual([...ALWAYS_GUARDS, surface]);
+      });
+    });
+  });
 
   it("caps own + guards + nearest at --max and puts the extras beyond it", () => {
     const related = Array.from({ length: 30 }, (_, i) => `test/near-${i}.test.ts`);
@@ -1785,7 +2626,9 @@ describe("planTests: what the gate runs for a change set", () => {
 
   it("selects the three scanners CI has failed on, by their rule", () => {
     const rule = (changed: string[], file: string) => plan(changed, []).extras.find((e) => e.file === file)?.rule;
-    expect(rule(["test/cache.test.ts"], "test/no-cli-spawn.test.ts")).toBe("treeGuards");
+    const testOnly = plan(["test/cache.test.ts"], []);
+    expect(testOnly.extras.find((e) => e.file === "test/no-cli-spawn.test.ts")?.rule).toBe("treeGuards");
+    expect(testOnly.picked).not.toContain("test/new-families-byte-identity.test.ts");
     expect(rule(["src/cli/commands-analyze.ts"], "test/lint-provenance.test.ts")).toBe("treeGuards");
     expect(rule(["scripts/gen-module-map.ts"], "test/no-replace-chain-escapers.test.ts")).toBe("treeGuards");
     expect(rule(["src/lint/rules/room-contents.ts"], "test/lint-room-contents.test.ts")).toBe("namedTests");
@@ -1853,20 +2696,23 @@ describe("planTests: what the gate runs for a change set", () => {
     ];
     const p = plan(
       changed,
-      tracked().filter((f) => /^test\/.*\.test\.ts$/.test(f)),
+      files.filter((f) => /^test\/.*\.test\.ts$/.test(f)),
     );
     const by = (rule: string) => p.extras.filter((e) => e.rule === rule);
     expect(by("treeGuards").length).toBeLessThanOrEqual(TREE_MAX_FILES);
     expect(by("namedTests").length).toBeLessThanOrEqual(5);
   }, 30_000);
 
-  it("beyond the always-run guards: no extra for an examples change, only docs-flags for a page it reads", () => {
+  it("beyond the always-run guards: sample checks for a plan, none for its SVG, docs-flags for a page it reads", () => {
     const always = ALWAYS_GUARDS.map((f: string) => ["alwaysGuards", f]);
     expect(plan(["docs/agents/commands.md"], []).extras.map((e) => [e.rule, e.file])).toEqual([
       ...always,
       ["textGuards", DOCS_FLAGS],
     ]);
-    expect(plan(["examples/studio.arch"], [], { max: 0 }).extras.map((e) => [e.rule, e.file])).toEqual(always);
+    expect(plan(["examples/studio.svg"], [], { max: 0 }).extras.map((e) => [e.rule, e.file])).toEqual(always);
+    const extras = plan(["examples/studio.arch"], [], { max: 0 }).extras;
+    expect(extras.filter((e) => e.rule !== "publishedSamples").map((e) => [e.rule, e.file])).toEqual(always);
+    expect(files_(extras)).toContain("test/playground-examples-rows.test.ts");
   }, 30_000);
 
   describe("the tests a kind of change has failed in CI (WAKE_RULES, RM9.512)", () => {
@@ -2047,6 +2893,7 @@ describe("planTests: what the gate runs for a change set", () => {
       ["packages/archlang-3d/README.md"],
       ["packages/archlang-3d/test/site-ground.test.ts"],
       ["playground/src/compiler.ts"],
+      ["examples/studio.arch"],
       ["docs-site/agents.md"],
       ["docs/agents/commands.md"],
       [".claude/commands/release-check.md"],
@@ -2092,21 +2939,89 @@ describe("planTests: what the gate runs for a change set", () => {
         "test/opaque-literal-guard.test.ts",
       ]);
       expect([OPAQUE_GUARD, DOCS_FLAGS, FIX_TEXTS].sort()).toEqual([...TEXT_GUARDS].sort());
-      for (const f of TEXT_GUARDS) expect(tracked()).toContain(f);
+      for (const f of TEXT_GUARDS) expect(files).toContain(f);
     }, 30_000);
 
-    it("lint-fix-texts: every error-catalogue file and the fix producers (the catalogue wakes the opaque guard too, RR.16 (5))", () => {
-      const fixTexts = (changed: string[]) => whys(changed).filter(([f]) => f === FIX_TEXTS);
-      for (const f of [
-        "src/error-catalog.ts",
-        "src/error-catalog-fixes.ts",
-        "src/error-catalog-fixes-intent.ts",
-        "src/error-catalog/layout.ts",
-      ])
-        expect(fixTexts([f]), f).toEqual([[FIX_TEXTS, `the error catalogue changed (${f})`]]);
-      expect(guards(["src/fix-producers.ts"])).toEqual([FIX_TEXTS]);
+    it("reads each module once across ranking, helpers, text guards and offline checks", async () => {
+      await withTmpDir((dir) => {
+        const module = "src/message.ts";
+        const helper = "test/helper.ts";
+        const suite = "test/tools-room.test.ts";
+        const tree: Record<string, string> = {
+          ...Object.fromEntries(ALWAYS_GUARDS.map((f: string) => [f, ""])),
+          [module]: 'export const result = { message: "room" };',
+          [helper]: 'import "../src/message.js"; import "../src/old.js";',
+          [FIX_TEXTS]: 'import "./helper.js";',
+          [suite]: 'import "./helper.js";',
+          "tools/room/check.mjs": 'import "../../src/message.js";',
+          "src/index.ts": 'export * from "./message.js";',
+        };
+        for (const [file, text] of Object.entries(tree)) {
+          mkdirSync(dirname(join(dir, file)), { recursive: true });
+          writeFileSync(join(dir, file), text);
+        }
+        const inventory = Object.keys(tree);
+        const reads = new Map<string, number>();
+        const snapshot = selectionInputs(dir, inventory, (file: string) => {
+          reads.set(file, (reads.get(file) ?? 0) + 1);
+          return readFileSync(file, "utf8");
+        });
+        const changed = [module];
+        const related = nearestTests(dir, changed, [], snapshot);
+        const imports = snapshot.specs(helper);
+        expect(imports).toEqual(["../src/message.js", "../src/old.js"]);
+        expect(related).toEqual([FIX_TEXTS, suite]);
+        const p = planTests({ ROOT: dir, files: inventory, related, changed, inputs: snapshot });
+        expect(p.picked).toEqual(expect.arrayContaining([FIX_TEXTS, suite]));
+        expect(p.tools.run[0].why).toContain(module);
+        expect(snapshot.specs(helper)).toBe(imports);
+        // The deleted path counts only in the walk that was given the deletion.
+        expect(nearestTests(dir, [], ["src/old.ts"], snapshot)).toEqual([FIX_TEXTS, suite]);
+        expect(nearestTests(dir, ["src/old.ts"], [], snapshot)).toEqual([]);
+        expect(composesFixText(dir, module, snapshot)).toContain("message:");
+        for (const f of inventory) expect(reads.get(join(dir, f)), f).toBe(1);
+      });
+    }, 5_000);
+
+    it("sees rewritten helper imports on the next selection in the same tree", async () => {
+      await withTmpDir((dir) => {
+        mkdirSync(join(dir, "test"));
+        mkdirSync(join(dir, "src"));
+        writeFileSync(join(dir, FIX_TEXTS), 'import "./helper.js";');
+        const helper = join(dir, "test/helper.ts");
+        const file = "src/message.ts";
+        writeFileSync(join(dir, file), 'export const result = { hint: "room" };');
+        writeFileSync(helper, 'import "../src/message.js";');
+        expect(composesFixText(dir, file)).toContain("hint:");
+        writeFileSync(helper, 'import "../src/missing.js";');
+        expect(composesFixText(dir, file)).toBeUndefined();
+        const snapshot = selectionInputs(dir);
+        const missing = "src/missing.ts";
+        expect([...guardImports(dir, "test/helper.ts", new Set([missing]), snapshot)]).toEqual([missing]);
+        expect([...guardImports(dir, "test/helper.ts", null, snapshot)]).toEqual([]);
+      });
+    });
+
+    // Each source now also runs sample discovery. Give Vitest a turn after each independent plan.
+    const fixTexts = (f: string) => whys([f]).filter(([file]) => file === FIX_TEXTS);
+    it.each([
+      "src/error-catalog.ts",
+      "src/error-catalog-fixes.ts",
+      "src/error-catalog-fixes-intent.ts",
+      "src/error-catalog/layout.ts",
+    ])(
+      "lint-fix-texts: the catalogue at %s (also wakes the opaque guard, RR.16 (5))",
+      (f) => {
+        expect(fixTexts(f), f).toEqual([[FIX_TEXTS, `the error catalogue changed (${f})`]]);
+      },
+      10_000,
+    );
+
+    it("lint-fix-texts: both fix producers", () => {
+      const producers = whys(["src/fix-producers.ts"]);
+      expect(producers.map(([f]) => f)).toEqual([FIX_TEXTS]);
       expect(guards(["src/lint-fix-producers.ts"])).toEqual([FIX_TEXTS]);
-      expect(whys(["src/fix-producers.ts"])).toEqual([[FIX_TEXTS, "the fix producers changed (src/fix-producers.ts)"]]);
+      expect(producers).toEqual([[FIX_TEXTS, "the fix producers changed (src/fix-producers.ts)"]]);
     }, 30_000);
 
     it("a CHANGELOG-only or docs/backlog.md-only change pulls none of them", () => {
@@ -2167,51 +3082,60 @@ describe("planTests: what the gate runs for a change set", () => {
       const ordinary = ["src/axes.ts", "src/chrome-layout.ts", "src/compile-work.ts", "src/cursor.ts", "src/doc.ts"];
       for (const f of ordinary) {
         expect(files, f).toContain(f);
-        expect(composesFixText(ROOT, f), f).toBeUndefined();
+        expect(composesFixText(ROOT, f, inputs), f).toBeUndefined();
         expect(guards([f]), f).toEqual([]);
       }
       // Ceiling: of every src/**/*.ts, the share whose own change wakes lint-fix-texts by its trigger stays
       // under half (measured 120/286 when the import-closure and comment-line narrowings landed).
       const src = files.filter((f) => f.startsWith("src/") && f.endsWith(".ts"));
-      const ctx = { excluded: new Set(), docs: new Set(), root: ROOT };
+      const ctx = { excluded: new Set(), docs: new Set(), root: ROOT, inputs };
       const woken = src.filter((f) => textGuardTrigger(FIX_TEXTS, f, ctx) !== undefined);
       console.info(`lint-fix-texts wakes for ${woken.length}/${src.length} src/**/*.ts`);
       expect(woken.length / src.length).toBeLessThan(0.5);
     }, 30_000);
 
-    it("RR.16 (4): lint-fix-texts wakes on a lone module whose own source composes fix text, read from it", () => {
-      const fixTexts = (changed: string[]) => whys(changed).filter(([f]) => f === FIX_TEXTS);
-      const composes: [string, string][] = [
-        ["src/elements/door.ts", "a module with a `message:` property"],
-        ["src/elements/furniture.ts", "a module with a `message:` property"],
-        ["src/keep.ts", "a module with a `message:` property"],
-        ["src/lock.ts", "a module with a `message:` property"],
-        ["src/diagnostics.ts", "a module with a `message:` property"],
-        // In the closure since the core's index exports it (RM9.137).
-        ["src/while-fix.ts", "a module with a `message:` property"],
-        ["src/lint/element-phrases.ts", "a module whose header names message text"],
-      ];
-      for (const [f, why] of composes) {
+    it.each([
+      ["src/elements/door.ts", "a module with a `message:` property"],
+      ["src/elements/furniture.ts", "a module with a `message:` property"],
+      ["src/keep.ts", "a module with a `message:` property"],
+      ["src/lock.ts", "a module with a `message:` property"],
+      ["src/diagnostics.ts", "a module with a `message:` property"],
+      // In the closure since the core's index exports it (RM9.137).
+      ["src/while-fix.ts", "a module with a `message:` property"],
+      ["src/lint/element-phrases.ts", "a module whose header names message text"],
+    ] as const)(
+      "RR.16 (4): lint-fix-texts wakes when %s composes fix text",
+      (f, why) => {
         expect(files, f).toContain(f);
-        expect(fixTexts([f]), f).toEqual([[FIX_TEXTS, `${why} changed (${f})`]]);
-      }
+        expect(fixTexts(f), f).toEqual([[FIX_TEXTS, `${why} changed (${f})`]]);
+      },
+      10_000,
+    );
+
+    it.each([
       // Element modules that draw or register but compose no text wake nothing.
-      for (const f of ["src/elements/glyphs-bath.ts", "src/elements/index.ts", "src/elements/defs.ts"]) {
-        expect(files, f).toContain(f);
-        expect(composesFixText(ROOT, f), f).toBeUndefined();
-        expect(guards([f]), f).not.toContain(FIX_TEXTS);
-      }
+      "src/elements/glyphs-bath.ts",
+      "src/elements/index.ts",
+      "src/elements/defs.ts",
       // Outside the guard's transitive import closure (src/cli/*), or `message:` only in
       // doc-comment prose (src/lint/ruleset.ts): no trigger.
-      for (const f of ["src/cli/io.ts", "src/cli/link.ts", "src/lint/ruleset.ts"]) {
+      "src/cli/io.ts",
+      "src/cli/link.ts",
+      "src/lint/ruleset.ts",
+    ])(
+      "RR.16 (4): %s composes no fix text for the guard",
+      (f) => {
         expect(files, f).toContain(f);
-        expect(composesFixText(ROOT, f), f).toBeUndefined();
+        expect(composesFixText(ROOT, f, inputs), f).toBeUndefined();
         expect(guards([f]), f).not.toContain(FIX_TEXTS);
-      }
-      // Not code under src/, or gone from disk: nothing to read.
-      expect(composesFixText(ROOT, "CHANGELOG.md")).toBeUndefined();
-      expect(composesFixText(ROOT, "src/no-such-module.ts")).toBeUndefined();
-    }, 60_000);
+      },
+      10_000,
+    );
+
+    it("RR.16 (4): no source to read", () => {
+      expect(composesFixText(ROOT, "CHANGELOG.md", inputs)).toBeUndefined();
+      expect(composesFixText(ROOT, "src/no-such-module.ts", inputs)).toBeUndefined();
+    });
 
     it("RR.16 (5): opaque-literal-guard wakes on the published IndexNow key and on the error catalogue", () => {
       const key = files.find((f) => /^docs-site\/public\/[0-9a-f]{32}\.txt$/.test(f));
@@ -2233,7 +3157,7 @@ describe("planTests: what the gate runs for a change set", () => {
       const page = "docs/says-no.md";
       const without = files.filter((f) => f !== page);
       const gone = (changed: string[]) =>
-        (planTests({ ROOT, changed, files: without, related: [], gone: [page] }) as { extras: Pick[] }).extras
+        (planTests({ ROOT, changed, files: without, related: [], gone: [page], inputs }) as { extras: Pick[] }).extras
           .filter((e) => e.rule === "textGuards")
           .map((e) => [e.file, e.why]);
       expect(gone([])).toEqual([[DOCS_FLAGS, `a page ${DOCS_FLAGS} reads changed (${page})`]]);
@@ -2284,7 +3208,7 @@ describe("planTests: what the gate runs for a change set", () => {
 // The table counts each file's import and collect time, so a file costs more seconds than the test-time
 // table gave it, and the next refresh moves every row by run-to-run noise (runners differ by up to 1.3x).
 // The budgets were rescaled so the gate still picks what the test-time table's 15 / 10 / 5 s picked
-// (`BUDGET_PICKS`); these pin those picks on a table and on one 1.3 times costlier.
+// (`BUDGET_PICKS`). Sweep scanner prices in hundredths as the picks can change between endpoints.
 //
 // The table is a FROZEN copy, not the live tree: every source-tree scanner (its roots and seconds), every
 // test named after the `BUDGET_PICKS` modules, and every corpus pin `src/lint.ts` reaches, taken from
@@ -2430,8 +3354,6 @@ const FROZEN_PINS: [string, number | null][] = [
 describe("the picks survive a table 1.3 times costlier (a frozen table and file list)", () => {
   const T = (n: string) => (n.includes("/") ? n : `test/${n}.test.ts`);
   const frozen: Record<string, number> = {};
-  for (const [n, , s] of FROZEN_SCANNERS) if (s !== null) frozen[T(n)] = s;
-  for (const [n, s] of [...FROZEN_NAMED, ...FROZEN_PINS]) if (s !== null) frozen[T(n)] = s;
   const scaled = (k: number) =>
     Object.fromEntries(Object.entries(frozen).map(([f, s]) => [f, Math.round(s * k * 10) / 10])) as Record<
       string,
@@ -2441,6 +3363,8 @@ describe("the picks survive a table 1.3 times costlier (a frozen table and file 
   let dir = "";
   const files = FROZEN_SCANNERS.map(([n]) => T(n));
   beforeAll(() => {
+    for (const [n, , s] of FROZEN_SCANNERS) if (s !== null) frozen[T(n)] = s;
+    for (const [n, s] of [...FROZEN_NAMED, ...FROZEN_PINS]) if (s !== null) frozen[T(n)] = s;
     dir = mkdtempSync(join(tmpdir(), "gate-frozen-"));
     mkdirSync(join(dir, "test"), { recursive: true });
     for (const [n, roots] of FROZEN_SCANNERS) {
@@ -2458,7 +3382,7 @@ describe("the picks survive a table 1.3 times costlier (a frozen table and file 
   });
   // Independent expectations for the historical calibration, including roots no longer
   // offered by today's tree. A removed production pick must still fail the equality check.
-  const SCANNERS: [string, string[], string[]][] = [
+  const SCANNERS: [string, string[], string[], Record<string, number>?][] = [
     [
       "src/",
       ["src/lint.ts"],
@@ -2492,9 +3416,11 @@ describe("the picks survive a table 1.3 times costlier (a frozen table and file 
         "lint-provenance",
         "vocabulary-equivalence",
         "no-clock-assertions",
+        "dataset",
         "docs-fences",
         "no-replace-chain-escapers",
       ],
+      { dataset: 1.26 },
     ],
   ];
   const NAMED: [string, string][] = [
@@ -2527,7 +3453,7 @@ describe("the picks survive a table 1.3 times costlier (a frozen table and file 
     budgetMisses({ ROOT: dir, files: [...files, ...named], durations, related, exampleGuards: pinGuards });
 
   it("the raised budgets keep their values: the real table needs them, the frozen one does not show it", () => {
-    expect([NAMED_MAX_SECS, PIN_SECS]).toEqual([50, 35]);
+    expect([TREE_FREE_SECS, TREE_MAX_SECS, NAMED_MAX_SECS, PIN_SECS]).toEqual([1, 55, 50, 35]);
   });
 
   it("compares the refresh picks to independent expectations, including every trigger", () => {
@@ -2545,16 +3471,20 @@ describe("the picks survive a table 1.3 times costlier (a frozen table and file 
     expect(PINS_3D).not.toBe(BUDGET_PICKS.pins3d);
   });
 
-  it("budgetMisses (the refresh's live check) finds nothing on the frozen table, at either scale", () => {
+  it("budgetMisses (the refresh's live check) finds nothing on the frozen table at any scale", () => {
     expect(BUDGET_SCALES).toEqual([1, 1.3]);
     expect(misses(frozen)).toEqual([]);
   });
 
   it("budgetMisses names each pick a costlier table cuts, with its budget, and skips one the tree lacks", () => {
     const got = misses({ ...frozen, [T("dataset")]: 40, [T("keep-digests")]: 25, [T("lint-room-contents")]: 40 });
-    expect(got).toContain(
-      `x1: test/dataset.test.ts, a scanner the src/ change set wakes, no longer fits TREE_MAX_SECS (${TREE_MAX_SECS} s) within TREE_MAX_FILES (${TREE_MAX_FILES})`,
-    );
+    const cut = (trigger: string, scales: string) =>
+      `${scales}: test/dataset.test.ts, a scanner the ${trigger} change set wakes, no longer fits TREE_MAX_SECS (55 s) within TREE_MAX_FILES (36)`;
+    expect(got.filter((m) => m.includes("test/dataset.test.ts"))).toEqual([
+      cut("src/", "x1–x1.3"),
+      cut("eval/", "x1.26–x1.3"),
+      cut("five-tree", "x1–x1.26"),
+    ]);
     expect(got).toContain(
       `x1: test/keep-digests.test.ts, a corpus pin a src/lint.ts change reaches, no longer fits PIN_SECS (${PIN_SECS} s)`,
     );
@@ -2576,19 +3506,134 @@ describe("the picks survive a table 1.3 times costlier (a frozen table and file 
     expect(at(1.9)).toContain(`x1.3: the always-run guards cost 12.5 s, over ALWAYS_MAX_SECS (${ALWAYS_MAX_SECS} s)`);
   });
 
-  for (const k of BUDGET_SCALES as number[]) {
-    it(`x${k}: every sub-second scanner, and the 1-s scanners each change set picked`, () => {
+  it("the refresh reports uncalibrated losses and the exemption without failing required picks", () => {
+    const repo = mkdtempSync(join(dir, "refresh-"));
+    gitIn(repo)("init", "-q");
+    mkdirSync(join(repo, "test"));
+    for (const f of files) copyFileSync(join(dir, f), join(repo, f));
+    // Changing every path wakes test/ and packages/ together. The extra scan takes
+    // the total from 51.6 s at 1x to over 55 s at 1.07x, before the eval/ loss.
+    mkdirSync(join(repo, "packages"));
+    writeFileSync(join(repo, "packages/x.ts"), "");
+    writeFileSync(join(repo, T("package-scan")), 'readdirSync("packages").map(f => readFileSync(f));');
+    writeFileSync(join(repo, "test/.durations.json"), JSON.stringify({ ...frozen, [T("package-scan")]: 29.5 }));
+    const out = execFileSync(process.execPath, [join(ROOT, "scripts/gen-test-durations.mjs"), "--check"], {
+      cwd: repo,
+      encoding: "utf8",
+    });
+    expect(out).toContain("budget exemption: five-tree test/dataset.test.ts at x1.27–x1.3 (required through x1.26)");
+    expect(out.split("\n").filter((line) => line.startsWith("budget info: "))).toEqual([
+      "budget info: eval/ test/new-families-byte-identity.test.ts picked at x1, omitted at x1.27–x1.3",
+      "budget info: five-tree test/explain.test.ts picked at x1, omitted at x1.24–x1.3",
+      "budget info: all-paths test/new-families-byte-identity.test.ts picked at x1, omitted at x1.07–x1.3",
+    ]);
+    expect(out).toContain("budget check: all required picks fit at their checked scales");
+    expect(out).not.toContain("every BUDGET_PICKS pick fits");
+  }, 30_000);
+
+  describe("more candidates than file slots", () => {
+    const crowd = Array.from({ length: TREE_MAX_FILES }, (_, i) => T(`cheap-${i}`)).sort();
+    beforeAll(() => {
+      for (const f of crowd) writeFileSync(join(dir, f), 'readdirSync("src").map(f => readFileSync(f));');
+    });
+
+    it("keeps pure-guard on both sides of 1 s and releases its slot only when over budget", () => {
+      const dedicated = T("pure-guard");
+      const take = (secs: number) =>
+        files_(
+          treeGuards(dir, ["src/x.ts"], [...crowd, dedicated], TREE_MAX_FILES, TREE_MAX_SECS, { [dedicated]: secs }),
+        );
+      for (const s of [0.9, 1, 55]) expect(take(s), String(s)).toEqual([...crowd.slice(0, -1), dedicated]);
+      expect(take(55.1)).toEqual(crowd);
+    });
+
+    it("protects the whole calibrated group, including free multi-tree scans, even with no seconds left", () => {
+      const calibrated = [...new Set(SCANNERS.flatMap(([, , want]) => want.map(T)))];
+      const prices = Object.fromEntries(calibrated.map((f) => [f, 0.9]));
+      const changed = SCANNERS.find(([name]) => name === "five-tree")![1];
+      const got = files_(treeGuards(dir, changed, [...crowd, ...calibrated], TREE_MAX_FILES, 0, prices));
+      expect(got).toContain(T("no-replace-chain-escapers"));
+      expect(got).toContain(T("no-cli-spawn"));
+      expect(got.sort()).toEqual([...calibrated, ...crowd.slice(0, -calibrated.length)].sort());
+    });
+
+    it("keeps gaps in a file's loss ranges when a released slot changes hands", () => {
+      const small = T("sheet-text");
+      const large = T("pure-guard");
+      const estimated = crowd.at(-2)!;
+      const measured = crowd.at(-1)!;
+      const candidates = [...crowd, small, large];
+      const prices = {
+        ...Object.fromEntries(crowd.slice(0, -2).map((f) => [f, 0.1])),
+        [measured]: 0.4,
+        [small]: 2,
+        [large]: 50,
+      };
+      // At 1.06x the two paid scans reach 55.1 s. At 1.13x the 0.4 s file rounds to
+      // the unrecorded file's 0.5 s, so the earlier name takes the released slot.
+      for (let i = 100; i <= 130; i++) {
+        const d = Object.fromEntries(Object.entries(prices).map(([f, secs]) => [f, Math.round((secs * i) / 10) / 10]));
+        const got = files_(treeGuards(dir, ["src/x.ts"], candidates, TREE_MAX_FILES, TREE_MAX_SECS, d));
+        const lost = i < 106 ? [estimated, measured] : [i < 113 ? estimated : measured, large];
+        expect(
+          candidates.filter((f) => !got.includes(f)),
+          String(i),
+        ).toEqual(lost);
+      }
+      const cuts = budgetMisses({ ROOT: dir, files: candidates, durations: prices, related: [], exampleGuards: [] });
+      expect(cuts).toEqual(
+        ["src/", "five-tree"].flatMap((trigger) => [
+          `x1–x1.12: ${estimated}, a sub-second scanner the ${trigger} change set wakes, is cut`,
+          `x1–x1.05, x1.13–x1.3: ${measured}, a sub-second scanner the ${trigger} change set wakes, is cut`,
+          `x1.06–x1.3: ${large}, a scanner the ${trigger} change set wakes, no longer fits TREE_MAX_SECS (55 s) within TREE_MAX_FILES (36)`,
+        ]),
+      );
+    });
+  });
+
+  // First hundredth at which each loss persists. Include uncalibrated scans and those crossing 1 s.
+  const drops: Record<string, Record<string, number>> = {
+    "src/": { "new-families-byte-identity": 100 },
+    "test/": {},
+    "eval/": { "new-families-byte-identity": 127 },
+    "five-tree": { "new-families-byte-identity": 100, explain: 124, dataset: 127 },
+  };
+  for (let i = 100; i <= 130; i++) {
+    const k = i / 100;
+    it(`x${k}: exact scanner selection for each change set, including every loss`, () => {
       const d = scaled(k);
       for (const [name, changed, want] of SCANNERS) {
         const got = scanners(changed, d);
-        expect(got, name).toEqual(expect.arrayContaining(want.map(T)));
-        // Free of the budget: no sub-second scanner is ever cut below the ceiling on files.
-        const all = treeGuards(dir, changed, files, 1000, 0, d) as Pick[];
-        expect(all.length, name).toBeGreaterThan(0);
-        if (all.length <= TREE_MAX_FILES) for (const g of all) expect(got, `${name}: ${g.file}`).toContain(g.file);
+        // Sum in integer tenths independently. Above 55 s the largest calibrated scan gives way.
+        const costs = want.map((n) => Math.round(d[T(n)]! * 10));
+        const tenths = costs.reduce((sum, t) => sum + (t >= 10 ? t : 0), 0);
+        const overflow = name === "five-tree" && i >= 127;
+        expect(tenths > 550, name).toBe(overflow);
+        if (overflow) expect(got).not.toContain(T("dataset"));
+        expect(got, name).toEqual(expect.arrayContaining(want.filter((n) => !overflow || n !== "dataset").map(T)));
+        // Derive every candidate from the frozen roots, independently of discovery and ranking.
+        const offered = FROZEN_SCANNERS.filter(
+          ([n, roots]) =>
+            n !== "no-duplicate-helpers" && // always run, outside the scanner cap
+            roots.some((root) => changed.some((f) => f.startsWith(`${root}/`))),
+        );
+        const candidates = offered.map(([n]) => T(n));
+        const lost = Object.entries(drops[name]!)
+          .filter(([, first]) => i >= first)
+          .map(([n]) => T(n));
+        expect(candidates.filter((f) => !got.includes(f)).sort(), name).toEqual(lost.sort());
+        expect(got.slice().sort(), name).toEqual(candidates.filter((f) => !lost.includes(f)).sort());
+        const free = candidates.filter((f) => (d[f] ?? 0.5) < 1);
+        expect(free.length, name).toBeGreaterThan(0);
+        expect(got, name).toEqual(expect.arrayContaining(free));
+        if (BUDGET_SCALES.includes(k)) {
+          const all = treeGuards(dir, changed, files, 1000, 0, d) as Pick[];
+          expect(files_(all).sort(), name).toEqual(free.sort());
+        }
       }
     });
 
+    if (!BUDGET_SCALES.includes(k)) continue;
     it(`x${k}: the named tests and the corpus pins`, () => {
       const d = scaled(k);
       for (const [mod, test] of NAMED) expect(files_(namedTests([mod], named, d)), mod).toContain(T(test));

@@ -11,7 +11,22 @@
  * charged, and no `compile()` collects.
  */
 
-import type { Span } from "./diagnostics.js";
+import type { FixEdit, Span } from "./diagnostics.js";
+
+// Parentheses and unary signs can touch the keyword. Replacing the expression
+// with digits then needs a separator, even though its span excludes the word.
+const ADJACENT_NUMBERS = new WeakSet<Span>();
+
+/** Remember the token boundary without putting parser metadata in the AST. */
+export function numericSpan(keyword: Span, value: Span): Span {
+  if (keyword.end === value.start) ADJACENT_NUMBERS.add(value);
+  return value;
+}
+
+/** Replace a number or dimension, keeping the keyword a separate token. */
+export function numericEdit(span: Span, text: string): FixEdit {
+  return { span, newText: ADJACENT_NUMBERS.has(span) ? ` ${text}` : text };
+}
 
 /**
  * The byte span of each element statement's `id=<name>` NAME, kept beside the AST rather than
@@ -31,10 +46,10 @@ export function recordIdSpan(node: object, span: Span): void {
 }
 
 /**
- * The byte span of the one word a did-you-mean fix rewrites (AF2), kept beside the AST for the
- * same reason: a furniture statement's kind word (keyed by its node), a relational room's
- * reference id (keyed by its `rel`), and each written point of a room's shape, its `at` or a vertex
- * of its straight `polygon` edges (keyed by the point).
+ * The source range a fix rewrites or a diagnostic highlights, kept beside the AST.
+ * Keys include a furniture node for its kind, a room relation for its reference id,
+ * a point for a room or window position, polygon vertex or arc endpoint, and the
+ * expression for a door or window width or a circular room radius.
  */
 const WORD_SPANS = new WeakMap<object, Span>();
 

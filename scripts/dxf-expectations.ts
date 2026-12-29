@@ -9,7 +9,7 @@ import { sheetText, type SheetText } from "../src/sheet-text.js";
 import { fmt4 } from "../src/num-format.js";
 import { textLines } from "../src/text-layout.js";
 import { plainText } from "../src/text-safe.js";
-import { outlineStamp, roomStamp } from "../src/room-stamp.js";
+import { roomStamp } from "../src/room-stamp.js";
 import { storeyStampAreas } from "../src/analyze/stamp-areas.js";
 import { withNetAreaBudget } from "../src/analyze/net-area-memo.js";
 import { measureRoomAreas } from "../src/sheet-tables.js";
@@ -18,7 +18,7 @@ import { chargeSteps, withStepMeter } from "../src/expr.js";
 // Four decimals for dimension points, angles and TEXT. A-AREA vertices retain full precision.
 const cad = ({ x, y }: Point) => [Number(fmt4(x)), Number(fmt4(-y))];
 
-function dimension(dm: RDim, scene: Scene, words: SheetText) {
+function dimension(dm: RDim, scene: Scene, words: SheetText, automatic: boolean) {
   const dx = dm.to.x - dm.from.x;
   const dy = dm.to.y - dm.from.y;
   const mm = Math.hypot(dx, dy);
@@ -33,7 +33,13 @@ function dimension(dm: RDim, scene: Scene, words: SheetText) {
       line: cad({ x: dm.to.x - (dy / mm) * dm.offset, y: dm.to.y + (dx / mm) * dm.offset }),
       text_at: cad(label.at),
       angle: Number(fmt4(degrees < 0 ? degrees + 360 : degrees)),
-      override: dm.text !== undefined ? plainText(dm.text) || " " : /^\d+$/.test(label.value) ? "" : label.value,
+      // An author's explicit text stays an override even if it currently matches the measurement.
+      override:
+        !automatic && dm.text !== undefined
+          ? plainText(dm.text) || " "
+          : label.value === String(Math.round(mm))
+            ? ""
+            : plainText(label.value) || " ",
       mm,
     },
   ];
@@ -50,8 +56,10 @@ function automaticDimensions(scene: Scene) {
   chargeSteps(scene.nodes.length);
   const dimensions: ReturnType<typeof dimension> = [];
   const strokes: DimStroke[] = [];
-  for (const { layer, elementKind, prim } of scene.nodes) {
+  for (const { layer, elementKind, prim, marginInk } of scene.nodes) {
     if (layer !== "dims" || elementKind !== undefined) continue;
+    // The line of wall thicknesses (card RM9.621) is words of its own, never the text of a figure.
+    if (prim.t === "text" && marginInk && strokes.length === 0) continue;
     if (prim.t === "line") {
       strokes.push(prim);
       continue;
@@ -63,6 +71,11 @@ function automaticDimensions(scene: Scene) {
     const dy = line.b.y - line.a.y;
     const mm = Math.hypot(dx, dy);
     const degrees = (Math.atan2(-dy, dx) * 180) / Math.PI;
+    // Require the printed integer to agree with the ink before expecting a live measure.
+    const whole = /^\d+$/.test(prim.value);
+    if (whole && prim.value !== String(Math.round(mm))) {
+      throw new Error(`Automatic dimension prints ${prim.value} on a ${mm} mm line`);
+    }
     if (mm)
       dimensions.push({
         a: cad(chain ? strokes[0]!.a : line.a),
@@ -70,7 +83,7 @@ function automaticDimensions(scene: Scene) {
         line: cad(line.b),
         text_at: cad(prim.at),
         angle: Number(fmt4(degrees < 0 ? degrees + 360 : degrees)),
-        override: chain && /^\d+$/.test(prim.value) ? "" : plainText(prim.value) || " ",
+        override: whole ? "" : plainText(prim.value) || " ",
         mm,
       });
     strokes.length = 0;
@@ -86,14 +99,14 @@ export function expectedPage(scene: Scene, ir: ResolvedPlan, rooms: ReturnType<t
     chargeSteps(ir.elements.length);
     const dims = ir.elements.flatMap((e) => (e.kind === "dim" ? [curveOnSheet(e, words)] : []));
     chargeSteps(2 * dims.length + automatic.length);
-    const dimensions = [...dims.flatMap((d) => dimension(d, scene, words)), ...automatic];
+    const dimensions = [...dims.flatMap((d) => dimension(d, scene, words, false)), ...automatic];
 
     // Keep the previous layout check as an additional assertion, never the manifest's source.
     const auto = drawnAutoDims(scene);
     if (!auto) throw new Error("Missing automatic dimension layout");
     // A matching explicit curve call-out also appears in the lint layout, with no second drawing.
     chargeSteps(2 * auto.dims.length + automatic.length);
-    const projected = auto.dims.flatMap((d) => (d._curve ? [] : dimension(d, scene, words)));
+    const projected = auto.dims.flatMap((d) => (d._curve ? [] : dimension(d, scene, words, true)));
     deepStrictEqual(projected, automatic, "Automatic dimension layout disagrees with the drawing");
 
     // Read only the position from the final layout. A room's last text is its stamp, even
@@ -147,8 +160,8 @@ export function expectedPage(scene: Scene, ir: ResolvedPlan, rooms: ReturnType<t
       // Reserve the reader's vertex, segment and comparison passes before sending the manifest.
       chargeSteps(3 * (room.floor_circle ? 2 : room.floor_polygon.length) + (room.floor_arcs?.length ?? 0));
       const net = scheduled ? scheduled.get(shape) : unscheduled?.get(shape.id);
-      const figure = roomStamp(shape, net === undefined ? undefined : net / 1e6);
-      needsNote ||= net === undefined || figure !== outlineStamp(shape);
+      const figure = roomStamp(shape, net);
+      needsNote ||= net === undefined || figure !== roomStamp(shape);
       const suffix =
         net === undefined ? "*" : ir.scheduleNet && room.net_area_m2 !== room.area_m2 ? ` ${words.word("net")}` : "";
       return { id: room.id, at: cad(anchor), text: `${words.num(figure)} m²${suffix}` };
