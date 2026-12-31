@@ -69,6 +69,24 @@ use no new form must resolve to the same `ResolvedPlan`; the byte-identity sweep
 `describe()`, `lint()` and `compile().diagnostics` is the gate for the resolve-order change
 and is pinned before any form lands.
 
+*Amended 2026-12-29:* rooms remain primary by default. Only an explicit
+`room … from walls at (x,y)` defers a room until after wall resolution.
+Reserve its slot but exclude it from placement, wall inputs and wall
+derivation. Freeze the ordinary room datums and grid axes as before.
+Resolve explicit point walls against that table, then find the rooms
+requested by interior points. Freeze a second table including their
+datums for openings and later readers. Never feed that table back into
+the group's own walls. A parent can place a room against a completed
+component room and read an edge measured `from walls` in a room coordinate
+or wall point, but a room coordinate still cannot read an explicitly
+sized component room's edge. Parent walls cannot name a measured component
+room in `between` or `around`.
+
+Each point claims one bounded floor component. If a missing
+divider leaves two points in one component, report an error at the
+second point and refer to the first. A component without a point
+creates no room.
+
 ### 2. Room-edge datums
 
 A rectangular room `r` exposes `r.top`, `r.bottom`, `r.left`, `r.right` (edge lines, in the frame the
@@ -390,6 +408,19 @@ they cover the block the walls make at the corner. They stay two windows, becaus
 host and faces one way, so the drawing mitres them and `describe()` gains `corner_with`. Anything
 that is not a true corner of two walls is `E_WINDOW_CORNER`, and a window alone at its corner too:
 half a corner ends in the side of a wall.
+
+*Amended 2026-12-30:* On a single straight horizontal or vertical run, an opening
+may finish a length offset with `to jamb`. Measure to the first jamb from
+the stated origin. A named wall must be one open segment. A room relation
+may select one straight segment of a closed wall. With `face` before an
+end or room edge, use the face towards the opening. Exclude the supporting
+segment itself. Require at least one standing perpendicular wall at the
+mark. All eligible face coordinates must agree within `JUNCTION_EPS`.
+Refuse an oblique or curved meeting there. The centre lies half the
+nominal width farther along. Resolve in the author's frame after wall
+placement. Refuse a grid change to the reading and a span outside its run.
+Keep the relational nib refusal and the named wall's junction warning.
+No opening slides to make it fit. All existing positions retain their meanings.
 
 ### 5a. Furniture against a room edge
 

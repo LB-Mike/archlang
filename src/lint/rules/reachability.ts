@@ -60,7 +60,7 @@ export const reachability: LintRule = {
     // the outside written as a partition (a store opening onto a balcony): the room has a door, yet
     // the generic hint would ask for one. An end that joins nothing for another reason (the far
     // face holds a room the door's point does not touch) gets no such hint (`opensOntoNoFloor`).
-    const roomIdSet = new Set(rooms.map((x) => x.id));
+    const roomById = new Map(rooms.map((r) => [r.id, r]));
     const deadEndHints = (id: string): string[] =>
       access()
         .edges.filter((e) => {
@@ -68,11 +68,11 @@ export const reachability: LintRule = {
             !e.between.includes(id) ||
             e.hostCategory === undefined ||
             e.hostCategory === "exterior" ||
-            !e.between.some((n) => n !== id && n !== EXTERIOR_NODE && !roomIdSet.has(n))
+            !e.between.some((n) => n !== id && n !== EXTERIOR_NODE && !roomById.has(n))
           )
             return false;
           const c = connectors.find((x) => x.id === e.doorId && x.kind === e.kind);
-          return c !== undefined && opensOntoNoFloor(c, id, roomRects);
+          return c !== undefined && opensOntoNoFloor(c, id, roomRects, ctx.rules.tolMm);
         })
         .map((e) => {
           const what = e.kind === "opening" ? "opening" : "door";
@@ -100,7 +100,7 @@ export const reachability: LintRule = {
           );
         });
     const isBedroomId = (id: string): boolean => {
-      const r = rooms.find((x) => x.id === id);
+      const r = roomById.get(id);
       return r ? isPrivateBedroom(r) : false;
     };
     if (g.out(EXTERIOR_NODE).length > 0 || arrivals.length > 0) {

@@ -61,13 +61,13 @@ const BASELINE: [string, string][] = [
   ["93f4eeac80d65c9886bf61c228858b3ca50aece363acea31a1ff17daf1647fbb", "examples/gallery-l.arch"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was aca4fcce)
 
   // RM9.667: round deducted stamps once (was 90b0d8f8).
-  ["fffe28aaa9909d40ff6d9fec029875df6b1595ecbde946d7e7792b5755901d16", "examples/garden-house.arch"], // RM9.299: dryer, fridge redrawn (was 95ea8100). RM9.299: the bicycle redrawn (was abca859e)
+  ["d9b9471c9cce22e4e3e68542973fde7307d9641a29741827fbce3a4420666f41", "examples/garden-house.arch"], // RM9.735: pool fence over lawn (was fffe28aa). RM9.299: dryer, fridge redrawn (was 95ea8100). RM9.299: the bicycle redrawn (was abca859e)
 
   // RM9.299: fridge redrawn (was 98c317c3)
   ["142544335290f65a1bb9e79799572656d02bd565a043987f72a761efd25d602f", "examples/garden-loft.arch"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was af4ed8fc). RM9.438: example source edited (was 89b9b1a3)
 
   // RM9.630: parallel jambs on curved doorways (was 14542a62).
-  ["bcb8f694fac9f7cb3a6dc922c5eedf6f0af73b54b92c898903cbec0c5ed70d1f", "examples/hexagon-pavilion.arch"], // RM9.609: hexagon-pavilion's east and west partitions run into the drum (was 6b8272b9). RM9.510: a free wall end stops on its last point (was 61e4530f). RM9.367: remove duplicate φ6000 (was 43607b69)
+  ["0e90bcf8642bd7739438c5f5c809aed2c4e04bfd8ef59cef1b575fe6c0889662", "examples/hexagon-pavilion.arch"], // RM9.789: skip oblique approaches (was bcb8f694). RM9.609: hexagon-pavilion's east and west partitions run into the drum (was 6b8272b9). RM9.510: a free wall end stops on its last point (was 61e4530f). RM9.367: remove duplicate φ6000 (was 43607b69)
 
   // RM9.299: dishwasher, dryer, fridge redrawn (was e1f15f29)
   ["b47c0399d709f50d6373e1e0b7e08f3de2e32d138d0ffbb409eba2496b424971", "examples/hillside-villa.arch"],
@@ -82,7 +82,7 @@ const BASELINE: [string, string][] = [
 
   // RM9.299: fridge redrawn (was 53fa1c79)
   // RM9.630: parallel jambs on curved doorways (was c7ab2e9b).
-  ["b44a5d0403b67b458d8833f505ce5e1dacf91f399d68c1747e4afbc422620ca1", "examples/library.arch"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 9e2778e8). RM9.367: remove duplicate R8000 and φ16000 (was f6dcd777)
+  ["0f7a22ef7a1e5ac7bb1b470c0b99e93b32e1cd1badef85bd7dd64113c8313672", "examples/library.arch"], // RM9.789: measure axial approaches on the drum (was b44a5d04). RM9.621: the wall-thickness figures leave the floor for one line of words (was 9e2778e8). RM9.367: remove duplicate R8000 and φ16000 (was f6dcd777)
 
   ["350ae8cfe71d1ecfcf3ca371b2b1a96c27eba2a13767daaf35b2ce5f5810c222", "examples/materials.arch"], // RM9.424: the corner of two walls is mitred (was 1554bde8); RM9.460: bbox_outer follows the drawn corner; owner agreed 2026-12-25 (was 91e0001f)
 

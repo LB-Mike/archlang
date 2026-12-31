@@ -137,6 +137,103 @@ describe("a section across the ridge", () => {
     ]);
   });
 
+  const jambs = ["east", "west", "south", "north"].flatMap((look) => [2660, 3340].map((jamb) => ({ look, jamb })));
+  it.each(jambs)("cuts the lining and frame on the same side of the $jamb mm jamb looking $look", ({ look, jamb }) => {
+    const turned = look === "south" || look === "north";
+    // From the viewer the near jamb belongs to the uncut roof, the far one to the opening.
+    const forward = look === "east" || look === "south";
+    for (const x of [jamb - 1, jamb, jamb + 1]) {
+      const cut = forward ? x > 2660 && x <= 3340 : x >= 2660 && x < 3340;
+      const d = draw(house(`${ACROSS.replaceAll("3000,", `${x},`)} ${look}`, WINDOW, undefined, turned));
+      expect(segs(d.svg, "cut-secondary").length > 0, String(x)).toBe(cut);
+      const lines = lining(d, -550, -200);
+      expect(lines, String(x)).toHaveLength(cut ? 5 : 2);
+      expect(ofLining(d).some((a) => a.rule === "section-roof-window-reveal-default")).toBe(cut);
+      if (!cut) {
+        same(lines, [
+          [150, 2400, 3000, inner(3000)],
+          [3000, inner(3000), 5850, 2400],
+        ]);
+      }
+    }
+  });
+
+  it.each([
+    { look: "east", x: 2260, cut: false },
+    { look: "east", x: 2940, cut: true },
+    { look: "west", x: 2260, cut: true },
+    { look: "west", x: 2940, cut: false },
+  ])("cuts a wing roof's lining with the frame at x=$x looking $look", ({ look, x, cut }) => {
+    const fixture = readFileSync(new URL("./fixtures/roofs/main-and-wing.arch", import.meta.url), "utf8");
+    const window = "roof_window id=rw at (2600,5200) width 680 length 1000";
+    const main = fixture
+      .slice(0, fixture.indexOf("  level 3"))
+      .replace("roof overhang 350", `${window}\n    roof overhang 400`);
+    const section = `section A (${x},-2000)->(${x},14000) look ${look}`;
+    const d = draw(`${main.replace("north up", section)} }`);
+    // Only the roof window contributes sloping frame edges. The wall windows stand upright.
+    const frame = segs(d.svg, "cut-secondary").filter(([a, b, c, e]) => a !== c && b !== e);
+    expect(frame).toHaveLength(cut ? 2 : 0);
+    // The flat collar and two slopes are joined. A cut splits one slope and adds two sides.
+    const lines = lining(d, 3790, -250);
+    expect(lines, String(x)).toHaveLength(cut ? 6 : 3);
+    expect(ofLining(d).some((a) => a.rule === "section-roof-window-reveal-default")).toBe(cut);
+    const centre = look === "east" ? 5200 : 2 * 8170 - 5200;
+    expect(lines.some(([a, , b]) => a < centre && centre < b)).toBe(!cut);
+  });
+
+  // RM9.765. The wing leaves a sideways rise of 1.21 µm in 10 m on the rounded main plane.
+  // Looking west the cut includes x=4410 and excludes x=5090. Looking east reverses the two.
+  // Swapping both plan axes puts the same two jambs at y=4410 and y=5090 looking north.
+  it.each([
+    { look: "west", at: 4410, cut: true },
+    { look: "west", at: 5090, cut: false },
+    { look: "east", at: 4410, cut: false },
+    { look: "east", at: 5090, cut: true },
+    { look: "north", at: 4410, cut: true },
+    { look: "north", at: 5090, cut: false },
+  ])("follows the jamb of the clipped 42 degree roof at $at mm looking $look", ({ look, at, cut }) => {
+    const wing = `plan "Wing" {
+      section A (${at},-2000)->(${at},14000) look ${look}
+      level 2 height 2570 slab 250 clear 2240 {
+        wall id=main exterior thickness 420 { (4000,4400) (11500,4400) (11500,11940) (4000,11940) close }
+        wall id=wing exterior thickness 420 { (5900,0) (11500,0) (11500,4400) (5900,4400) close }
+        roof overhang 400 wall main ridge x pitch 42 eaves 1250 ceiling 1340 flat 2240
+        roof overhang 400 wall wing ridge y pitch 22 eaves 2553 ceiling 2100 flat 2240
+        roof_window id=rw at (4750,5200) width 680 length 1000
+      }
+    }`;
+    const d = draw(
+      look === "north"
+        ? wing
+            .replaceAll(/\((-?\d+),(-?\d+)\)/g, "($2,$1)")
+            .replaceAll("wall main ridge x", "wall main ridge y")
+            .replaceAll("wall wing ridge y", "wall wing ridge x")
+        : wing,
+    );
+    expect(segs(d.svg, "cut-secondary")).toHaveLength(cut ? 2 : 0);
+    const lines = lining(d, 3790, -250);
+    // Only the west view reverses the horizontal axis. The lower side meets the slope, the upper side the collar.
+    const alongSlope = look === "west" ? lines.map(([a, b, c, e]): Seg => [16340 - c, e, 16340 - a, b]) : lines;
+    const pitch = (42 * Math.PI) / 180;
+    const t = Math.tan(pitch);
+    const collar = 4610 + 900 / t;
+    const sill = 5200 - 500 * Math.cos(pitch);
+    const head = 5200 + 500 * Math.cos(pitch);
+    const under = (y: number) => 1250 - 150 + (y - 4190) * t;
+    const inner = (y: number) => 1340 + (y - 4610) * t;
+    const low = sill + ((under(sill) - inner(sill)) * t) / (1 + t * t);
+    const high = head + (under(head) - 2240) * t;
+    const want: Seg[] = [
+      [4610, 1340, cut ? low : collar, cut ? inner(low) : 2240],
+      [cut ? high : collar, 2240, 16340 - collar, 2240],
+      [16340 - collar, 2240, 11730, 1340],
+    ];
+    if (cut) want.push([sill, under(sill), low, inner(low)], [head, under(head), high, 2240]);
+    same(alongSlope, want);
+    expect(ofLining(d).some((a) => a.rule === "section-roof-window-reveal-default")).toBe(cut);
+  });
+
   it("with no window, or cut beside it, the lining is unbroken", () => {
     const want: Seg[] = [
       [150, 2400, 3000, inner(3000)],
@@ -152,6 +249,27 @@ describe("a section along the slope's level line", () => {
   const half = (1180 * COS) / 2;
   /** The height at which the side through the roof's underside at `y0` meets the cut at `y`. */
   const crossing = (y0: number, y: number): number => outer(y0) - 150 - (y - y0) / TAN;
+
+  it.each(["north", "south"])("opens a lining in the roof thickness only at a cut frame looking %s", (look) => {
+    // At 60 degrees the 1180 mm frame projects to 590 mm. The lining lies inside the 150 mm roof.
+    for (const y of [1205, 1795]) {
+      const cut = look === "north" ? y === 1205 : y === 1795;
+      const src = house(along(y).replace("north", look), WINDOW, "ceiling 3050").replace("pitch 26", "pitch 60");
+      const d = draw(src);
+      expect(segs(d.svg, "cut-secondary").length > 0, String(y)).toBe(cut);
+      const z = 3050 + (y - 150) * Math.sqrt(3);
+      const x = look === "north" ? 3000 : 5000;
+      same(
+        lining(d, -550, -200),
+        cut
+          ? [
+              [150, z, x - 340, z],
+              [x + 340, z, 7850, z],
+            ]
+          : [[150, z, 7850, z]],
+      );
+    }
+  });
 
   it("through the window: its two sides are plumb and the lining stops at each", () => {
     const z = inner(1500);

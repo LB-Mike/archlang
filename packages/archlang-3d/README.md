@@ -21,8 +21,16 @@ any other ground is the viewer's, not part of the building and not in the file; 
 npm install @chanmeng666/archlang-3d @chanmeng666/archlang
 ```
 
-Needs Node 20 or newer. The core, `@chanmeng666/archlang`, is a peer dependency at `^1.76.0`. To
-follow along, take a plan from the examples the core ships:
+Needs Node 20 or newer. The core,
+[`@chanmeng666/archlang`](https://www.npmjs.com/package/@chanmeng666/archlang), is a peer dependency at `^1.76.0`.
+
+Even a 3D preview that matches the plan doesn't check your minimum window width.
+Try **Check a window** in `node_modules/@chanmeng666/archlang/examples/write-an-extension.md`
+(core 1.86.0 and earlier: in its `README.md`).
+In the example's `window.mjs`, change `width 1200` to `width 1400` and rerun `node window.mjs`.
+Both minimums now pass.
+
+For the replay below, take a plan from the examples the core ships:
 
 ```sh
 cp node_modules/@chanmeng666/archlang/examples/laneway-house.arch plan.arch
@@ -105,6 +113,17 @@ door at its swing, a sliding, barn or pocket door at its `open`. Bifold and gara
 The panel of a garage door that writes `lift` is built closed in sections about 500 mm high, a drafting default
 (`door-lift-sections`). Where the preview opens it, it goes up the wall's inner face and turns level into the room as
 the clause says, also through a roof or a wall in its way.
+
+On a nonrectangular floor, a separate opening can fit inside the bend of an L-shaped one.
+Where a slab cuts a window short, the frame rails shrink to leave glass visible as long as
+the sill is below the slab. The linings, sills and boards of paired corner windows
+meet on a diagonal. On a curved wall, the frame and glass are at most as deep as the wall.
+
+If overlapping rooms raise a floor finish, furniture placed with `in` follows its named
+room. Without a room name, it follows the highest finish under its centre.
+On a sloping site, a television or mirror stays on its garden wall. Its recorded
+mounting height runs from the local finish under its centre to its underside.
+
 This is a preview of the plan, not a design or construction document.
 
 `npx archlang3d --version` prints the installed version. `npx archlang3d manifest --json` lists every command and flag, and `npx archlang3d schema scene3d`
@@ -131,8 +150,10 @@ that round to zero.
 
 The top level follows the drawn building outline, including a full-height jamb lining.
 A sheet counts doors, windows and passages cut short under a pitched roof or an upper slab.
-A passage without a written `head` ends with its wall. Writing `head` at wall height requests
-that specific height.
+A passage without a written `head` uses the nominal wall height. If a gable raises a
+3000 mm wall above the passage, the opening still ends at 3000 mm. A lower roof or slab
+can shorten the opening without adding it to the count. Writing `head` at wall height
+requests that specific height.
 
 `--side` takes `north`, `south`, `east` or `west` when the plan's north is a whole quarter turn, and the
 plan sheet's own `top`, `bottom`, `left` or `right` on every plan.
@@ -323,8 +344,10 @@ can expose the outer face without leaving the building unroofed. A visible `nort
 Where roofs overlap without meeting at valleys, the higher one at each point hides the other. The sheet explains when the
 meeting is undeclared. If the roofs cross, the line where they cross is not drawn. The sheet also
 reports wholly hidden roofs and the number of labels that did not fit. A fully hidden window
-gets one `roof-plan-window-hidden` row with its id in the JSON ledger. A window that reaches past the line
-where a wing's roof meets the main one gets `roof-window-under-wing-omitted` instead, and is not drawn. A roof without planes
+gets one `roof-plan-window-hidden` row with its id in the JSON ledger. Where a wing meets the main roof,
+the core refuses a window outside its exposed face with `E_ROOF_WINDOW_FACE`. With an older core that
+accepts the window on its declared face, the adapter omits it and records `roof-window-under-wing-omitted`.
+A roof without planes
 contributes its outline and nothing else. The `--json` assumptions list further omissions including
 gutters and downpipes, tiles and membranes, rafters and purlins, dormers (unless the sheet draws one) and parapets.
 
@@ -346,7 +369,7 @@ A window is left out, and the roof stays closed where it was, in these cases. Ea
 - it overlaps a window the plan writes earlier; when that one gives way to a chimney, this one is built;
 - a chimney passes through it, or ends inside the roof there;
 - the roof could not be cut within the limit on that work: then the whole roof stays closed;
-- it reaches past a wing's eaves line or a valley (`roof-window-under-wing-omitted`);
+- an older core accepts a window extending under a wing (`roof-window-under-wing-omitted`);
 - it is marked `status demolish` (`roof-window-demolish-omitted`), or its roof is.
 
 The roof plan, section and elevation leave out roofs marked `status demolish` and their skylights.

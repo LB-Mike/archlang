@@ -6,7 +6,7 @@
  * entered, bedrooms have a window, rooms aren't implausibly tiny, doors are wide
  * enough to pass, and the building has an entrance. These are exactly the mistakes a
  * model makes when it invents coordinates, and they ship as the same errors-as-data
- * the rest of ArchLang uses (a `W_*` code + byte span + a catalog `fix`), so an agent
+ * the rest of ArchLang uses (a `W_*` code + UTF-16 span + a catalog `fix`), so an agent
  * self-corrects from them with no extra plumbing.
  *
  * Pure and deterministic. Each rule is its own module in `lint/rules/` checking a
@@ -20,6 +20,7 @@ import type { NavStats } from "./analyze/nav-grid.js";
 import { noteAnalysisSteps } from "./analysis-steps.js";
 import { checkExpectations, expectUnfulfilled, type RoomNames } from "./lint/rules/expectations.js";
 import { resolvePlan } from "./resolve-full.js";
+import { protectFixes } from "./publish-fixes.js";
 import { roomUses } from "./analyze/room-uses.js";
 import { createRegistry, type Runtime } from "./registry.js";
 import { memoRoomNetAreaMm2, storeyNetAreaBands, withNetAreaBudget } from "./analyze/net-area-memo.js";
@@ -168,17 +169,26 @@ export function lintWithCoverage(
   return lintRun(source, opts, newLintWork(), undefined, true);
 }
 
-/** Reports paired with compile already have its door warnings, including the original fixes. */
+/** Reports paired with compile already have its off-wall warnings, including the original fixes. */
 export function lintAfterCompile(source: string, opts: LintOptions = {}): Diagnostic[] {
-  return lintRun(source, opts, newLintWork()).diagnostics;
+  return lintAfterCompileWithCoverage(source, opts).diagnostics;
+}
+
+/** @internal Impact reads coverage. Suggest reuses the resolution from the same compile. */
+export function lintAfterCompileWithCoverage(
+  source: string,
+  opts: LintOptions,
+  resolved?: ReturnType<typeof resolvePlan>,
+) {
+  return lintRun(source, opts, newLintWork(), undefined, false, resolved);
 }
 
 /** Index the resolver's capped reports by storey and plan id. A loop or component may
- * share one span between hosted and unhosted doors. */
+ * share one span between hosted and unhosted elements. */
 function offWallReports(diagnostics: Diagnostic[]) {
   const reports = new Map<number | undefined, Map<string, Diagnostic>>();
   for (const d of diagnostics) {
-    if (d.code !== "W_DOOR_OFF_WALL") continue;
+    if (!/^W_(DOOR|WINDOW|OPENING)_OFF_WALL$/.test(d.code ?? "")) continue;
     const id = ownerOfSpan(d.span)?.id;
     if (!id) continue;
     const storey = reports.get(d.level) ?? new Map<string, Diagnostic>();
@@ -213,6 +223,7 @@ function lintRun(
   work: LintWork,
   additional?: Map<string, Diagnostic[]>,
   standalone = false,
+  resolved?: ReturnType<typeof resolvePlan>,
 ): { diagnostics: Diagnostic[]; coverage: LintCoverage | null; layers: Readonly<Record<string, LintLayer>> } {
   // Ruleset cascade: defaults → named profile → explicit per-call overrides.
   // A misspelt profile is refused, never run as the defaults (`E_UNKNOWN_PROFILE`).
@@ -223,7 +234,7 @@ function lintRun(
   // ruleset before the plan is resolved, so no rule ever reads one (`E_RULESET_VALUE`).
   const bad = [...unknown, ...validateRuleset(rules)];
   if (bad.length > 0) return { diagnostics: bad, coverage: null, layers: LINT_CODE_LAYERS };
-  const { ir, levels, plan, diagnostics } = resolvePlan(source, opts);
+  const { ir, levels, plan, diagnostics } = resolved ?? resolvePlan(source, opts);
   if (!ir) return { diagnostics: [], coverage: null, layers: LINT_CODE_LAYERS };
   // A compile with plugins draws with their registry; so does a drafting rule (AF27).
   const runtime = opts.plugins?.length ? { registry: createRegistry(opts.plugins) } : undefined;
@@ -296,6 +307,7 @@ function lintRun(
     });
     out.coverage = foldCoverage(LINT_RULES, notes, out.coverage.unclassifiedRooms, levels.length || 1);
   }
+  for (const ds of reports.values()) protectFixes(source, plan, ds, carry);
   // RM1.6b: the ruleset numbers the rules cited name the built-in profile they came from.
   stampRuleProfile(
     out.diagnostics,
@@ -423,7 +435,7 @@ export interface LintedStorey {
   level?: number;
 }
 
-/** The identity of a SOURCE statement: file plus byte span (two modules' offsets are not
+/** The identity of a SOURCE statement: file plus UTF-16 span (two modules' offsets are not
  *  comparable, so the file is part of it — the key `dimInside`/`dimOverlap` dedupe on). */
 const statementKey = (file: string | undefined, span: Span): string => `${file ?? ""}:${span.start}:${span.end}`;
 
@@ -571,7 +583,7 @@ function lintOne(
     rules,
     checks,
     building,
-    (reason, room, cap) =>
+    (reason, room, cap, host) =>
       notes.push({
         rule: current.name,
         family: current.family,
@@ -579,6 +591,7 @@ function lintOne(
         ...(room ? { room } : {}),
         ...(level !== undefined ? { level } : {}),
         ...(cap ? { cap } : {}),
+        ...(host && !host.arc ? { straightHost: true } : {}),
       }),
     work,
     runtime,
@@ -589,20 +602,38 @@ function lintOne(
   // host. A sketch without walls has no resolver warning. Keep each storey's order.
   const reports = pass?.offWall?.get(level);
   if (reports) {
-    for (const door of ctx.doors) {
-      if (door.host) continue;
-      const d = reports.get(door.id);
-      if (d)
-        out.push({
-          ...d,
-          message: "A door has no host wall.",
-          hints: d.hints ?? ["Name the wall the door stands on with `wall <id>`."],
-        });
+    for (const e of ir.elements) {
+      if ((e.kind !== "door" && e.kind !== "window" && e.kind !== "opening") || e.host) continue;
+      const d = reports.get(e.id);
+      if (!d) continue;
+      const name = e.kind === "opening" ? "cased opening" : e.kind;
+      out.push({
+        ...d,
+        message: `A ${name} has no host wall.`,
+        hints: d.hints ?? [`Name the wall the ${name} stands on with \`wall <id>\`.`],
+      });
     }
   }
   const unread = ctx.openRunsStop;
+  // With only direct arrivals a room may look unreachable, or a narrower or more private
+  // way in may look unavoidable. Keep all checks independent of the walk's starting rooms.
+  const uncertain = ctx.building.arrivalsIncomplete
+    ? new Set([
+        "W_ROOM_UNREACHABLE",
+        "W_BATH_VIA_BEDROOM",
+        "W_ROOM_VIA_PRIVATE",
+        "W_PATH_TOO_NARROW",
+        "W_CIRCUITOUS_PATH",
+        "W_STAIR_NO_TRANSFER",
+        ...(ctx.building.arrivalRooms.length ? [] : ["W_NO_ENTRANCE"]),
+      ])
+    : undefined;
   for (const rule of checks) {
     current = rule;
+    if (uncertain && rule.codes.every((code) => uncertain.has(code))) {
+      ctx.skip("arrival-budget");
+      continue;
+    }
     const held = unread ? rule.codes.filter((c) => OPEN_RUN_CODES.has(c)) : [];
     const all = held.length === rule.codes.length;
     if (held.length > 0)

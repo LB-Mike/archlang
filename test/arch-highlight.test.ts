@@ -142,6 +142,16 @@ describe("the word after `id=` is a name, not a keyword (RM6.1d item 3)", () => 
     expect(mod.highlightArch("room id=section wall")).toContain(">wall</span>");
   });
 
+  it("colours the near-jamb phrase but leaves its words available for names", async () => {
+    const src = "window id=jamb on to at 600 from face a.top to jamb width 800";
+    for (const word of ["face", "to jamb"]) {
+      expect(mod.highlightArch(src)).toContain(`ahl-propertyname">${word}</span>`);
+      expect(await playgroundTokens(src)).toContainEqual([word, "propertyName"]);
+    }
+    for (const word of ["jamb", "face", "to"])
+      expect(await playgroundTokens(`room id=${word}`)).toContainEqual([word, "variableName"]);
+  });
+
   it("so does the playground's editor", async () => {
     for (const w of WORDS) {
       expect(await playgroundTokens(`room id=${w}`), w).toContainEqual([w, "variableName"]);
@@ -157,7 +167,7 @@ describe("the tokenizer is total, lossless and injection-proof", () => {
   const plan = readFileSync("examples/laneway-house.arch", "utf8").replace(/\r\n/g, "\n");
 
   it("every PREFIX round-trips to itself", { timeout: 60_000 }, () => {
-    // CompileSeam re-highlights a growing prefix on every animation frame, so
+    // ArchLive re-highlights the text on every keystroke, half-written lines included, so
     // "lossless on a complete file" is not the property that matters — this is.
     // It is also a de-facto performance gate: ~2.7 KB x ~2 700 prefixes is millions
     // of characters, which a backtracking tokenizer would not get through.
@@ -168,7 +178,7 @@ describe("the tokenizer is total, lossless and injection-proof", () => {
 
   it("a truncated string stays a string and a truncated comment stays a comment", () => {
     // Without this, a half-typed `label "Livi` flickers between "string" and
-    // "stray quote + identifier" on every keystroke of the hero animation.
+    // "stray quote + identifier" as a reader edits a plan on the page (ArchLive).
     expect(mod.highlightArch('room label "Livi')).toContain('class="ahl-string"');
     expect(mod.highlightArch("# a plan for")).toContain('class="ahl-comment"');
   });

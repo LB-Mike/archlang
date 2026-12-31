@@ -45,7 +45,7 @@ import { unchainedOpenings } from "../unchained-openings.js";
 import { fixesFrom } from "../../fix-producers.js";
 import { dimBumpFix, dimSwapFix, dimTextFix } from "../../lint-fix-producers.js";
 import { CHAIN_STEP, SHEET_MM } from "../../sheet.js";
-import { fmt2, fmt3, fmtMessage, MODEL_RANGE_MM } from "../../num-format.js";
+import { fmt2, fmt3, fmtMessage, fmtMm, MODEL_RANGE_MM } from "../../num-format.js";
 import { textWidth } from "../../text-metrics.js";
 import type { LintContext, LintRule } from "../context.js";
 import { openingName, wallPhrase } from "../element-phrases.js";
@@ -206,7 +206,14 @@ export const dimOverlap: LintRule = {
     const fore = dimFont * 1.2;
     const step = CHAIN_STEP * dimFont;
 
-    const bands = dims.filter(hasDrawnBand).map((dm) => band(dm, dimFont));
+    // Rank each file at its first drawn dimension in expansion order. Comparing
+    // individual placements across files can cycle when a component is placed late.
+    const files = new Map<string | undefined, number>();
+    const bands = dims.filter(hasDrawnBand).map((dm) => {
+      const rank = files.get(dm._file) ?? files.size;
+      files.set(dm._file, rank);
+      return band(dm, dimFont, rank);
+    });
     // The boxes first, as most pairs are far apart: along the line a band ends at `half`, and across it
     // within `back + fore`.
     const slack = 2 * (back + fore) + 1;
@@ -257,9 +264,8 @@ export const dimOverlap: LintRule = {
         const a = bands[i]!;
         const b = bands[j]!;
         if (a.key === b.key || !meet(a, b)) continue;
-        // Report on the LATER source statement and bump THAT one: the first-written
-        // dimension keeps the inner tier, which is the order an author reads them in.
-        const later = b.at >= a.at ? b : a;
+        // Within each file keep written order, including single-file plans.
+        const later = a.rank > b.rank || (a.rank === b.rank && a.span.start > b.span.start) ? a : b;
         const other = later === b ? a : b;
         if (!over.has(later.dm)) over.set(later.dm, other);
         if (seen.has(later.report)) continue;
@@ -429,7 +435,7 @@ const UNIT_UM: Readonly<Record<string, number>> = { "": 1000, mm: 1000, cm: 10_0
  * and an optional unit `mm`, `cm` or `m` (one space before it allowed) — `4000`, `4000mm`,
  * `3.5m`, `3.5 m`, `350 cm`. A bare number is millimetres, the plan's unit. Thousands may be
  * grouped with commas in strict groups of three (`4,000`, `12,500.5`). The printer never groups
- * (`fmt2` prints `String(n)`), but authors copy numbers from schedules that do, and a strict
+ * (`fmtMm` never inserts separators), but authors copy numbers from schedules that do, and a strict
  * group cannot be misread as a decimal comma unless the text also carries a unit, which is why
  * a grouped number with a unit is not read at all (`1,500 m` may be a European 1.5 m). The
  * mirror case is not read either: one to three digits, a dot and exactly three decimals with NO
@@ -494,10 +500,10 @@ export function readDimText(
  * 0.001 mm lattice (the span is snapped to whole micrometres first; ADR 0022: no floating
  * tolerance). So `4000` stands for any span in [3999.5, 4000.5] mm, `4 m` for [3500, 4500] mm
  * and `3.5 m` for [3450, 3550] mm; a tie is accepted either way. This contains the printer's
- * own rounding: a dim with no `text` letters `fmt2(span)` (two decimals, trailing zeros
- * dropped), which is within half a unit of its own last digit by construction, so a text that
- * copies what the drawing would have printed never fires — nor does any coarser rounding of
- * it. A text that does not read as a length ({@link readDimText}) is exempt.
+ * own rounding. Without `text`, `fmtMm(span)` prints up to two decimals, treating misses
+ * of less than a millionth of a millimetre as ties. Those misses snap to the tie on the
+ * micrometre lattice, so copying the printed length clears the rule. A text that does not
+ * read as a length ({@link readDimText}) is exempt.
  *
  * The measured span is `|to − from|` of the RESOLVED dim — after `faces`/`clear` pushed its
  * endpoints onto the walls, and for a `dim radius|diameter` the radius or diameter the call-out
@@ -536,12 +542,11 @@ export const dimTextMismatch: LintRule = {
       const shown = dm.text!.trim();
       // A text in millimetres is quoted as written; one in cm or m also gives its millimetres.
       const reads = read.unit === "cm" || read.unit === "m" ? `${shown}, ${writtenMm} mm` : shown;
-      // The quoted numbers must subtract: the span is printed to two decimals (the printer's own
-      // `fmt2`), or to the micrometre when the text is written finer than that, and the
-      // difference is taken from the two PRINTED values, in whole micrometres. Since the rule
-      // fired, the printed span is still on the same side of the written number (it lies within
-      // 5 µm of the span, and the span is more than 5 µm off), so the difference is never 0.
-      const spanShown = read.stepUm < 10 ? fmt3(spanUm / 1000) : fmt2(span);
+      // The hint always quotes the length the drawing prints without the override. The
+      // message keeps micrometres for finer text so a real discrepancy stays visible.
+      // Subtract the two quoted values in whole micrometres so the numbers agree.
+      const printed = fmtMm(span);
+      const spanShown = read.stepUm < 10 ? fmt3(spanUm / 1000) : printed;
       const shownUm = Math.round(Number(spanShown) * 1000);
       const diff = fmt3(Math.abs(read.um - shownUm) / 1000);
       const single = (drawn.get(reportKey(dm)) ?? 0) === 1;
@@ -549,8 +554,8 @@ export const dimTextMismatch: LintRule = {
       const remedy = !single
         ? "This statement draws more than one dimension, so no fix is offered: one rewrite of its text cannot be right for every span it draws."
         : dm._textSpan
-          ? `Letter dim "${dm.id}" with what it measures, \`text "${lettered}"\` (or drop the \`text\` clause and the drawing prints ${fmt2(span)}); if the number is right, the endpoints are wrong: move them so they span ${writtenMm} mm.`
-          : `Make dim "${dm.id}"'s text evaluate to what it measures, ${lettered.trim()} (or drop the \`text\` clause and the drawing prints ${fmt2(span)}); if the number is right, the endpoints are wrong: move them so they span ${writtenMm} mm.`;
+          ? `Letter dim "${dm.id}" with what it measures, \`text "${lettered}"\` (or drop the \`text\` clause and the drawing prints ${printed}); if the number is right, the endpoints are wrong: move them so they span ${writtenMm} mm.`
+          : `Make dim "${dm.id}"'s text evaluate to what it measures, ${lettered.trim()} (or drop the \`text\` clause and the drawing prints ${printed}); if the number is right, the endpoints are wrong: move them so they span ${writtenMm} mm.`;
       out.push({
         severity: "warning",
         code: "W_DIM_TEXT_MISMATCH",
@@ -589,10 +594,9 @@ interface Moved {
  *  line, and how far the band runs along that line either side of the midpoint. */
 interface Band {
   dm: RDim;
+  rank: number;
   /** The dim's own span (non-null by {@link hasDrawnBand}). */
   span: Span;
-  /** Start offset of that span — the source ORDER key. */
-  at: number;
   /** Identity of the SOURCE STATEMENT — file plus span, since a `for` resolves one
    *  statement many times and two modules' offsets are not comparable. */
   key: string;
@@ -618,7 +622,7 @@ function dimKey(dm: RDim): string {
   return `${dm._file ?? ""}:${dm.span!.start}:${dm.span!.end}`;
 }
 
-function band(dm: RDim, dimFont: number): Band {
+function band(dm: RDim, dimFont: number, rank: number): Band {
   const span = dm.span!;
   const u = unit(sub(dm.to, dm.from));
   const n = normal(u);
@@ -626,17 +630,14 @@ function band(dm: RDim, dimFont: number): Band {
   const len = length(sub(dm.to, dm.from));
   // The same drawn-line midpoint `dimInside` tests — one formula, both rules.
   const mid = dimLineMid(dm);
-  // The width estimate goes through the ONE shared `textWidth` (there are no text metrics
-  // anywhere in `src/`), over the exact string `dim.render` draws: the authored `text` when
-  // there is one, else the measured length through the same `fmt2` the render context
-  // passes as its `fmt`. The `dims auto` stagger decision reads the same helper, so this
-  // rule and the renderer never disagree about what collides.
-  const label = dm.text ?? fmt2(len);
+  // Measure the authored text or the same rounded length the sheet draws. A decimal
+  // comma takes the same space as a point in the shared textWidth estimate.
+  const label = dm.text ?? fmtMm(len);
   const half = Math.max(len, textWidth(label, dimFont)) / 2;
   return {
     dm,
+    rank,
     span,
-    at: span.start,
     key: dimKey(dm),
     report: reportKey(dm),
     u,

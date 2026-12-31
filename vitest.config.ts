@@ -24,12 +24,14 @@ export default defineConfig({
       "archlang/site-keeps-path": resolve(__dirname, "src/site-keeps-path.ts"),
       // Its keep measures door's, likewise (card RM9.627).
       "archlang/keep-measures-path": resolve(__dirname, "src/keep-measures-path.ts"),
+      "archlang/opening-measure": resolve(__dirname, "src/opening-measure.ts"),
       // Its describe door's, likewise (card RM9.285).
       "archlang/describe-path": resolve(__dirname, "src/describe-path.ts"),
       // Its PDF door's, likewise (backlog U.18).
       "archlang/pdf-path": resolve(__dirname, "src/pdf-path.ts"),
       // The Checks panel's review sheet (dist/cli/review.js in the playground's build), likewise.
       "archlang/review": resolve(__dirname, "src/cli/review.ts"),
+      "archlang/inspect-path": resolve(__dirname, "src/inspect-path.ts"),
       archlang: resolve(__dirname, "src/index.ts"),
       // The Node-only subpath, listed BEFORE the bare name: an alias also matches `name/…`, so
       // the bare entry would otherwise rewrite this one to `src/index.ts/link`.

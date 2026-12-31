@@ -6,6 +6,7 @@
  * steps per element of its group, plus one, before its first pass over the group.
  */
 
+import { distanceBetween, innerProduct, pointAt, translated } from "../algebra/coordinates.js";
 import { noteIdUse, recordWordSpan, wordSpanOf } from "../id-spans.js";
 import type { Point, WindowNode } from "../ast.js";
 import { evaluateIn } from "../evaluator.js";
@@ -15,7 +16,8 @@ import type { ResolvedElement, RWindow } from "../ir.js";
 import type { Diagnostic } from "../diagnostics.js";
 import type { RenderSizes } from "../scene.js";
 import type { Theme } from "../theme.js";
-import { add, length, mul, normal, offCurve, segmentDirAt, sub, wallFaceProbes } from "../geometry.js";
+import { add, length, mul, normal, offCurve, segmentDirAt, sub } from "../geometry.js";
+import { openingSides } from "../analyze/connectors.js";
 import type { WallSegment } from "../geometry.js";
 import { standingPoint } from "../geometry/band.js";
 import {
@@ -47,7 +49,7 @@ import {
   WINDOW_SILL,
 } from "../datum.js";
 import { chargeSteps } from "../expr.js";
-import { DOOR_ENUMS, WINDOW_KIND_HINGED, WINDOW_KINDS, type WindowKind } from "../grammar/tokens.js";
+import { DOOR_ENUMS, WINDOW_KIND_HINGED, WINDOW_KINDS } from "../grammar/tokens.js";
 import { sameSeg } from "../opening-junctions.js";
 import { cornerBlock } from "../opening-relation.js";
 import { COMPASS_DATUM_ALIASES, splitDatum } from "../room-datums.js";
@@ -115,11 +117,14 @@ const SLIDE_HEAD_SPREAD = 0.2;
  */
 function kindMarks(
   wn: RWindow,
-  at: Point,
+  run:
+    | { at: Point; d: Point; n: Point; free: number | undefined }
+    | {
+        span: ArcOpeningSpan;
+        rOf: (off: number) => number;
+        strokes: (a: Arc, stroke: string, lineWeight?: "extraThin") => SceneNode[];
+      },
   hw: number,
-  free: number | undefined,
-  d: Point,
-  n: Point,
   t: number,
   theme: Theme,
   sizes: RenderSizes,
@@ -135,60 +140,60 @@ function kindMarks(
   if (kind === "casement" || kind === "tilt_turn") {
     const reach = Math.min(HINGE_MARK_REACH * t, hw / 2);
     const spread = Math.min(HINGE_MARK_SPREAD * t, hw / 2);
+    const free = "span" in run ? undefined : run.free;
     const sides = wn.hinge ? [wn.hinge === "left" ? -1 : 1] : free !== undefined ? [free] : [-1, 1];
     for (const s of sides) {
-      const jamb = add(at, mul(d, s * hw));
-      const foot = add(at, mul(d, s * (hw - reach)));
-      nodes.push(stroke(jamb, add(foot, mul(n, spread))), stroke(jamb, add(foot, mul(n, -spread))));
+      if ("span" in run) {
+        const { span, rOf } = run;
+        const { center: c, r, thc, dir } = span;
+        const jamb = polarPoint(c, s < 0 ? span.th0 : span.th1, r);
+        const th = thc + s * dir * Math.min(span.half, (hw - reach) / r);
+        nodes.push(stroke(jamb, polarPoint(c, th, rOf(spread))), stroke(jamb, polarPoint(c, th, rOf(-spread))));
+      } else {
+        const { at, d, n } = run;
+        const jamb = translated(at, d, s * hw);
+        const foot = translated(at, d, s * (hw - reach));
+        nodes.push(stroke(jamb, translated(foot, n, spread)), stroke(jamb, translated(foot, n, -spread)));
+      }
     }
   }
   if (kind === "tilt" || kind === "tilt_turn") {
+    const center = "span" in run ? polarPoint(run.span.center, run.span.thc, run.span.r) : run.at;
     nodes.push({
       layer: "windows",
-      prim: { t: "circle", center: at, r: Math.min(TILT_MARK_RADIUS * t, hw / 4) },
+      prim: { t: "circle", center, r: Math.min(TILT_MARK_RADIUS * t, hw / 4) },
       paint: { fill: theme.opening, stroke: theme.windowPane, width: sizes.thin },
     });
   }
   if (kind === "sliding") {
     const reach = Math.min(SLIDE_MARK_REACH * t, SLIDE_MARK_SHARE * hw);
     const head = Math.min(SLIDE_HEAD_LENGTH * t, reach / 2);
-    const a = add(at, mul(d, -reach));
-    const b = add(at, mul(d, reach));
-    nodes.push(stroke(a, b));
-    for (const [tip, along] of [
-      [a, mul(d, -1)],
-      [b, d],
-    ] as const) {
+    const arrow = (tip: Point, along: Point) => {
       nodes.push({
         layer: "windows",
         prim: { t: "polygon", pts: arrowHead(tip, along, head, Math.min(SLIDE_HEAD_SPREAD * t, head)) },
         paint: { fill: theme.windowPane, stroke: theme.windowPane, width: sizes.thin },
       });
+    };
+    if ("span" in run) {
+      const { span, strokes } = run;
+      const { center: c, r, dir } = span;
+      const slide = withHalf(span, Math.min(span.half, reach / r));
+      const { th0, th1 } = slide;
+      pushAll(nodes, strokes(spanArc(slide, r), theme.windowPane, "extraThin"));
+      // Each head points outward along the tangent at its tip.
+      arrow(polarPoint(c, th0, r), pointAt(dir * Math.sin(th0), -dir * Math.cos(th0)));
+      arrow(polarPoint(c, th1, r), pointAt(-dir * Math.sin(th1), dir * Math.cos(th1)));
+    } else {
+      const { at, d } = run;
+      const a = translated(at, d, -reach);
+      const b = translated(at, d, reach);
+      nodes.push(stroke(a, b));
+      arrow(a, mul(d, -1));
+      arrow(b, d);
     }
   }
   return nodes;
-}
-
-/** A kind's symbol in a legend swatch: the drawing's own nodes, on a wall as deep as the box, with
- *  no cover (there is no wall to carry across) and no sill (no plan to read the outside from). */
-export function windowSwatch(
-  kind: WindowKind,
-  box: { x: number; y: number; w: number; h: number },
-  theme: Theme,
-  sizes: RenderSizes,
-): SceneNode[] {
-  const y = box.y + box.h / 2;
-  const host: WallSegment = {
-    a: { x: box.x, y },
-    b: { x: box.x + box.w, y },
-    thickness: box.h,
-    category: "",
-    wallId: "",
-    index: 0,
-  };
-  const at = { x: box.x + box.w / 2, y };
-  const el: RWindow = { kind: "window", id: "", at, width: box.w, host, windowKind: kind, sill: 0, head: 0 };
-  return windowEl.render(el, { theme, sizes, bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0 }, fmt: String }).slice(1);
 }
 
 /**
@@ -196,9 +201,8 @@ export function windowSwatch(
  * not say which way that is.
  *
  * Outside is the side with no floor on it, found by the probe `windowFacingPage`
- * (`src/site.ts`) and a garage door's panel side make: one wall thickness off the wall's
- * CENTRELINE on each side — half a thickness clear of each face, so a hit is floor and not
- * wall — asked of every room's own shape (and every `void`'s, which is inside the building
+ * (`src/site.ts`) uses: on each side at the usual distance or just past a thick face,
+ * asked of every room's own shape (and every `void`'s, which is inside the building
  * though it has no floor on this storey). Never a bounding box or a centroid, which name
  * the wrong face on a courtyard or an L.
  *
@@ -210,13 +214,11 @@ function exteriorNormal(
   seg: WallSegment,
   at: Point,
   n: Point,
-  floorAt: ((p: Point) => boolean) | undefined,
+  floorAt: ((p: Point, exact: boolean) => boolean) | undefined,
 ): Point | null {
   if (!floorAt) return null;
-  const { plus, minus } = wallFaceProbes(seg, at, Math.max(seg.thickness, 1));
-  const onPlus = floorAt(plus);
-  if (onPlus === floorAt(minus)) return null;
-  return onPlus ? mul(n, -1) : n;
+  const { plus, minus } = openingSides(seg, at, floorAt);
+  return plus === minus ? null : plus ? mul(n, -1) : n;
 }
 
 /**
@@ -250,22 +252,22 @@ function cornerMitre(
   if (!corner) return null;
   const { at: c, other } = corner;
   const far = other.a.x === c.x && other.a.y === c.y ? other.b : other.a;
-  const length = Math.hypot(far.x - c.x, far.y - c.y);
-  const away = { x: (far.x - c.x) / length, y: (far.y - c.y) / length };
+  const length = distanceBetween(far, c);
+  const away = pointAt((far.x - c.x) / length, (far.y - c.y) / length);
   const atEnd = (c.x - wn.at.x) * d.x + (c.y - wn.at.y) * d.y > 0;
   // `off` along `n` is that far along `away`, up to a sign, and the same share of the other wall.
-  const side = away.x * n.x + away.y * n.y;
+  const side = innerProduct(away, n);
   const share = other.thickness / seg.thickness;
   const toCorner = atEnd ? d : mul(d, -1);
   const jamb = (wn.width - other.thickness / 2) / share;
   const pinched = (off: number): boolean => off * side >= jamb;
   return {
-    at: (off) => add(add(c, mul(toCorner, -off * side * share)), mul(away, off * side)),
+    at: (off) => translated(add(c, mul(toCorner, -off * side * share)), away, off * side),
     atEnd,
     pinched,
     cap: (off) => (pinched(off) ? side * jamb : off),
     clear: {
-      at: add(wn.at, mul(toCorner, -other.thickness / 2)),
+      at: translated(wn.at, toCorner, -other.thickness / 2),
       hw: (wn.width - other.thickness) / 2,
       free: atEnd ? -1 : 1,
     },
@@ -402,7 +404,7 @@ function renderOnArc(wn: RWindow, arc: Arc, out: Point | null, n: Point, ctx: Re
   for (const off of wn.windowKind === "fixed" ? [0] : [g, -g])
     pushAll(nodes, strokes(spanArc(span, rOf(off)), theme.windowPane));
   if (out) {
-    const side = out.x * n.x + out.y * n.y > 0 ? 1 : -1;
+    const side = innerProduct(out, n) > 0 ? 1 : -1;
     const sill = withHalf(span, Math.min(Math.PI, span.half + (SILL_HORN * t) / arc.r));
     // One `path`: true arcs along the face and the nose (each piece at most 120°), radial ends.
     nodes.push({
@@ -411,74 +413,13 @@ function renderOnArc(wn: RWindow, arc: Arc, out: Point | null, n: Point, ctx: Re
       paint: { fill: "none", stroke: theme.wallStroke, width: sizes.thin },
     });
   }
-  if (wn.windowKind) pushAll(nodes, kindMarksOnArc(wn, span, rOf, t, strokes, theme, sizes));
+  if (wn.windowKind) pushAll(nodes, kindMarks(wn, { span, rOf, strokes }, wn.width / 2, t, theme, sizes));
   return nodes;
 }
 
 /** `span` about the same centre angle with half-angle `half`. */
 function withHalf(span: ArcOpeningSpan, half: number): ArcOpeningSpan {
   return { ...span, half, th0: span.thc - span.dir * half, th1: span.thc + span.dir * half };
-}
-
-/** {@link kindMarks} on a curve: the same marks and sizes, stood on the centreline arc. */
-function kindMarksOnArc(
-  wn: RWindow,
-  span: ArcOpeningSpan,
-  rOf: (off: number) => number,
-  t: number,
-  strokes: (a: Arc, stroke: string, lineWeight?: "extraThin") => SceneNode[],
-  theme: Theme,
-  sizes: RenderSizes,
-): SceneNode[] {
-  const kind = wn.windowKind;
-  const { center: c, r, dir, thc } = span;
-  const hw = wn.width / 2;
-  const nodes: SceneNode[] = [];
-  const stroke = (a: Point, b: Point): SceneNode => ({
-    layer: "windows",
-    prim: { t: "line", a, b },
-    paint: { stroke: theme.windowPane, width: weightWidth("extraThin", sizes) },
-    lineWeight: "extraThin",
-  });
-  if (kind === "casement" || kind === "tilt_turn") {
-    const reach = Math.min(HINGE_MARK_REACH * t, hw / 2);
-    const spread = Math.min(HINGE_MARK_SPREAD * t, hw / 2);
-    const foot = Math.min(span.half, (hw - reach) / r);
-    for (const s of wn.hinge ? [wn.hinge === "left" ? -1 : 1] : [-1, 1]) {
-      const jamb = polarPoint(c, s < 0 ? span.th0 : span.th1, r);
-      const th = thc + s * dir * foot;
-      nodes.push(stroke(jamb, polarPoint(c, th, rOf(spread))), stroke(jamb, polarPoint(c, th, rOf(-spread))));
-    }
-  }
-  if (kind === "tilt" || kind === "tilt_turn") {
-    nodes.push({
-      layer: "windows",
-      prim: { t: "circle", center: polarPoint(c, thc, r), r: Math.min(TILT_MARK_RADIUS * t, hw / 4) },
-      paint: { fill: theme.opening, stroke: theme.windowPane, width: sizes.thin },
-    });
-  }
-  if (kind === "sliding") {
-    const reach = Math.min(SLIDE_MARK_REACH * t, SLIDE_MARK_SHARE * hw);
-    const head = Math.min(SLIDE_HEAD_LENGTH * t, reach / 2);
-    const run = withHalf(span, Math.min(span.half, reach / r));
-    pushAll(nodes, strokes(spanArc(run, r), theme.windowPane, "extraThin"));
-    // Each head points along the run at its tip, outward: the tangent there, signed.
-    for (const [th, s] of [
-      [run.th0, -1],
-      [run.th1, 1],
-    ] as const) {
-      const along = { x: -s * dir * Math.sin(th), y: s * dir * Math.cos(th) };
-      nodes.push({
-        layer: "windows",
-        prim: {
-          t: "polygon",
-          pts: arrowHead(polarPoint(c, th, r), along, head, Math.min(SLIDE_HEAD_SPREAD * t, head)),
-        },
-        paint: { fill: theme.windowPane, stroke: theme.windowPane, width: sizes.thin },
-      });
-    }
-  }
-  return nodes;
 }
 
 /** How many pieces past one each line along a curved window's span is cut into (`arcPieces`). */
@@ -502,17 +443,18 @@ function drawWindow(wn: RWindow, ctx: RenderCtx, curved: boolean): SceneNode[] {
   const h = seg.thickness / 2;
   const he = h + sizes.wallStroke;
   const hw = wn.width / 2;
-  const jA = add(wn.at, mul(d, -hw));
-  const jB = add(wn.at, mul(d, hw));
+  const jA = translated(wn.at, d, -hw);
+  const jB = translated(wn.at, d, hw);
   const mitre = cornerMitre(wn, seg, d, n);
   // On a curve every line along the wall is a concentric arc and every jamb radial; the tangent
   // drawing below is what the annotation passes read there (`annotationFootprint`).
   const arc = curved ? arcHost(wn) : null;
-  if (arc) return renderOnArc(wn, arc, exteriorNormal(seg, wn.at, n, ctx.floorAt), n, ctx);
+  const out = exteriorNormal(seg, wn.at, n, ctx.floorAt);
+  if (arc) return renderOnArc(wn, arc, out, n, ctx);
   // A line `off` across the wall, from jamb to jamb, or to the mitre at a corner.
   const across = (off: number): [Point, Point] => [
-    mitre && !mitre.atEnd ? mitre.at(off) : add(jA, mul(n, off)),
-    mitre?.atEnd ? mitre.at(off) : add(jB, mul(n, off)),
+    mitre && !mitre.atEnd ? mitre.at(off) : translated(jA, n, off),
+    mitre?.atEnd ? mitre.at(off) : translated(jB, n, off),
   ];
   // The cover overhangs by a pen. Past the point where the mitre meets the free jamb it would turn
   // itself inside out, so there it stops, and its jamb and its mitre share that one vertex.
@@ -541,15 +483,15 @@ function drawWindow(wn: RWindow, ctx: RenderCtx, curved: boolean): SceneNode[] {
     });
   }
   // The sill, on the EXTERIOR face only — and only when the plan says which face that is.
-  const out = exteriorNormal(seg, wn.at, n, ctx.floorAt);
   if (out) {
     const t = seg.thickness;
-    const a = add(jA, mul(d, -SILL_HORN * t));
-    const b = add(jB, mul(d, SILL_HORN * t));
+    const a = translated(jA, d, -SILL_HORN * t);
+    const b = translated(jB, d, SILL_HORN * t);
     // `depth` off the centreline on the outside: past the jamb by the horn, or on the mitre.
-    const toward = out.x * n.x + out.y * n.y;
-    const atA = (depth: number): Point => (mitre && !mitre.atEnd ? mitre.at(toward * depth) : add(a, mul(out, depth)));
-    const atB = (depth: number): Point => (mitre?.atEnd ? mitre.at(toward * depth) : add(b, mul(out, depth)));
+    const toward = innerProduct(out, n);
+    const atA = (depth: number): Point =>
+      mitre && !mitre.atEnd ? mitre.at(toward * depth) : translated(a, out, depth);
+    const atB = (depth: number): Point => (mitre?.atEnd ? mitre.at(toward * depth) : translated(b, out, depth));
     nodes.push({
       layer: "windows",
       prim: {
@@ -561,7 +503,7 @@ function drawWindow(wn: RWindow, ctx: RenderCtx, curved: boolean): SceneNode[] {
   }
   if (wn.windowKind) {
     const { at, hw: half, free } = mitre?.clear ?? { at: wn.at, hw, free: undefined };
-    pushAll(nodes, kindMarks(wn, at, half, free, d, n, seg.thickness, theme, sizes));
+    pushAll(nodes, kindMarks(wn, { at, d, n, free }, half, seg.thickness, theme, sizes));
   }
   return nodes;
 }
@@ -679,44 +621,40 @@ export const windowEl: ElementDef = {
     const heights = (
       host: ReturnType<typeof ctx.hostSegment>,
     ): { sill: number; head: number; _head?: number; _sillAuthored?: true } => ({
-      ...resolveOpeningHeights(ctx, `Window "${id}"`, n, { sill: WINDOW_SILL, head: WINDOW_HEAD }, host, n.span),
+      ...resolveOpeningHeights(
+        ctx,
+        `Window "${id}"`,
+        n,
+        { sill: WINDOW_SILL, head: WINDOW_HEAD },
+        host,
+        n.span,
+        false,
+        lead?.unplaced,
+      ),
       ...(n.sill !== undefined ? { _sillAuthored: true as const } : {}),
     });
-    const lead = resolveOpeningLead(n, "window", width, ctx, `Window "${id}"`);
+    const lead = resolveOpeningLead(n, "window", width, ctx, `Window "${id}"`, wv);
     const written = n.attach?.pos.kind === "corner" ? { on: n.attach.wall, to: n.attach.pos.edge } : undefined;
-    if (lead) {
-      const { at, host, relation, corner } = lead;
-      if (corner && host && kindFacts.hinge !== undefined && hingesOnCorner(kindFacts.hinge, at, host, corner.at)) {
-        ctx.diag({
-          severity: "error",
-          message: `Window "${id}" cannot hang on the corner: \`hinge ${kindFacts.hinge}\` names the jamb at the corner, where no wall is left`,
-          code: "E_WINDOW_CORNER",
-          span: n.span,
-          hints: [
-            `Write \`hinge ${kindFacts.hinge === "left" ? "right" : "left"}\`, the free jamb, or leave \`hinge\` out: the mark then stands on the free jamb.`,
-          ],
-        });
-      }
-      return {
-        kind: "window",
-        id,
-        at,
-        width,
-        host,
-        ...kindFacts,
-        ...(host?.arc ? { jambs: "radial" as const } : {}),
-        ...heights(host),
-        span: n.span,
-        ...(relation ? { _placement: "relational" as const, _relation: relation } : {}),
-        ...(corner ? { _corner: corner } : {}),
-        ...(written && !corner ? { _cornerRefused: written } : {}),
-      };
+    const at0 = lead ? lead.at : ctx.evalPt(n.at!);
+    const at = lead ? lead.at : ctx.snapPt(at0);
+    if (!lead) {
+      notePointSnap(ctx, "Window", "at", at0, at, wordSpanOf(n.at!) ?? n.span);
+      offWallFix(ctx, n, at, percentOf, reprint, canAttach, offWallHint, WINDOW_HEAD);
     }
-    const at0 = ctx.evalPt(n.at!);
-    const at = ctx.snapPt(at0);
-    notePointSnap(ctx, "Window", "at", at0, at, wordSpanOf(n.at!) ?? n.span);
-    offWallFix(ctx, n, at, percentOf, reprint, canAttach, offWallHint, WINDOW_HEAD);
-    const host = ctx.hostSegment(at, n.wall);
+    const host = lead ? lead.host : ctx.hostSegment(at, n.wall);
+    const corner = lead?.corner;
+    const relation = lead?.relation;
+    if (corner && host && kindFacts.hinge !== undefined && hingesOnCorner(kindFacts.hinge, at, host, corner.at)) {
+      ctx.diag({
+        severity: "error",
+        message: `Window "${id}" cannot hang on the corner: \`hinge ${kindFacts.hinge}\` names the jamb at the corner, where no wall is left`,
+        code: "E_WINDOW_CORNER",
+        span: n.span,
+        hints: [
+          `Write \`hinge ${kindFacts.hinge === "left" ? "right" : "left"}\`, the free jamb, or leave \`hinge\` out: the mark then stands on the free jamb.`,
+        ],
+      });
+    }
     return {
       kind: "window",
       id,
@@ -727,6 +665,10 @@ export const windowEl: ElementDef = {
       ...(host?.arc ? { jambs: "radial" as const } : {}),
       ...heights(host),
       span: n.span,
+      ...lead?.measured,
+      ...(relation ? { _placement: "relational" as const, _relation: relation } : {}),
+      ...(corner ? { _corner: corner } : {}),
+      ...(written && !corner ? { _cornerRefused: written } : {}),
     };
   },
 

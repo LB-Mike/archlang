@@ -4,7 +4,7 @@
  * Where {@link import("./describe-full.js").describe} turns one source into *facts*, this
  * turns two sources into the *delta* between them: which rooms were added, removed,
  * resized, moved or relabeled; which doors/windows/openings appeared, vanished, changed
- * width or were re-hosted; which walls (authored or derived) came, went, moved, resized or
+ * width, changed placement rule or were re-hosted; which walls (authored or derived) came, went, moved, resized or
  * changed thickness; which furniture came and went; which roofs and roof windows changed, on every
  * storey (`src/diff-roofs.ts`); and the before/after plan totals. It
  * runs on top of `describe()` plus the walls and opening hosts of the same resolve
@@ -23,17 +23,19 @@
  */
 
 import { outsideConnectors } from "../site-shared/outside-connectors.js";
+import { wallCentrelineLength } from "./analyze/quantities.js";
+import { hasClosingSegment } from "./geometry.js";
+import { failedBodyWidth } from "./analyze/circulation.js";
 import { reportedSpaces } from "./analyze/access-graph.js";
 import { EXTERIOR_NODE } from "./analyze/rooms.js";
 import { roomAreaMm2, roomCurveCount } from "./geometry/room-ring.js";
 import { chargeSteps } from "./expr.js";
-import { roundArea, roundAway } from "./num-format.js";
+import { roundArea, roundAway, roundHundredths } from "./num-format.js";
 import type { DescribeOptions, DiffHostFact, DiffWallFact, RoomSummary, SceneSummary } from "./describe.js";
 import { diffRoomsOf, describeWithAutoIds } from "./describe/diff-summary.js";
 import { indexStatements } from "./analyze/depends.js";
 import type { Diagnostic } from "./diagnostics.js";
 import { type DiffFabric, diffFabricOf } from "./describe/fabric.js";
-import { r2 } from "./describe/shared.js";
 import {
   diffRoofs,
   type RoofChange,
@@ -82,13 +84,15 @@ export interface RoomChange {
 export interface OpeningChange {
   id: string;
   kind: "door" | "window" | "opening";
-  /** `rehosted` (appended): same width, but its host or the spaces it joins changed. */
-  change: "added" | "removed" | "resized" | "rehosted";
+  /** With unchanged width, `rehosted` means another wall or joined spaces, `changed` another placement rule. */
+  change: "added" | "removed" | "resized" | "rehosted" | "changed";
+  /** The placement rule changed on the same wall and between the same spaces, also on a resize. */
+  placementChanged?: true;
   widthBeforeMm?: number;
   widthAfterMm?: number;
   /** The spaces it joins (a window: the room it serves), on the side the change reports. */
   between?: string[];
-  /** Present on a "rehosted" entry, and on a "resized" one whose host changed too: the wall
+  /** When the wall or placement rule changed, including on a resize: the wall
    *  it stood in before and after, named as a person would (`wall "p"`, `the partition between
    *  "a" and "b"`, `the exterior wall derived from the rooms`; `no wall`), and its relational
    *  placement as written (`between a and b`, `on r.top`) when it has one. */
@@ -264,7 +268,7 @@ function matchRooms(
  *  (no modeled entrance), no model at all. */
 type CirculationState =
   | { kind: "measured"; walkMm: number; pinchMm: number }
-  | { kind: "blocked"; wayInMm: number }
+  | { kind: "blocked"; wayInMm: number; failedWidth?: number }
   | { kind: "unmeasured"; reason: string }
   | { kind: "none" };
 
@@ -277,7 +281,10 @@ function circulationStates(c: SceneSummary["circulation"]): Map<string, Circulat
   const out = new Map<string, CirculationState>();
   for (const r of c.rooms)
     out.set(r.roomId, { kind: "measured", walkMm: r.walkDistanceMm, pinchMm: r.bottleneckClearWidthMm });
-  for (const r of c.blocked ?? []) out.set(r.roomId, { kind: "blocked", wayInMm: r.widestWayInMm });
+  for (const r of c.blocked ?? []) {
+    const failedWidth = failedBodyWidth(r.widestWayInMm, c);
+    out.set(r.roomId, { kind: "blocked", wayInMm: r.widestWayInMm, ...(failedWidth ? { failedWidth } : {}) });
+  }
   for (const r of c.unmeasured ?? []) out.set(r.roomId, { kind: "unmeasured", reason: r.reason });
   return out;
 }
@@ -287,13 +294,17 @@ function circulationStates(c: SceneSummary["circulation"]): Map<string, Circulat
  *  same reason, or both without a model. */
 function sameVerdict(a: CirculationState, b: CirculationState): boolean {
   if (a.kind === "unmeasured" && b.kind === "unmeasured") return a.reason === b.reason;
-  if (a.kind === "blocked" && b.kind === "blocked") return Math.abs(b.wayInMm - a.wayInMm) <= PINCH_EPS_MM;
+  if (a.kind === "blocked" && b.kind === "blocked")
+    return a.failedWidth === b.failedWidth && Math.abs(b.wayInMm - a.wayInMm) <= PINCH_EPS_MM;
   return a.kind === b.kind;
 }
 
 function statePhrase(s: CirculationState, mm: (v: number) => string): string {
   if (s.kind === "measured") return `${mm(s.walkMm)} (pinch ${mm(s.pinchMm)})`;
-  if (s.kind === "blocked") return `blocked (widest way in ${mm(s.wayInMm)})`;
+  if (s.kind === "blocked")
+    return s.failedWidth
+      ? `blocked (a body ${mm(s.failedWidth)} wide cannot pass on the grid. Only a point gets through)`
+      : `blocked (widest way in ${mm(s.wayInMm)})`;
   if (s.kind === "unmeasured") return `unmeasured (${s.reason})`;
   return "no circulation model";
 }
@@ -322,32 +333,22 @@ function roomReshaped(a: RoomSummary, b: RoomSummary): boolean {
 }
 
 /** A wall's move: same closure, same arcs, same points translated. */
-function wallOffset(a: DiffWallFact, b: DiffWallFact): { dx: number; dy: number } | null {
-  if (a.closed !== b.closed || a.arcs.length !== b.arcs.length) return null;
-  for (let i = 0; i < a.arcs.length; i++) {
-    const p = a.arcs[i];
-    const q = b.arcs[i];
+function wallOffset({ wall: a }: DiffWallFact, { wall: b }: DiffWallFact): { dx: number; dy: number } | null {
+  const arcs = a.arcs?.length ?? 0;
+  if (hasClosingSegment(a) !== hasClosingSegment(b) || arcs !== (b.arcs?.length ?? 0)) return null;
+  for (let i = 0; i < arcs; i++) {
+    const p = a.arcs?.[i];
+    const q = b.arcs?.[i];
     if (!p !== !q) return null;
     if (p && q && (Math.abs(p.r - q.r) > EDGE_EPS_MM || Math.abs(p.sweep - q.sweep) > 1e-9)) return null;
   }
   return translationOf(a.points, b.points);
 }
 
-/** Centreline length: each straight segment's chord, each arc measured on the arc. */
-function wallLength(w: DiffWallFact): number {
-  const n = w.points.length;
-  const last = w.closed ? n : n - 1;
-  let len = 0;
-  for (let k = 0; k < last; k++) {
-    const arc = w.arcs[k];
-    if (arc) len += Math.abs(arc.sweep) * arc.r;
-    else {
-      const p = w.points[k]!;
-      const q = w.points[(k + 1) % n]!;
-      len += Math.hypot(q.x - p.x, q.y - p.y);
-    }
-  }
-  return Math.round(len);
+/** Centreline length in millimetres. Measure each arc along its curve, not across its chord. */
+function wallLength({ wall }: DiffWallFact): number {
+  chargeSteps(wall.points.length); // Reserve the segment list before measuring.
+  return Math.round(wallCentrelineLength(wall));
 }
 
 const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -366,15 +367,16 @@ const listPhrase = (s: readonly string[]) =>
 /** A derived wall's centreline as text, whichever end (or, closed, vertex) it is read from, each
  *  coordinate on the 0.001 mm lattice so a sum's last bit decides nothing. It holds no arc:
  *  `walls from rooms` derives straight runs only. */
-function centrelineKey(w: DiffWallFact): string {
+function centrelineKey({ wall: w }: DiffWallFact): string {
+  const closed = hasClosingSegment(w);
   const pts = w.points.map((p) => [keepHalfOf(p.x), keepHalfOf(p.y)] as const);
   const read = (ps: typeof pts): string => {
     let k = 0;
-    if (w.closed)
+    if (closed)
       ps.forEach(([x, y], i) => {
         if (x < ps[k]![0] || (x === ps[k]![0] && y < ps[k]![1])) k = i;
       });
-    return JSON.stringify([w.category, w.closed, ...ps.slice(k), ...ps.slice(0, k)]);
+    return JSON.stringify([w.category, closed, ...ps.slice(k), ...ps.slice(0, k)]);
   };
   const [f, b] = [read(pts), read([...pts].reverse())];
   return f < b ? f : b;
@@ -388,20 +390,30 @@ function centrelineKey(w: DiffWallFact): string {
  * added. An authored wall with no `id=` is only numbered: {@link renumberedWalls}. A wall whose id
  * is written pairs by it alone. Linear in the walls' points.
  */
-function renamedWalls(before: readonly DiffWallFact[], after: readonly DiffWallFact[]): Map<string, string> {
-  const alone = (ws: readonly DiffWallFact[], others: readonly DiffWallFact[]): Map<string, string | null> => {
+function renamedWalls(
+  before: readonly DiffWallFact[],
+  after: readonly DiffWallFact[],
+  numbered: ReadonlyMap<string, string | null>,
+): Map<string, string> {
+  // Reserve both ends of a confirmed pairing before considering centreline matches.
+  const alone = (
+    ws: readonly DiffWallFact[],
+    others: readonly DiffWallFact[],
+    paired: ReadonlySet<string | null> | ReadonlyMap<string, string | null>,
+  ): Map<string, string | null> => {
     const named = new Set(others.map((w) => w.key));
     const out = new Map<string, string | null>();
     for (const w of ws) {
-      if (w.id !== undefined || named.has(w.key)) continue;
+      if (w.id !== undefined || named.has(w.key) || paired.has(w.key)) continue;
       const k = centrelineKey(w);
       out.set(k, out.has(k) ? null : w.key);
     }
     return out;
   };
-  const b = alone(after, before);
+  chargeSteps(numbered.size);
+  const b = alone(after, before, new Set(numbered.values()));
   const out = new Map<string, string>();
-  for (const [k, from] of alone(before, after)) {
+  for (const [k, from] of alone(before, after, numbered)) {
     const to = b.get(k);
     if (from !== null && to) out.set(from, to);
   }
@@ -416,7 +428,11 @@ function renamedWalls(before: readonly DiffWallFact[], after: readonly DiffWallF
  * by its own pitch while it grew overlaps in part, and keeps pairing by number. A wall whose written
  * id one of them took (`id=partition_1` deleted) is gone too. Linear in the points.
  */
-function renumberedWalls(before: readonly DiffWallFact[], after: readonly DiffWallFact[]): Map<string, string | null> {
+function renumberedWalls(
+  before: readonly DiffWallFact[],
+  after: readonly DiffWallFact[],
+  shiftedRooms?: ReadonlyMap<string, string | null>,
+): Map<string, string | null> {
   const groups = new Map<string, [DiffWallFact[], DiffWallFact[]]>();
   for (const [k, ws] of [before, after].entries())
     for (const w of ws) {
@@ -428,11 +444,11 @@ function renumberedWalls(before: readonly DiffWallFact[], after: readonly DiffWa
     }
   // As written: a number shifts without turning the wall round. An arc by its radius and signed length: `cw`
   // and `cw major` share both ends and the radius.
-  const at = (w: DiffWallFact): string =>
+  const at = ({ wall: w }: DiffWallFact): string =>
     JSON.stringify([
-      w.closed,
+      hasClosingSegment(w),
       w.points.map((p) => [keepHalfOf(p.x), keepHalfOf(p.y)]),
-      w.arcs.map((a) => a && [keepHalfOf(a.r), keepHalfOf(a.r * a.sweep)]),
+      (w.arcs ?? []).map((a) => a && [keepHalfOf(a.r), keepHalfOf(a.r * a.sweep)]),
     ]);
   const out = new Map<string, string | null>();
   for (const [a, b] of groups.values()) {
@@ -450,9 +466,46 @@ function renumberedWalls(before: readonly DiffWallFact[], after: readonly DiffWa
     for (const w of a) out.set(w.key, now.get(at(w))?.key ?? null);
   }
   renumberedRings(before, after, out);
+  if (shiftedRooms) renumberedPartitions(before, after, shiftedRooms, out);
   const taken = new Set(out.values());
   for (const w of before) if (!out.has(w.key) && taken.has(w.key)) out.set(w.key, null);
   return out;
+}
+
+/** A partition belongs to the unordered pair of rooms, even if another pair now
+ *  has its old numbers. Keep the suffix distinguishing runs, splits and duplicate ids.
+ *  Read the room ids from follows, since a component qualifies both ids there. */
+function renumberedPartitions(
+  before: readonly DiffWallFact[],
+  after: readonly DiffWallFact[],
+  rooms: ReadonlyMap<string, string | null>,
+  out: Map<string, string | null>,
+): void {
+  const pair = (w: DiffWallFact, translate: boolean): string | undefined => {
+    if (w.id !== undefined || !Array.isArray(w.follows)) return undefined;
+    const [a, b] = w.follows;
+    const x = translate ? rooms.get(a!) : a;
+    const y = translate ? rooms.get(b!) : b;
+    if (x == null || y == null) return undefined;
+    return JSON.stringify([w.instance, x < y ? x : y, x < y ? y : x, w.key.match(/[#~@].*$/)?.[0]]);
+  };
+  chargeSteps(before.length + 2 * after.length);
+  const byPair = new Map<string, string>();
+  const keys = new Set<string>();
+  for (const w of after) {
+    const k = pair(w, false);
+    if (k !== undefined) {
+      byPair.set(k, w.key);
+      keys.add(w.key);
+    }
+  }
+  for (const w of before) {
+    if (w.id !== undefined || !Array.isArray(w.follows)) continue;
+    const k = pair(w, true);
+    const to = k === undefined ? undefined : byPair.get(k);
+    if (to !== undefined && to !== w.key) out.set(w.key, to);
+    else if (to === undefined && keys.has(w.key)) out.set(w.key, null);
+  }
 }
 
 /**
@@ -598,7 +651,8 @@ function diffWalls(
   after: readonly DiffWallFact[],
   changedRooms: ReadonlyMap<string, string>,
   geometricRooms: ReadonlySet<string>,
-  renames: ReadonlyMap<string, string>,
+  wallAfter: HostSides["wallAfter"],
+  byLine: ReadonlyMap<string, string>,
   rowOf?: Map<string, WallChange>,
 ): WallChange[] {
   const out: WallChange[] = [];
@@ -613,7 +667,7 @@ function diffWalls(
   const head = (w: DiffWallFact): Pick<WallChange, "name" | "id" | "derived" | "category"> => ({
     name: w.name,
     ...(w.id !== undefined ? { id: w.id } : { derived: true as const }),
-    category: w.category,
+    category: w.wall.category,
   });
   const followsOf = (w: DiffWallFact): string[] | undefined => {
     if (w.follows === undefined) return undefined;
@@ -621,17 +675,20 @@ function diffWalls(
     return ids.length > 0 ? ids : undefined;
   };
   for (const a of before) {
-    const key = renames.get(a.key) ?? a.key;
+    const key = wallAfter(a.key);
     const b = afterByKey.get(key);
     if (!b) {
-      push(a, { ...head(a), change: "removed", lengthBeforeMm: wallLength(a), thicknessBeforeMm: a.thickness });
+      push(a, { ...head(a), change: "removed", lengthBeforeMm: wallLength(a), thicknessBeforeMm: a.wall.thickness });
       continue;
     }
     afterByKey.delete(key);
     const thick =
-      a.thickness !== b.thickness ? { thicknessBeforeMm: a.thickness, thicknessAfterMm: b.thickness } : undefined;
-    // A renamed wall pairs by its centreline alone, which either end may start.
-    const off = key === a.key ? wallOffset(a, b) : { dx: 0, dy: 0 };
+      a.wall.thickness !== b.wall.thickness
+        ? { thicknessBeforeMm: a.wall.thickness, thicknessAfterMm: b.wall.thickness }
+        : undefined;
+    // A centreline match may start at either end. A room-paired partition can actually move.
+    const pairedPartition = Array.isArray(a.follows) && !byLine.has(a.key);
+    const off = key === a.key || pairedPartition ? wallOffset(a, b) : { dx: 0, dy: 0 };
     const follows = followsOf(b);
     const tail = { ...(thick ?? {}), ...(follows ? { follows } : {}) };
     if (off && !isMove(off)) {
@@ -641,7 +698,7 @@ function diffWalls(
       push(b, { ...head(b), change: "resized", lengthBeforeMm: wallLength(a), lengthAfterMm: wallLength(b), ...tail });
   }
   for (const b of afterByKey.values())
-    push(b, { ...head(b), change: "added", lengthAfterMm: wallLength(b), thicknessAfterMm: b.thickness });
+    push(b, { ...head(b), change: "added", lengthAfterMm: wallLength(b), thicknessAfterMm: b.wall.thickness });
   return out;
 }
 
@@ -710,16 +767,17 @@ function diffOpenings(
     const wallA = ha?.wall ?? null;
     const wallB = hb?.wall ?? null;
     // A renamed `open between` still stands on the boundary its rooms share, which has their names.
-    const hostMoved =
-      renamed === undefined &&
-      ((wallA === null ? null : hosts.wallAfter(wallA)) !== wallB || ha?.relation !== hb?.relation);
+    const wallMoved = renamed === undefined && (wallA === null ? null : hosts.wallAfter(wallA)) !== wallB;
+    const ruleChanged = renamed === undefined && ha?.relation !== hb?.relation;
     const sa = hosts.spaces.before(a);
     const sb = hosts.spaces.after(b);
     // Compared through the room pairing: under a shifted auto-id the same id names another
     // room, so a before-side room id is read as its after-side partner's.
     const spacesMoved = !sameSpaces(pairedSpaces(sa, hosts), sb);
+    const placementChanged = ruleChanged && !wallMoved && !spacesMoved;
     const extra: Partial<OpeningChange> = {
-      ...(hostMoved
+      ...(placementChanged ? { placementChanged: true as const } : {}),
+      ...(wallMoved || ruleChanged
         ? {
             hostBefore: hosts.wallName.before(wallA),
             hostAfter: hosts.wallName.after(wallB),
@@ -739,11 +797,11 @@ function diffOpenings(
         between: b.between ? sb : undefined,
         ...extra,
       });
-    else if (hostMoved || spacesMoved)
+    else if (wallMoved || ruleChanged || spacesMoved)
       out.push({
         id,
         kind,
-        change: "rehosted",
+        change: placementChanged ? "changed" : "rehosted",
         widthBeforeMm: a.width,
         widthAfterMm: b.width,
         between: sb,
@@ -797,7 +855,7 @@ export interface RoomPair {
  * - `wallRows`: each wall row by the resolved id it stands for; a removed wall's by {@link removedWallKey}
  *   of its before-side id, which can be another wall's id on the after side.
  *   A derived wall's name does not tell two instances of a component apart; its id does.
- * - `renames`: the numbered walls ({@link renumberedWalls}) and the openings ({@link renamedOpenings}) paired
+ * - `renames`: the rooms ({@link matchRooms}), numbered walls ({@link renumberedWalls}) and the openings ({@link renamedOpenings}) paired
  *   by something else than their id.
  * - `openings`: the opening rows again, with some paired as the caller says (RM9.509): before id to after
  *   id, or to `null` for one that is gone.
@@ -809,7 +867,11 @@ export interface DiffAreas {
   rooms: { before: Map<string, AreaFact>; after: Map<string, AreaFact> };
   totals: { before: AreaFact; after: AreaFact };
   wallRows: Map<string, WallChange>;
-  renames?: { walls: ReadonlyMap<string, string | null>; openings: ReadonlyMap<string, string> };
+  renames?: {
+    rooms: ReadonlyMap<string, string | null>;
+    walls: ReadonlyMap<string, string | null>;
+    openings: ReadonlyMap<string, string>;
+  };
   openings?: (moves: ReadonlyMap<string, string | null>) => OpeningChange[];
   roofs?: RoofDiff;
   /** The same comparison of one level both sides have (RM9.504): roofs and further storeys left out. */
@@ -837,7 +899,7 @@ const totalArea = (s: Pick<SceneSummary, "totals">): AreaFact => ({
 });
 
 /** `after − before`, rounded as `describe()` rounds an area, so `0.1 + 0.2` reads `0.3`. */
-export const areaDelta = (before: number, after: number): number => r2(after - before);
+export const areaDelta = (before: number, after: number): number => roundHundredths(after - before);
 
 /** What {@link diffStorey} reads of one storey of one side. */
 interface StoreySide {
@@ -918,17 +980,21 @@ function diffStorey(
   const wallsByKey = (ws: readonly DiffWallFact[]) => new Map(ws.map((w) => [w.key, w.name]));
   const namesBefore = wallsByKey(fabricBefore.walls);
   const namesAfter = wallsByKey(fabricAfter.walls);
-  const pairedAfter = new Map<string, string>();
+  const pairedAfter = new Map<string, string | null>();
   // A before room with no partner maps to a name no after-side room can carry, so a door
   // into a removed room never reads as joining an added one that reused its id.
-  for (const [a, b] of pairs) if (a) pairedAfter.set(a.id, b ? b.id : `${a.id} (removed)`);
-  const renumbered = renumberedWalls(fabricBefore.walls, fabricAfter.walls);
-  const renames = renamedWalls(fabricBefore.walls, fabricAfter.walls);
-  for (const [from, to] of renumbered) renames.set(from, to ?? goneWall(from));
+  let shifted = false;
+  for (const [a, b] of pairs) {
+    if (!a) continue;
+    pairedAfter.set(a.id, b?.id ?? null);
+    if (b && a.id !== b.id) shifted = true;
+  }
+  const renumbered = renumberedWalls(fabricBefore.walls, fabricAfter.walls, shifted ? pairedAfter : undefined);
+  const byLine = renamedWalls(fabricBefore.walls, fabricAfter.walls, renumbered);
   const hosts: HostSides = {
     spaces: { before: spacesOf(before), after: spacesOf(after) },
-    wallAfter: (key) => renames.get(key) ?? key,
-    roomAfter: (id) => pairedAfter.get(id) ?? id,
+    wallAfter: (key) => renumbered.get(key) ?? (renumbered.has(key) ? goneWall(key) : (byLine.get(key) ?? key)),
+    roomAfter: (id) => pairedAfter.get(id) ?? (pairedAfter.has(id) ? `${id} (removed)` : id),
     before: fabricBefore.hosts,
     after: fabricAfter.hosts,
     wallName: {
@@ -943,7 +1009,7 @@ function diffStorey(
     ...diffOpenings("opening", before.openings, after.openings, hosts, openRenames, moves),
   ];
   if (areas) {
-    areas.renames = { walls: renumbered, openings: openRenames };
+    areas.renames = { rooms: pairedAfter, walls: renumbered, openings: openRenames };
     areas.openings = openings;
   }
   base.openings = openings();
@@ -957,7 +1023,15 @@ function diffStorey(
     changedRooms.set(r.id, nameOrId(r));
     if (r.change === "moved" || r.change === "resized" || r.change === "reshaped") geometricRooms.add(r.id);
   }
-  base.walls = diffWalls(fabricBefore.walls, fabricAfter.walls, changedRooms, geometricRooms, renames, areas?.wallRows);
+  base.walls = diffWalls(
+    fabricBefore.walls,
+    fabricAfter.walls,
+    changedRooms,
+    geometricRooms,
+    hosts.wallAfter,
+    byLine,
+    areas?.wallRows,
+  );
   return { pairs, changedRooms };
 }
 
@@ -1126,7 +1200,7 @@ export function diffSides(
         const was = o.relationBefore ?? o.hostBefore;
         const now = o.relationAfter ?? o.hostAfter!;
         const host = was !== now ? `${was} → ${now}` : `${o.hostBefore} → ${o.hostAfter}`;
-        base.summary.push(`${who} re-hosted: ${host}`);
+        base.summary.push(`${who} ${o.placementChanged ? "placement rule changed" : "re-hosted"}: ${host}`);
       }
       if (o.betweenBefore !== undefined)
         base.summary.push(`${who} joins ${spacesPhrase(o.betweenBefore)} → ${spacesPhrase(o.between)}`);

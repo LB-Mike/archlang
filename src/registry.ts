@@ -54,10 +54,12 @@ export interface ParseCtx {
    *  evaluated to text at resolve via {@link ResolveCtx.evalStr}. */
   parseStringExpr(): Expr;
   parseIdOpt(): string;
-  /** The span from byte `start` to the end of the last token read. */
+  /** The span from UTF-16 offset `start` to the end of the last token read. */
   spanFrom(start: number): Span;
   /** Report a fatal parse error at `t` (defaults to the current token); never returns. */
   fail(msg: string, t?: Token): never;
+  /** A catalogued fatal error at the current token. Older contexts fall back to fail. */
+  failCode?(code: string, msg: string): never;
   /** {@link fail} reported at `span` (a whole statement), with the current token's hints. */
   failAt(msg: string, span: Span): never;
   /** {@link fail} where `t` (the current token by default) should have been one of `near`,
@@ -137,6 +139,8 @@ export interface ResolveCtx {
    * module, not into the importer (card AF1).
    */
   sameFile(file: string | undefined): boolean;
+  /** Module of the statement now resolving, for elements it derives with their own spans. */
+  readonly file?: string;
   /**
    * Does the statement being resolved draw more than one element: a loop's body, a component
    * placed or called twice, a component two storeys call? A fix that writes this element's own
@@ -172,6 +176,9 @@ export interface ResolveCtx {
       inInstance: boolean,
     ) => { fixes?: FixSuggestion[]; hints?: string[]; stands?: Standing } | undefined,
   ): void;
+  /** Report now, but decide whether to offer a fix only after all parent
+   * openings have registered on the placed walls. Absent: report without a fix. */
+  diagAfterHosting?(d: Diagnostic, answer: () => Pick<Diagnostic, "fixes"> | undefined): void;
   /**
    * Record `d`, an error already reported with which a wall-deriving statement (`walls from rooms`)
    * refused to derive any wall from `rooms` (RM9.4), as the root of what follows from it in this
@@ -302,7 +309,7 @@ export interface RenderCtx {
    * the partial list a resolver sees.
    *
    * A window asks it one wall thickness off its wall's CENTRELINE on each side (half a
-   * thickness clear of each face) to find its EXTERIOR side — the side where the answer is
+   * thickness clear of each face), and on a thick wall also 1 mm past each face, to find its EXTERIOR side — the side where the answer is
    * no — the probe `windowFacingPage` (`src/site.ts`) makes. Optional because this
    * interface is append-only: absent means "unknown", and an element must then draw
    * nothing that depends on the answer.
@@ -388,8 +395,10 @@ export interface ElementReads {
    *  `undefined` entry (an optional clause not written) is skipped, a repeated one read once.
    *  Anything else that is not a well-formed expression tree as the parser builds it (a node
    *  missing a field, a node reached twice, as in a cycle), or a `reads` that throws, makes the
-   *  whole declaration invalid (`reason: "reads-invalid"`). The editor also refuses to edit
-   *  through a statement whose expressions carry a span outside it. */
+   *  whole declaration invalid (`reason: "reads-invalid"`). The same reason applies when a
+   *  built-in reader fails input validation on a plugin statement without calling `reads`.
+   *  The editor also refuses to edit through a statement whose expressions carry a span
+   *  outside it. */
   exprs: readonly (Expr | undefined)[];
   /** The element ids it names outside an expression (a host, a reference), as written in its
    *  frame. One that names no element of the storey makes the declaration invalid. */

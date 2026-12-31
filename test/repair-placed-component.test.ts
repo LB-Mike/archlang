@@ -6,7 +6,7 @@
  * they all ask for the same text.
  */
 import { resolvePlan } from "../src/resolve-full.js";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { applyFixes } from "../src/fix-apply.js";
 import type { RFurniture } from "../src/ir.js";
 import { lint } from "../src/lint.js";
@@ -73,7 +73,7 @@ describe("repair inside a placed component", () => {
     const r = repair(
       placed(`${OPENINGS}\n    furniture bed id=b1 at (100,1000) size 2000x1500 rotate 270`, "at (1000,500)"),
     );
-    expect(written(r.source)).toEqual(["furniture id=b1 bed at (150, 1000) size 2000x1500 rotate 270"]);
+    expect(written(r.source)).toEqual(["furniture bed id=b1 at (150,1000) size 2000x1500 rotate 270"]);
     expect(r.changes).toHaveLength(1);
     expect(r.changes[0]).toMatchObject({ from: { x: 1100, y: 1500 }, to: { x: 1150, y: 1500 } });
     expect(r.changes[0]!.reason).toContain('written in the coordinates of component "c", placed as "u"');
@@ -83,7 +83,7 @@ describe("repair inside a placed component", () => {
   it("turns a bathtub to the `rotate` that `fix` writes", () => {
     const src = placed("furniture bathtub id=t at (4150,1500) size 700x1700 rotate 270", "at (9000,500) rotate 90");
     const r = repair(src);
-    expect(written(r.source)).toEqual(["furniture id=t bathtub at (4150, 1500) size 700x1700 rotate 90"]);
+    expect(written(r.source)).toEqual(["furniture bathtub id=t at (4150,1500) size 700x1700 rotate 90"]);
     expectTrue(r);
     const fixes = lint(src).flatMap((d) => (d.code === "W_FIXTURE_BACK_TO_ROOM" ? (d.fixes ?? []) : []));
     expect(applyFixes(src, fixes).output).toContain("size 700x1700 rotate 90");
@@ -95,40 +95,40 @@ describe("repair inside a placed component", () => {
     [
       "`at`, out of a wall",
       "furniture bed id=b at (100,1000) size 2000x1500 rotate 270",
-      ["furniture id=b bed at (150, 1000) size 2000x1500 rotate 270"],
+      ["furniture bed id=b at (150,1000) size 2000x1500 rotate 270"],
     ],
     [
       "`at`, back to the room",
       "furniture wc id=b at (150,1000) size 700x400 rotate 90",
-      ["furniture id=b wc at (150, 1000) size 700x400 rotate 270"],
+      ["furniture wc id=b at (150,1000) size 700x400 rotate 270"],
     ],
     [
       "`anchor`, re-expressed as an `inset`",
       "furniture wardrobe id=b in q anchor left size 600x1500",
-      ["furniture id=b wardrobe in q anchor left inset 150 size 600x1500"],
+      ["furniture wardrobe id=b in q anchor left inset 150 size 600x1500"],
     ],
     [
       "`anchor … flush`, measured from the wall's face",
       "furniture table id=a at (150,1600) size 200x900\n    furniture chest_of_drawers id=b in q anchor left flush size 500x900",
       [
-        "furniture id=a table at (150, 1600) size 200x900",
-        "furniture id=b chest_of_drawers in q anchor left flush inset 200 size 500x900",
+        "furniture table id=a at (150,1600) size 200x900",
+        "furniture chest_of_drawers id=b in q anchor left flush inset 200 size 500x900",
       ],
     ],
     [
       "`centered`, which becomes an `at`",
       "furniture table id=a at (1600,1200) size 1000x1600\n    furniture table id=b in q centered size 1000x1000",
       [
-        "furniture id=a table at (1600, 1200) size 1000x1600",
-        "furniture id=b table at (2600, 1500) size 1000x1000 in q",
+        "furniture table id=a at (1600,1200) size 1000x1600",
+        "furniture table id=b at (2600, 1500) size 1000x1000 in q",
       ],
     ],
     [
       "`anchor` with a derived turn, which becomes an `at` and a `rotate`",
       "furniture chest_of_drawers id=a at (150,1100) size 500x800 rotate 270\n    furniture wc id=b in q anchor left flush size 700x400",
       [
-        "furniture id=a chest_of_drawers at (150, 1100) size 500x800 rotate 270",
-        "furniture id=b wc at (150, 1900) size 700x400 rotate 270 in q",
+        "furniture chest_of_drawers id=a at (150,1100) size 500x800 rotate 270",
+        "furniture wc id=b at (150, 1900) size 700x400 rotate 270 in q",
       ],
     ],
   ];
@@ -147,7 +147,7 @@ describe("repair inside a placed component", () => {
 
   it("snaps to the grid as the component's own statement does", () => {
     const body = "furniture bed id=b at (100,1000) size 2000x1500 rotate 270";
-    const want = ["furniture id=b bed at (200, 1000) size 2000x1500 rotate 270"];
+    const want = ["furniture bed id=b at (200,1000) size 2000x1500 rotate 270"];
     expect(written(repair(flat(body, "grid 100")).source)).toEqual(want);
     for (const frame of FRAMES) {
       const r = repair(placed(body, `at (9000,500)${frame}`, "grid 100"));
@@ -167,7 +167,7 @@ describe("repair inside a placed component", () => {
   place c() as u at (1000,500)
 }`);
     expect(written(r.source)).toEqual([
-      "furniture id=b chest_of_drawers in q anchor left flush inset 150 size 500x900 rotate 270",
+      "furniture chest_of_drawers id=b in q anchor left flush inset 150 size 500x900 rotate 270",
     ]);
     expectTrue(r);
     expect(faults(r.source)).toEqual([]);
@@ -203,8 +203,8 @@ describe("repair inside a placed component", () => {
   place o() as u at (9000,500) rotate 90
 }`);
     expect(written(r.source)).toEqual([
-      "furniture id=t table at (3300, 2950) size 1000x900",
-      "furniture id=z wardrobe in i.q anchor top inset 150 size 1500x600",
+      "furniture table id=t at (3300,2950) size 1000x900",
+      "furniture wardrobe id=z in i.q anchor top inset 150 size 1500x600",
     ]);
     expectTrue(r);
     expect(faults(r.source)).toEqual([]);
@@ -255,42 +255,44 @@ describe("repair rounds a half-step from the component's own origin", () => {
     [-300, -400],
   ];
 
-  it("moves `f2` to the same place wherever the component stands", () => {
-    const want = [
-      "furniture id=f0 wc at (100, 100) size 1000x1200",
-      "furniture id=f1 wc in r0 anchor top-left flush inset 300 size 800x500",
-      "furniture id=f2 wc at (700, 1600) size 500x300",
-    ];
+  // The grid still resolves 56 to 100 and 660 to 700 on the axes that did not move.
+  const writtenAtRoot = [
+    "furniture id=f0 wc at (100,56) size 1000x1200",
+    "furniture id=f1 wc in r0 anchor top-left flush inset 300 size 800x500",
+    "furniture id=f2 wc at (660,1600) size 500x300",
+  ];
+  it("moves only one axis of each of `f0` and `f2` at the root", () => {
     const root = repair(atRoot(found()));
-    expect(written(root.source)).toEqual(want);
+    expect(written(root.source)).toEqual(writtenAtRoot);
     expect(root.changes.map((c) => c.id)).toEqual(["f0", "f2"]);
-    for (const [x, y] of ORIGINS) {
-      const where = `(${x},${y})`;
-      const r = repair(at(found(), where));
-      expect(written(r.source), where).toEqual(want);
-      // Each change is the root's, carried to where the component stands and credited to its piece.
-      expect(
-        r.changes.map((c) => [c.id, c.kind, c.via, c.from, c.to]),
-        where,
-      ).toEqual([
-        ["g.f0", "moved", "at", { x, y: y + 100 }, { x: x + 100, y: y + 100 }],
-        ["g.f2", "moved", "at", { x: x + 700, y: y + 500 }, { x: x + 700, y: y + 1600 }],
-      ]);
-      expectTrue(r);
-      // What it declined is the same too, `f1` with the place it would have gone to.
-      expect(
-        r.unresolved.map((u) => u.id),
-        where,
-      ).toEqual(["g.f1", "g.f2"]);
-      expect(r.unresolved[0]!.reason, where).toContain(`moving it to (${x + 400},${y - 600}) would put it on floor`);
-      expect(repair(r.source).source, where).toBe(r.source);
-    }
+  });
+
+  it.each(ORIGINS)("moves `f2` to the same local position at (%i,%i)", (x, y) => {
+    const where = `(${x},${y})`;
+    const r = repair(at(found(), where));
+    expect(written(r.source), where).toEqual(writtenAtRoot);
+    // Each change is the root's, carried to where the component stands and credited to its piece.
+    expect(
+      r.changes.map((c) => [c.id, c.kind, c.via, c.from, c.to]),
+      where,
+    ).toEqual([
+      ["g.f0", "moved", "at", { x, y: y + 100 }, { x: x + 100, y: y + 100 }],
+      ["g.f2", "moved", "at", { x: x + 700, y: y + 500 }, { x: x + 700, y: y + 1600 }],
+    ]);
+    expectTrue(r);
+    // What it declined is the same too, `f1` with the place it would have gone to.
+    expect(
+      r.unresolved.map((u) => u.id),
+      where,
+    ).toEqual(["g.f1", "g.f2"]);
+    expect(r.unresolved[0]!.reason, where).toContain(`moving it to (${x + 400},${y - 600}) would put it on floor`);
+    expect(repair(r.source).source, where).toBe(r.source);
   });
 
   // Which of several answers a turned instance takes may follow the plan's axes, so the frames are not
   // compared with one another: within one frame, only moving the component changes nothing.
   for (const frame of FRAMES)
-    it(`answers alike under every translation of one frame:${frame || " unturned"}`, () => {
+    describe(`answers alike under every translation of one frame:${frame || " unturned"}`, () => {
       const seen = ([x, y]: [number, number]) => {
         const first = repair(at(found(), `(${x},${y})${frame}`));
         const second = repair(first.source);
@@ -309,38 +311,40 @@ describe("repair rounds a half-step from the component's own origin", () => {
           left: [first, second].map((r) => r.unresolved.map((u) => u.id)),
         };
       };
-      const here = seen([0, 0]);
-      expect(here.changes.length).toBeGreaterThan(1);
-      for (const origin of [...ORIGINS, [-1000, -1000], [1000, 1000]] as [number, number][])
-        expect(seen(origin), `${origin}`).toEqual(here);
+      let here: ReturnType<typeof seen>;
+      beforeAll(() => {
+        here = seen([0, 0]);
+        expect(here.changes.length).toBeGreaterThan(1);
+      });
+      const origins: [number, number][] = [...ORIGINS, [-1000, -1000], [1000, 1000]];
+      it.each(origins)("at (%i,%i)", (x, y) => {
+        expect(seen([x, y])).toEqual(here);
+      });
     });
 
-  it("writes what the root writes for the plans beside it", () => {
-    // [f1's clause, f0, f2]: the reported plan with one number or word changed.
-    const beside: [string, string?, string?][] = [
-      ["inset 300"],
-      ["flush inset 200"],
-      ["flush inset 250"],
-      ["flush inset 400"],
-      ["flush"],
-      ["flush inset 300", "at (0,0)"],
-      ["flush inset 300", "at (100,100)"],
-      ["flush inset 300", "at (0,56)", "at (700,1600)"],
-      ["flush inset 300", "at (0,56)", "at (1300,459)"],
-    ];
-    let moved = 0;
-    for (const parts of beside) {
+  // [f1's clause, f0, f2]: the reported plan with one number or word changed.
+  const beside: [string, string?, string?][] = [
+    ["inset 300"],
+    ["flush inset 200"],
+    ["flush inset 250"],
+    ["flush inset 400"],
+    ["flush"],
+    ["flush inset 300", "at (0,0)"],
+    ["flush inset 300", "at (100,100)"],
+    ["flush inset 300", "at (0,56)", "at (700,1600)"],
+    ["flush inset 300", "at (0,56)", "at (1300,459)"],
+  ];
+  for (const parts of beside)
+    it(`writes what the root writes for ${parts.join(", ")}`, () => {
       const body = found(...parts);
       const root = repair(atRoot(body));
-      moved += root.changes.length;
+      expect(root.changes.length).toBeGreaterThan(0);
       for (const [x, y] of ORIGINS) {
         const r = repair(at(body, `(${x},${y})`));
         expect(written(r.source), `${parts} at (${x},${y})`).toEqual(written(root.source));
         expect(r.changes.map((c) => c.id)).toEqual(root.changes.map((c) => `g.${c.id}`));
       }
-    }
-    expect(moved).toBeGreaterThanOrEqual(beside.length);
-  });
+    });
 
   it("leaves a sound arrangement exactly as written, half-steps and all", () => {
     // Three pieces on the walls, two of them standing half a step off the plan's grid.
@@ -366,7 +370,7 @@ describe("repair rounds a half-step from the component's own origin", () => {
     `room id=q at (0,0) size 2000x1900 uses bedroom\n    furniture table id=t in q ${clause}`;
 
   for (const [axis, clause, want] of HALVES) {
-    const line = `furniture id=t table ${want}`;
+    const line = `furniture table id=t ${want}`;
     it(`rounds a half on ${axis} the same way under every turn and mirror, on every side of zero`, () => {
       expect(written(repair(atRoot(outside(clause))).source)).toEqual([line]);
       for (const origin of ["(0,0)", "(-300,-300)", "(-1000,-2000)", "(-5000,900)", "(5000,5000)"])
@@ -381,7 +385,7 @@ describe("repair rounds a half-step from the component's own origin", () => {
 
     it(`and in a plan with no grid it is not rounded at all (${axis})`, () => {
       const bare = (src: string): string => src.replaceAll("grid 100", "grid 0");
-      const inset = "furniture id=t table in q anchor";
+      const inset = "furniture table id=t in q anchor";
       const root = written(repair(bare(atRoot(outside(clause)))).source);
       expect(root).toEqual([axis === "x" ? `${inset} top inset 0 size 700x500` : `${inset} left inset 0 size 700x600`]);
       for (const origin of ["(-650.25,-700.5)", "(5000,5000)"])
@@ -439,7 +443,7 @@ describe("repair rounds a half-step from the component's own origin", () => {
     ] as const) {
       const body = `room id=q at (0,0) size ${w}x1905 uses bedroom
     furniture table id=t in q anchor top inset -609.6 size 685.8x508`;
-      const line = [`furniture id=t table at (${want}, 0) size 685.8x508 in q`];
+      const line = [`furniture table id=t at (${want}, 0) size 685.8x508 in q`];
       if (w === 2032) expect(written(repair(inch(atRoot(body))).source)).toEqual(line);
       for (const [x, y] of [[0, 0], [-508, -508], ...INCHES])
         for (const frame of FRAMES) {
@@ -502,14 +506,14 @@ describe("repair reads a placed piece from its component's origin", () => {
       `${ROOM_Q}
     furniture table id=a at (0,0) size 508x508
     furniture table id=t at (254,254) size 508x508`,
-      ["furniture id=a table at (0, 0) size 508x508", "furniture id=t table at (508, 254) size 508x508"],
+      ["furniture table id=a at (0,0) size 508x508", "furniture table id=t at (508,254) size 508x508"],
     ],
     [
       "a move out to a grid line, and a half-step written on the other axis",
       `${ROOM_Q}
     furniture table id=a at (0,0) size 508x127
     furniture table id=t in q anchor top-left inset 12.7 size 508x254`,
-      ["furniture id=a table at (0, 0) size 508x127", "furniture id=t table at (25.4, 127) size 508x254 in q"],
+      ["furniture table id=a at (0,0) size 508x127", "furniture table id=t at (25.4, 127) size 508x254 in q"],
     ],
     [
       "two pieces on one centre",
@@ -652,8 +656,8 @@ describe("repair reads a placed piece from its component's origin", () => {
   furniture table id=a at (${x},0) size 508x508
   furniture table id=t at (${x + 254},254) size 508x508
 }`;
-    expect(written(repair(body(0)).source)[1]).toBe("furniture id=t table at (508, 254) size 508x508");
-    expect(written(repair(body(76.2)).source)[1]).toBe("furniture id=t table at (330.2, 508) size 508x508");
+    expect(written(repair(body(0)).source)[1]).toBe("furniture table id=t at (508,254) size 508x508");
+    expect(written(repair(body(76.2)).source)[1]).toBe("furniture table id=t at (330.2,508) size 508x508");
   });
 });
 
@@ -670,7 +674,7 @@ ${levels.map((l, i) => `  level ${i} { ${l} }`).join("\n")}
   it("turns a bathtub every storey wants turned", () => {
     const tub = "furniture bathtub id=t at (4150,1500) size 700x1700 rotate 270";
     const r = repair(storeys(tub, "place c() as u at (0,0)", "place c() as u at (0,0)"));
-    expect(written(r.source)).toEqual(["furniture id=t bathtub at (4150, 1500) size 700x1700 rotate 90"]);
+    expect(written(r.source)).toEqual(["furniture bathtub id=t at (4150,1500) size 700x1700 rotate 90"]);
     expect(r.changes.map((c) => [c.level, c.id])).toEqual([
       [0, "u.t"],
       [1, "u.t"],
@@ -687,7 +691,7 @@ ${levels.map((l, i) => `  level ${i} { ${l} }`).join("\n")}
         "place c() as u at (0,0)",
       ),
     );
-    expect(written(r.source)).toEqual(["furniture id=b bed at (150, 1000) size 2000x1500 rotate 270"]);
+    expect(written(r.source)).toEqual(["furniture bed id=b at (150,1000) size 2000x1500 rotate 270"]);
     for (const level of [0, 1, 2]) expectTrue(r, level);
     expect(r.changes).toHaveLength(3);
     expect(faults(r.source)).toEqual([]);
@@ -729,6 +733,159 @@ ${levels.map((l, i) => `  level ${i} { ${l} }`).join("\n")}
     expect(r.unresolved[0]!.reason).toContain("(level 0: `at (2100, 1000)`, level 1: no edit)");
   });
 
+  // RM9.794, fast-check seed 919702891. A later pass wants yet another move on level 1.
+  const mirrored = `plan "P" {
+  units mm
+  component body() {
+    wall id=w_shell exterior thickness 100 { (0,0) (4000,0) (4000,2000) (0,2000) close }
+    wall id=w_v1 partition thickness 80 { (2000,0) (2000,2000) }
+    room id=r0 at (0,0) size 2000x2000
+    room id=r1 at (2000,0) size 2000x2000
+    furniture id=f0 wc at (1632,0) size 800x600
+    furniture id=f1 wc in r1 centered size 1200x1000
+    furniture id=f2 wc at (1275,800) size 1500x400
+  }
+  level 0 {
+    place body() as g at (0,0)
+    wall id=own partition thickness 100 { (100,0) (100,4000) }
+  }
+  level 1 { place body() as h at (0,0) mirror x }
+}
+`;
+
+  it("reports the move and turn that reached the mirrored storey without also refusing the move", () => {
+    const r = repair(mirrored);
+    expect(r.source).toBe(
+      mirrored
+        .replace("in r1 centered size 1200x1000", "at (2750, 500) size 1200x1000 rotate 90 in r1")
+        .replace("at (1275,800) size 1500x400", "at (2040,800) size 1500x400 rotate 270"),
+    );
+    expect(r.changes.filter((c) => c.level === 1 && c.id === "h.f1")).toMatchObject([
+      { kind: "moved", from: { x: -3600, y: 500 }, to: { x: -3950, y: 500 } },
+      { kind: "rotated", fromRotate: 0, toRotate: 270 },
+    ]);
+    expectTrue(r, 1);
+    expect(r.unresolved.map((u) => [u.level, u.id])).toEqual([
+      [0, "g.f0"],
+      [0, "g.f2"],
+      [1, "h.f0"],
+      [1, "h.f2"],
+    ]);
+  });
+
+  it("checks how far the moved fixture is from a wall at its final position", () => {
+    const src = `plan "P" { units mm
+ component body() {
+  wall id=w_shell exterior thickness 100 { (0,0) (9000,0) (9000,9000) (0,9000) close }
+  wall id=w_v1 partition thickness 80 { (2000,0) (2000,9000) }
+  room id=r0 at (0,0) size 2000x9000
+  room id=r1 at (2000,0) size 7000x9000
+  furniture id=f0 table at (1632,4000) size 2400x600
+  furniture id=f1 wc at (4000,4500) size 1200x1000 rotate 90
+  furniture id=f2 table at (1675,4800) size 2800x400
+ }
+ level 0 { place body() as g at (0,0) }
+ level 1 { place body() as h at (0,0)
+  wall id=v2 partition thickness 100 { (5282,4000) (5282,5500) }
+  wall id=stub partition thickness 200 { (5200,5600) (5600,5600) }
+  wall id=q partition thickness 100 { (4900,4200) (4900,4480) }
+  wall id=r partition thickness 100 { (4460,4140) (5000,4140) }
+  furniture id=f3 table at (4600,4250) size 300x200 }
+}`;
+    const r = repair(src);
+    expect(r.source).toBe(src.replace("(4000,4500)", "(4032,4500)").replace("(4600,4250)", "(4550,4250)"));
+    expect(r.changes.filter((c) => c.id === "g.f1")).toMatchObject([
+      { level: 0, kind: "moved", from: { x: 4000, y: 4500 }, to: { x: 4032, y: 4500 } },
+    ]);
+    expect(r.unresolved.filter((u) => u.id === "g.f1")).toMatchObject([
+      { level: 0, reason: "floats too far from any wall to snap automatically" },
+    ]);
+    expect(r.unresolved.some((u) => u.id === "h.f1")).toBe(false);
+  });
+
+  it("drops the refusal of a further move into a wall on a single storey", () => {
+    const src = mirrored.slice(0, mirrored.indexOf("  level 0")) + "  place body() as h at (0,0) mirror x\n}\n";
+    const r = repair(src);
+    expect(furniture(r.source).find((f) => f.id === "h.f1")).toMatchObject({ at: { x: -3950, y: 500 }, rotate: 270 });
+    expect(r.changes.filter((c) => c.id === "h.f1").map((c) => c.kind)).toEqual(["moved", "rotated"]);
+    expect(r.unresolved.map((u) => u.id)).toEqual(["h.f0", "h.f2"]);
+    expect(r.unresolved[0]!.reason).toContain("left in place");
+  });
+
+  const besideWall = (x: number) =>
+    storeys(
+      "furniture bathtub id=t at (2100,1500) size 700x1700 rotate 270",
+      `place c() as u at (0,0) wall id=p partition thickness 100 { (${x},1400) (${x},3300) }`,
+      "place c() as v at (0,0) wall id=q2 partition thickness 100 { (2050,1400) (2050,3300) }",
+    );
+
+  it("keeps the refused turn when just one storey wants it", () => {
+    const src = besideWall(2850);
+    const r = repair(src);
+    expect(r.source).toBe(src);
+    expect(r.changes).toEqual([]);
+    expect(r.unresolved).toMatchObject([
+      { level: 0, id: "u.t", reason: expect.stringContaining("(level 0: `rotate 90`, level 1: no edit)") },
+    ]);
+  });
+
+  it("keeps both refusals when one storey wants a move and a turn and neither stands", () => {
+    const src = besideWall(2800);
+    const r = repair(src);
+    expect(r.source).toBe(src);
+    expect(r.changes).toEqual([]);
+    expect(r.unresolved).toMatchObject([
+      { level: 0, id: "u.t", reason: expect.stringContaining("`at (2050, 1500)` and `rotate 90`") },
+      { level: 0, id: "u.t", reason: expect.stringMatching(/^proposed turn: .*left as written$/) },
+    ]);
+  });
+
+  const sharedTub = "furniture bathtub id=t at (2000,1500) size 700x1700 rotate 270";
+  const lower = `place c() as u at (0,0)
+    wall id=p partition thickness 100 { (1900,1500) (2800,1500) }
+    wall id=r partition thickness 100 { (2750,1500) (2750,3400) }`;
+  const upper = `place c() as v at (0,0)
+    wall id=p partition thickness 100 { (1900,1500) (2800,1500) }
+    wall id=r partition thickness 100 { (2750,1000) (2750,2360) }
+    wall id=l partition thickness 100 { (1950,2390) (1950,3400) }`;
+
+  it("names the different turns at a shared proposed position, including a turn already written", () => {
+    const src = storeys(sharedTub, lower, upper);
+    const r = repair(src);
+    expect(r.source).toBe(src.replace("rotate 270", "rotate 90"));
+    expect(r.changes.map((c) => [c.level, c.kind, c.toRotate])).toEqual([
+      [0, "rotated", 90],
+      [1, "rotated", 90],
+    ]);
+    expect(r.unresolved.map((u) => [u.level, u.id])).toEqual([
+      [0, "u.t"],
+      [1, "v.t"],
+    ]);
+    for (const u of r.unresolved) {
+      expect(u.reason).toContain("agree on `at (2000, 1550)` but need different turns there");
+      expect(u.reason).toContain("(level 0: `rotate 90`, level 1: `rotate 270`)");
+      expect(u.reason).not.toContain("need different edits");
+    }
+    // Each storey on its own can write exactly the placement the note describes.
+    expect(written(repair(storeys(sharedTub, lower)).source)).toEqual([
+      "furniture bathtub id=t at (2000,1550) size 700x1700 rotate 90",
+    ]);
+    expect(written(repair(storeys(sharedTub, upper)).source)).toEqual([
+      "furniture bathtub id=t at (2000,1550) size 700x1700 rotate 270",
+    ]);
+  });
+
+  it("shows a differing turn even when the first storeys would all keep the same angle", () => {
+    const tub = sharedTub.replace("rotate 270", "rotate 90");
+    const src = storeys(tub, lower, lower, lower, lower, upper);
+    const r = repair(src);
+    expect(r.source).toBe(src);
+    expect(r.unresolved.map((u) => u.level)).toEqual([0, 1, 2, 3, 4]);
+    expect(r.unresolved[0]!.reason).toContain("agree on `at (2000, 1550)` but need different turns there");
+    expect(r.unresolved[0]!.reason).toContain("level 0: `rotate 90`");
+    expect(r.unresolved[0]!.reason).toContain("level 4: `rotate 270`, and 1 more");
+  });
+
   it("says only the position was left when the storeys then agree on a turn", () => {
     const tub = "furniture bathtub id=t at (4150,1500) size 700x1700 rotate 270";
     const r = repair(
@@ -738,7 +895,7 @@ ${levels.map((l, i) => `  level ${i} { ${l} }`).join("\n")}
         "place c() as u at (0,0)",
       ),
     );
-    expect(written(r.source)).toEqual(["furniture id=t bathtub at (4150, 1500) size 700x1700 rotate 90"]);
+    expect(written(r.source)).toEqual(["furniture bathtub id=t at (4150,1500) size 700x1700 rotate 90"]);
     expect(r.changes.map((c) => [c.level, c.id, c.kind])).toEqual([
       [0, "u.t", "rotated"],
       [1, "u.t", "rotated"],
@@ -747,6 +904,9 @@ ${levels.map((l, i) => `  level ${i} { ${l} }`).join("\n")}
     expect(said.map((u) => u.level)).toEqual([0]);
     expect(said[0]!.reason).toMatch(/^proposed move: pushed clear of wall "p"/);
     expect(said[0]!.reason).toMatch(/— its position is left as written$/);
+    expect(said[0]!.reason).not.toContain("proposed turn:");
+    expect(said[0]!.reason).not.toContain("rotate 90");
+    expect(said[0]!.reason).toContain("(level 0: `at (4150, 1550)`, level 1: no edit)");
   });
 
   it("leaves it alone when one of them draws it twice", () => {
@@ -769,7 +929,7 @@ ${levels.map((l, i) => `  level ${i} { ${l} }`).join("\n")}
         "room id=r at (0,0) size 4000x3000 if 1 == 2 { place c() as v at (0,0) }",
       ),
     );
-    expect(written(r.source)).toEqual(["furniture id=b bed at (150, 1000) size 2000x1500 rotate 270"]);
+    expect(written(r.source)).toEqual(["furniture bed id=b at (150,1000) size 2000x1500 rotate 270"]);
     expect(r.unresolved).toEqual([]);
   });
 });

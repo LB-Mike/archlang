@@ -14,6 +14,7 @@ import {
   unifiedDiff,
 } from "../src/index.js";
 import { runArch } from "./helpers/cli.js";
+import { sha256 } from "./helpers/digest.js";
 
 const a = "  room id=a at (0,0) size 3000x3000";
 const b = "  room id=b at (3000,0) size 2000x3000";
@@ -182,6 +183,44 @@ describe("fix --refactor relative-room", () => {
     expect(JSON.stringify(lint(r.source))).toBe(JSON.stringify(lint(source)));
   });
 
+  it("reports invalid-text for a relative-room preview with undecodable bytes", async () => {
+    const file = join(dir, "preview.arch");
+    const bytes = Buffer.concat([Buffer.from(good), Buffer.from([35, 255])]);
+    writeFileSync(file, bytes);
+    const output = join(dir, "preview-output.arch");
+    const write = await runArch(["fix", file, ...fix, "--json"]);
+    expect(write.status).toBe(2);
+    expect(readFileSync(file)).toEqual(bytes);
+    for (const flags of [["--dry-run"], ["--dry-run", "-o", output]]) {
+      const r = await runArch(["fix", file, ...fix, ...flags, "--json"]);
+      expect(r.status).toBe(2);
+      const preview = JSON.parse(r.stdout);
+      expect(preview).toEqual(JSON.parse(write.stdout));
+      expect(preview).toMatchObject({
+        ok: false,
+        wrote: false,
+        reason: "invalid-text",
+        error: expect.stringContaining("UTF-8"),
+        refactor: "relative-room:b",
+        lossless: false,
+        error_kind: "source",
+        message: expect.stringContaining("UTF-8"),
+        source_hash: sha256(bytes),
+      });
+      expect(readFileSync(file)).toEqual(bytes);
+      expect(existsSync(output)).toBe(false);
+    }
+
+    const stream = await runArch(["fix", file, ...fix, "-o", "-"]);
+    expect(stream.status).toBe(2);
+    expect(stream.stdout).toBe("");
+    expect(stream.stderr).toContain("invalid-text");
+    const conflict = await runArch(["fix", file, ...fix, "-o", "-", "--json"]);
+    expect(conflict.status).toBe(3);
+    expect(conflict.stderr).toContain("conflicts with --json");
+    expect(readFileSync(file)).toEqual(bytes);
+  });
+
   it("keeps the original bytes when the file is not valid UTF-8", async () => {
     const file = join(dir, "invalid.arch");
     const bytes = Buffer.concat([Buffer.from(good), Buffer.from([35, 255])]);
@@ -269,7 +308,8 @@ describe("fix --refactor relative-room", () => {
     const preview = await runArch(["fix", file, ...fix, "--dry-run", "--json"]);
     expect(preview.status).toBe(0);
     const { diff } = JSON.parse(preview.stdout);
-    expect(diff).toContain("-" + source + "\n+" + after + "\n");
+    const marker = "\n\\ No newline at end of file\n";
+    expect(diff).toContain("-" + source + marker + "+" + after + marker);
     expect(diff).toBe(unifiedDiff(source, after, "a/" + file, "b/" + file));
     expect(readFileSync(file, "utf8")).toBe(source);
   });

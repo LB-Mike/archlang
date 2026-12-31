@@ -39,8 +39,6 @@
           } catch (e) {}
         }
         if (other) root.classList.add("pg-other");
-        // First-visit knobs tip (RM9.238): hide before paint when already spent, so a return
-        // visit never flashes the chip.
         try {
           if (localStorage.getItem("archlang.pg.knobsTip") !== null) root.classList.add("pg-knobs-tip-spent");
         } catch (e) {}
@@ -78,7 +76,7 @@
     />
     <!-- Structured data for search and answer engines. No crawler executes this page's
          JavaScript, so everything a machine can learn here has to be in the served bytes:
-         this block plus the heading in the header and the lede under the drawing. Keep it in step with the docs site's own
+         this block plus the heading and the lede in the header. Keep it in step with the docs site's own
          graph — the same WebSite @id is the parent of both hosts, and every archlang.uk @id
          here is a node the docs home defines. The %ARCHLANG_…% values are filled at build time by
          vite.config.js: the version from the root package.json, each %ARCHLANG_ID_…% from the
@@ -124,22 +122,22 @@
         ]
       }
     </script>
-    <!-- Knobs tip dress (RM9.238): kept out of the imported CSS chunks so compilerPath stays under
-         budget; hide rules for spent/other/edit live in chrome.css. Token colours only. -->
     <style>
+      /* The tip names a control of the Knobs panel, so it shows only beside that panel, and only
+         where it covers no control. Desktop: right of the open panel, on its bottom line. */
       .knobs-tip {
         position: absolute;
         z-index: 7;
-        left: 10px;
+        left: 324px;
         bottom: 12px;
-        display: flex;
-        flex-wrap: wrap;
+        display: none;
         align-items: center;
-        gap: 8px 10px;
-        max-width: min(420px, calc(100% - 24px));
+        gap: 4px;
+        max-width: min(340px, calc(100% - 336px));
         margin: 0;
-        padding: 8px 10px;
+        padding: 2px 2px 2px 12px;
         border: 1px solid var(--hairline);
+        border-left: 3px solid var(--redline);
         border-radius: 3px;
         background: color-mix(in srgb, var(--paper-panel) 94%, transparent);
         backdrop-filter: blur(6px);
@@ -148,33 +146,23 @@
         line-height: 1.4;
         color: var(--ink);
       }
+      /* `display: flex` here would otherwise paint a dismissed tip: the show rule itself
+         stops when the tip is spent, hidden, or this visit is not a plain first open. */
+      html:not(.pg-knobs-tip-spent):not(.pg-other):not([data-mode="edit"])
+        .pz-viewport:has(> .knobs:not([hidden]))
+        > .knobs-tip:not([hidden]) {
+        display: flex;
+      }
+      /* One action for the panel as it stands: folded, open it; open, drag its first slider. */
+      .pz-viewport:has(> .knobs[open]) .knobs-tip-open,
+      .pz-viewport:not(:has(> .knobs[open])) .knobs-tip-drag {
+        display: none;
+      }
       .knobs-tip-text {
-        flex: 1 1 12rem;
-      }
-      .knobs-tip #knobsTipTry {
-        font-family: var(--font-display);
-        font-variation-settings: "wdth" 88, "wght" 600;
-        font-size: 11px;
-        letter-spacing: 0.04em;
-        text-transform: uppercase;
-        height: 28px;
-        padding: 0 10px;
-        border: 1px solid var(--hairline);
-        border-radius: 3px;
-        background: var(--ink);
-        color: var(--paper);
-        cursor: pointer;
-      }
-      .knobs-tip #knobsTipTry:hover {
-        background: var(--redline-ink);
-        border-color: var(--redline-ink);
-      }
-      .knobs-tip #knobsTipTry:focus-visible,
-      .knobs-tip-x:focus-visible {
-        outline: 2px solid var(--redline-ink);
-        outline-offset: 1px;
+        flex: 1 1 auto;
       }
       .knobs-tip-x {
+        flex: none;
         width: 28px;
         height: 28px;
         padding: 0;
@@ -182,29 +170,82 @@
         border-radius: 3px;
         background: transparent;
         color: var(--ink-muted);
-        cursor: pointer;
         font-size: 16px;
         line-height: 1;
+        cursor: pointer;
       }
       .knobs-tip-x:hover {
         color: var(--ink);
         background: color-mix(in srgb, var(--redline) 12%, transparent);
       }
+      .knobs-tip-x:focus-visible {
+        outline: 2px solid var(--redline-ink);
+        outline-offset: 1px;
+      }
       @media (max-width: 900px) {
+        /* The panel is a sheet across the foot and the toolbar rides above it: the tip takes the
+           row above the toolbar (52px and an 8px gap). */
         .knobs-tip {
-          left: 8px;
-          right: 8px;
-          bottom: 8px;
-          max-width: none;
-        }
-        .knobs-tip #knobsTipTry {
-          min-height: 44px;
-          font-size: 12px;
-          padding: 0 14px;
+          inset: auto 8px calc(var(--toolbar-bottom) + 60px);
+          max-width: max-content;
         }
         .knobs-tip-x {
           width: 44px;
           height: 44px;
+        }
+      }
+      @media (600px <= width <= 900px) {
+        /* Wide enough for the tip left of the toolbar: reserve its column, as .room-card does. */
+        .knobs-tip {
+          right: 336px;
+          bottom: var(--toolbar-bottom);
+        }
+      }
+      /* No room between the switch and Walk at the top and the toolbar or the panel at the foot: no
+         tip (card RM9.847). The heights are the stage's: the open panel takes up to half of it.
+         Same :has() as the show rule: that selector's :has(> .knobs) is more specific than a
+         doubled class, so a weaker hide would leave the tip on screen. */
+      @container (height < 170px) {
+        html:not(.pg-knobs-tip-spent):not(.pg-other):not([data-mode="edit"])
+          .pz-viewport:has(> .knobs:not([hidden]))
+          > .knobs-tip:not([hidden]) {
+          display: none;
+        }
+      }
+      /* Folded and open panels place the tip at different heights, so each has its own
+         floor. Measured on the built page: under 600 px the tip clears the switch, the
+         toolbar and Walk from a 226 px stage folded and from 360 px open; from 600 to
+         900 px those floors are 166 px and 240 px. */
+      @media (width < 600px) {
+        @container (height < 226px) {
+          html:not(.pg-knobs-tip-spent):not(.pg-other):not([data-mode="edit"])
+            .pz-viewport:has(> .knobs:not([open]):not([hidden]))
+            > .knobs-tip:not([hidden]) {
+            display: none;
+          }
+        }
+        @container (height < 360px) {
+          html:not(.pg-knobs-tip-spent):not(.pg-other):not([data-mode="edit"])
+            .pz-viewport:has(> .knobs[open]:not([hidden]))
+            > .knobs-tip:not([hidden]) {
+            display: none;
+          }
+        }
+      }
+      @media (600px <= width <= 900px) {
+        @container (height < 166px) {
+          html:not(.pg-knobs-tip-spent):not(.pg-other):not([data-mode="edit"])
+            .pz-viewport:has(> .knobs:not([open]):not([hidden]))
+            > .knobs-tip:not([hidden]) {
+            display: none;
+          }
+        }
+        @container (height < 240px) {
+          html:not(.pg-knobs-tip-spent):not(.pg-other):not([data-mode="edit"])
+            .pz-viewport:has(> .knobs[open]:not([hidden]))
+            > .knobs-tip:not([hidden]) {
+            display: none;
+          }
         }
       }
     </style>
@@ -255,48 +296,53 @@
           <a class="gal-all" href="/examples/">All plans →</a>
         </div>
       </details>
+      <!-- What this site is, beside the plan's name (card RM9.875): on the first screen of a desktop
+           and of a phone (chrome.css `header > .lede`). Served bytes, small and VISIBLE (never hidden
+           text): no crawler runs this page's JavaScript, so the heading, this sentence and the
+           drawing are all it reads. The sentence is doors.json's headline, filled in at build time by
+           vite.config.js (`headline`), never retyped here. -->
+      <p class="lede" id="lede"><!--doors:headline--></p>
       <div class="spacer"></div>
       <button id="sourceToggle" class="hd-btn" type="button" aria-pressed="false" title="Show the ArchLang source beside the drawing">Source</button>
-      <!-- Share (ruling PG-D5): every way the plan leaves the page, in one menu. Its buttons are
-           `disabled` until the app is up (actions.ts wires them); the PDF writer and the GLB writer load on
-           their first click. -->
+      <!-- Share (ruling PG-D5): every way the plan leaves the page, in one menu. Startup enables
+           PNG immediately and holds a press until the drawing is ready. The other buttons wait
+           for that render. The PDF and GLB writers load on their first click. -->
       <details class="tools" id="share">
-        <summary class="hd-btn">Share <span aria-hidden="true">▾</span></summary>
+        <summary class="hd-btn">Share &amp; <span>export</span> <span aria-hidden="true">▾</span></summary>
         <div class="tools-panel share-panel">
-          <!-- Two links (ADR 0034). The short one is stored on this site's server, and only when
-               it is chosen here; the full one carries the plan after the #, which no browser
-               sends to a server. The note says so next to the two buttons. -->
-          <div class="tools-group" role="group" aria-labelledby="shareLinks">
-            <p class="tools-h" id="shareLinks">Links</p>
-            <p id="shareNote" class="tools-note">A short link stores this plan on archlang.uk's server; the full link does not.</p>
-            <button id="copyShortLink" type="button" class="tb-primary" aria-describedby="shareNote linkLevel" disabled>Copy short link</button>
-            <button id="copyLink" type="button" aria-describedby="shareNote linkLevel" disabled>Copy full link</button>
-            <p id="linkLevel" class="tools-note" hidden></p>
-            <button id="embed" type="button" data-close disabled title="Copy an iframe snippet to embed this plan">Embed</button>
-          </div>
-          <!-- Export / Download: the drawing on screen (the storey selected), copied or downloaded.
-               GLB is the whole plan, written in the page; its short note stays visible, and the CLI
-               validator command waits in a disclosure (RM9.354). -->
+          <!-- Put the plain PNG first in both the tab order and the phone's single column.
+               GLB is the whole plan. Its note and CLI check stay beside the format (RM9.354). -->
           <div class="tools-group" role="group" aria-labelledby="shareExport">
-            <p class="tools-h" id="shareExport">Export &amp; download</p>
-            <div class="tools-row">
-              <button id="copySvg" type="button" data-close disabled title="Copy the SVG markup">Copy SVG</button>
-              <button id="copyPng" type="button" data-close disabled title="Copy a PNG image">Copy PNG</button>
-            </div>
-            <!-- Card EMB.4: a PNG for posting, previewed with a credit line the user can turn off
-                 (social-png.ts, loaded on the press). The plain PNG below never carries one. -->
-            <button id="imageToShare" type="button" data-close disabled aria-haspopup="dialog" title="A PNG to post, with an optional credit line">Image to share…</button>
-            <p class="tools-sub" id="downloadHead">Download</p>
+            <p class="tools-h" id="shareExport">Download</p>
+            <button type="button" class="tb-primary" data-download="png" data-close disabled aria-describedby="pngNote">Download PNG</button>
+            <p id="pngNote" class="tools-note">Saves the current drawing without adding a credit line.</p>
+            <p class="tools-sub" id="downloadHead">Other formats</p>
             <div class="tools-row" role="group" aria-labelledby="downloadHead">
               <button type="button" data-download="svg" data-close disabled aria-label="Download SVG">SVG</button>
-              <button type="button" data-download="png" data-close disabled aria-label="Download PNG">PNG</button>
               <button type="button" data-download="pdf" data-close disabled aria-label="Download PDF">PDF</button>
               <button type="button" data-download="dxf" data-close disabled aria-label="Download DXF">DXF</button>
               <button type="button" data-download="txt" data-close disabled aria-label="Download TXT">TXT</button>
               <button type="button" data-download="glb" data-close disabled aria-label="Download GLB" aria-describedby="glbNote">GLB</button>
             </div>
-            <!-- Filled at startup from glb-note.ts: a short lead, then the CLI check in <details>. -->
             <div id="glbNote" class="tools-note"></div>
+          </div>
+          <!-- Two links (ADR 0034). The short one is stored on this site's server, and only when
+               it is chosen here; the full one carries the plan after the #, which no browser
+               sends to a server. The note says so next to the two buttons. -->
+          <div class="tools-group" role="group" aria-labelledby="shareLinks">
+            <p class="tools-h" id="shareLinks">Share</p>
+            <p id="shareNote" class="tools-note">A short link stores this plan on archlang.uk's server; the full link does not.</p>
+            <button id="copyShortLink" type="button" aria-describedby="shareNote linkLevel" disabled>Copy short link</button>
+            <button id="copyLink" type="button" aria-describedby="shareNote linkLevel" disabled>Copy full link</button>
+            <p id="linkLevel" class="tools-note" hidden></p>
+            <button id="embed" type="button" data-close disabled title="Copy an iframe snippet to embed this plan">Embed</button>
+            <div class="tools-row">
+              <button id="copySvg" type="button" data-close disabled title="Copy the SVG markup">Copy SVG</button>
+              <button id="copyPng" type="button" data-close disabled title="Copy a PNG image">Copy PNG</button>
+            </div>
+            <!-- Card EMB.4: a PNG for posting, previewed with a credit line the user can turn off
+                 (social-png.ts, loaded on the press). The plain download never adds one. -->
+            <button id="imageToShare" type="button" data-close disabled aria-haspopup="dialog" title="A PNG to post, with an optional credit line">Image to share…</button>
           </div>
         </div>
       </details>
@@ -432,12 +478,9 @@
         </div>
         <div id="preview" class="tabview active" role="tabpanel" aria-labelledby="tab-preview">
           <div class="pz-viewport">
-            <!-- First-visit knobs tip (RM9.238): served bytes inside the viewport (positioned).
-                 main.ts's knobs-tip.ts hides it when spent, shared, saved, or editing; Try opens
-                 Resizable Flat. Not the stage `#status` notice (plain-visit and nudge tests). -->
             <p class="knobs-tip" id="knobsTip" role="status">
-              <span class="knobs-tip-text">Drag a number under Knobs to redraw the plan.</span>
-              <button type="button" id="knobsTipTry">Try Resizable Flat</button>
+              <span class="knobs-tip-text knobs-tip-open">Open “Knobs” to change this plan.</span>
+              <span class="knobs-tip-text knobs-tip-drag">Drag “living room width” to change this plan.</span>
               <button type="button" class="knobs-tip-x" id="knobsTipDismiss" aria-label="Dismiss this tip">×</button>
             </p>
             <div class="pz-stage"><!--prerender:plan--></div>
@@ -507,21 +550,17 @@
             <div id="intentOutput"></div>
           </section>
         </div>
-        <!-- The stage's foot (ruling PG-D6), shared by the drawing and the 3D preview: the facts on
-             the left (the built-in plan's written at build time, scripts/gen-static.mjs; then
-             main.ts's), the page's lede on the right. Outside both views, so it
+        <!-- The stage's foot (ruling PG-D6), shared by the drawing and the 3D preview: the facts
+             (the built-in plan's written at build time, scripts/gen-static.mjs; then
+             main.ts's). Outside both views, so it
              stays put as the Plan | 3D switch flips them; main.ts hides it under edit mode's Facts
-             and Checks tabs, which say the facts themselves. The lede is served bytes, small and
-             VISIBLE (never hidden text): no crawler runs this page's JavaScript, so the heading in
-             the header, this sentence and the drawing above are all it reads. The sentence is
-             doors.json's canonical line, filled in at build time by vite.config.js
-             (`canonicalLine`), never retyped here. The facts' `role="group"` is what makes their
+             and Checks tabs, which say the facts themselves. The facts' `role="group"` is what makes their
              `aria-label` count (a bare <div>'s is not reliably exposed): the figures describe the
              SELECTED storey, and the name says so. -->
         <div class="facts-row" id="factsRow">
           <div id="facts" class="facts" role="group" aria-label="Plan facts"><!--prerender:facts--></div>
-          <p class="lede" id="lede"><!--doors:canonical-line--></p>
-        </div>      </section>
+        </div>
+      </section>
       <!-- The status (`#status`, main.ts): a notice, top centre of the stage, only while the plan is
            compiling (and slow enough to notice) or broken, or for a while after an action; it may
            carry one action (`#statusAction`) and is dismissible. When the plan is fine nothing shows.

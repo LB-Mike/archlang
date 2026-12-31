@@ -11,6 +11,9 @@
 # statement shapes and enum vocabularies but accepts some token spacings and
 # attribute orders the parser is stricter about. It must never REJECT a valid .arch;
 # the parser + its catalogued diagnostics remain the source of truth for validity.
+# The furn-allow rule accepts any identifier.
+# After allow, the parser refuses size, label, rotate, facing, mirror, clear, in, id, at, against, segment, offset, side, centered, anchor, flush, inset, allow, within.
+# After allow, the resolver refuses any, door, wall, column.
 # Deterministic bytes (no version / date).
 
 root ::= ws "plan" rws string ws "{" ws ( plan-stmt ws )* "}" ws
@@ -98,16 +101,18 @@ level-stmt ::= "level" rws ( "-" ws )? number ( rws string )? ( rws "height" ws 
 zone-stmt ::= "zone" rws ident ( rws string )? ( blank "fill" blank zone-fill )? ws block
 zone-fill ::= "\"#" hex6 "\""
 hex6 ::= [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]
-wall-stmt ::= "wall" rws id-opt ident rws id-after "thickness" ws expr ( ws wall-material )? ( ws "height" ws expr )? ( ws wall-status )? ( ( ws wall-retaining )? ( ws "load_bearing" )? ws wall-body | ( ws "load_bearing" )? ws wall-relation )
+wall-stmt ::= "wall" rws id-opt ident rws id-after "thickness" ws expr ( ws wall-material )? ( ws "height" ws expr )? ( ( ws wall-status )? ( ( ws wall-retaining )? ( ws "load_bearing" )? ( ws wall-body | blank wall-face ) | ( ws "load_bearing" )? ws wall-relation ) | ws wall-retaining ws ( wall-status ( ws "load_bearing" )? | "load_bearing" ws wall-status ) ( ws wall-body | blank wall-face ) )
 wall-status ::= "status" rws ( "existing" | "demolish" | "new" )
 wall-retaining ::= "retaining" rws ( "left" | "right" )
+wall-face ::= "face" blank ( "left" | "right" ) ws "{" ws point ws point ws "}"
 wall-body ::= "{" ws point ws ( wall-vertex ws )+ ( "close" ws )? "}"
 wall-relation ::= "between" rws ref rws "and" rws ref | "around" ws "[" ws ref ( rws ref )* ws "]"
 wall-material ::= "material" rws ident ( rws ( "scale" | "angle" ) ws expr ){0,2}
 wall-vertex ::= point | wall-arc
 wall-arc ::= "arc" ws point ws "radius" ws expr ( rws arc-dir )? ( rws "major" )?
 arc-dir ::= "cw" | "ccw"
-room-stmt ::= "room" rws id-opt ( room-rect | room-poly room-tail | room-circle room-tail )
+room-stmt ::= "room" ( rws id-opt ( room-rect | room-poly room-tail | room-circle room-tail ) | blank ( "id" ws "=" ws ident blank )? room-seed room-tail )
+room-seed ::= "from" blank "walls" blank "at" ws point
 room-rect ::= room-pos ( ( ws room-clause )* ws room-size ( ws ( room-clause | room-size ) )* | ( ws room-clear-clause )* ws room-clear ( ws ( room-clear-clause | room-clear ) )* )
 room-size ::= "size" ws dims
 room-clear ::= "clear" ws dims
@@ -148,7 +153,7 @@ opening-wall ::= "wall" rws ref
 opening-edge-pos ::= "on" rws edge-ref
 edge-ref ::= ref "." ( "top" | "bottom" | "left" | "right" | "north" | "south" | "west" | "east" )
 opening-between-pos ::= "between" rws ref rws "and" rws ref ( rws "at" ws attach-pos )?
-attach-pos ::= "center" | "axis" rws axis-label | "corner" rws ref | attach-expr ws "%" | attach-expr ( rws "from" rws ref )?
+attach-pos ::= "center" | "axis" rws axis-label | "corner" rws ref | attach-expr ws "%" | attach-expr ( rws "from" rws ( ref | ( "face" rws )? ( "start" | "end" | edge-ref ) rws "to" rws "jamb" ) )?
 axis-label ::= [0-9]+ | ident
 furniture-stmt ::= "furniture" rws id-opt ident rws id-after ( furn-placed | furn-roomed )
 furn-placed ::= ( furn-at | furn-against | furn-against-edge ) ( ws furniture-clause )*
@@ -159,7 +164,8 @@ segment-sel ::= "north" | "south" | "east" | "west" | "containing" rws edge-ref 
 furn-against-edge ::= "against" rws edge-ref ( ws "offset" ws expr )?
 in-place ::= "centered" | "anchor" rws anchor ( ws "flush" )? ( ws "inset" ws expr )?
 anchor ::= "top-left" | "top" | "top-right" | "left" | "center" | "right" | "bottom-left" | "bottom" | "bottom-right"
-furniture-clause ::= "size" ws dims | "label" ws string | "rotate" ws expr | "facing" rws ref | "mirror" | "clear" rws ( "front" | "sides" ) ws expr | "in" rws ref
+furniture-clause ::= "size" ws dims | "label" ws string | "rotate" ws expr | "facing" rws ref | "mirror" | "clear" rws ( "front" | "sides" | "left" | "right" ) ws expr furn-allow* | "in" rws ref
+furn-allow ::= blank "allow" blank ident ( blank "within" ws expr )?
 dim-stmt ::= "dim" ( ( rws dim-ref )? ws point ws "->" ws point | rws dim-curve ) ( ws "offset" ws expr )? ( ws "text" ws string )?
 dim-curve ::= "radius" rws ref ( rws "segment" ws segment-sel )? | "diameter" rws ref
 dim-ref ::= "faces" | "clear"

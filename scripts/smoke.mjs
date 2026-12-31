@@ -30,10 +30,10 @@ import { fileURLToPath } from "node:url";
 import { servedFacts } from "../playground/scripts/check-facts.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-/** The canonical line (PS-D1), the playground's served lede (ruling PG-D6): read, never retyped. */
-const CANONICAL_LINE = JSON.parse(readFileSync(join(ROOT, "site-shared/doors.json"), "utf8")).canonicalLine;
-/** The line as the served bytes spell it: HTML-escaped as playground/vite.config.js (`canonicalLine`) writes it. */
-const CANONICAL_LINE_HTML = CANONICAL_LINE.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+/** The headline (RM-D477), the playground's served lede (ruling PG-D6): read, never retyped. */
+const HEADLINE = JSON.parse(readFileSync(join(ROOT, "site-shared/doors.json"), "utf8")).headline;
+/** The line as the served bytes spell it: HTML-escaped as playground/vite.config.js (`headline`) writes it. */
+const HEADLINE_HTML = HEADLINE.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 const ATTEMPTS = 6;
 const RETRY_MS = 5000;
@@ -311,9 +311,15 @@ function redirectCheck(path, location) {
 export function docsChecks() {
   const syncSrc = readFileSync(join(ROOT, "docs-site", "sync-docs.mjs"), "utf8");
   return [
-    // Homepage marker: the hand-written "built for agents" band in docs-site/index.md.
-    // It is prose in the page source (not a component), so it survives a theme refactor.
-    docsPage("/", contentType("text/html"), contains("An interface, not just an image.")),
+    // Homepage marker: the line that names the category, under the h1 (CompileSeam.vue). It is
+    // written there and pinned by test/docs-home-copy.test.ts, and no other page is a home page. The second is the plan
+    // a visitor changes, which the page before it did not have.
+    docsPage(
+      "/",
+      contentType("text/html"),
+      contains("A declarative language for floor plans."),
+      contains('id="hero-plan"'),
+    ),
     // The crawler policy and the sitemap that carries it. Both are static files, so
     // the only way they break is a deploy that dropped public/ — which is exactly the
     // class of failure this script runs after a deploy to catch.
@@ -508,8 +514,8 @@ const inlineFont = () => async (body, _res, ctx) => {
 async function playgroundChecks() {
   return [
     // Markers are the app's mount points in playground/index.html + embed.html.
-    // The `<h1` and lede assertions cover the crawlable prose (ruling PG-D6): the heading is the
-    // header's brand, the lede the canonical line at the foot of the stage. A crawler runs no
+    // The `<h1` and lede assertions cover the crawlable prose (ruling PG-D6, card RM9.875): the heading is the
+    // header's brand, the lede the headline beside the plan's name. A crawler runs no
     // JavaScript, so if those bytes are not in the SERVED html the page has no prose at
     // all — and a bundler config change or a stray `display: none` is exactly how that
     // would happen without any other check noticing. The same holds for the drawing: the
@@ -526,7 +532,7 @@ async function playgroundChecks() {
       // …its mark to the docs site and its stamp to this front page (the owner, 2026-11-08).
       contains('<a class="brand-home" href="https://archlang.uk/">'),
       contains('<a class="badge" href="/">Playground</a>'),
-      contains(`<p class="lede" id="lede">${CANONICAL_LINE_HTML}</p>`),
+      contains(`<p class="lede" id="lede">${HEADLINE_HTML}</p>`),
       contains("<svg data-prerendered"),
       // …and the plan gallery in the header, its card links and thumbnails written by the same step.
       contains('<a class="gal-card" href="/examples/'),

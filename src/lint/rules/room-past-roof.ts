@@ -26,6 +26,7 @@ import { rectOf } from "../../analyze/size-rect.js";
 import { isWetRoom } from "../../analyze/room-uses.js";
 import type { CarriedRoof, DormerBay, FloorLine, PlanBox } from "../../analyze/carried-roof.js";
 import {
+  boxOf,
   carriedOver,
   ringWithin as within,
   roofedOver,
@@ -49,7 +50,7 @@ import {
 import type { BBox } from "../../geometry/rect.js";
 import { roomRing } from "../../geometry/room-ring.js";
 import { ringArea2 } from "../../geometry/slab-area.js";
-import { numericEdit, wordSpanOf } from "../../id-spans.js";
+import { wordSpanOf } from "../../id-spans.js";
 import type { RRoom } from "../../ir.js";
 import { capFirst } from "../../naming.js";
 import { fmt2, fmt3, snapToGrid } from "../../num-format.js";
@@ -60,7 +61,6 @@ import { meterStorey } from "../storey-steps.js";
 import { landingDepth } from "../stair-facts.js";
 import { cutsLeavingUnassigned } from "./enclosure.js";
 import { roomAreaFloor } from "./per-room.js";
-import { maxOf, minOf } from "../../many.js";
 
 /** Float noise on a coordinate, mm. */
 const NOISE = 1e-6;
@@ -78,12 +78,6 @@ interface Past {
 type Read = FloorUnderRoofs & Pick<RoofsAbove, "levelOf">;
 
 const areaOf = (ring: readonly Point[]): number => Math.abs(ringArea2(ring)) / 2;
-
-const boxOf = (ps: readonly Point[]): PlanBox => {
-  const xs = ps.map((p) => p.x);
-  const ys = ps.map((p) => p.y);
-  return [minOf(xs), minOf(ys), maxOf(xs), maxOf(ys)];
-};
 
 /** What two boxes share; with no depth or width, inside out, where they share nothing. */
 const meet = (a: PlanBox, b: PlanBox): PlanBox => [
@@ -374,7 +368,7 @@ function editsOf(ctx: LintContext, room: RRoom, node: RoomNode, past: readonly P
   const [a, b] = cutBack([room.at, { x: room.at.x + w, y: room.at.y + h }], past) as [Point, Point];
   const text = print(b.x - a.x, b.y - a.y);
   if (!text || !move(at, room.at, a)) return undefined;
-  return [...edits, numericEdit(sizeSpan, text.join("x"))];
+  return [...edits, { span: sizeSpan, newText: text.join("x") }];
 }
 
 const listOf = (xs: readonly string[]): string =>
@@ -560,7 +554,7 @@ function report(
   const winged = stripsPast.some((p) => p.line.winged);
   const past = winged ? roomEdges(stripsPast) : stripsPast;
   const levels = [...new Set(past.map((p) => roofs.levelOf(p.roof)))].sort((a, b) => a - b);
-  const unlined = past.some((p) => p.roof.unlined);
+  const unlined = past.find((p) => p.roof.unlined && !p.line.lined);
   const several = past.length > 1;
   charge(4 * ring.length);
   const strips = (): PlanBox[] => over.flatMap((c) => c.strips);
@@ -612,7 +606,7 @@ function report(
         : "If this storey stands up through the roof below, give this `level` its own `roof`: a storey's own roof is read first.",
       ...(unlined
         ? [
-            winged
+            winged || unlined.roof.dormerLining
               ? "Where a roof declares no ceiling lining above this floor, the line is its outer surface's; a finished lining meets the floor further in."
               : "That roof declares no ceiling lining above this floor, so the line is its outer surface's; a finished lining meets the floor further in.",
           ]

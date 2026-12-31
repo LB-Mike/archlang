@@ -5,10 +5,12 @@
  *
  * @internal Not part of the package surface (`src/index.ts` does not export it).
  */
+import { SHEET_RENDERERS } from "./sheet-renderers.js";
 import { chunkOptions, memoised } from "./compile-memo.js";
 import { captionsIn } from "./describe/caption.js";
 import { SPOKEN } from "./describe/spoken.js";
 import type { SiteKeepReader } from "./keep.js";
+import { EDIT_ADVICE } from "./publish-fixes.js";
 import { KEEP_MEASURES } from "./keep-measure.js";
 import { circulationWalks } from "./overlays/circulation.js";
 import { compileUncachedWithoutErrorCard } from "./pipeline.js";
@@ -29,12 +31,14 @@ export function compileWithWalks(source: string, opts: CompileOptions = {}, site
       compileUncachedWithoutErrorCard(
         src,
         o,
+        SHEET_RENDERERS,
         undefined,
         undefined,
         undefined,
         circulationWalks,
         IN_WORDS,
         site,
+        EDIT_ADVICE,
         KEEP_MEASURES,
       ),
     "",

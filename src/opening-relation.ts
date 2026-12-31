@@ -18,8 +18,9 @@
  * A position is `center`, `<mm> from start|end` (the run runs from its end with the smaller
  * coordinate, ADR 0028 §3), `<mm> from <room>.<edge>` (an edge perpendicular to the run
  * through one of its ends: the offset runs from that end into the run) or `axis <label>`
- * (a positioning axis crossing the run). Every offset is to the opening's CENTRE, as `on
- * <wall> at <mm>` always measured. A door and a cased opening must write one; a window
+ * (a positioning axis crossing the run). Offsets measure to the centre unless they end
+ * in `to jamb`. That form measures to the near edge from the mark or, with `face`,
+ * the perpendicular wall face. A door and a cased opening need a position. A window
  * defaults to `center`. Nothing is chosen: every case with no single answer refuses.
  *
  * **The nib is enforced, never slid.** A relational opening whose jamb comes nearer than
@@ -112,8 +113,25 @@ export interface DatumAccess {
   compass?: { aliases: boolean; why: string };
 }
 
+// The same statement in a loop can produce different offsets. Keep the evaluated
+// point with its own snapped result, outside the serialised IR. A projected
+// opening still holds that result as _written after settleOnLine.
+const beforeSnap = new WeakMap<Point, Point>();
+
+export function snapOpeningAt(pos: AttachPos, point: Point, snap: (p: Point) => Point): Point {
+  const at = snap(point);
+  if ("value" in pos && pos.value && (at.x !== point.x || at.y !== point.y)) beforeSnap.set(at, point);
+  return at;
+}
+
+/** The point an explicit distance or percentage put off the grid, for transform --scale. */
+export function unsnappedOpeningAt(at: Point): Point | undefined {
+  return beforeSnap.get(at);
+}
+
 /** What the placement needs from `ResolveCtx`. */
 export interface RelationCtx {
+  tape?: ReturnType<typeof import("./opening-measure.js").measureOpening>;
   /** The width clause of the opening being resolved, if recorded by the parser. */
   widthSpan?: Span;
   /** The plan's snap module (0: no snapping). */
@@ -188,10 +206,11 @@ const ALONE = new WeakMap<Expr, boolean>();
 /**
  * Does the printed text of an offset give the same number in a document that carries the rooms but
  * no `let`, loop or component parameter (Plan JSON, RM9.563)? A room datum (`a.right`) does, as does
- * arithmetic on literals the 3-decimal printer keeps whole. A call does not: a plan may define the
+ * arithmetic on literals the original 3-decimal printer kept whole. Keep the resolved-value
+ * fallback for finer operands for stable Plan JSON. A call does not stand alone: a plan may define the
  * function. Memoised by node, so a loop of openings walks each expression once, not once a pass.
  */
-function standsAlone(e: Expr): boolean {
+export function standsAlone(e: Expr): boolean {
   const known = ALONE.get(e);
   if (known !== undefined) return known;
   const alone =
@@ -233,7 +252,7 @@ function readEdge(
   chargeSteps(1);
   const d = splitDatum(name);
   const access = ctx.datums;
-  const v = d && access?.read(name, span, reword);
+  const v = d && access?.read(name, span, ctx.tape?.reference ?? reword);
   if (v === null) return undefined;
   if (!d || v === undefined || !access) {
     ctx.diag(
@@ -990,7 +1009,7 @@ interface Judged {
   fault?: NonNullable<ReturnType<typeof nibFault>>;
 }
 
-function judgeLanding(
+export function judgeLanding(
   c: number,
   width: number,
   bodies: readonly WallSegment[],
@@ -1065,6 +1084,10 @@ function placeOnRun(
     return false;
   };
   if ("refused" in placed) {
+    if (ctx.tape) {
+      ctx.diag(placed.refused);
+      return null;
+    }
     // AF9: the datum words that put the same offset on a run's walls legally (the room's own edges
     // first), each its own alternative. On a refusal path only, so its charges move nothing else.
     const { offset, alts, refused } = placed;
@@ -1126,8 +1149,9 @@ function placeOnRun(
     });
     return null;
   }
+  if (ctx.tape) return ctx.tape.run(run, bodies, placed, relation);
   // The position, snapped as every coordinate is (ADR 0004), then judged where it lands.
-  const at = ctx.snapPt(pointOn(run, placed.c));
+  const at = snapOpeningAt(pos, pointOn(run, placed.c), ctx.snapPt);
   const c = along(run, at);
   const j = judgeLanding(c, width, bodies, run, exterior, flushOk, ctx);
   // A quoted offset must round-trip back to the same snapped centre.
@@ -1934,7 +1958,7 @@ function checkNibs(c: number, width: number, fit: HostFit, flushOk: boolean, run
 
 /** First failed check and the largest half-width that can clear that obstacle.
  * A cased opening may reach the face itself. Inside the nib it must step back. */
-function nibFault(c: number, width: number, fit: HostFit, flushOk: boolean, run: Run) {
+export function nibFault(c: number, width: number, fit: HostFit, flushOk: boolean, run: Run) {
   const { R0, R1, js, need } = fit;
   const lo = c - width / 2;
   const hi = c + width / 2;

@@ -68,8 +68,10 @@ export { TASTE_PROFILES, TASTE_PROFILE_NAMES } from "./profiles.js";
 /**
  * The counted budget of one `taste()` call, in work units: each criterion declares a cost that
  * bounds the loop steps its judge counts (R3 about rooms + P·B pairs, R7 about elements +
- * windows + rooms + the glazed doors and roof windows that light one, R14 about V·(V + 2E) on the access graph, R9/R18 about Σ V log V over the
- * room rings, R15 about V + E + B², R16 about D·V, R17 about L log L, R20 about V + E per storey
+ * windows + rooms + the glazed doors and roof windows that light one, R12 about room and glazing
+ * entries plus nearby ring reads for window contacts, normals and both face paths, R14 about
+ * V·(V + 2E) on the access graph, R9/R18 about Σ V log V over the room rings, R15 about V + E + B²,
+ * R16 about D·V, R17 about L log L, R20 about V + E per storey
  * and the wet-room pairs of neighbouring storeys, R38 about V + E per storey (+ X and the balcony
  * probes where its candidate path is asked), R39 about V + E + B on the storey of bedrooms and the
  * targets of its keeps; `src/taste/criteria.ts`),
@@ -170,8 +172,21 @@ function scoreFromReports(
   const draftingCodes: string[] = [];
   let validityWarnings = 0;
   let draftingWarnings = 0;
+  const selected = linted.profiles.get(profileName);
+  const defaults: WarningCounts = new Map();
   for (const d of linted.diagnostics) {
     if (d.severity !== "warning" || d.code === undefined) continue;
+    // One count per default warning in the existing validity pass. Index by
+    // file separately so a long module path is never copied into every key.
+    if (selected?.length && d.code !== "W_EXPECT_UNFULFILLED") {
+      let counts = defaults.get(d.file);
+      if (!counts) {
+        counts = new Map();
+        defaults.set(d.file, counts);
+      }
+      const key = warningKey(d);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
     if (linted.layers[d.code] === "drafting") {
       draftingWarnings++;
       if (!draftingCodes.includes(d.code)) draftingCodes.push(d.code);
@@ -204,7 +219,7 @@ function scoreFromReports(
         reason: "taste-budget",
         measured: null,
         p: null,
-        message: notJudged(def.id, "taste-budget"),
+        message: notJudged(def.id, "taste-budget", profile),
         evidence: [],
         evidenceMore: 0,
         skips: [],
@@ -268,7 +283,7 @@ function scoreFromReports(
       codes: validityCodes,
       drafting: { warnings: draftingWarnings, codes: draftingCodes },
     },
-    advisory: advisoryOf(linted.profiles.get(profileName) ?? [], linted.diagnostics),
+    advisory: advisoryOf(selected ?? [], defaults),
     coverage: {
       rooms: roomCount,
       classified: roomCount - unclassified.length,
@@ -284,6 +299,9 @@ function scoreFromReports(
   };
 }
 
+type WarningCounts = Map<string | undefined, Map<string, number>>;
+const warningKey = (d: Diagnostic): string => `${d.code}:${d.level}:${d.span?.start}:${d.span?.end}`;
+
 /**
  * The report's `advisory` (PS5.2): the warnings `lint()` raises under the lint profile of the
  * same name and default `lint()` does not raise at the same place (same code, module, storey and
@@ -292,19 +310,21 @@ function scoreFromReports(
  * (`generic`). They are advice from an advisory code and never cap the score (design §6 Q2:
  * otherwise a profile would turn advisory code into gating by the back door).
  */
-function advisoryOf(selected: readonly Diagnostic[], base: readonly Diagnostic[]): TasteAdvisory[] {
-  const samePlace = (a: Diagnostic, b: Diagnostic): boolean =>
-    a.code === b.code &&
-    a.file === b.file &&
-    a.level === b.level &&
-    a.span?.start === b.span?.start &&
-    a.span?.end === b.span?.end;
+function advisoryOf(selected: readonly Diagnostic[], defaults: WarningCounts): TasteAdvisory[] {
   const out: TasteAdvisory[] = [];
   for (const d of selected) {
     // Misses are appended to every selected run together. They already count as
     // default drafting warnings and cannot be profile-only, even in a large loop.
     if (d.code === "W_EXPECT_UNFULFILLED") continue;
-    if (d.severity !== "warning" || d.code === undefined || base.some((b) => samePlace(b, d))) continue;
+    if (d.severity !== "warning" || d.code === undefined) continue;
+    // Iterations and placed copies share a span. Each default cancels one occurrence.
+    const counts = defaults.get(d.file);
+    const key = warningKey(d);
+    const remaining = counts?.get(key);
+    if (counts && remaining) {
+      counts.set(key, remaining - 1);
+      continue;
+    }
     const row = out.find((a) => a.code === d.code);
     if (row) row.warnings++;
     else out.push({ code: d.code, warnings: 1 });

@@ -82,7 +82,7 @@ export type LintSkipReason =
    *  beside a block included), or a caller's ruleset leaves `W_STAIR_TOO_STEEP` more riser counts to
    *  try than it tries (`MAX_RISER_TRIES`, `src/lint/stair-facts.ts`). */
   | "block-stair"
-  /** The door's host wall is angled or curved, which the rule does not measure. */
+  /** The check needs a usable wall axis at the door or a known inside face. */
   | "unsupported-host-geometry"
   /** A room that is a kitchen and also the living room holds no kitchen fixture, so
    *  the rule cannot tell which end of it is the kitchen. */
@@ -128,7 +128,7 @@ export type LintSkipReason =
   /** A curved wall stands near a WC's side, which `W_WC_SIDE_CLEARANCE` does not measure
    *  (PS2.11a): that WC is not judged. */
   | "curved-wc-wall"
-  /** The plan authors no height anywhere (`describe().heights` is absent), so a flight's run is
+  /** The plan writes no storey or wall height, sill or head, so a flight's run is
    *  not judged against a storey height the author never stated (`W_STAIR_TOO_STEEP`, PS2.11e). */
   | "no-storey-height"
   /** A curved wall stands near a stair's landing, which `W_STAIR_NO_LANDING` and
@@ -242,7 +242,11 @@ export type LintSkipReason =
   /** The bed-head rule measures windows on axis-aligned walls only. */
   | "oblique-window-host"
   /** An outward probe could be in an enclosed courtyard that was not checked. */
-  | "walled-courts-budget";
+  | "walled-courts-budget"
+  /** The storey's direct arrivals are known but the search for transfers could not finish. */
+  | "arrival-budget"
+  /** The opening-overlap check stopped before it could finish this storey. */
+  | "opening-budget";
 
 /** What each family checks, as the human coverage line names it. */
 export const FAMILY_NOUN: Readonly<Record<LintFamily, string>> = {
@@ -279,7 +283,7 @@ export const SKIP_WHY: Readonly<Record<LintSkipReason, string>> = {
   "no-dwelling": "no dwelling is declared",
   "no-operable-window-data": "windows carry no operable-sash data",
   "balcony-only-entrance": "the only way in is a balcony or terrace door",
-  "unsupported-host-geometry": "the door's wall is angled or curved",
+  "unsupported-host-geometry": "the wall at the door has no usable axis or the inside face is unclear",
   "no-kitchen-fixtures": "the room holds no kitchen fixtures to locate the kitchen",
   "enclosure-budget": "too much wall geometry to measure",
   "open-exterior-run": "an exterior wall with a free end leaves the building shell ambiguous",
@@ -342,6 +346,9 @@ export const SKIP_WHY: Readonly<Record<LintSkipReason, string>> = {
   "oblique-window-host": "a window stands on an angled wall, which the bed-head check does not measure",
   "walled-courts-budget":
     "courtyard access could not be checked, so a door into a closed courtyard may count as an entrance",
+  "arrival-budget":
+    "the step limit stopped the transfer search, so routes from stairs, lifts and escalators were not fully checked",
+  "opening-budget": "the step limit stopped the opening-overlap check on this storey",
 };
 
 /**
@@ -376,6 +383,8 @@ export interface SkipNote {
   rule: string;
   family: LintFamily;
   reason: LintSkipReason;
+  /** Preserve the existing explanation when only slanted straight walls were skipped. */
+  straightHost?: boolean;
   /** The room the skip is about; absent for a plan-level skip. */
   room?: RRoom;
   /** The storey, on a multi-storey plan. */
@@ -391,8 +400,7 @@ export interface LintCoverageSkip {
   reason: LintSkipReason;
   /** {@link SKIP_WHY} for the reason, or {@link ENCLOSURE_CAP_WHY} for the cap that tripped. */
   why: string;
-  /** For a `plan-budget` skip, the codes the stopped rule raises: what the storeys listed were not
-   *  fully judged on. */
+  /** For a plan or transfer budget skip, the codes the stopped rule raises on these storeys. */
   codes?: string[];
   /** For an `enclosure-budget` skip, the cap that tripped (the machine field). */
   cap?: EnclosureBudgetCap;
@@ -461,7 +469,7 @@ export function foldCoverage(
     const listed = new Set<string>();
     for (const n of mine) {
       // The plan's total can stop several rules of a family, on different storeys: one entry each.
-      const whole = n.reason === "plan-budget";
+      const whole = n.reason === "plan-budget" || n.reason === "arrival-budget";
       const key = n.room
         ? `${n.reason}|room|${n.level ?? ""}`
         : `${n.reason}|plan|${whole ? [n.rule, ...(n.codes ?? [])].join(" ") : (n.cap ?? "")}`;
@@ -486,7 +494,11 @@ export function foldCoverage(
           ...(n.room ? { rooms: [], roomIds: [] } : {}),
           ...(n.room && n.level !== undefined ? { level: n.level } : {}),
         };
+        if (n.straightHost) g.why = "the door's wall is angled or curved";
         groups.set(key, g);
+      } else if (n.reason === "unsupported-host-geometry" && !n.straightHost) {
+        // A mixed group reports the local test even when a straight wall was seen first.
+        g.why = SKIP_WHY[n.reason];
       }
       if (!n.room) {
         if (!n.codes) planRuns.add(`${n.rule}|${n.level ?? ""}`);

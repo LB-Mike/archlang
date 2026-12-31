@@ -15,14 +15,13 @@ import { compile, diagnosticToJson, impact, unifiedDiff } from "../index.js";
 import type { ImpactReport } from "../index.js";
 import {
   type Args,
-  baseDirOf,
   type CliIo,
   EXIT,
   emitDiagnosticsHuman,
   emitJson,
-  makeNodeWorld,
   usageErrorFor,
   writeBack,
+  writeBackWorld,
 } from "./io.js";
 import { readGuarded, sha256Hex } from "./source-hash.js";
 import { pushAll } from "../many.js";
@@ -30,7 +29,7 @@ import { plural } from "./summary.js";
 import { parseScale, scaleSource, type TransformDraft } from "./transform.js";
 import { type CheckRefusal, type CheckRefusalReason, compareScaled } from "./transform-check.js";
 
-type Refused = "invalid-text" | "compile-error" | "keep-broken" | CheckRefusalReason;
+type Refused = "compile-error" | "keep-broken" | CheckRefusalReason;
 
 /** `transform <file.arch> --scale <k>`: exit 0 with the scaled source, 2 on a refusal, 3 on bad usage, 4 on a changed file. */
 export function cmdTransform(args: Args, io: CliIo): number {
@@ -83,9 +82,7 @@ export function cmdTransform(args: Args, io: CliIo): number {
     return EXIT.USER;
   };
 
-  if (sha256Hex(source) !== hash)
-    return refuse("invalid-text", "the text is not valid UTF-8, so its numbers could not be rewritten");
-  const world = makeNodeWorld(baseDirOf(io, input));
+  const world = writeBackWorld(io, args, input, read);
   const errors = compile(source, { noCache: true, world }).diagnostics.filter((d) => d.severity === "error");
   if (errors.length > 0) {
     if (args.json)
@@ -102,6 +99,8 @@ export function cmdTransform(args: Args, io: CliIo): number {
     return EXIT.USER;
   }
 
+  const stop = world.checkImports();
+  if (stop !== undefined) return stop;
   const draft = scaleSource(source, factor);
   if (!draft.ok) return refuse(draft.reason, draft.error, draft.line !== undefined ? { line: draft.line } : {});
 
@@ -211,6 +210,7 @@ export function cmdTransform(args: Args, io: CliIo): number {
     ["scaled where written", lets.scaled],
     ["left as written (a size that stays)", lets.fixed],
     ["read by nothing that scales or stays", lets.unread],
+    ["following the scale with no number rewritten", lets.follows],
   ] as const)
     if (names.length > 0) lines.push(`  let ${said}: ${names.join(", ")}`);
   pushAll(lines, summary);

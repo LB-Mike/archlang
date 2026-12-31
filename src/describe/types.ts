@@ -155,8 +155,8 @@ export interface DoorSummary {
    * (`lift vertical`: the line of the wall face); negative where that is below the head. `headroom_to` says what it
    * was measured to: a declared lining (`ceiling`), a pitched roof's outer face (`roof`), the storey's clear height
    * (`clear`) or the wall's written height (`wall`). `unlined`: some of the area has no lining declared under its roof, so the figure
-   * is an upper limit. `headroom_omitted` stands instead of the figure: `no-height` (the plan writes none for what is above, or
-   * the door writes no `head`), `partly-covered` (only part of the area is under a declared roof whose height can be read) or
+   * is an upper limit. `headroom_omitted` stands instead of the figure: `no-height` (the plan writes none for what is above,
+   * the slab above leaves no clear height, or the door writes no `head`), `partly-covered` (only part of the area is under a declared roof whose height can be read) or
    * `budget` (too many `lift` doors and roofs to measure).
    */
   lift?: {
@@ -229,7 +229,8 @@ export interface WindowSummary {
    * page, its bottom edge at the bottom, and so on — when the window has a rectangular
    * host {@link WindowSummary.room} that is whichever of the room's four edges it sits
    * closest to, and otherwise it is the outward face of the host wall segment, found by
-   * probing one wall thickness off each of its two faces and taking the side with no room
+   * probing one wall thickness from the wall's centreline on each side (on a thick wall also
+   * 1 mm past each face) and taking the side with no room
    * on it (see `windowFacingPage`, `src/site.ts`). Second, that direction is turned
    * by the plan's `north` setting (see {@link northQuarterTurns}): under the default
    * `north up` the page's top IS compass north and the two coincide, but under
@@ -298,12 +299,9 @@ export interface OpeningSummary {
  * sensor height, a section, an extruded preview — and for an agent that has just authored
  * a 2200 mm parapet and has no other way to confirm it landed.
  *
- * The block is present **only when the source authored at least one `height`, `sill` or
- * `head` clause**, anywhere in the plan: a wall, a storey, an opening, an imported module —
- * or a `slab`, a `clear`, a `datum level` or a site's `ground` or `datum`, which open this block and
- * nothing else. That is the `doors[].kind` rule (present only when it is not the default) applied to a
- * whole block, and it is what makes the byte-identity law total — every plan written
- * before this layer existed describes exactly as it did.
+ * A plan, level or wall `height`, an opening's `sill` or `head`, a `slab`, `clear`,
+ * `datum level` or a site's `ground`, `datum` or `terrain` opens this block.
+ * Only the first three keywords (`height`, `sill`, `head`) enable opening heights.
  *
  * ## Why the walls are here rather than on a `walls[]` array
  *
@@ -420,14 +418,18 @@ export interface FurnitureSummary {
   /** The `facing <id>` target (ADR 0029 §3); the derived turn is {@link FurnitureSummary.rotate}.
    *  Present only when declared. */
   facing?: string;
-  /** The declared `clear front|sides` depths and the depth measured free (ADR 0029 §4), the
-   *  smaller side for `sides`. Present only when declared. */
+  /** The declared `clear` depths and the depth measured free (ADR 0029 §4), the smaller side for
+   *  `sides`; `left` and `right` are the piece's own. Present only when declared. */
   clear?: {
     front?: ClearFact;
     sides?: ClearFact;
+    left?: ClearFact;
+    right?: ClearFact;
     /** A zone whose obstacle scan did not finish has no measured depth. */
     front_omitted?: { declared: number; reason: "budget" | "plan-budget" };
     sides_omitted?: { declared: number; reason: "budget" | "plan-budget" };
+    left_omitted?: { declared: number; reason: "budget" | "plan-budget" };
+    right_omitted?: { declared: number; reason: "budget" | "plan-budget" };
   };
 }
 
@@ -436,6 +438,11 @@ export interface FurnitureSummary {
 export interface ClearFact {
   declared: number;
   measured: number;
+  /** Up to 50 ids of pieces the zone's `allow` let stand nearer than `measured`, in source order.
+   *  The list may be shorter if it reaches its work limit. Absent when no ids are listed. */
+  allowed?: string[];
+  /** Count of qualifying ids omitted from `allowed`, present only when some were omitted. */
+  allowed_omitted?: number;
   /** Present only when the columns were not read. `budget` means the storey's step budget ran short,
    *  `plan-budget` the total across storeys, lowest first. In either case `measured` is the depth to
    *  everything but the columns, and one may stand nearer. */
@@ -505,10 +512,8 @@ export interface StairLandingSummary {
  * One hole in this storey's floor plate (`void`). Present in the summary only when
  * the storey declares at least one, so every existing summary is unchanged.
  *
- * The room's own `area_m2` is NOT reduced by the void — see `src/elements/void.ts` for
- * why — so a consumer that needs the net floor of a double-height space subtracts
- * `size.w × size.h` here (`area_m2` on a `polygon` void) from the room named by
- * {@link VoidSummary.room}.
+ * Room areas include the opening. When it spans several rooms, deduct only the part
+ * on each room's floor. The owner identifies the largest share.
  */
 export interface VoidSummary {
   id: string;
@@ -524,13 +529,10 @@ export interface VoidSummary {
   /** Present only when written: the rectangle's railed sides, or the ring's railed edge
    *  numbers (edge n runs from point n to n+1). `[]` is `rail none`. */
   rail?: RailSide[] | number[];
-  /**
-   * The room whose FLOOR contains the opening's centre — the poly-aware containment test,
-   * never the room's bounding box, so a void inside a courtyard plan's notch is reported
-   * as belonging to no room rather than to the U-shaped room whose box surrounds it. On a
-   * `polygon` void, the room holding most of its area (by the cells of its ring).
-   */
+  /** The room sharing the most floor area with the opening, or null if none does or measurement stopped. */
   room: string | null;
+  /** Present only when the storey or plan allowance stopped measurement. */
+  room_omitted?: "budget" | "plan-budget";
 }
 
 /**
@@ -678,6 +680,8 @@ export interface VerticalReport {
   connections: VerticalConnection[];
   /** Level numbers reachable from the outside once shafts are counted, ascending. */
   reachable_levels: number[];
+  /** Levels with direct arrivals only because the transfer search did not finish. */
+  transfers_omitted?: number[];
 }
 
 /**
@@ -1029,10 +1033,7 @@ export interface SceneSummary {
   sections?: SectionSummary[];
   /**
    * The storey's vertical datum — storey height, elevation, and every wall's
-   * height. **Absent unless the plan authored a height, sill or head somewhere**, which
-   * is what keeps every summary written before this layer byte-identical. See
-   * {@link HeightFacts}; the opening heights ride on `doors[]`/`windows[]`/`openings[]`
-   * under the same gate.
+   * height. See {@link HeightFacts} for when this block and the opening heights appear.
    */
   heights?: HeightFacts;
   /**
@@ -1189,6 +1190,26 @@ export interface SceneSummary {
    * {@link schedule} or `totals.floor_area_m2`.
    */
   schedule_outdoor?: OutdoorScheduleRow[];
+  /**
+   * Printed totals for the listed rows of this storey's `schedule outdoor` only.
+   * `totals.outdoor_area_m2` also counts surfaces without a written id or label.
+   * Each overlapping surface contributes its full rounded area to both sums when listed.
+   */
+  schedule_outdoor_totals?: {
+    /** One entry per SUBTOTAL in sheet order. Empty on a flat table. */
+    groups: {
+      /** Path of the innermost declared zone. Absent for the trailing unzoned group. */
+      path?: string;
+      /** Full zone label or its path when unlabeled. Unzoned rows use "(no zone)". */
+      name: string;
+      /** Number of consecutive `schedule_outdoor` rows in this group. */
+      count: number;
+      /** Sum of the rounded row areas in m². Overlapping surfaces each count in full. */
+      subtotal_m2: number;
+    }[];
+    /** The TOTAL in m², zero when no surface is listed. */
+    total_m2: number;
+  };
   /** The fixture schedule's counts by declared room, family and non-empty author label, before clipping. */
   schedule_fixtures?: FixtureScheduleRow[];
   /**
@@ -1301,7 +1322,7 @@ export interface SceneSummary {
    * (`facts: ["woflv"]`). See {@link WoflvFacts}.
    */
   woflv?: WoflvFacts;
-  /** All problems from parse/link/resolve, with byte spans and codes. */
+  /** All problems from parse/link/resolve, with UTF-16 spans and codes. */
   diagnostics: Diagnostic[];
   /**
    * The plan's `keep` invariants (ADR 0033), each measured against the resolved plan: one row

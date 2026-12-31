@@ -97,7 +97,7 @@ const BASELINE: [string, string][] = [
   ["6d9df300dd0c130bb000b062fa332a39445356368e4aaf1fb2eb00886615afd9", "examples/gallery-l.arch"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 9eeeb177). Net stamp precision (was 5ecd83cf). single rounding of room stamps (was 9eeeb177); net room stamps and basis note (was 7c2d19e3)
 
   // RM9.667: round deducted stamps once (was 1dc2f919).
-  ["5accb59911f44281d2a21e19818d27a070a9b4ba5e9f3c11b21ac2f721656aaf", "examples/garden-house.arch"], // RM9.299: dryer, fridge redrawn (was 612a8ebf). RM9.299: the bicycle redrawn (was 1356c7ce); RM9.133: balcony rail written out on its three free sides, none along the door (was 09b97f60); single rounding of room stamps (was 09b97f60); net room stamps and basis note (was 933b2d54); SR7.74h: garden-house's patio table and umbrella moved 500 mm east and 400 mm north (was 0dfdc40f); SR7.74a: garden-house's patio table and umbrella moved off the overall chain (was 76ee3daa); SR7.74: lint() also reads a `dims auto` chain's dimension line (W_ANNOTATION_OVERLAP); SVG and describe() unchanged (was 98e20890); SR7.73: lounger drawn along its length (was ed7d672e); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 3bacba1b); SR7.2: level 2 draws only a balcony, no ground, so it drops the lot line and its frame (was 04e7fef3); plan fix: lounger moved out of the dims band (SR7.1 review M2) (was feca2846); SR7.1 (was 56cc6460; chains stand off the building, not the ground); SR7.37 (was 3cff226e; label mask); RM1.3a, see ./byte-identity-baseline.ts; RM9.2, see ./byte-identity-baseline.ts; CV14: example source edited (stairwell void added) (was 5e8ad002); CV11-examples (was 5b1833f6): example source edited (hob landings added). RM9.45 round 4: half-up net rounding (was cc720daa)
+  ["b885b72dc2639d4bad16f6a32349036d144d76a0e91ed284b49d1a78ca54b695", "examples/garden-house.arch"], // RM9.735: pool fence over lawn (was 5accb599). RM9.299: dryer, fridge redrawn (was 612a8ebf). RM9.299: the bicycle redrawn (was 1356c7ce); RM9.133: balcony rail written out on its three free sides, none along the door (was 09b97f60); single rounding of room stamps (was 09b97f60); net room stamps and basis note (was 933b2d54); SR7.74h: garden-house's patio table and umbrella moved 500 mm east and 400 mm north (was 0dfdc40f); SR7.74a: garden-house's patio table and umbrella moved off the overall chain (was 76ee3daa); SR7.74: lint() also reads a `dims auto` chain's dimension line (W_ANNOTATION_OVERLAP); SVG and describe() unchanged (was 98e20890); SR7.73: lounger drawn along its length (was ed7d672e); SR7.34: a plain `legend` lists no fixture symbol (`legend all` does), so its LEGEND table lost its fixture rows (was 3bacba1b); SR7.2: level 2 draws only a balcony, no ground, so it drops the lot line and its frame (was 04e7fef3); plan fix: lounger moved out of the dims band (SR7.1 review M2) (was feca2846); SR7.1 (was 56cc6460; chains stand off the building, not the ground); SR7.37 (was 3cff226e; label mask); RM1.3a, see ./byte-identity-baseline.ts; RM9.2, see ./byte-identity-baseline.ts; CV14: example source edited (stairwell void added) (was 5e8ad002); CV11-examples (was 5b1833f6): example source edited (hob landings added). RM9.45 round 4: half-up net rounding (was cc720daa)
 
   ["a4e665abc71bba6d9f7899abe4d0d92d473e84e613c94fdd13eaf24e67174e28", "examples/garden-loft.arch"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 965214cd). RM9.438: example source edited (was 9eca01ea). RM9.299: fridge redrawn (was 84b6c478). net room stamps and basis note (was 7a2b75cc); CV13 (was f878ff2a): example source edited (chairs added); CV11-examples (was 05a0e987): example source edited (hob landings added)
 
@@ -160,11 +160,14 @@ const BASELINE: [string, string][] = [
 
   ["deb1f65aa9afbbc1833f6cb4a62202cf4d2af024af8a31973e169cd58a70fb3c", "inline:every-family-unscaled"], // RM9.551: lint hints name a change that was tried (was dafc18b6). RM9.299: dishwasher, dryer, fridge, laundry_sink redrawn (was 28b203cf). RM9.299: bunk_bed, crib and vanity redrawn (was 91ec76f9); RM9.299: the bicycle redrawn (was aae5f9ae); RM9.299: the bidet redrawn (was 02fb9b26); net room stamps and basis note (was 9967d56e); AL3b: one label placed again on its own floor, its report gone; SR7.8 (was bf7b18dd): lint() alone gains one W_SEAT_DRAWN_TWICE, the grid's chair 400 mm right of its dining_table, behind the end chair that table draws; with the rule out of LINT_RULES this row is bf7b18dd again; CV11 (was aa6aca61): W_HOB_NO_LANDING registered
 
-  ["cc5079ce067932f6ccdf9d3514266319713c1405f0f010622a8f89540031b445", "inline:style-furniture"], // net room stamps and basis note (was f710bc79)
+  // RM9.718 (was cc5079ce). W_HABITABLE_NO_WINDOW hint only.
+  ["a2b863d048cd869a7a838ae0ea679a55cd09d0aad426b0cc5848f0c507f893f2", "inline:style-furniture"], // net room stamps and basis note (was f710bc79)
 
-  ["69e440f1fe7870ac93f442abae80fda2b3c2d8ab19cb06ec357460b8fb3cae28", "inline:theme-override"], // net room stamps and basis note (was 6b8da741); CV-F1 (was e9c2a013): only lint()'s W_ROOM_NO_FIXTURE / W_ROOM_MISSING_DEFINING hint text moved (the CV-F1 quote); with that quote turned off the old digest returns
+  // RM9.718 (was 69e440f1). W_HABITABLE_NO_WINDOW hint only.
+  ["f661aec4033a3a578b69a725422a694819e25719301ac20590dd9d3f07c6d8c3", "inline:theme-override"], // net room stamps and basis note (was 6b8da741); CV-F1 (was e9c2a013): only lint()'s W_ROOM_NO_FIXTURE / W_ROOM_MISSING_DEFINING hint text moved (the CV-F1 quote); with that quote turned off the old digest returns
 
-  ["c159aadab030d6926db820d6fb94a7f01e7db04577a55fee8d99c747ebcfd18c", "inline:uncatalogued"], // net room stamps and basis note (was 92ea18e1)
+  // RM9.718 (was c159aada). W_HABITABLE_NO_WINDOW hint only.
+  ["6b1b4883f8fef191b600406fb7c165b885488afb32ab000ff415354d08adb92c", "inline:uncatalogued"], // net room stamps and basis note (was 92ea18e1)
 ];
 
 suite("rendered theme — byte-identity law over the earlier themes", () => {
@@ -215,7 +218,7 @@ suite("rendered theme — a theme draws only", () => {
       const plain = semantic(row.src, w);
       expect(semantic(row.src, { ...w, theme: THEMES.rendered })).toBe(plain);
       // The directive form, for the rows that carry no theme of their own. Inserting a line moves
-      // every byte span below it, so the comparison is against the same edited source under an
+      // every UTF-16 span below it, so the comparison is against the same edited source under an
       // untinted theme: `mono`, padded to the same length, so every span is where it was.
       if (!/^\s*theme\b/m.test(row.src) && /^plan "[^"]*" \{$/m.test(row.src)) {
         const edited = withDirective(row.src);

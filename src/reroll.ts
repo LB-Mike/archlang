@@ -27,7 +27,7 @@
  * the twin, and require: no new error, byte-identical SVG per page, deep-equal
  * `describe()` MODULO its own `diagnostics` — compared separately as a
  * `{code,severity,message}` multiset, exactly like lint/compile diagnostics, so a
- * warning ON the run does not fail the proof over a byte span that legitimately
+ * warning ON the run does not fail the proof over a UTF-16 span that legitimately
  * shifted — and a token-count gate (the loop must be genuinely shorter, by the
  * lexer's own count) before it is offered. Pure and synchronous — no I/O, no
  * mutation of the parsed `PlanNode`.
@@ -43,7 +43,7 @@
  * — compiling, describing and linting the twin — is not. `detectCandidates`
  * therefore never proves; {@link reroll} proves every candidate it found,
  * while `rerollInRange` (used by `refactorActions`) filters candidates to those
- * touching a byte range FIRST and proves only the survivors. The ORIGINAL
+ * touching a UTF-16 range FIRST and proves only the survivors. The ORIGINAL
  * source's own compile (`getBaseline`, with the describe/lint `describedBaseline` and
  * `analysedBaseline` add on demand) is memoized in a single
  * slot keyed by source text (+ `world`/`plugins` identity), so repeat requests
@@ -63,8 +63,9 @@
 
 import { resolveAll } from "./resolve-full.js";
 import type { PlanNode, Statement } from "./ast.js";
-import { type Diagnostic, sourceLineAt, type Span } from "./diagnostics.js";
+import { type Diagnostic, onlyTrivia, sourceLineAt, type Span } from "./diagnostics.js";
 import type { Expr } from "./expr.js";
+import { fmtSource } from "./num-format.js";
 import { compileUncached } from "./compile-uncached.js";
 import type { CompileOptions, CompileResult } from "./types.js";
 import type { SceneSummary } from "./describe.js";
@@ -72,20 +73,22 @@ import { describe } from "./describe-full.js";
 import { lint } from "./lint.js";
 import { statementBodies } from "./cursor-walk.js";
 import { concat, type Doc, hardline, indent, printDoc } from "./doc.js";
+import { withOriginalLiterals } from "./expr-source.js";
 import { statementText, type LeafStatement } from "./statement-print.js";
 import { lex } from "./lexer.js";
 import { evaluationSteps } from "./ir/side-table-reads.js";
 import { link } from "./import.js";
 // The memoised internal parse (it returns the shared tree `compile()` caches), not the public `parse()`.
-import { parse } from "./parser.js";
+import { isPluginStatement, parse } from "./parser.js";
+import { reserveStatement } from "./id-deltas.js";
 import { BUILTIN_REGISTRY, createRegistry } from "./registry.js";
 import { NULL_WORLD } from "./world.js";
-import { MAX_EVAL_STEPS } from "./expr.js";
+import { MAX_EVAL_STEPS, withStepMeter } from "./expr.js";
 import { countAnalysisSteps, countAnalysisWithin } from "./analysis-steps.js";
 
 /** One offered `for` loop, replacing a run of `count` consecutive statements. */
 export interface RerollSuggestion {
-  /** Byte span of the run being replaced (first statement's start to the last's end). */
+  /** UTF-16 span of the run being replaced (first statement's start to the last's end). */
   span: Span;
   /** The `for … { … }` source text to splice in, printed at the run's own nesting depth. */
   replacement: string;
@@ -118,14 +121,14 @@ const PRINT_WIDTH = 80;
 const BLOCK_KINDS = new Set<Statement["kind"]>(["for", "if", "while", "level", "zone"]);
 const LOOP_VAR_CANDIDATES = ["i", "j", "k", "n", "idx"];
 
-/** Do two byte spans touch (share ≥1 byte, or a shared endpoint)? Mirrors
+/** Do two UTF-16 spans touch (share ≥1 code unit, or a shared endpoint)? Mirrors
  *  `lsp.ts`'s own `spansTouch` — duplicated rather than imported (`lsp.ts`
  *  already imports THIS module; importing it back would be a cycle). */
 const spansTouch = (a: Span, b: Span): boolean => a.start <= b.end && a.end >= b.start;
 
 // ---- generic, span-blind structural diff over a run of statements --------
 
-/** Any key never compared for equality: byte spans (and their many `…Span`
+/** Any key never compared for equality: UTF-16 spans (and their many `…Span`
  *  siblings) and the source LINE number — everything the parser records for
  *  diagnostics, none of it semantic to what a statement DRAWS. */
 function skipKey(k: string): boolean {
@@ -231,28 +234,34 @@ export function isArithmeticProgression(vals: number[]): boolean {
 }
 
 /** `a + loopVar * d`, simplified when `a === 0` or `d === 1`. */
-function slotExpr(a: number, d: number, loopVar: string): Expr {
+function slotExpr(a: Expr & { t: "num" }, d: number, loopVar: string): Expr {
   const mul: Expr =
     d === 1
       ? { t: "ref", name: loopVar }
       : { t: "bin", op: "*", l: { t: "ref", name: loopVar }, r: { t: "num", value: d } };
-  return a === 0 ? mul : { t: "bin", op: "+", l: { t: "num", value: a }, r: mul };
+  return a.value === 0 ? mul : { t: "bin", op: "+", l: a, r: mul };
 }
 
 /**
- * Rebuild the template statement (`group[0]`) with each VARYING slot (a
+ * Rebuild the first statement of the run with each VARYING slot (a
  * non-constant entry of `slots`, in the same order {@link collectSlots} found
  * them) replaced by its `a + loopVar * d` formula; a constant slot keeps its
- * original literal untouched. Walks `group[0]` alone, in the identical
+ * original literal untouched. Walks the template alone, in the identical
  * deterministic key order `collectSlots` used, so the Nth `num` leaf it meets
  * is always the Nth slot.
  */
-function buildReplacement(template: unknown, replacements: (Expr | undefined)[]): unknown {
-  const idx = { i: 0 };
+function buildReplacement(template: Statement, slots: number[][], loopVar: string): LeafStatement | undefined {
+  let index = 0;
+  let collapsed = false;
   function build(node: unknown): unknown {
     if (isExprNum(node)) {
-      const r = replacements[idx.i++];
-      return r ?? node;
+      const vals = slots[index++]!;
+      if (vals.every((v) => v === vals[0])) return node;
+      // Only the step is computed. A rounded zero would erase variation
+      // even when the drawing is too coarse for the proof to notice.
+      const step = Number(fmtSource(vals[1]! - vals[0]!));
+      if (step === 0) collapsed = true;
+      return slotExpr(node, step, loopVar);
     }
     if (isExprStr(node)) return node;
     if (Array.isArray(node)) return node.map(build);
@@ -263,7 +272,8 @@ function buildReplacement(template: unknown, replacements: (Expr | undefined)[])
     }
     return node;
   }
-  return build(template);
+  const body = build(template) as LeafStatement;
+  return collapsed ? undefined : body;
 }
 
 // ---- loop-var selection ----------------------------------------------------
@@ -317,7 +327,12 @@ function indentBy(n: number, doc: Doc): Doc {
  *  it is spliced in at the first statement's own column, already correct).
  *  `printDoc` emits LF. The replacement uses the break before the run. */
 function printForLoop(loopVar: string, count: number, body: LeafStatement, depth: number, eol: string): string {
-  const block = concat(["{", indent(concat([hardline, statementText(body)])), hardline, "}"]);
+  const block = concat([
+    "{",
+    indent(concat([hardline, withOriginalLiterals(() => statementText(body))])),
+    hardline,
+    "}",
+  ]);
   const text = printDoc(indentBy(depth, concat([`for ${loopVar} in 0..${count} `, block])), PRINT_WIDTH);
   return eol === "\n" ? text : text.replaceAll("\n", eol);
 }
@@ -328,7 +343,7 @@ const tokenCount = (text: string): number => lex(text).tokens.filter((t) => t.ty
 
 // ---- comment-loss guard (MAJOR 2) -----------------------------------------
 
-/** Does any `#` comment fall inside `[start, end)`, or trail the byte AT
+/** Does any `#` comment fall inside `[start, end)`, or trail the code unit AT
  *  `end` (same source line, so it visually trails the run's last statement)?
  *  The formatter (`format.ts`) preserves every comment by weaving it back in
  *  by position; a refactor that deletes one by silently overwriting its span
@@ -382,7 +397,7 @@ const sameMultiset = (a: string[], b: string[]): boolean => a.length === b.lengt
 
 /** Split a `describe()` result into its diagnostics (own multiset comparison)
  *  and the rest of the facts (deep-equal, diagnostics removed so a warning's
- *  byte SPAN shifting because the run's length changed never fails the proof
+ *  UTF-16 SPAN shifting because the run's length changed never fails the proof
  *  over bytes nothing downstream reads a diagnostic's span to redraw). */
 function describeFacts(s: SceneSummary): DescribeFacts {
   const { diagnostics: _diagnostics, ...rest } = s;
@@ -539,6 +554,16 @@ export function findRun(stmts: Statement[], start: number, meter?: RerollMeter):
     const s = stmts[i]!;
     if (!isEligible(s) || s.kind !== first.kind) break;
     if (!charge(meter, spanLength(first) + spanLength(s))) return null;
+    // Source length alone cannot pay for plugin fields. Check both trees
+    // before comparing slots, including strings and the replacement template.
+    if (isPluginStatement(first) || isPluginStatement(s)) {
+      const check = withStepMeter(0, () => {
+        reserveStatement(first);
+        reserveStatement(s);
+      });
+      if (!charge(meter, check.used)) return null;
+      if ("signal" in check) break;
+    }
     const pair = collectSlots([first, s]);
     if (!pair) break;
     const j = i - start;
@@ -574,12 +599,13 @@ export function findRun(stmts: Statement[], start: number, meter?: RerollMeter):
 type Candidate = RerollSuggestion;
 
 /** Build the candidate for a matched run, or `undefined` if it fails the
- *  comment-loss guard, has no free loop variable, or fails the token-shortening
+ *  source preservation checks, has no free loop variable, or fails the token-shortening
  *  gate. Does NOT prove — see {@link proves} — so this is cheap enough to run
  *  over every run in the plan regardless of what the caller ends up proving.
  *  Charged to `meter` before it reads anything: the comments it scans and twice the run's
- *  source (lexed for the loop variable and the token count, then printed and counted again);
- *  `undefined` with the meter exhausted when that does not fit. */
+ *  source (lexed for the loop variable and the token count, then printed and counted again).
+ *  Charge each gap and its text separately before checking for other declarations.
+ *  Return `undefined` with the meter exhausted when that does not fit. */
 function buildCandidate(
   source: string,
   comments: readonly { span: Span }[],
@@ -593,18 +619,19 @@ function buildCandidate(
   const spanStart = stmts[start]!.span!.start;
   const spanEnd = stmts[start + run.length - 1]!.span!.end;
   if (!charge(meter, comments.length + 2 * (spanEnd - spanStart))) return undefined;
-  const group = stmts.slice(start, start + run.length);
   if (commentInOrTrailingRun(comments, spanStart, sourceLineAt(source, spanEnd).end)) return undefined;
+  for (let i = start + 1; i < start + run.length; i++) {
+    const from = stmts[i - 1]!.span!.end;
+    const to = stmts[i]!.span!.start;
+    if (!charge(meter, 1 + to - from) || !onlyTrivia(source, from, to)) return undefined;
+  }
   const runSource = source.slice(spanStart, spanEnd);
 
   const loopVar = pickLoopVar(bound, runSource);
   if (!loopVar) return undefined;
 
-  const replacements: (Expr | undefined)[] = run.slots.map((vals) => {
-    if (vals.every((v) => v === vals[0])) return undefined;
-    return slotExpr(vals[0]!, vals[1]! - vals[0]!, loopVar);
-  });
-  const bodyStmt = buildReplacement(group[0], replacements) as LeafStatement;
+  const bodyStmt = buildReplacement(stmts[start]!, run.slots, loopVar);
+  if (!bodyStmt) return undefined;
   const replacement = printForLoop(loopVar, run.length, bodyStmt, depth, sourceLineAt(source, spanStart).before);
 
   const tokensBefore = tokenCount(runSource);
@@ -854,9 +881,9 @@ export interface RerollResult {
  * {@link REROLL_STEPS_PER_ANALYSIS_STEP} a step, plus {@link REROLL_STEPS_PER_UNIT} steps for each
  * code unit of the twin's source and of the baseline's drawing (the summed length of its SVG
  * pages), which is what the twin's compile, `describe()` and `lint()` read and draw. Detection is
- * charged one step a code unit of each statement it compares and twice each run it prints. Past
- * the budget the rest is not tried and {@link RerollResult.complete} is `false`. A count, never a
- * time.
+ * charged one step per code unit of each statement it compares, twice each run it prints,
+ * and one step per gap plus its length for the source checks. Once the budget runs out,
+ * {@link RerollResult.complete} is `false` and detection stops.
  *
  * The baseline (the plan's own compile, `describe()` and `lint()`, which every proof compares its
  * twin against) is not charged: it is made before the first proof, and only as far as a proof

@@ -7,7 +7,7 @@
  * The laws pinned here:
  *  - the conversion and its rounding, checked against an independent BigInt reference;
  *  - the refused shapes (`12'6"`, `1/2in`, `6in12ft`, `12ft6`, …) are ONE `E_IMPERIAL_FORM` each,
- *    with a byte span, never a throw, and the message names the accepted forms;
+ *    with a UTF-16 span, never a throw, and the message names the accepted forms;
  *  - the twin-plan law: a plan written in feet compiles to the same SVG, `describe()`, `lint()`
  *    and diagnostics as its millimetre twin (values chosen so every conversion is exact);
  *  - the modelling range still holds for an imperial literal;
@@ -151,7 +151,7 @@ suite("imperial literals — refused shapes", () => {
     expect(toks).toEqual([expect.objectContaining({ type: "number", num: 0, start: 0, end: len })]);
   });
 
-  it.each(REFUSED)("`%s` in a plan is exactly one diagnostic, at its byte span, never a throw", (form, len) => {
+  it.each(REFUSED)("`%s` in a plan is exactly one diagnostic, at its UTF-16 span, never a throw", (form, len) => {
     const src = `plan "r" {\n  let w = ${form}\n  room id=r at (0,0) size 3000x3000\n}\n`;
     const start = src.indexOf(form);
     const r = compile(src, { noCache: true });
@@ -168,6 +168,23 @@ suite("imperial literals — refused shapes", () => {
     const r = lex(`12'6"x10ft`);
     expect(r.tokens[0]).toMatchObject({ type: "dimension", num: 0, num2: 3048 });
     expect(r.errors.map((e) => e.code)).toEqual(["E_IMPERIAL_FORM"]);
+  });
+
+  it("locates a glued inch fraction in the height and keeps the width", () => {
+    for (const [width, mm] of [
+      ["1m", 1000],
+      ["12ft6in", 3810],
+    ] as const) {
+      const dim = `${width}x1/2in`;
+      const src = `plan "房" { room at (0,0) size ${dim} }`;
+      const start = src.indexOf("1/2in");
+      expect(lex(dim).tokens[0]).toMatchObject({ type: "dimension", value: dim, num: mm, num2: 0, end: dim.length });
+      expect(parse(src).diagnostics).toMatchObject([{ code: "E_IMPERIAL_FORM", span: { start, end: start + 5 } }]);
+      const fixed = src.replaceAll("1/2in", "0.5in");
+      expect(compile(fixed).errors).toEqual([]);
+      expect(describe(fixed).rooms[0]?.bbox).toMatchObject({ w: mm, h: 13 });
+    }
+    for (const dim of ["1mx1 / 2in", "1mx1/2mm", "1mx1m/2in"]) expect(lex(dim).errors).toEqual([]);
   });
 
   it("inside a string interpolation it is reported at its span in the source", () => {
@@ -201,7 +218,7 @@ suite("imperial literals — the modelling range still holds", () => {
 suite("imperial literals — the twin-plan byte-identity law", () => {
   // Every imperial value below converts EXACTLY (a multiple of 5 in = 127 mm), so the twin is
   // the same plan; rounding is pinned separately above. Each pair is padded with leading zeros
-  // to one length (`05ft` / `1524`), so the twins have the same byte offsets and every
+  // to one length (`05ft` / `1524`), so the twins have the same UTF-16 offsets and every
   // diagnostic's `span` is compared byte for byte too.
   type Pair = readonly [imperial: string, mm: string];
   const twins = (parts: readonly (string | Pair)[]): [string, string] => {

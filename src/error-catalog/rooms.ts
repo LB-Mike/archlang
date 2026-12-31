@@ -8,6 +8,55 @@
 import { defineEntries, e, w } from "./entry.js";
 
 export const ROOMS_ENTRIES = defineEntries({
+  E_ROOM_SEED_WALL: e(
+    "Room point on a wall.",
+    "The point touches wall material, even if a door or window cuts the wall.",
+    "Put the point strictly on the room floor.",
+    "wall exterior thickness 200 { (0,0) (4000,0) (4000,3000) (0,3000) close } room from walls at (100,500)",
+    "wall exterior thickness 200 { (0,0) (4000,0) (4000,3000) (0,3000) close } room from walls at (500,500)",
+  ),
+  E_ROOM_SEED_OUTSIDE: e(
+    "Room point on a void or floor on outdoor ground.",
+    "The point is in a floor opening or the room would claim outdoor ground.",
+    "Keep the point off voids and leave outdoor ground unclaimed.",
+    "wall exterior thickness 200 { (0,0) (4000,0) (4000,3000) (0,3000) close } room from walls at (500,500) void at (400,400) size 500x500",
+    "wall exterior thickness 200 { (0,0) (4000,0) (4000,3000) (0,3000) close } room from walls at (500,500) void at (1400,400) size 500x500",
+  ),
+  E_ROOM_NOT_ENCLOSED: e(
+    "The point can reach the outside.",
+    "Standing wall bands do not enclose the point.",
+    "Check for a gap at a wall end.",
+    "wall exterior thickness 200 { (0,0) (4000,0) (4000,3000) (0,3000) } room from walls at (500,500)",
+    "wall exterior thickness 200 { (0,0) (4000,0) (4000,3000) (0,3000) close } room from walls at (500,500)",
+  ),
+  E_ROOM_SEED_DUPLICATE: e(
+    "Two rooms claim the same floor.",
+    "Two points share one floor or a point selects floor already inside an explicit room.",
+    "Check for a missing divider or keep one room.",
+    "wall exterior thickness 200 { (0,0) (4000,0) (4000,3000) (0,3000) close } room from walls at (500,500) room from walls at (2500,500)",
+    "wall exterior thickness 200 { (0,0) (4000,0) (4000,3000) (0,3000) close } room from walls at (500,500) wall partition thickness 100 { (2000,0) (2000,3000) } room from walls at (2500,500)",
+  ),
+  E_ROOM_WALL_LIMIT: e(
+    "Too many edges to find a room.",
+    "Wall band boundaries, axes and their links exceed 2000 edges before splitting.",
+    "Simplify the walls or give the room an explicit shape.",
+    "for i in 0..401 { wall partition thickness 100 { (0,i*500) (2000,i*500) } } room from walls at (500,500)",
+    "for i in 0..401 { wall partition thickness 100 { (0,i*500) (2000,i*500) } } room at (3000,0) size 2000x3000",
+  ),
+  E_ROOM_WALL_DEPENDENCY: e(
+    "A room from walls is needed too soon.",
+    "A room or a wall reads the result before the walls exist, or the group derives walls from rooms.",
+    "Give the wall explicit points or give the room an independent shape.",
+    "room id=r from walls at (500,500) walls from rooms exterior 200 partition 100",
+    "room id=r at (0,0) size 3000x3000 walls from rooms exterior 200 partition 100",
+  ),
+  E_ROOM_WALL_SHAPE: e(
+    "The wall layout cannot give a single room outline.",
+    "A standing run is curved or slanted, a joint is ambiguous or the selected outline has a hole or changes after placement.",
+    "Use horizontal and vertical walls on this storey or draw an explicit room.",
+    "wall exterior thickness 200 { (0,0) (4000,10) } room from walls at (500,500)",
+    "wall exterior thickness 200 { (0,0) (4000,10) } room at (0,200) size 3000x2000",
+  ),
   E_ARC_RADIUS: e(
     "Arc radius too small for its chord.",
     "An `arc (x,y) radius R` edge asks for a circle of radius R through the previous vertex and this one, but R is less than half the straight-line distance between them (or is not positive) — no such circle exists.",
@@ -58,11 +107,11 @@ export const ROOMS_ENTRIES = defineEntries({
     "room id=a at (0,0) size 4000x3000\nroom id=b at (4000,0) size 3000x3000\nwalls from rooms exterior 200 partition 100   # fixed: a and b meet edge to edge\nwall partition thickness 100 between a and b   # fixed: the same pair",
   ),
   E_ROOM_POLY_DEGENERATE: e(
-    "Polygon room has fewer than three effective vertices.",
-    "After removing duplicate and straight-through (collinear) points, the ring encloses no area — so it has no floor, no centroid and no containment test.",
-    "Give the room at least three vertices that actually turn a corner.",
-    "room polygon (0,0) (4000,0) (8000,0)   # error: all three are collinear",
-    "room polygon (0,0) (4000,0) (4000,3000)   # fixed: the third point turns a corner",
+    "The room polygon encloses no area.",
+    "Duplicate points and points along a straight edge do not count as corners. An arc that retraces the first arc leaves no floor between them.",
+    "With straight edges, use at least three corners. With an arc, use at least two vertices and enclose nonzero area.",
+    "room polygon (2000,0) (6000,0) (8000,0)   # error: all three points lie on one line\nroom polygon (-1000,0) arc (1000,0) radius 1000 cw arc (-1000,0) radius 1000 ccw   # error: the second arc retraces the first\nroom at (0,3000) size 3000x3000",
+    "room polygon (2000,0) (6000,0) (6000,3000)   # fixed: move the third point off the line\nroom polygon (-1000,0) arc (1000,0) radius 1000 cw arc (-1000,0) radius 1000 cw   # fixed: continue clockwise to complete the circle\nroom at (0,3000) size 3000x3000",
   ),
   E_ROOM_POLY_SELF_INTERSECT: e(
     "Polygon room intersects itself.",
@@ -149,7 +198,7 @@ export const ROOMS_ENTRIES = defineEntries({
   ),
   W_ROOM_NOT_EQUATOR_FACING: w(
     "A habitable room has windows, but none faces the equator side.",
-    "The plan declares `site`, so the equator-facing side is known (`S` in the northern hemisphere, `N` in the southern), and a habitable room — a bedroom, living or dining space — has at least one window with none of them on that aspect. A `glazed_sliding` door to the outside is read as a window; a `roof_window`, which faces up, is not. **This is a drafting heuristic, not a measured daylight outcome:** it says the room's windows do not face the equator, and nothing more. A south window in Reykjavík and one in Singapore are not the same daylight, and this rule does not distinguish them (there is no sun model, latitude or date anywhere in ArchLang). The rule cannot fire at all in a plan with no `site`, and a room with NO window is `W_BEDROOM_NO_WINDOW`'s report, not this one.",
+    "The plan declares `site`, so the equator-facing side is known (`S` in the northern hemisphere, `N` in the southern), and a habitable room — a bedroom, living or dining space — has at least one window with none of them on that aspect. A `glazed_sliding` door to the outside is read as a window; a `roof_window`, which faces up, is not. **This is a drafting heuristic, not a measured daylight outcome:** it says the room's windows do not face the equator, and nothing more. A south window in Reykjavík and one in Singapore are not the same daylight, and this rule does not distinguish them (there is no sun model, latitude or date anywhere in ArchLang). The rule needs a declared street or hemisphere. For rooms without windows, see `W_BEDROOM_NO_WINDOW` for bedrooms and `W_HABITABLE_NO_WINDOW` for living and dining rooms.",
     "Move a window onto the room's equator-facing facade, or accept the aspect — an urban plot often has no equator-facing wall to spare. There is deliberately NO machine fix: the remedy is a geometric decision (which facade, which wall, what else it displaces) and the compiler does not make those (ADR 0005).",
     'site { street north }   # equator side is S\nroom id=liv at (0,0) size 4000x3000 label "Living"\nwindow on north_wall at 50% width 1200   # warning: the only window faces N',
   ),
@@ -176,8 +225,8 @@ export const ROOMS_ENTRIES = defineEntries({
   ),
   W_HABITABLE_NO_WINDOW: w(
     "A living room, dining room or kitchen has no window.",
-    'A room whose use is `living`, `dining` or `kitchen` (its `uses`, or its label when it has none: "Living", "Living Room" and "Kitchen / Living" all classify) has no window on any of its walls. A room people live in needs daylight. The window test is the one `W_BEDROOM_NO_WINDOW` uses, a window centred on the room\'s own perimeter, which is also how `describe().windows[].room` attributes a window, so lint and describe agree. A `glazed_sliding` door to the outside, a terrace or a balcony counts as a window, and so does a `roof_window` whose centre is over the room (a loft room, not the one below it, under a roof the storey below writes; not one with `status demolish`). A window on a curved wall edge is on no room\'s straight edge, so it is attributed from the shape instead: to the room whose floor lies one wall thickness behind it, or, for a bay drawn outside a room that stops at the curve\'s chord, to the room the chord bounds when no wall closes the bay off. Where neither finds a room, describe reports its `room` as null, and a room bounded by a curved wall edge that carries such a window is skipped rather than reported, because whether that window lights it is not known. A bedroom is never reported by this code (that is `W_BEDROOM_NO_WINDOW`), and a bath, WC, hall or room with no classified use is never asked. A room whose only such use is `kitchen` is asked only on a plan that reads as a dwelling: on one that reads as non-residential (a café, restaurant or clinic label; or, with no bedroom or living room, a room whose use is `office` or a shop, lobby, reception, waiting or meeting label) an office kitchenette has no daylight duty, so it is declared to the lint coverage report (`non-dwelling`) instead; the `residential-basic` profile asks it on every plan. The hint names the `exterior` walls that run along an outside edge of the room (one with no room beyond it), or says that none does.',
-    "Add a `window` on an exterior wall of the room; the hint names those walls. Accept the warning if the room is lit in a way the plan cannot draw, such as a roof light or a light well. There is no machine fix: where a window goes on a facade is a design decision.",
+    'A room whose use is `living`, `dining` or `kitchen` (its `uses`, or its label when it has none: "Living", "Living Room" and "Kitchen / Living" all classify) has no window on any of its walls. A room people live in needs daylight. The window test is the one `W_BEDROOM_NO_WINDOW` uses, a window centred on the room\'s own perimeter, which is also how `describe().windows[].room` attributes a window, so lint and describe agree. A plain `door` (no `kind` in `describe`) and a solid `sliding` door do not count. A `glazed_sliding` door counts when it opens outside, onto a terrace or onto a balcony. If `between` lists another room id, check its `uses` and label in the source. A hall or an enclosed winter garden counts as indoors. For a `roof_window`, check `roof_windows[].roof` and `at`. Its whole footprint must fit on one pitched roof face. Look for the highest storey with a room directly under its centre. That room gets the light even if a lower storey declares the roof. Lint ignores a `roof_window` marked `status demolish`. A window on a curved wall edge is on no room\'s straight edge, so it is attributed from the shape instead: to the room whose floor lies one wall thickness behind it, or, for a bay drawn outside a room that stops at the curve\'s chord, to the room the chord bounds when no wall closes the bay off. Where neither finds a room, describe reports its `room` as null, and a room bounded by a curved wall edge that carries such a window is skipped rather than reported, because whether that window lights it is not known. A bedroom is never reported by this code (that is `W_BEDROOM_NO_WINDOW`), and a bath, WC, hall or room with no classified use is never asked. A room whose only such use is `kitchen` is asked only on a plan that reads as a dwelling: on one that reads as non-residential (a café, restaurant or clinic label; or, with no bedroom or living room, a room whose use is `office` or a shop, lobby, reception, waiting or meeting label) an office kitchenette has no daylight duty, so it is declared to the lint coverage report (`non-dwelling`) instead; the `residential-basic` profile asks it on every plan. The hint names the `exterior` walls that run along an outside edge of the room (one with no room beyond it), or says that none does.',
+    "Add a `window` on an exterior wall of the room; the hint names those walls. A glass sliding door counts when it is written `door glazed_sliding` and leads outside, to a terrace or to a balcony; plain `sliding` is a solid panel. A `roof_window` counts when it lies on one roof slope above this room and no room on a higher storey lies between. Accept the warning if a light well or a light in a flat roof lights the room. There is no machine fix: where a window goes on a facade is a design decision. Compare the source with `doors[].kind` (door type) and `between` (both sides) in `archlang describe plan.arch --json`.",
     'room id=liv at (0,0) size 4000x4000 label "Living"   # lint: no window on its walls',
     'wall id=w exterior thickness 200 { (0,0) (4000,0) (4000,4000) (0,4000) close }\nroom id=liv at (0,0) size 4000x4000 label "Living"\nwindow on w at 2000 width 1500   # fixed: a window on its wall',
   ),

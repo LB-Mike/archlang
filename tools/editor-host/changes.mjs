@@ -20,7 +20,8 @@ export const IMPACT_RULES = "default";
  * list of reasons; every skip not named here, a reason added later among them, counts as a check
  * cut short (`check-truncated`): the budgets (`enclosure-budget`, `stair-budget`,
  * `annotation-budget`, `chain-line-budget`, `outdoor-budget`, `hint-budget`, `net-area-budget`,
- * `slope-budget`, `roof-line-budget`, `roof-conflict-budget`, `front-budget`, `furniture-budget`, `plan-budget`), the caps (`net-area-cap`, `enclosure-pieces`, `block-stair`'s riser tries), a
+ * `slope-budget`, `roof-line-budget`, `roof-conflict-budget`, `front-budget`, `furniture-budget`, `opening-budget`,
+ * `plan-budget`), the caps (`net-area-cap`, `enclosure-pieces`, `block-stair`'s riser tries), a
  * floor that could not be measured (`unmeasured-floor`), and the skips filed for one element the
  * rule does not measure (`unsupported-host-geometry`, `curved-window-host`, `curved-wc-wall`,
  * `curved-landing-wall`, `wide-wc-pan`, `no-roof-plane`, `roof-junction`, `curved-opening-host`,
@@ -81,8 +82,8 @@ export const NOTES = Object.freeze({
 
 /** Why an `unpairable` diagnostic cannot be tied to one object. */
 export const UNPAIRABLE_CAUSES = Object.freeze({
-  "no-element": "it names no element (a plan-level diagnostic, with no byte span)",
-  "same-span": "its draft returns it more than once at the same code, byte span and storey",
+  "no-element": "it names no element (a plan-level diagnostic, with no UTF-16 span)",
+  "same-span": "its draft returns it more than once at the same code, UTF-16 span and storey",
   "shared-statement":
     "its statement makes several elements (a `for` loop's body, or `walls from rooms`), walls included, listed by id",
   renumbered:
@@ -94,7 +95,7 @@ const DEFAULT_CHECK = Object.freeze({ rules: IMPACT_RULES, run: (source) => lint
 
 /** Compare the same reports as impact(), without changing the raw check kept for the editor. */
 function combinedDiagnostics(compiled, checked) {
-  return [...compiled, ...(checked ?? []).filter((d) => d.code !== "W_DOOR_OFF_WALL")];
+  return [...compiled, ...(checked ?? []).filter((d) => !/^W_(DOOR|WINDOW|OPENING)_OFF_WALL$/.test(d.code ?? ""))];
 }
 
 /** What a check result holds when a part of it is absent. */
@@ -184,7 +185,7 @@ function cutShort(draft, unchecked) {
   return notes;
 }
 
-/** Diagnostics one draft returns more than once at the same code, byte span, storey and file. */
+/** Diagnostics one draft returns more than once at the same code, UTF-16 span, storey and file. */
 function sameSpan(draft, diagnostics) {
   const seen = new Map();
   for (const d of diagnostics) {

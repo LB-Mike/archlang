@@ -9,11 +9,11 @@ consumes the built core (`../dist/index.js`). Deployed at
 
 - **View mode by default:** a visit opens on the drawing alone (the default example's, written into
   `index.html` at build time by `scripts/gen-static.mjs`, so it is there before any JavaScript).
-  The header (ruling PG-D6) is one row: the brand, which is the page's one h1 ("ArchLang
+  The desktop header (ruling PG-D6) is one row: the brand, which is the page's one h1 ("ArchLang
   Playground" as real text; its mark and wordmark link to the docs site, its stamp to this front
   page, and the two links are not counted among the header's controls), the plan gallery, **Source** (edit mode: the editor beside the
-  drawing), **Share ▾**, **⋯** (More) and **Make your own**. There is no intro band: the page's
-  lede, the canonical line from site-shared/doors.json, is small text at the right of the stage's
+  drawing), **Share & export ▾**, **⋯** (More) and **Make your own**. There is no intro band: the page's
+  lede, the headline from site-shared/doors.json, is small text at the right of the stage's
   foot, beside the facts line, in the served bytes. `&edit` in the hash
   (`#z=…&edit`, or `#edit`) opens edit mode; `arch link` and the docs' "Open in playground" add it,
   and a link copied here does not. The compiler, the editor, the panels, three.js, the GLB writer
@@ -35,15 +35,23 @@ consumes the built core (`../dist/index.js`). Deployed at
   row of four tabs, **Plan · 3D · Facts · Checks**, which replace the switch there: **Facts** is
   Describe and Takeoff (two sections, from the same `describe()` data; the takeoff loads on first
   open), **Checks** is the review findings, Lint (profile, Repair, Suggest, Finish results) and
-  Intent. The **storey switcher** has one home, top-left on the stage under Plan | 3D, in both
-  modes, driving every view. The **status** shows only while the plan is compiling (once that is
+  Intent. Left and Right move focus, Home and End go to the first and last tabs, and Tab
+  leaves the row. Press Enter or Space to open the focused tab. In **Facts**, the access graph
+  names the first stair, elevator or escalator that brings you to a floor, even if the floor has
+  no outside door. When you arrive this way, balcony doors appear with their rooms. Both the
+  graph and Takeoff use the room ID for an empty or omitted label. **Inspect** is disabled
+  when 3D refuses a plan or loses its WebGL context.
+  The **storey switcher** has one home, top-left on the stage under Plan | 3D, in both
+  modes, driving every view. A faded edge indicates more storeys in that direction unless
+  forced colors are active. The **status** shows only while the plan is compiling (once that is
   slow enough to notice) or broken, or for a moment after an action: a dismissible notice on the
   stage and a dot on **Source**. Its live region is `#statusLive`, a visually hidden copy of the
   notice's text directly under `<body>`, so it is heard in every layout, the phone's Code view
   included.
-- **One menu per kind of action (ruling PG-D5):** **Share ▾** holds Copy short link and Copy full
-  link (with ADR 0034's note beside them), **Embed**, and **Export**: Copy SVG, Copy PNG, Image to
-  share (card EMB.4) and Download SVG · PNG · PDF · DXF · TXT · GLB (GLB is the whole plan, written in the page with its
+- **One menu per kind of action (ruling PG-D5):** **Share & export** opens with **Download PNG**.
+  The **Share** group holds Copy short link and Copy full link (with ADR 0034's note beside them),
+  **Embed**, Copy SVG, Copy PNG and Image to share (card EMB.4). The **Download** group also offers
+  SVG · PDF · DXF · TXT · GLB (GLB is the whole plan, written in the page with its
   note that the browser does not validate it; it works whether or not the 3D view was opened, and
   loads the 3D chunk and the writer on the first click, as PDF loads pdfkit and the core's vector exporter: the same drawing `archlang compile -f pdf` writes, made in the page). **⋯** (More) holds the
   render theme and a11y, **Format / Finish / Saved** (they open the editor first), and the links
@@ -55,6 +63,7 @@ consumes the built core (`../dist/index.js`). Deployed at
 - **Editor:** syntax highlighting, inline lint (from the compiler's `diagnostics`),
   and **autocomplete** (reuses the core `completion()` language service).
   After a zone id or label, completing `fill` inserts a quoted colour or keeps the one you wrote.
+  A room named `zone` can start a new line after `door between` and still get room choices after `and`.
 - **Preview:** live SVG with **pan / zoom / fit** and a floating toolbar; a **facts
   strip** showing `describe()` totals (rooms/doors/windows/area/entrance); and a
   **Paths** toggle that overlays the human-**circulation** routes
@@ -71,28 +80,51 @@ consumes the built core (`../dist/index.js`). Deployed at
   caret on a statement to highlight what it drew on the current storey. Hover a room for its area
   and size. Only statements in this file can be selected, even when the plan imports components.
   A stale preview has no highlight.
-- **Walls** — any line of a `wall` statement highlights its whole centreline at the wall's
-  thickness, following curves and continuing across openings. One statement can draw several
-  copies. `walls from rooms` highlights all the walls it produces, including courtyard walls and
-  partitions. A fully open boundary has no wall to highlight. Clicking where walls overlap picks
-  the first local wall on the clicked layer in resolved drawing order. On a joined corner beyond
-  the ends of both runs, the first matching square end wins. Click inside a dashed demolition
+- **Walls** — any line of a `wall` statement highlights its share of the drawn wall, including
+  joined ends and mitred corners. A free end stops at its last point. A thin line follows the
+  centreline across openings and overlaps, with dots at the coordinates you wrote. The dots
+  keep their size as you zoom. At small scales the light line thins so the purple band stays
+  visible. One statement can draw several copies. `walls from rooms` highlights all its walls,
+  including courtyard walls and partitions. A fully open boundary has no wall to highlight.
+  At overlaps the thicker wall owns the fill and gets the click. For equal thicknesses,
+  the drawing settles new and existing walls at square T joints and in-line joints first.
+  Drawing order breaks remaining ties. Click inside a dashed demolition
   outline to select that wall, even over a patterned room floor. The room card still opens.
-  Doors, windows, furniture and room labels keep their own clicks. The highlight stays out of
-  downloads.
+  Doors, windows, furniture and room labels keep their own clicks. A label's line and dot
+  select its room even inside the outline. The highlight stays out of downloads.
+  The centreline and dots appear as soon as the coordinates arrive. A click previews
+  the thickest written run under the pointer. The editor waits for the joined faces
+  or the fallback before jumping to the statement.
+  Loading the wall module and waiting for its worker share an eight-second limit. A timeout
+  during the wall join leaves the centreline and dots available. Click along the written
+  run to select it. If the coordinates never arrived, the wall has no highlight. Other
+  shapes remain selectable. The playground remembers the last four timeouts by source,
+  storey and loaded libraries. Undo or switch storeys to reuse those results without
+  another wait. If the module fails to load, click a wall again to retry.
+  Only when the worker cannot start does the page compute the centreline and dots
+  itself. It never joins wall bodies on the page.
 - **Embed:** an **Embed** button builds an `<iframe>` snippet pointing at the
   chrome-less viewer page (`embed.html`), which reads a plan from the `#z=` hash.
 - **Persistence & sharing:** autosaved draft + named **snapshot history** in
   `localStorage`; a **compressed permalink** (`#z=` deflate-raw, still reads legacy `#src=`), and
   on request a **short link** (`/s/<id>`, the plan stored on the server; ADR 0034) that opens the
-  same plan. `embed.html` reads `#s=<id>` too. A picked storey survives a reload and a full link
+  same plan. `embed.html` reads `#s=<id>` too. Writers emit unpadded base64url. Both inline
+  forms also accept standard base64 (`+` and `/`) and optional trailing padding (`=` or `==`)
+  from other encoders. Whitespace and other stray characters are invalid. Short-link storage
+  still requires unpadded base64url. A leading byte order mark is part of the source.
+  An unreadable inline link shows a warning above the saved draft or default plan, or above
+  the embedded viewer's demo plan. Oversized links keep their separate size warning.
+  Above 1 MiB of UTF-8 source, **Copy full link**, **Copy short link**, **Embed** and
+  **Start from this plan** offer **Download .arch** without copying or posting the plan.
+  A picked storey survives a reload and a full link
   (`&level=N`). A short link opens the drawing and adds `#level=N` only above the lowest storey.
   The fragment stays in the browser, so every storey shares the same server id. From **All**,
   a full link reopens all storeys in 3D and a short link opens the lowest drawing. A draft
   reopened without a readable plan link remembers a pick only for that draft in that history entry.
-- **Export (Share ▾):** **copy** SVG/PNG to the clipboard, or **download** SVG / PNG / PDF / DXF /
-  TXT / GLB. Exports strip the `data-span` annotations, so downloaded files stay clean. **Image to
-  share** previews a PNG with one "Drawn with ArchLang" line added under the drawing, which the
+- **Export (Share & export):** **Download PNG** saves the selected storey's drawing without
+  adding a credit line. **Copy PNG** puts it on the clipboard. Exports strip the `data-span`
+  annotations, so downloaded files stay clean. **Image to share** previews a PNG
+  with one "Drawn with ArchLang" line added under the drawing, which the
   user can turn off before saving. No other export carries a credit (RM-D201). If terrain or
   `keep site` checks fail to load, the drawing stays visible but these exports are blocked.
   If the reader arrives late, the current plan is checked again automatically. Reload to retry
@@ -101,7 +133,7 @@ consumes the built core (`../dist/index.js`). Deployed at
   at ≤900px view mode is the drawing full screen, and edit mode shows one of
   **Code / Plan / 3D / Facts / Checks** at a time under a sticky switcher, its one view control
   there (Checks: the diagnostics over the Checks tab's content), with 44 px touch targets and no
-  sideways scroll.
+  sideways page scroll. A long row of storeys scrolls inside its own strip to show the selected floor.
 - **Phones and performance (`archlang-lab/plans/playground-mobile-perf/`, MP1–MP6, MP8, MP9):**
   - A phone page is one screen tall (`100svh`). The header is at most two rows (one on a phone on
     its side). Text is at least 12 px, and inputs are 16 px so iOS does not zoom.
@@ -143,7 +175,7 @@ The playground is TypeScript; every module below is `.ts` except the generated g
 | File | Role |
 |------|------|
 | `main.ts` | app entry, the view path (the startup chunk) — modes, the output tabs and the Plan \| 3D switch, the status, render pipeline, permalink, facts, storeys, lazy loading of everything below it |
-| `shell.ts` | the header's Source toggle, the Share and More (⋯) menus (one open at a time; neither opens a tab) and the Make-your-own dialog (it forwards the sheet's chat links and Copy for LLM to actions.ts) |
+| `shell.ts` | the header's Source toggle, the Share & export and More (⋯) menus (one open at a time; neither opens a tab) and the Make-your-own dialog (it forwards the sheet's chat links and Copy for LLM to actions.ts) |
 | `checks-panel.ts` / `checks-overlay.ts` | the Checks layer (lazy): the review rings over the drawing and their findings list, over the drawing in view mode, docked in the Checks tab in edit mode |
 | `level-switcher.ts` / `levels.ts` | the one storey switcher, on the stage under Plan \| 3D |
 | `compiler.ts` / `describe-core.ts` | separate chunks for drawing and describing a plan. The main page loads the drawing code on first use or when idle, and the describing code once a plan is drawn (the facts follow the drawing). The embed loads only the drawing code. |
@@ -156,23 +188,25 @@ The playground is TypeScript; every module below is `.ts` except the generated g
 | `arch-completion.ts` | CodeMirror `autocompletion` over the core `completion()` (hand-written) |
 | `preview.ts` / `pan-zoom.ts` | SVG preview + circulation Paths overlay; CSS-transform pan/zoom/fit controller |
 | `interact.ts` | hover-room tooltip + click-to-source (annotated shapes and wall hits) |
-| `wall-paths.ts` / `wall-overlay.ts` | on-demand `resolvePlan` worker for the selected storey, stroke hit testing and the screen-only overlay |
-| `source-mark.ts` / `mark-span.ts` / `mark-live.ts` | the marked statement: the editor's band and caret rule (lazy, with edit mode); the pure caret-to-span pick, import scan and line-ending map; and its one state, outline and width on the drawing (lazy: the first click on a shape, or edit mode) |
-| `actions.ts` | header actions: **Format**, **Finish** (core `finish()`, one undo step, log in the Checks tab's Lint section) and Saved (More); **Repair furniture**; Share's copy-link, **Embed**, Copy SVG / PNG and the downloads (GLB through the 3D chunk and `glb-export.ts`); the sheet's **Open in Claude / ChatGPT** and **Copy for LLM** |
+| `wall-paths.ts` / `wall-overlay.ts` | on-demand `resolvePlan` worker for the selected storey, joined wall hit testing and the screen-only overlay |
+| `source-mark.ts` / `mark-span.ts` / `mark-live.ts` | Map the caret and line endings to source ranges and mark the statement in the editor and drawing. The built-in drawing and live renders report whether they import other files. With imports, links require a matching local declaration on the visible storey. |
+| `actions.ts` | header actions: **Format**, **Finish** (core `finish()`, one undo step, log in the Checks tab's Lint section) and Saved (More); **Repair furniture**; the Share & export menu's copy-link, **Embed**, Copy SVG / PNG and the downloads (GLB through the 3D chunk and `glb-export.ts`); the sheet's **Open in Claude / ChatGPT** and **Copy for LLM** |
 | `llm-prompt-text.ts` / `llm-prompt.ts` | the **Copy for LLM** payload (source + `describe()` facts with courtyard assumptions + diagnostics), loaded with `describe()`; the short chat prompt and chat-host URL of **Open in Claude / ChatGPT** |
 | `make-own.ts` | the Make-your-own sheet (lazy): the doors from `site-shared/doors.json`, "Continue this plan with your AI" (the chat links, their note, **Copy for LLM**), the two top asks |
-| `glb-note.ts` | the GLB note's words beside Share → GLB (startup-safe: no writer, no three.js) |
+| `glb-note.ts` | the GLB note's words beside Share & export → GLB (startup-safe: no writer, no three.js) |
 | `embed-snippets.ts` | the Embed dialog's iframe and Markdown snippets (an example's hosted drawing, or a plain link) |
 | `embed.ts` / `viewer.ts` | the chrome-less `embed.html` page and its viewer runtime |
 | `facts-strip.ts` / `describe-panel.ts` / `takeoff-panel.ts` / `lint-panel.ts` / `intent-panel.ts` / `diagnostics-panel.ts` | the `describe()`/`lint()` fact & diagnostic panels (the facts line; the Facts and Checks tabs' sections; the diagnostics drawer) |
 | `mobile-views.ts` | the ≤900px Code / Plan / 3D / Facts / Checks view switcher of edit mode, which replaces the tab row there (`main[data-mview]`; each view but Code opens its tab) |
-| `share.ts` | reads a link: `#z=` deflate-raw permalinks, legacy `#src=` and `#s=<id>` short links; the embed page loads it |
+| `share.ts` | reads inline `#z=` deflate-raw permalinks and legacy `#src=` on both pages |
+| `embed-share.ts` | fetches stored plans for `#s=<id>` short links and supplies the embedded viewer's short attribution |
+| `share-attribution.ts` / `shared-notice.ts` | the playground's gallery check and the dismissible strip for attribution or a failed link |
 | `share-write.ts` | writes a link: the `#z=` encoder, the `&edit` mode flag and the `&3d` view flag; asks the Worker for a short link |
-| `preview3d.ts` / `plan3d.ts` / `glb-export.ts` | the 3D preview (lazy: three.js and archlang-3d), the plan → Mesh3D path it shares with Share → Download GLB, and the GLB writer (its own lazy chunk) |
-| `social-png.ts` | Share → Export → Image to share: the PNG with an optional credit band, previewed in a dialog (its own chunk) |
-| `embed-dialog.ts` / `embed-snippets.ts` | Share → Embed: the dialog (its own chunk) and the snippets it offers |
+| `preview3d.ts` / `plan3d.ts` / `glb-export.ts` | the 3D preview (lazy: three.js and archlang-3d), the plan → Mesh3D path it shares with Share & export → Download GLB, and the GLB writer (its own lazy chunk) |
+| `social-png.ts` | Share & export → Image to share: the PNG with an optional credit band, previewed in a dialog (its own chunk) |
+| `embed-dialog.ts` / `embed-snippets.ts` | Share & export → Embed: the dialog (its own chunk) and the snippets it offers |
 | `press-core.ts` / `press-panels.ts` | what Format, Finish, Repair and the DXF and TXT downloads run, and the panels Finish and Repair fill, loaded on the press or when their menu opens |
-| `raster-export.ts` | the PNG rasterising and the download helper behind Share → Export |
+| `raster-export.ts` | PNG rasterisation and the download helper behind Share & export |
 | `pdf-export.ts` | Download PDF's lazy door: the core's vector `toPdf` on pdfkit's browser build, with the bundled face |
 | `snapshots.ts` / `storage.ts` | named snapshot history UI + defensive `localStorage` helpers |
 | `gallery.ts` / `plan-label.js` | the header's plan gallery (opens a plan in place, marks the current one, filters, keyboard), and the label → name + tag split it shares with `scripts/gen-static.mjs` |

@@ -51,11 +51,12 @@ import { mountLevelSwitcher } from "./level-switcher.js";
 import { renderFacts, renderFactsOwed } from "./facts-strip.js";
 import { mountKnobsPanel } from "./knobs-panel.js";
 import { isNarrow, mountMobileViews, VIEW_TAB } from "./mobile-views.js";
-import { LINK_TOO_LARGE_NOTICE, readHash } from "./share.js";
+import { LINK_TOO_LARGE_NOTICE, readHash, unreadableLink } from "./share.js";
 import { has3dFlag, hasEditFlag, set3dFlag, setEditFlag, updateHash } from "./share-write.js";
-import { createSharedNotice, shouldShowSharedNotice } from "./shared-notice.js";
+import { SHARED_PLAN_NOTICE, shouldShowSharedNotice } from "./share-attribution.js";
+import { createSharedNotice } from "./shared-notice.js";
 import { lazyOnce } from "./lazy-once.js";
-import { siteKeepsUrlFor } from "./site-keeps-page.js";
+import { openingUrlFor, openingsReady, siteKeepsUrlFor } from "./site-keeps-page.js";
 import { mountGallery } from "./gallery.js";
 import { mountNudge } from "./nudge.js";
 import type { KnobsTip } from "./knobs-tip.js";
@@ -64,7 +65,6 @@ import { compileErrorStatus } from "./error-status.js";
 import { mountShell } from "./shell.js";
 import { fillGlbNote } from "./glb-note.js";
 import { sparesData } from "./save-data.js";
-import { builtInNameFor, sourceDigest } from "./source-digest.js";
 import type { PlanHit } from "./interact.js";
 import type { MarkCtx, Marks } from "./mark-live.js";
 import { KEYS, readStr, writeStr } from "./storage.js";
@@ -213,17 +213,41 @@ for (const el of fadeViews) {
       if (e.target === el) el.classList.remove("pg-fade-in");
     });
 }
-for (const tab of tabs) {
+for (const [i, tab] of tabs.entries()) {
+  tab.tabIndex = tab.classList.contains("active") ? 0 : -1;
+  tab.addEventListener("keydown", (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    // Leave from the one tab stop, even after arrowing past it in either direction.
+    if (e.key === "Tab" && tab.tabIndex < 0) {
+      tabs.find((t) => t.tabIndex === 0)?.focus({ preventScroll: true });
+      return;
+    }
+    const next =
+      e.key === "ArrowRight"
+        ? tabs[(i + 1) % tabs.length]
+        : e.key === "ArrowLeft"
+          ? tabs.at(i - 1)
+          : e.key === "Home"
+            ? tabs[0]
+            : e.key === "End"
+              ? tabs.at(-1)
+              : undefined;
+    if (!next) return;
+    e.preventDefault();
+    // Let the native buttons activate on Enter or Space. Passing 3D must not load it.
+    next.focus();
+  });
   tab.addEventListener("click", () => {
     const from = activeTab();
     for (const t of tabs) {
       const on = t === tab;
       t.classList.toggle("active", on);
       t.setAttribute("aria-selected", String(on));
+      t.tabIndex = on ? 0 : -1;
     }
     for (const [name, el] of Object.entries(views)) el.classList.toggle("active", name === tab.dataset.tab);
     fadeIn(from !== tab.dataset.tab ? views[tab.dataset.tab ?? ""] : undefined, from);
-    // The stage's foot (facts and lede, PG-D6) is the drawing's and the 3D preview's; edit mode's
+    // The stage's foot (the facts, PG-D6) is the drawing's and the 3D preview's; edit mode's
     // Facts and Checks tabs say the facts themselves.
     factsRow.hidden = tab.dataset.tab !== "preview" && tab.dataset.tab !== "preview3d";
     // Leaving the 3D tab stops its playback (opening it is handled below).
@@ -310,10 +334,11 @@ function markPlan(label: string | null, neutral = "Edited plan") {
 
 /** After a change to the source: still an example word for word, or now a plan of the reader's own. */
 function syncPlanMark(source: string): Promise<void> {
-  return loadExamples().then(({ exampleLabelFor, samples }) => {
+  return loadExamples().then(async ({ exampleNameForText, exampleLabelForName, samples }) => {
+    const name = await exampleNameForText(source, planData?.builtIns, "edit");
     if (currentSource() !== source) return; // a later change syncs again
     const neutral = undoneTo?.source === source ? undoneTo.neutral : undefined;
-    markPlan(exampleLabelFor(source) ?? samples.sampleLabelFor(source) ?? null, neutral);
+    markPlan(exampleLabelForName(name) ?? samples.sampleLabelFor(source) ?? null, neutral);
   });
 }
 /** A plan put back by Undo (U3), and the name the trigger gave it before it was replaced. */
@@ -363,6 +388,7 @@ let shownOnStage:
   | {
       source: string;
       level: number | null;
+      hasImports: boolean;
       localSpans?: Map<string, string>;
       wallRanges?: Uint32Array;
     }
@@ -580,6 +606,7 @@ let marks: Marks | undefined;
 const markCtx: MarkCtx = {
   // The built-in plan's text, until a render lands.
   drawnSrc: () => shownOnStage?.source ?? (adoptedBuiltIn ? planData?.source : undefined),
+  hasImports: () => shownOnStage?.hasImports ?? planData?.hasImports ?? true,
   localSpans: () => shownOnStage?.localSpans,
   wallPage: () => shownOnStage ?? { level: activeLevel },
   currentSource,
@@ -697,12 +724,16 @@ async function showInSource() {
   if (e && firstErrorAt !== undefined) e.jumpToOffset(firstErrorAt);
 }
 
+let pngRequested = false;
 const shell = mountShell({
   isEditing: () => editing,
   editorMounted: () => edit !== undefined,
   enterEdit,
   leaveEdit,
   whenReady: () => up(),
+  cancelPendingPng: () => {
+    pngRequested = false;
+  },
   getSource: () => currentSource(),
   wireChatLinks: (links, copy) =>
     void up().then(() => {
@@ -758,6 +789,7 @@ const previewCtl = createPreview({
 /** What `#planData` holds (scripts/gen-static.mjs, card MP5), beside the built-in drawing. */
 interface BuiltInPlan {
   source: string;
+  hasImports: boolean;
   summary: SceneSummary;
   /** The warnings its compile reports: the status the live render would rest on. */
   warnings: number;
@@ -766,6 +798,8 @@ interface BuiltInPlan {
    * the lowest storey's, the one the live render shows first; absent for a single-storey plan.
    */
   pages?: LevelPage[];
+  /** What its knobs are read from, as a render sends it (`CompileResult.knobPlan`, card RM9.875). */
+  knobPlan?: PlanNode;
   /** Every deferred plan's fingerprint (`#planData`, card SR4c): basename → `sourceDigest`. */
   builtIns?: Record<string, string>;
 }
@@ -808,8 +842,13 @@ const knobsPanel = mountKnobsPanel({
   // (`keepKnob`). Its compile runs in the worker like any render's (card MP8); the panel acts on
   // the verdict when it lands (a value that does not compile snaps back, and what waited for the
   // knob is of that plan again at once: Checks had said it does not compile).
-  tryRender: (source, back) => {
+  // On the built-in plan the first move is the use that brings the app up; undefined when it does not come.
+  tryRender: async (source, back) => {
     if (!back) cancelPick();
+    if (!isUp) {
+      await up();
+      if (!isUp) return undefined;
+    }
     return back && settledWanted() ? render(source) : renderKnob(source);
   },
   commit: keepKnob,
@@ -1057,6 +1096,8 @@ let renderSeq = 0;
 let refitPending = false;
 /** What settled a render: the verdict of the drawing that landed, and that drawing's request. */
 interface Landed {
+  /** A failed reader leaves the old drawing up, but this text still needs saving. */
+  missingOpening?: string;
   ok: boolean;
   seq: number;
 }
@@ -1249,12 +1290,17 @@ async function answer(req: CompileRequest): Promise<CompileResult | null> {
  */
 function renderFailed(req: CompileRequest, err: unknown) {
   onScreen = undefined; // the status is no longer the drawing's verdict
+  const missingOpening = jobs && err === jobs.OPENING_FAILED ? req.source : undefined;
   while (renderWaiters.length > 0 && renderWaiters[0]!.seq <= req.seq)
-    renderWaiters.shift()!.resolve({ ok: false, seq: req.seq });
+    renderWaiters.shift()!.resolve({ ok: false, seq: req.seq, missingOpening });
   paintRendering();
   clearTimeout(busyTimer); // a boot's "Compiling…" is over too
   if (req.seq === renderSeq) {
-    setStatus("err", "The compiler failed on this plan — try again or reload");
+    if (lastGood || adoptedBuiltIn) root.dataset.stale = "";
+    setStatus(
+      "err",
+      missingOpening ? jobs!.OPENING_FAILED.message : "The compiler failed on this plan — try again or reload",
+    );
     checks?.unchecked("compiler");
     edit?.compileFailed();
   }
@@ -1414,6 +1460,7 @@ function show(req: CompileRequest, result: CompileResult, knobMoving: boolean, k
   shownOnStage = {
     source,
     level: activeLevel,
+    hasImports: result.hasImports,
     localSpans: result.localSpans?.get(activeLevel),
     wallRanges: result.wallRanges,
   };
@@ -1428,13 +1475,15 @@ function show(req: CompileRequest, result: CompileResult, knobMoving: boolean, k
   framing = refit && result.onPaper ? { seq: req.seq, source } : undefined;
   if (checksOn) checks?.shown();
   lastSvg = pageSvg;
+  // Optional prefetch only after the first drawing has reached the stage.
+  if (!lastGood && !req.openingUrl) warmOpenings();
   lastGood = { req, level: activeLevel, warnings, unchecked: result.unchecked, siteWarning };
   // The knobs read the parse's top-level statements and grid, which is all `knobPlan` carries.
   // The facts of the one-storey plan built into the page are there already.
   const builtIn = planData?.source === source && !planData.pages ? planData.summary : undefined;
   knobsPanel.sync(source, result.knobPlan as PlanNode | undefined, result.whole ?? builtIn);
-  // A plan that already has knobs needs no tip pointing at them (RM9.238).
-  if (result.knobPlan) knobsTip?.dismiss();
+  // The tip is about the plan a first visit opens (RM9.238): any other drawing ends it.
+  if (planData && source !== planData.source) knobsTip?.dismiss();
   return true;
 }
 
@@ -1564,14 +1613,21 @@ document.getElementById("tab-preview3d")?.addEventListener("click", () => {
   // Opened before the first compile, it shows the plan the page boots on (and opening it is a use).
   void up().then(() => {
     const source = currentSource();
-    void shown.then((p) => {
-      p?.show(source, previewLevel(), drawnFor(source));
+    void shown.then(async (p) => {
       const request = inspectRequest;
       inspectRequest = undefined;
-      if (request && p && in3d() && !p.inspectSource(request.text, request.offset))
-        flash("Place the cursor on an element drawn in 3D.");
       const point = entry;
       entry = undefined;
+      try {
+        await (await loadActions()).preparePlan(source);
+      } catch (err) {
+        flash((err as Error).message);
+        return;
+      }
+      if (source !== currentSource() || !in3d()) return;
+      p?.show(source, previewLevel(), drawnFor(source));
+      if (request && p && in3d() && !p.inspectSource(request.text, request.offset))
+        flash("Place the cursor on an element drawn in 3D.");
       if (point && p && in3d() && !p.enterAt(point)) {
         openTab("preview");
         flash("Choose open floor away from walls and furniture.");
@@ -1618,9 +1674,9 @@ function onDocChanged(source: string) {
   debounce = setTimeout(() => {
     // Once the drawing is of this source (the worker's compile is in), and only for the newest
     // change: the draft, the hash and the plan's name follow what is on screen.
-    void render(source).then(() => {
+    void request(source, false, false).then(({ missingOpening }) => {
       if (mine !== docRenders) return; // a later change saves its own
-      if (analysis?.source !== source) return; // another plan is on screen: it saves itself
+      if (analysis?.source !== source && missingOpening !== source) return;
       saveDoc(source);
     });
   }, 250);
@@ -1692,13 +1748,15 @@ async function pickExample(label: string) {
     flash("The plan did not load. Try again or reload the page");
     return;
   }
-  pendingPick = undefined;
   const prev = currentSource();
+  const previousExample = await examples.exampleNameForText(prev, planData?.builtIns, "edit");
+  if (pendingPick !== pick) return;
+  pendingPick = undefined;
   markPlan(label);
   loadSource(source, true);
   paintRendering();
   if (prev === source || prev.trim() === "") return;
-  if (examples.exampleLabelFor(prev) ?? examples.samples.sampleLabelFor(prev)) return;
+  if (previousExample ?? examples.samples.sampleLabelFor(prev)) return;
   // The nudge (shown once ever, on this very switch) keeps the notice: it is not replaced.
   if (flashOn && nudgeAction !== undefined && flashAction === nudgeAction) return;
   const name = document.getElementById("planName")?.textContent ?? label;
@@ -1736,8 +1794,6 @@ accessibleToggle?.addEventListener("change", () => redraw());
 /** What boot chose before any chunk loads: the plan this visit opens, as far as it can tell. */
 interface Choice {
   sharedSrc: string | null;
-  /** The link was refused for its size: say so, open the default plan. */
-  tooLarge: boolean;
   savedSrc: string | null;
   /** The plan built into the page (`#planData`), when this visit opens on it as drawn; else null. */
   built: BuiltInPlan | null;
@@ -1753,8 +1809,11 @@ async function choose(): Promise<Choice> {
     pendingLinkLevel = requested;
     selectedLevel = requested;
     lastPicked = selectedLevel;
+  } else {
+    // Show the warning once, before opening the draft or default (even if start retries).
+    const notice = read ? LINK_TOO_LARGE_NOTICE : unreadableLink(hash);
+    if (notice) stageSwitchRow.before(createSharedNotice(notice, document, leaveStrip));
   }
-  const tooLarge = read !== null && "refused" in read;
   const savedSrc = sharedSrc === null ? readStr(KEYS.source) : null;
   openedDraft = savedSrc;
   // A storey beside no source is this history entry's own, of the draft it was picked on
@@ -1797,14 +1856,28 @@ async function choose(): Promise<Choice> {
       levelSwitch.set(built.pages, activeLevel, false);
     }
     setStatus("ok", okStatus(built.warnings));
+    knobsPanel.sync(built.source, built.knobPlan, built.pages ? undefined : built.summary);
     docChosen();
   }
-  return { sharedSrc, tooLarge, savedSrc, built };
+  return { sharedSrc, savedSrc, built };
 }
 
 /** The app is up: the compiler in, the header actions mounted, the plan rendered by it. */
 let isUp = false;
 let readyP: Promise<void> | undefined;
+
+// On the built-in drawing the first Tab into Share & export can precede even the compiler
+// import. Hold one activation (keyboard, mouse or touch) until the first render lands. The
+// temporary listener runs before actions.ts even if its handler is already mounted.
+const pngButton = document.querySelector<HTMLButtonElement>('#share [data-download="png"]')!;
+function holdPng(event: Event) {
+  event.stopImmediatePropagation();
+  pngRequested = true;
+  void up();
+}
+pngButton.addEventListener("click", holdPng);
+pngButton.disabled = false;
+
 // A first compile slow enough to notice says so (the notice and Source's dot); a quick one shows
 // nothing. Armed only by a use (or a visit that must compile at once), never by an idle load: the
 // drawing is already on screen then, and nothing is waiting.
@@ -1812,14 +1885,13 @@ let busyTimer: ReturnType<typeof setTimeout> | undefined;
 const chosen = choose();
 // First-visit knobs tip (RM9.238): a plain visit never calls start() until the first compile
 // (`importWhenIdle` only warms modules), so the tip is mounted as soon as the visit is known —
-// otherwise Try / Dismiss would sit in the served HTML with no handler. Dynamic import keeps
+// otherwise Dismiss would sit in the served HTML with no handler. Dynamic import keeps
 // the module off the compilerPath startup walk.
 const tipReady = chosen
   .then(async ({ sharedSrc, savedSrc }) => {
     const { mountKnobsTip } = await import("./knobs-tip.js");
     knobsTip = mountKnobsTip({
       el: document.getElementById("knobsTip"),
-      openPlan: (label) => switchPlan(label),
       eligible: !editing && sharedSrc === null && savedSrc === null,
     });
     if (knobsTip.visible()) document.documentElement.classList.remove("pg-knobs-tip-spent");
@@ -1857,6 +1929,7 @@ function up(): Promise<void> {
     clearTimeout(busyTimer);
     busyTimer = setTimeout(() => setStatus("busy", "Compiling…"), BUSY_AFTER_MS);
     readyP = chosen.then(start).catch(async (err: unknown) => {
+      pngRequested = false;
       readyP = undefined; // the next use retries
       clearTimeout(busyTimer);
       setStatus("err", "Couldn't load the compiler — try again or reload");
@@ -1897,28 +1970,7 @@ function up(): Promise<void> {
   return readyP;
 }
 
-/**
- * The gallery label of the built-in plan `src` is word for word, if any (card SR4c, finding M1): a
- * loaded example by its source, a deferred one by its fingerprint in `#planData`.
- * Load a recognised source in the background so an edit back to it names it again.
- * Without fingerprints the top-level examples are still compared word for word.
- */
-async function builtInLabelFor(src: string, examples: Examples): Promise<string | undefined> {
-  const known = examples.exampleLabelFor(src);
-  if (known !== undefined) return known;
-  if (!planData?.builtIns) return examples.matchLargeExample(src).catch(() => undefined);
-  let name: string | undefined;
-  try {
-    name = builtInNameFor(await sourceDigest(src), planData.builtIns);
-  } catch {
-    return examples.matchLargeExample(src).catch(() => undefined);
-  }
-  const label = name === undefined ? undefined : examples.exampleLabelForName(name);
-  if (label !== undefined) void examples.exampleSource(label).catch(() => undefined);
-  return label;
-}
-
-async function start({ sharedSrc, tooLarge, savedSrc, built }: Choice): Promise<void> {
+async function start({ sharedSrc, savedSrc, built }: Choice): Promise<void> {
   const compilerPending = loadCompiler();
   const jobsPending = loadJobs();
   // Both imports can reject. Observe them now without making the
@@ -1928,10 +1980,6 @@ async function start({ sharedSrc, tooLarge, savedSrc, built }: Choice): Promise<
   const { DEFAULT_EXAMPLE, EXAMPLES } = examples;
   fillGallery(examples);
   await tipReady;
-  // A link inflating past the cap was refused unread: say so above the stage (it is not a shared plan).
-  if (tooLarge && !document.querySelector(".shared-notice")) {
-    stageSwitchRow.before(createSharedNotice(LINK_TOO_LARGE_NOTICE, document, leaveStrip));
-  }
   if (built) {
     // The page's own plan, which the gallery already names; unless a plan was picked meanwhile
     // (`pickExample` names it again once this is up).
@@ -1946,7 +1994,10 @@ async function start({ sharedSrc, tooLarge, savedSrc, built }: Choice): Promise<
     // The gallery names the plan this visit opens: the default, or the example a link
     // or a draft is word for word, or neither (a plan of someone's own is no example).
     // A deferred plan is known by its fingerprint (`builtInLabelFor`), its source not yet loaded.
-    const builtIn = sharedSrc !== null || savedSrc !== null ? await builtInLabelFor(initialDoc, examples) : undefined;
+    const builtIn =
+      sharedSrc !== null || savedSrc !== null
+        ? await examples.builtInLabelFor(initialDoc, planData?.builtIns)
+        : undefined;
     if (!sharedSrc && !savedSrc) markPlan(DEFAULT_EXAMPLE);
     else
       markPlan(
@@ -1956,7 +2007,7 @@ async function start({ sharedSrc, tooLarge, savedSrc, built }: Choice): Promise<
 
     // A `#z=` payload that is not one of the bundled examples is third-party text on
     // our page — say so, once, at the top of the stage. Silent for a stock-example
-    // permalink and for a hash-less visit. See shared-notice.ts for why it is not
+    // permalink and for a hash-less visit. See share-attribution.ts for why it is not
     // remembered. Above the Plan | 3D switch, not inside the drawing's panel: the 3D
     // preview shows the same plan, its names included, so it is attributed too (card X5). A boot
     // that is a retry (the first one failed after this point) finds it there already.
@@ -1965,7 +2016,7 @@ async function start({ sharedSrc, tooLarge, savedSrc, built }: Choice): Promise<
       builtIn === undefined &&
       shouldShowSharedNotice(sharedSrc, [...Object.values(EXAMPLES), ...examples.samples.SAMPLES.map((s) => s.source)])
     ) {
-      stageSwitchRow.before(createSharedNotice(undefined, document, leaveStrip));
+      stageSwitchRow.before(createSharedNotice(SHARED_PLAN_NOTICE, document, leaveStrip));
     }
     doc = initialDoc;
     docChosen();
@@ -1977,6 +2028,12 @@ async function start({ sharedSrc, tooLarge, savedSrc, built }: Choice): Promise<
   // source that may `import` waits for the bundled library modules first (libs.ts, card SR8.2).
   compiler ??= jobs.createCompileClient(undefined, {
     filesFor: examples.libFilesFor,
+    openingsReady,
+    async onOpeningReady(seq, source) {
+      if (inFlight?.seq === seq) await inFlight.done;
+      if (seq !== renderSeq || source !== currentSource()) return;
+      await render(source);
+    },
     // A source that writes `keep site` or a terrain waits for the reader of it too (site-keeps-page.ts).
     siteKeepsFor: siteKeepsUrlFor,
     onSiteReady: siteReady,
@@ -1993,6 +2050,7 @@ async function start({ sharedSrc, tooLarge, savedSrc, built }: Choice): Promise<
   // their buttons are disabled in index.html.
   const { mountActions, warmFixTextWhenIdle } = await loadActions();
   actions = mountActions({
+    builtIns: planData?.builtIns,
     getSource: currentSource,
     loadSource,
     flash,
@@ -2044,10 +2102,16 @@ async function start({ sharedSrc, tooLarge, savedSrc, built }: Choice): Promise<
     await render(currentSource(), true);
     requestAnimationFrame(() => previewCtl.refit());
   }
-  // The exports and links read the drawing this render made (it lands from the worker), so they
-  // come on with it.
+  // Exports and links read the drawing this render made. Replay a held PNG through the same
+  // export guards and writer as a later click.
   for (const btn of document.querySelectorAll<HTMLButtonElement>(":is(#share, #more) button[disabled]"))
     btn.disabled = false;
+  pngButton.removeEventListener("click", holdPng);
+  if (pngRequested) {
+    pngRequested = false;
+    // Run the button's handler without sending an outside click to a newly opened More menu.
+    pngButton.dispatchEvent(new MouseEvent("click"));
+  }
   // The e2e specs' "the app is up" signal (fixtures.ts `waitForPlan`).
   delete root.dataset.booting;
   delete root.dataset.bootFailed;
@@ -2069,6 +2133,9 @@ async function start({ sharedSrc, tooLarge, savedSrc, built }: Choice): Promise<
  * (`data-booting` goes): every control works, the uses that need a compile making one.
  */
 const IDLE_FALLBACK_MS = 3000;
+function warmOpenings() {
+  if (!sparesData(navigator)) void openingUrlFor().catch(() => {});
+}
 function importWhenIdle() {
   if (sparesData(navigator)) return;
   const warm = () =>
@@ -2077,6 +2144,7 @@ function importWhenIdle() {
         // The gallery's samples group is data, not a compile: it joins the gallery now, as at boot.
         fillGallery(examples);
         delete root.dataset.booting;
+        warmOpenings(); // the built-in drawing is already on screen
         void loadCore().catch(() => undefined); // the drawing a use asks for loads it if this did not
         // After the rest, which a first use waits on: what only a copied prompt reads (card RM9.447).
         warmFixTextWhenIdle();

@@ -10,15 +10,17 @@ import { relationText } from "../../opening-relation.js";
 import { det } from "../../algebra/d4-ops.js";
 import { CLI_NAME } from "../../command-name.js";
 import { type AccessEdge, DEFAULT_CLEAR_ALLOWANCE_MM, EXTERIOR_NODE, pointInRoomBox } from "../../analyze.js";
+import { onFace, openingSides } from "../../analyze/connectors.js";
 import { connectorClearWidth } from "../../analyze/access-graph.js";
 import { rectOf } from "../../analyze/size-rect.js";
 import { activeLeafWidth } from "../../analyze/connector-checks.js";
 import { edgeIds } from "../../analyze/edge-ids.js";
+import { CLEAR_ZONES } from "../../ast.js";
 import type { Point } from "../../ast.js";
 import type { Diagnostic } from "../../diagnostics.js";
 import { fixesFrom } from "../../fix-producers.js";
 import { doorHingeFlipFix, pocketRunFix } from "../../lint-fix-producers.js";
-import { doorLeaves, doorSwing, type DoorLike, type DoorSwing, wallFaceProbes } from "../../geometry.js";
+import { doorLeaves, doorSwing, mixedJambs, type DoorLike, type DoorSwing, wallFaceProbes } from "../../geometry.js";
 import { VERTEX_EPS } from "../../geometry/polygon.js";
 import {
   sectorIntersectsRect,
@@ -27,9 +29,10 @@ import {
   swingsCollide,
   swingsCollideAsIndependent,
 } from "../../geometry/swing-overlap.js";
+import { nearby } from "../../analyze/room-index.js";
 import { type GridBox, overlapIndex } from "../../geometry/grid-index.js";
 import { type BBox, rectsOverlap } from "../../geometry/rect.js";
-import { DOORWAY_WIDTH_MM, doorLandingRect, openingBlock } from "../../geometry/door-rects.js";
+import { DOORWAY_WIDTH_MM, doorLandingRect, openingBlock, spanAxis } from "../../geometry/door-rects.js";
 import type { RDoor, ResolvedPlan, RFurniture } from "../../ir.js";
 import type { LintContext, LintRule } from "../context.js";
 import { doorStatement } from "../door-statements.js";
@@ -95,9 +98,17 @@ export const swingObstructed: LintRule = {
     const swings: Array<{ d: RDoor; s: DoorSwing }> = [];
     for (const d of doors) for (const s of doorLeaves(d)) swings.push({ d, s });
     const clr = rules.swingClearanceMm;
+    // swingsCollide first rejects hinges farther apart than both radii plus clearance.
+    // Pad both discs for rounding. The exact test, including its double-leaf exception, stays last.
+    const disc = ({ hinge: { x, y }, radius }: DoorSwing, pad: number) => {
+      const r = radius + pad + 1;
+      return { minX: x - r, minY: y - r, maxX: x + r, maxY: y + r };
+    };
+    const nearSwing = nearby(swings.map(({ s }) => disc(s, 0)));
+    const candidates = (s: DoorSwing) => nearSwing(disc(s, Math.max(0, clr)));
     const apart = (a: (typeof swings)[number], b: (typeof swings)[number]): boolean =>
       !sameStanding(a.d, b.d) && swingsCollide(a.s, b.s, clr);
-    if (swings.some((a) => a.d.on && swings.some((b) => apart(a, b)))) ctx.skip("landing-door");
+    if (swings.some((a) => a.d.on && candidates(a.s).some((j) => apart(a, swings[j]!)))) ctx.skip("landing-door");
     const min = passableDoorWidthMm(rules);
     const warned = new Set<RDoor>();
     const standing = leafColumns(ctx);
@@ -108,7 +119,12 @@ export const swingObstructed: LintRule = {
     // leaf too, since the ordinary first-obstruction pass will not reach that leaf.
     const collision = (i: number, behindColumn: boolean) => {
       const { d, s } = swings[i]!;
-      for (let j = i + 1; j < swings.length; j++) {
+      // The extra pass behind a column has its own per-pair allowance. Keep even its
+      // partial charges at the cutoff by leaving that metered scan intact.
+      const hits = behindColumn ? undefined : candidates(s);
+      for (let k = hits ? 0 : i + 1; k < (hits ?? swings).length; k++) {
+        const j = hits ? hits[k]! : k;
+        if (j <= i) continue;
         if (behindColumn && !extra.take(1)) {
           ctx.skip(extra.stop === "budget" ? "column-budget" : "plan-budget");
           return null;
@@ -629,7 +645,7 @@ const keyOf = (d: RDoor): string | RDoor => doorStatement(d) ?? d;
  *  - a deeper clear floor asked inside an exit (the pull side, under `accessibility-advisory`) is clear too;
  *  - a door that shares its latch jamb with another (two leaves written by hand, {@link isDoubleDoorPair}) still
  *    does: once parted, the two are doors with no pier between them, which is `W_OPENING_OVERLAP`;
- *  - no declared `clear front` or `clear sides` of a piece that has its depth today is cut short by a leaf;
+ *  - no declared `clear` zone of a piece that has its depth today is cut short by a leaf;
  *  - and a pocket panel has its run of wall.
  *
  * It must also go with every change offered before it in the run, whichever door and rule that was for: with both
@@ -877,7 +893,7 @@ function storeyDoors(ctx: LintContext): StoreyDoors {
   const across = (a: RDoor, as: readonly DoorSwing[], b: RDoor, bs: readonly DoorSwing[]): boolean => {
     const ea = edgeOf.get(a.id);
     const eb = edgeOf.get(b.id);
-    if (!ea || !eb || !orthogonalHost(a) || !sameStanding(a, b)) return false;
+    if (!ea || !eb || !spanAxis(a, depth) || !sameStanding(a, b)) return false;
     return as.some((s) => {
       const hit = leafOverApproach(s, b, depth);
       return (
@@ -889,7 +905,12 @@ function storeyDoors(ctx: LintContext): StoreyDoors {
     });
   };
 
-  const meets = (p: Point, r: number, q: Point, t: number): boolean => Math.hypot(p.x - q.x, p.y - q.y) <= r + t;
+  // A mixed cut can put a hinge farther than half the nominal width
+  // from the centre. Leave those pairs to the metered exact test.
+  const meets = (a: RDoor, r: number, b: RDoor, t: number): boolean =>
+    Math.hypot(a.at.x - b.at.x, a.at.y - b.at.y) <= r + t ||
+    !!(a.host && mixedJambs.has(a.host)) ||
+    !!(b.host && mixedJambs.has(b.host));
 
   const collide = (as: readonly DoorSwing[], bs: readonly DoorSwing[]): boolean =>
     as.some((s) => bs.some((t) => swingsCollide(s, t, clr)));
@@ -917,7 +938,7 @@ function storeyDoors(ctx: LintContext): StoreyDoors {
 
   // The zones `W_FURN_CLEAR_FRONT` and `W_FURN_CLEAR_SIDES` read, and what each measures against as it is.
   const zones = furniture.flatMap((f) =>
-    (["front", "sides"] as const).flatMap((zone) => {
+    CLEAR_ZONES.flatMap((zone) => {
       const depthMm = f._clear?.[zone];
       return depthMm === undefined ? [] : [{ f, zone, depthMm, short: undefined as boolean | undefined }];
     }),
@@ -963,7 +984,7 @@ function storeyDoors(ctx: LintContext): StoreyDoors {
       const theirs = leaves.get(o)!;
       // As far as a leaf of either can reach the other's leaf or its approach.
       const reach = depth + (d.host?.thickness ?? 0) + (o.host?.thickness ?? 0) + clr;
-      if (theirs.length + mine.length > 0 && meets(d.at, 1.5 * d.width + reach, o.at, 1.5 * o.width)) {
+      if (theirs.length + mine.length > 0 && meets(d, 1.5 * d.width + reach, o, 1.5 * o.width)) {
         near.push(o);
         theirLeaves += Math.max(1, theirs.length);
       }
@@ -1057,7 +1078,7 @@ function storeyDoors(ctx: LintContext): StoreyDoors {
     const reach = 3 * widest + depth + 2 * thickest + clr;
     const found = new Map<string | RDoor, RDoor[]>();
     for (const o of doors) {
-      if (!group.some((d) => meets(d.at, reach, o.at, 0))) continue;
+      if (!group.some((d) => meets(d, reach, o, 0))) continue;
       const other = keyOf(o);
       if (other === k) continue;
       const g = found.get(other);
@@ -1091,7 +1112,7 @@ function storeyDoors(ctx: LintContext): StoreyDoors {
       for (const d of group) {
         const reach = depth + (d.host?.thickness ?? 0) + (o.host?.thickness ?? 0) + clr;
         const r = 1.5 * Math.max(d.width, change.width ?? 0) + reach;
-        if (!meets(d.at, r, o.at, 1.5 * Math.max(o.width, theirs.width ?? 0))) continue;
+        if (!meets(d, r, o, 1.5 * Math.max(o.width, theirs.width ?? 0))) continue;
         if (!allowance.take(2 * REHANG_STEPS)) return "budget";
         const [a, b] = [rehang(d, change), rehang(o, theirs)];
         const [mine, other] = [a.leaves.length, b.leaves.length];
@@ -1500,11 +1521,10 @@ export const doorNearCorner: LintRule = {
  * Not `W_SWING_OBSTRUCTED`: that rule compares the two leaves' swept quarter-discs, and a pair
  * whose swings collide is its report, never this one's. This one compares the parked leaf with
  * the other doorway's approach, which no swing test sees (a sliding or pocket door has no
- * swing and still has a doorway). Both doors' hosts must be orthogonal (the zone is axis-aligned,
- * as `W_DOORWAY_BLOCKED`'s landing is): neither a leaf from a door on an angled or curved wall
- * nor an approach to one is measured, and `W_DOORWAY_BLOCKED` already files the coverage skip
- * for such doors. Leaf-less openings are not
- * judged (PS2.11e extends `W_DOORWAY_BLOCKED` to them), and a door on a stair landing is compared only
+ * swing and still has a doorway). Both doors need the same usable local axis as
+ * their own landing. If either lacks one, `W_DOORWAY_BLOCKED` files the coverage skip.
+ * Leaf-less openings are not judged (PS2.11e extends `W_DOORWAY_BLOCKED` to them),
+ * and a door on a stair landing is compared only
  * with the others on it, one at another level being a `landing-door` skip. No fix: which door moves, or which way
  * a leaf turns, is a design decision (ADR 0005).
  */
@@ -1537,7 +1557,7 @@ export const leafAcrossDoorway: LintRule = {
     const out: Diagnostic[] = [];
     for (const { d: a, s: sa } of swings) {
       const ea = edgeOf.get(a.id);
-      if (!ea || !orthogonalHost(a)) continue;
+      if (!ea || !spanAxis(a, depth)) continue;
       for (const bi of approachOf(sa)) {
         const b = doors[bi]!;
         if (b === a || warned.has(`${a.id}|${b.id}`)) continue;
@@ -1627,8 +1647,7 @@ export const leafAcrossDoorway: LintRule = {
  * `b`'s span (jamb to jamb) the leaf's shadow leaves uncovered, `mid` the mid-point of the
  * leaf's run inside the zone (the room probe). The zone is closed on the face and the jambs and
  * open at `depth` (a leaf exactly `depth` from the face stands outside it). `null` for a door
- * with no orthogonal host. The leaf is axis-parallel (its own door's host is orthogonal, which
- * the caller checks), so the clip is an interval intersection: exact, no division.
+ * without a usable local axis. A leaf on a nearly axial curve can still be slightly tilted.
  *
  * @internal Exported for `test/lint-index-superset.test.ts` (the exhaustive predicate).
  */
@@ -1638,8 +1657,9 @@ export function leafOverApproach(
   depth: number,
 ): { depth: number; free: number; mid: Point } | null {
   const seg = b.host;
-  if (!seg || !orthogonalHost(b)) return null;
-  const horiz = seg.a.y === seg.b.y;
+  const axis = spanAxis(b, depth);
+  if (!seg || !axis) return null;
+  const horiz = axis === "x";
   // Into b's frame: u along its wall, w across it (signed, from the centreline).
   const toUW = (p: Point): { u: number; w: number } =>
     horiz ? { u: p.x, w: p.y - b.at.y } : { u: p.y, w: p.x - b.at.x };
@@ -1668,16 +1688,17 @@ export function leafOverApproach(
  * A box holding door `b`'s approach zone on BOTH faces of its wall (the zones
  * {@link leafOverApproach} clips a leaf to: the span jamb to jamb, by `depth` off each face, so
  * within `half + depth` of the centreline), padded by `pad` ({@link ZONE_BOX_PAD_MM}); `null` for a door
- * with no orthogonal host, which no leaf is measured against. A leaf whose box misses it cannot
+ * without a usable local axis, which no leaf is measured against. A leaf whose box misses it cannot
  * stand in either zone. A filter only: the clip decides.
  */
 function approachBox(b: RDoor, depth: number, pad: number): GridBox | null {
   const seg = b.host;
-  if (!seg || !orthogonalHost(b)) return null;
+  const axis = spanAxis(b, depth);
+  if (!seg || !axis) return null;
   const reach = seg.thickness / 2 + depth + pad;
-  const lo = (seg.a.y === seg.b.y ? b.at.x : b.at.y) - b.width / 2 - pad;
+  const lo = (axis === "x" ? b.at.x : b.at.y) - b.width / 2 - pad;
   const hi = lo + b.width + 2 * pad;
-  return seg.a.y === seg.b.y
+  return axis === "x"
     ? { minX: lo, maxX: hi, minY: b.at.y - reach, maxY: b.at.y + reach }
     : { minX: b.at.x - reach, maxX: b.at.x + reach, minY: lo, maxY: hi };
 }
@@ -1712,17 +1733,7 @@ export function leafApproachIndex(
   return (leaf) => query(segmentBox(leaf.hinge, leaf.leafEnd));
 }
 
-/** A door hosted on a straight, axis-aligned wall segment. */
-function orthogonalHost(d: RDoor): boolean {
-  const seg = d.host;
-  if (!seg || seg.arc) return false;
-  return (seg.a.y === seg.b.y) !== (seg.a.x === seg.b.x);
-}
-
-/**
- * The part of the axis-parallel segment (ua,va)→(ub,vb) inside the closed box [u0,u1] × [v0,v1],
- * as its two end points, or `null` when it misses: an interval intersection on each axis.
- */
+/** Clip a parked leaf to a closed approach box, keeping both endpoints on the leaf. */
 function clipToBox(
   ua: number,
   va: number,
@@ -1738,7 +1749,14 @@ function clipToBox(
   const vl = Math.max(Math.min(va, vb), v0);
   const vh = Math.min(Math.max(va, vb), v1);
   if (ul > uh || vl > vh) return null;
-  return [ul, vl, uh, vh];
+  if (ua === ub || va === vb) return [ul, vl, uh, vh];
+  // On a curve the two coordinate intervals can overlap the box at different points.
+  // Intersect their fractions along the leaf before measuring the uncovered width.
+  const du = ub - ua;
+  const dv = vb - va;
+  const start = Math.max(((du > 0 ? ul : uh) - ua) / du, ((dv > 0 ? vl : vh) - va) / dv);
+  const end = Math.min(((du > 0 ? uh : ul) - ua) / du, ((dv > 0 ? vh : vl) - va) / dv);
+  return start > end ? null : [ua + start * du, va + start * dv, ua + end * du, va + end * dv];
 }
 
 /**
@@ -1918,24 +1936,34 @@ function exitStripOf(ctx: LintContext, d: RDoor, roomId: string, push: number, p
   const room = ctx.roomRects.get(roomId);
   const seg = d.host;
   if (!room || !seg) return null;
-  const landing = doorLandingRect(d, 0);
-  if (!landing) {
-    // An angled or curved host: not measured.
-    ctx.skip("unsupported-host-geometry");
-    return null;
-  }
   // The inside face: the side of the wall whose probe stands on the room's floor.
   const half = seg.thickness / 2;
-  const { plus, minus } = wallFaceProbes(seg, d.at, half + 1);
-  const inPlus = pointInRoomBox(plus, room);
-  if (inPlus === pointInRoomBox(minus, room)) return null;
-  const horiz = seg.a.y === seg.b.y;
-  // +1 when the inside lies toward larger coordinates across the wall, else -1.
-  const axisSign = Math.sign(horiz ? plus.y - d.at.y : plus.x - d.at.x) * (inPlus ? 1 : -1);
+  let n: Point;
+  let inPlus: boolean;
+  let inMinus: boolean;
+  if (seg.arc) {
+    // Read even a thin wall at its face (tolerance zero). A chord can miss the first
+    // millimetre of room, so use the true floor edges on both the near and far probes.
+    ({ n, plus: inPlus, minus: inMinus } = openingSides(seg, d.at, (p) => onFace(p, room), true, 0));
+  } else {
+    const probes = wallFaceProbes(seg, d.at, half + 1);
+    n = probes.n;
+    inPlus = pointInRoomBox(probes.plus, room);
+    inMinus = pointInRoomBox(probes.minus, room);
+  }
   const kind = d.doorKind ?? "hinged";
   // Swinging `in` puts the leaf on the plus side: the inside is then the pull side.
   const leafed = kind === "hinged" || kind === "double";
   const depth = leafed ? ((d.swing === "in") === inPlus ? pull : push) : Math.max(push, pull);
+  const axis = spanAxis(d, depth);
+  if (!axis || (seg.arc && inPlus === inMinus)) {
+    ctx.skip("unsupported-host-geometry", undefined, undefined, seg);
+    return null;
+  }
+  if (inPlus === inMinus) return null;
+  const horiz = axis === "x";
+  // +1 when the inside lies toward larger coordinates across the wall, else -1.
+  const axisSign = Math.sign(horiz ? n.y : n.x) * (inPlus ? 1 : -1);
   const line = horiz ? d.at.y : d.at.x;
   const face = line + axisSign * half;
   const lo = Math.min(face, face + axisSign * depth);
@@ -1968,8 +1996,8 @@ function exitBlocker(
   const need = Math.min(d.width, DOORWAY_WIDTH_MM);
   if (stretch >= need) return unread ? undefined : null;
   // The sibling's landing, on the inside: a piece in it is `W_DOORWAY_BLOCKED`'s.
-  const own = doorLandingRect(d, ctx.rules.doorwayLandingMm)!;
-  const i = inStrip.find((k) => !rectsOverlap(own, rects[k]!));
+  const own = doorLandingRect(d, ctx.rules.doorwayLandingMm);
+  const i = inStrip.find((k) => !own || !rectsOverlap(own, rects[k]!));
   return i === undefined ? null : { i, stretch, need, column: stretch < block.stretch, unread };
 }
 

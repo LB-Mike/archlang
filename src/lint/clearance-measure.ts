@@ -24,6 +24,7 @@ import {
   type ClearWorld,
   clearStrips,
   stripOn,
+  stripRect,
   type DeclaredWorld,
   clipToRect,
   type Strip,
@@ -33,13 +34,13 @@ import type { WallSegment } from "../geometry.js";
 import { type Arc, arcContainsRay, distPointToArc } from "../geometry/arc.js";
 import { costedOverlapIndex } from "../geometry/grid-index.js";
 import { type BBox, rectsOverlap } from "../geometry/rect.js";
-import { doorLandingRect } from "../geometry/door-rects.js";
+import { doorLandingRect, spanAxis } from "../geometry/door-rects.js";
 import { pointInRoomBox } from "../analyze.js";
 import { rectOf } from "../analyze/size-rect.js";
 import type { RColumn, RDoor, RFurniture, ROpening, RRoom, RStair, RWindow } from "../ir.js";
 import { type RVertical, verticalRect } from "../vertical.js";
 import type { LintContext } from "./context.js";
-import { approachGapMm, shortfall, WALL_COLLISION_SLACK_MM } from "./measure.js";
+import { approachGapMm, distPointToRect, shortfall, WALL_COLLISION_SLACK_MM } from "./measure.js";
 import { pairReads } from "./pair-steps.js";
 import { behindCloset, storedBehind } from "./reach-in-closet.js";
 import { approachColumns } from "./standing-columns.js";
@@ -59,9 +60,8 @@ export interface ApproachBlock {
 
 /** The clear depth a footprint leaves in the approach of `d`, whose landing is `depth` deep. */
 function gapInto(d: RDoor | ROpening, depth: number): (r: BBox) => number {
-  // The host is orthogonal (a landing exists at all only then — see `doorLandingRect`), so the
-  // approach runs across the wall on one axis, measured from the face on the blocker's side.
-  const horiz = d.host!.a.y === d.host!.b.y;
+  // Measure across the same landing, from the face on the blocker's side.
+  const horiz = spanAxis(d, depth) === "x";
   const half = d.host!.thickness / 2;
   return (r) =>
     horiz ? approachGapMm(d.at.y, half, r.y, r.y + r.h, depth) : approachGapMm(d.at.x, half, r.x, r.x + r.w, depth);
@@ -110,9 +110,8 @@ export function blockedApproach(
   const depth = rules.doorwayLandingMm;
   const landing = doorLandingRect(d, depth);
   if (!landing) {
-    // No host (`W_DOOR_OFF_WALL`'s or `W_OPENING_OFF_WALL`'s report), or an angled or curved
-    // host: not measured.
-    if (d.host && !raised) skip("unsupported-host-geometry");
+    // No host, or the wall at this opening runs too far off either axis.
+    if (d.host && !raised) skip("unsupported-host-geometry", undefined, undefined, d.host);
     return null;
   }
   const gapOf = gapInto(d, depth);
@@ -319,7 +318,7 @@ export function wcWorld(furniture: readonly RFurniture[], src: WcWorldSource, pa
 export function curvedNear(wallSegs: readonly WallSegment[], strips: readonly Strip[]): boolean {
   const arcs = wallSegs.filter((s) => s.arc);
   if (arcs.length === 0) return false;
-  const boxes = strips.map(stripBox);
+  const boxes = strips.map(stripRect);
   return arcs.some((s) => boxes.some((b) => rectToArc(b, s.arc!) < s.thickness / 2));
 }
 
@@ -334,7 +333,11 @@ export function rectToArc(r: BBox, arc: Arc): number {
   const inRect = (p: Point): boolean => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
   if (inRect(arc.a) || inRect(arc.b)) return 0;
   const corners: Point[] = rectRing(r);
-  let best = Math.min(minOf(corners.map((p) => distPointToArc(p, arc))), distToRect(arc.a, r), distToRect(arc.b, r));
+  let best = Math.min(
+    minOf(corners.map((p) => distPointToArc(p, arc))),
+    distPointToRect(arc.a, r),
+    distPointToRect(arc.b, r),
+  );
   const { center: c, r: R } = arc;
   for (let i = 0; i < 4; i++) {
     const p = corners[i]!;
@@ -361,22 +364,6 @@ export function rectToArc(r: BBox, arc: Arc): number {
     }
   }
   return best;
-}
-
-/** Distance from a point to a closed axis-aligned rectangle (0 inside). */
-function distToRect(p: Point, r: BBox): number {
-  const nx = Math.min(Math.max(p.x, r.x), r.x + r.w);
-  const ny = Math.min(Math.max(p.y, r.y), r.y + r.h);
-  return Math.hypot(p.x - nx, p.y - ny);
-}
-
-/** A strip as a plan rectangle. */
-function stripBox(s: Strip): BBox {
-  const a = s.face;
-  const b = s.face + s.depth * (s.u.x !== 0 ? s.u.x : s.u.y);
-  const n0 = Math.min(a, b);
-  const n1 = Math.max(a, b);
-  return s.u.x !== 0 ? { x: n0, y: s.lo, w: n1 - n0, h: s.hi - s.lo } : { x: s.lo, y: n0, w: s.hi - s.lo, h: n1 - n0 };
 }
 
 /** One side of a WC as measured: its strip and what stands in it (`by: null`: nothing within). */

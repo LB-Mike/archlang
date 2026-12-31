@@ -76,6 +76,7 @@ import { markNativeEvaluator } from "./evaluator.js";
 import type { ResolveCtx, Registry } from "./registry.js";
 import { BUILTIN_REGISTRY } from "./registry.js";
 import type { indexedRooms, StoreyRooms } from "./keep-naming.js";
+import type { PositionAdvice } from "./attach-pos-fix.js";
 import type { KeepMeasures } from "./keep-measure.js";
 import type { PluginChecks } from "./plugin-shape-check.js";
 import type { World } from "./world.js";
@@ -128,6 +129,7 @@ import type { KeepNode } from "./ast.js";
 import { keepFormText } from "./statement-print-placed.js";
 import type {
   RInstance,
+  RRoofWindow,
   RWall,
   RRoom,
   ROutdoor,
@@ -159,7 +161,9 @@ import {
   lotLineOffIr,
   openingTagsOfIr,
   expectedWarnings,
+  uncheckedRoofWindows,
   zoneFillHints,
+  furnitureNames,
   prefixedElements,
   stepsSpent,
   storeysOfIr,
@@ -211,6 +215,8 @@ import {
   markPlacement,
   afterDemolition,
   demolishedHostDiagnostic,
+  doorRuns,
+  needsDoorRun,
   hostWallOf,
   refusedRoom,
   registerOpenings,
@@ -241,6 +247,7 @@ export type {
   WindowCorner,
   RWindow,
   ROpening,
+  RClearAllow,
   RFurniture,
   RDim,
   RColumn,
@@ -305,7 +312,7 @@ export function clearResolveCache(): void {
  * shared by every storey (a building is issued on ONE paper at ONE scale, so auto-fit
  * cannot be allowed to pick a finer scale for the smaller floor).
  */
-interface ResolveExtras {
+interface ResolveExtras extends PositionAdvice {
   /** The reader of the site keeps and of each storey's terrain ({@link resolveAllWith}). */
   siteReader?: SiteKeepReader;
   /**
@@ -426,32 +433,37 @@ export function resolveWith(
   ast: PlanNode,
   registry: Registry = BUILTIN_REGISTRY,
   world: World = NULL_WORLD,
+  attachPosFix?: PositionAdvice["attachPosFix"],
   keeps?: KeepMeasures,
   checks?: PluginChecks,
 ): { ir: ResolvedPlan; diagnostics: Diagnostic[] } {
   // The single-storey path returns the memoized result OBJECT itself (not a copy) — the
   // stage-memo contract is identity, not just equality (`test/stage-cache.test.ts`).
-  if (levelBlocks(ast).length === 0) return resolveCached(ast, registry, world, siteExtras(site, keeps, checks));
-  const { ir, diagnostics } = resolveAllWith(site, ast, registry, world, keeps, checks);
+  if (levelBlocks(ast).length === 0)
+    return resolveCached(ast, registry, world, siteExtras(site, attachPosFix, keeps, checks));
+  const { ir, diagnostics } = resolveAllWith(site, ast, registry, world, attachPosFix, keeps, checks);
   return { ir, diagnostics };
 }
 
 /** The extras of a single-storey plan's one resolution: the site keeps' reader, the other keeps' measures and the plugin checks, where handed in. */
 export const siteExtras = (
   site: SiteKeepReader | undefined,
+  attachPosFix?: PositionAdvice["attachPosFix"],
   keeps?: KeepMeasures,
   checks?: PluginChecks,
 ): ResolveExtras | undefined =>
-  site || keeps || checks
+  site || attachPosFix || keeps || checks
     ? {
+        attachPosFix,
         ...(site ? { siteReader: site } : {}),
         ...(keeps ? { keepMeasures: keeps } : {}),
         ...(checks ? { pluginChecks: checks } : {}),
       }
     : undefined;
 
-/** What a resolution handed no {@link KeepMeasures} adds to its memo key: its keeps are not measured. */
-const unmeasuredKey = (keeps: KeepMeasures | undefined): string => (keeps ? "" : "|k0");
+/** A preview can lack measures or position advice. Neither result can answer an editor. */
+const servicesKey = (keeps: KeepMeasures | undefined, move: PositionAdvice["attachPosFix"]) =>
+  (keeps ? "" : "|k0") + (move ? "" : "|no-edits");
 
 /**
  * Resolve a plan, honouring `level` blocks: one {@link ResolvedPlan} per storey.
@@ -476,6 +488,8 @@ const unmeasuredKey = (keeps: KeepMeasures | undefined): string => (keeps ? "" :
  * for a plan whose site keeps or terrain were read (`memoisedBySiteKeeps`). Without it the playground
  * draws a provisional preview and flags any unchecked terrain.
  *
+ * `attachPosFix` searches for a legal position after a rejected attachment. The read-only
+ * embed omits this advisory work, so the memo keys distinguish it at both levels.
  * `keeps` is `KEEP_MEASURES` (`src/keep-measure.ts`), what measures every other keep, handed in for the same
  * reason: with none, each keep's row says it was not measured, and the memo's key says so too.
  *
@@ -487,20 +501,45 @@ export function resolveAllWith(
   ast: PlanNode,
   registry: Registry = BUILTIN_REGISTRY,
   world: World = NULL_WORLD,
+  attachPosFix?: PositionAdvice["attachPosFix"],
   keeps?: KeepMeasures,
   checks?: PluginChecks,
 ): PlanResolution {
   const blocks = levelBlocks(ast);
   if (blocks.length === 0) {
-    const { ir, diagnostics } = resolveCached(ast, registry, world, siteExtras(site, keeps, checks));
+    const { ir, diagnostics } = resolveCached(ast, registry, world, siteExtras(site, attachPosFix, keeps, checks));
     return { ir, diagnostics, levels: [] };
   }
-  const key = `${idToken(ast)}:${idToken(registry)}:${idToken(world)}${unmeasuredKey(keeps)}`;
+  const key = `${idToken(ast)}:${idToken(registry)}:${idToken(world)}${servicesKey(keeps, attachPosFix)}`;
   return memoisedBySiteKeeps(levelsCache, RESOLVE_CACHE_MAX, key, site, () =>
     twoReadings((before) =>
       before !== undefined
-        ? resolveLevelsImpl(site, ast, blocks, registry, world, resolveImpl, makeLevelPlan, before, keeps, checks)
-        : resolveLevelsImpl(site, ast, blocks, registry, world, resolveCached, levelPlanFor, 0, keeps, checks),
+        ? resolveLevelsImpl(
+            site,
+            ast,
+            blocks,
+            registry,
+            world,
+            resolveImpl,
+            makeLevelPlan,
+            before,
+            attachPosFix,
+            keeps,
+            checks,
+          )
+        : resolveLevelsImpl(
+            site,
+            ast,
+            blocks,
+            registry,
+            world,
+            resolveCached,
+            levelPlanFor,
+            0,
+            attachPosFix,
+            keeps,
+            checks,
+          ),
     ),
   );
 }
@@ -629,6 +668,7 @@ export function resolveLevelsImpl(
   storeyPlan = levelPlanFor,
   /** The steps already spent on this plan ({@link twoReadings}). */
   stepsBefore = 0,
+  attachPosFix?: PositionAdvice["attachPosFix"],
   keepMeasures?: KeepMeasures,
   pluginChecks?: PluginChecks,
 ): PlanResolution {
@@ -670,6 +710,7 @@ export function resolveLevelsImpl(
         stepsBefore: probeSteps,
         adviceBefore: probeAdvice,
         probe: true,
+        attachPosFix,
         ...(keepMeasures ? { keepMeasures } : {}),
         ...(pluginChecks ? { pluginChecks } : {}),
         ...keepsBeforeOf(probeKeeps),
@@ -769,12 +810,15 @@ export function resolveLevelsImpl(
   let terrainSound = false;
   // A report about a root keep is the plan's, not the storey's that happened to expand it.
   const inRootKeep = (d: Diagnostic): boolean =>
-    d.span !== undefined && rootKeepSpans.some((sp) => d.span!.start >= sp.start && d.span!.end <= sp.end);
+    d.file === undefined &&
+    d.span !== undefined &&
+    rootKeepSpans.some((sp) => d.span!.start >= sp.start && d.span!.end <= sp.end);
   const levels: ResolvedLevel[] = blocks.map((b, i) => {
     if (stopped) return unresolvedLevel(ast, b, stampOf(b), registry);
     const extras: ResolveExtras = {
       level: stampOf(b),
       storeyCount: blocks.length,
+      attachPosFix,
       ...(keepMeasures ? { keepMeasures } : {}),
       ...(pluginChecks ? { pluginChecks } : {}),
       ...(sheet ? { sheet, openingTags: extents[i]!.tagsAt(sheet.denom) } : {}),
@@ -1204,8 +1248,8 @@ function resolveCached(
   extras?: ResolveExtras,
 ): { ir: ResolvedPlan; diagnostics: Diagnostic[] } {
   // Extras that hold what is handed in alone are a plain plan's: its key is the one it has with none.
-  const { siteReader, keepMeasures, pluginChecks: _checks, ...rest } = extras ?? {};
-  const key = `${idToken(ast)}:${idToken(registry)}:${idToken(world)}:${extrasKey(Object.keys(rest).length > 0 ? rest : undefined)}${unmeasuredKey(keepMeasures)}`;
+  const { siteReader, attachPosFix, keepMeasures, pluginChecks: _checks, ...rest } = extras ?? {};
+  const key = `${idToken(ast)}:${idToken(registry)}:${idToken(world)}:${extrasKey(Object.keys(rest).length > 0 ? rest : undefined)}${servicesKey(keepMeasures, attachPosFix)}`;
   return memoisedBySiteKeeps(resolveCache, RESOLVE_CACHE_MAX, key, siteReader, () => {
     // A storey is read again with its building (`resolveAllWith`), never alone.
     if (extras?.level) return resolveImpl(ast, registry, world, extras);
@@ -1431,7 +1475,13 @@ function resolveBody(
   //    rather than `wall_1` / `wall_4`). Ids inside a group stay unprefixed until the
   //    group is transformed, which is what lets an intra-instance reference (`door on
   //    perimeter`) resolve against the instance's own namespace.
-  for (const grp of groups) assignIds(grp.entries, registry, diagnostics);
+  let seeded = false;
+  let rootNames: ReturnType<typeof assignIds>["names"];
+  for (const grp of groups) {
+    const { names, seeds } = assignIds(grp.entries, registry, diagnostics);
+    if (seeds) seeded = true;
+    if (!grp.frame) rootNames = names;
+  }
 
   // 3. Resolve each group — rooms and their relational placement first, then the frozen
   //    datum table, then walls, then the openings that host against them and the rest in
@@ -1466,6 +1516,8 @@ function resolveBody(
   const ownerOf = new Map<Diagnostic, Entry>();
   /** The entry a resolved element (local, or carried into plan coordinates) came from. */
   const entryOf = new Map<ResolvedElement, Entry>();
+  let survey: ReturnType<SiteKeepReader["wallSurvey"]> | undefined;
+  const enclosures = seeded ? terrainReader(extras.siteReader)?.wallRooms(entries, entryOf, diagnostics) : undefined;
   const pushDiag = (d: Diagnostic, bodyFile?: string | null): Diagnostic => {
     chargeSteps(DIAGNOSTIC_STEPS);
     const e = activeEntry;
@@ -1517,7 +1569,7 @@ function resolveBody(
     // keeps the map empty and pays one size test.
     if (v.t === "num" && v.d !== undefined) dimsRead.set(e, v.d);
     else if (dimsRead.size > 0) dimsRead.delete(e);
-    return asNum(v, evalDiag, exprSpan(e));
+    return asNum(v, evalDiag, e);
   });
   /** A coordinate is a length: the square and dimension checks, for every point but a wall's
    *  (which reports its own, against the snapped point). */
@@ -1552,6 +1604,11 @@ function resolveBody(
   let wallGrid: WallGrid | null = null;
   let hiKey = "";
   let hiVal: { host: WallSegment | null; onWall: boolean } | null = null;
+  const clearWallGrid = (): void => {
+    wallGrid = null;
+    hiKey = "";
+    hiVal = null;
+  };
 
   // ---- the vertical datum ------------------------------------------------
   // This storey's floor-to-floor height, resolved BEFORE any element so every wall can
@@ -1612,12 +1669,20 @@ function resolveBody(
     rooms: ReadonlySet<string>;
     overlaps?: ReadonlySet<string> | undefined;
   }[] = [];
+  // As `stampProvenance` does: a fix names the module its spans are measured in.
+  const publishFixes = (d: Diagnostic, got: Pick<Diagnostic, "fixes"> | undefined) => {
+    if (got?.fixes) d.fixes = got.fixes.map((x) => ({ ...x, ...(d.file === undefined ? {} : { file: d.file }) }));
+  };
+  /** At most one final check per charged diagnostic, once parent openings are known. */
+  const afterHosting: (() => void)[] = [];
   /** The reports of the group resolving now whose fix or hint waits for its openings (RM9.564,
    *  `ResolveCtx.diagWithOpenings`): answered, and emptied, after the group's passes. */
   let openingFixes: { d: Diagnostic; answer: Parameters<NonNullable<ResolveCtx["diagWithOpenings"]>>[1] }[] = [];
   /** How many of this storey's elements each statement draws: built when a fix first asks. */
   let drawnBy: Map<Entry["node"], number> | undefined;
-  const ctx: ResolveCtx = {
+  const ctx: ResolveCtx & PositionAdvice = {
+    attachPosFix: extras.attachPosFix,
+    measureOpening: extras.keepMeasures?.measureOpening,
     grid: g,
     snap,
     snapPt,
@@ -1642,6 +1707,9 @@ function resolveBody(
     },
     isOnWall: (at, ref) => hostInfo(at, ref).onWall,
     sameFile: (file) => file === activeEntry?.file,
+    get file() {
+      return activeEntry?.file;
+    },
     sharedStatement: () => {
       const node = activeEntry?.node;
       if (!node) return false;
@@ -1658,6 +1726,10 @@ function resolveBody(
     rootDiag: evalDiag,
     diagWithOpenings: (d, answer) => {
       openingFixes.push({ d: pushDiag(d), answer });
+    },
+    diagAfterHosting: (d, answer) => {
+      const out = pushDiag(d);
+      afterHosting.push(() => publishFixes(out, answer()));
     },
     derivationRefused: (d, rooms, overlaps) => {
       if (d.code === undefined || d.span === undefined) return;
@@ -1687,9 +1759,6 @@ function resolveBody(
    *  walls (a host by position, a back, a face, a ring) read what that made, and goes with it.
    *  Never set on a plan without one. `error` wins over `refusal`. */
   let wallsShort: "error" | "refusal" | undefined;
-  const shortenWalls = (by: "error" | "refusal"): void => {
-    if (wallsShort !== "error") wallsShort = by;
-  };
   const readShortWalls = (): void => {
     poisonHits++; // error value: passed on (the wall's own report)
     if (wallsShort === "refusal") refusalHits++;
@@ -1765,7 +1834,7 @@ function resolveBody(
    * also an element id inside an instance the group sees is refused. That id set is built
    * the first time a datum is read in the group, charged one step per element first.
    */
-  const datumOpts = (grp: ResolveGroup): TableReaderOpts => {
+  const datumOpts = (grp: ResolveGroup, carried: boolean): TableReaderOpts => {
     const north = ast.north;
     const compassWhy = grp.frame
       ? placedCompassWhy(grp.frame.component)
@@ -1780,6 +1849,8 @@ function resolveBody(
       instanceIds: () => {
         if (ids) return ids;
         const base = grp.frame?.prefix;
+        // The extra placement table pays for the prefix checks and each qualified name.
+        if (carried) chargeSteps((4 + (base?.length ?? 0)) * groups.length);
         const seen = groups.filter(
           (d) => d.frame !== undefined && d !== grp && (base === undefined || d.frame.prefix.startsWith(`${base}.`)),
         );
@@ -1789,7 +1860,10 @@ function resolveBody(
         ids = new Set<string>();
         for (const d of seen) {
           const rel = base === undefined ? d.frame!.prefix : d.frame!.prefix.slice(base.length + 1);
-          for (const e of d.entries) ids.add(`${rel}.${e.id}`);
+          for (const e of d.entries) {
+            if (carried) chargeSteps(rel.length + 1 + e.id.length);
+            ids.add(`${rel}.${e.id}`);
+          }
         }
         return ids;
       },
@@ -1882,9 +1956,7 @@ function resolveBody(
       toCome = { ...toCome, named };
       return toCome;
     };
-    wallGrid = null;
-    hiKey = "";
-    hiVal = null;
+    clearWallGrid();
     const order = registry.order;
     const byKind: Diagnostic[][] = order.map(() => []);
     const placement: Diagnostic[] = [];
@@ -1892,7 +1964,14 @@ function resolveBody(
      *  registry order leaves it (the statement a later crossing is reported at). */
     const lastOf: (Entry | undefined)[] = order.map(() => undefined);
     const sink = diagSink;
-    const resolveKind = (i: number): void => {
+    let hasFace = false;
+    const pending = enclosures?.group(grp, grpRooms, placement);
+    const shortenWalls = (by: "error" | "refusal"): void => {
+      if (wallsShort !== "error") wallsShort = by;
+      // Only this group's local selection depends on its missing wall.
+      pending?.cancel();
+    };
+    const resolveKind = (i: number, late?: Entry[]): void => {
       const def = order[i]!;
       const validate = plugins?.forKind(
         def,
@@ -1900,7 +1979,7 @@ function resolveBody(
         () => ctx.group!(),
       );
       diagSink = byKind[i]!;
-      for (const e of grp.entries) {
+      for (const e of late ?? grp.entries) {
         if (e.node.kind !== def.kind) continue;
         lastOf[i] = e;
         activeEnv = e.env;
@@ -1908,11 +1987,38 @@ function resolveBody(
         stepSite(e.node.span, e.file, e.frame);
         ctx.id = e.id;
         ctx.defaults = e.defaults;
+        const face = e.node.kind === "wall" && e.node.face;
+        if (face && plugins?.refuseFace(e, face.span)) {
+          refusedWalls.add(e.id);
+          shortenWalls("refusal");
+          continue;
+        }
         const hits = poisonHits;
         const refusals0 = refusalHits;
         /** What this statement read of the error value came only from a refused plugin result. */
         const byRefusal = (): boolean => poisonHits - hits === refusalHits - refusals0;
-        let r = def.resolve(e.node, ctx);
+        let r: ResolvedElement | undefined;
+        if (!late && e.node.kind === "room" && e.node.seed) {
+          if (pending) {
+            pending.read(e, ctx);
+            if (poisonHits !== hits) e.poisoned = true;
+            continue;
+          }
+          pushDiag({
+            code: "E_ROOM_WALL_SHAPE",
+            severity: "error",
+            span: e.node.seed.span,
+            message: "Room measurement unavailable. Reload the plan.",
+          });
+        } else r = late ? pending!.room(e, ctx) : def.resolve(e.node, ctx);
+        if (!r) {
+          dropped.add(e);
+          refusedIds.set(planId(e), "room");
+          const gone = refusedRoom(e.id, e.node, roomsOfRefusal);
+          grpRooms.push(gone);
+          refusedRooms.push(gone);
+          continue;
+        }
         if (validate) {
           const checked = validate(r, e, byRefusal);
           if ("refused" in checked) {
@@ -1973,6 +2079,7 @@ function resolveBody(
           if (byRefusal()) roomsOfRefusal.add(r);
         }
         if (r.kind === "wall") {
+          if (face && !e.poisoned) hasFace = true;
           r._idAuthored = e.idAuthored === true;
           // A pairwise wall the rooms refused (ADR 0028 §4) has no points: no body to draw or
           // host. Its id is recorded, so a reference to it names the refusal.
@@ -2003,12 +2110,21 @@ function resolveBody(
           stampDerived(def, r, e);
           const kids = yieldedWalls(def, r);
           for (const w of kids) grpWalls.push(w);
-          if (kids.length > 0) {
-            wallGrid = null;
-            hiKey = "";
-            hiVal = null;
-          }
+          if (kids.length > 0) clearWallGrid();
         }
+      }
+      if (i === wallKind && hasFace) {
+        // Measure rooms, derive walls and host openings on the converted axes.
+        survey ??= terrainReader(extras.siteReader)?.wallSurvey(g, entryOf, diagnostics, ownerOf);
+        if (survey) survey.convert(grp.entries, pending?.cancel);
+        else
+          pushDiag({
+            severity: "error",
+            code: "E_WALL_FACE",
+            message: "Wall face geometry did not load. Reload the page.",
+            span: activeEntry?.node.span,
+          });
+        clearWallGrid();
       }
     };
     const roomKind = order.findIndex((d) => d.kind === "room");
@@ -2112,8 +2228,7 @@ function resolveBody(
         const got = answer(standing, grp.frame !== undefined);
         if (!got) continue;
         if (got.hints) d.hints = got.hints;
-        // As `stampProvenance` does: a fix names the module its spans are measured in.
-        if (got.fixes) d.fixes = got.fixes.map((x) => ({ ...x, ...(d.file === undefined ? {} : { file: d.file }) }));
+        publishFixes(d, got);
         if (got.stands) standing.push(got.stands);
       }
     };
@@ -2126,15 +2241,16 @@ function resolveBody(
         for (const e of grp.entries) if (e.node.kind === def.kind && e.resolved) def.rewall(e.resolved, grpWalls);
       }
     };
-    let table: DatumTable;
+    let table!: DatumTable;
     try {
-      // The room pass reads no datum: the table it would read does not exist yet.
+      // Only a completed descendant's measured room can supply a room datum during placement.
       const axisScope = { axes: axes ?? [], instance: grp.frame !== undefined };
-      withDatumReader(beforeRoomsReader("rooms", axisScope), () => {
+      const before = beforeRoomsReader("rooms", axisScope);
+      withDatumReader(pending?.reader(before, freeze) ?? before, () => {
         if (roomKind >= 0) resolveKind(roomKind);
         activeEntry = undefined;
         placeRelational(
-          relational.rooms(),
+          pending ? pending.early(relational.rooms()) : relational.rooms(),
           snapPt,
           (d, room, note) => {
             const stamped = relational.stamp(d, room);
@@ -2165,46 +2281,62 @@ function resolveBody(
           }
         }
       }
-      const frozen = buildDatumTable(grpRooms, axes);
-      table = frozen;
-      const opts = datumOpts(grp);
-      const tabled = tableReader(frozen, opts);
-      // A datum of a room that read the error value (AF3) is the error value, read silently:
-      // that room's own report is the one report. Only a group that holds such a room wraps.
-      const gone = new Map<string, RRoom>();
-      for (const r of grpRooms) if (r._errorValue) gone.set(r.id, r);
-      const reader: typeof tabled =
-        gone.size === 0
-          ? tabled
-          : (name, span, onError) => {
-              const d = splitDatum(name);
-              const room = d === undefined ? undefined : gone.get(d.room);
-              if (room !== undefined) {
-                if (roomsOfRefusal.has(room)) refusalHits++;
-                // error value: passed on (the room's own report)
-                poisonHits++;
-                return POISON;
-              }
-              return tabled(name, span, onError);
-            };
-      // A relational opening reads the same table through the same reader (ADR 0028 §5).
-      ctx.datums = {
-        table: frozen,
-        compass: { aliases: opts.compassAliases, why: opts.compassWhy },
-        read: (name, span, reword) => {
-          let refused = false;
-          const v = reader(name, span, (d) => {
-            refused = true;
-            pushDiag(reword ? reword(d) : d);
-          });
-          // The error value (a dropped room's datum, AF3) is a refusal too, already reported.
-          return v === undefined ? undefined : refused || v === POISON ? null : v.t === "num" ? v.v : null;
-        },
-      };
-      // Every later statement reads the frozen table (ADR 0028 §2).
-      withDatumReader(reader, () => {
+      function freeze(rooms: RRoom[], publish = true) {
+        const frozen = buildDatumTable(rooms, publish ? axes : undefined);
+        const opts = datumOpts(grp, !publish);
+        const tabled = tableReader(frozen, opts);
+        // A datum of a room that read the error value (AF3) is the error value, read silently:
+        // that room's own report is the one report. Only a group that holds such a room wraps.
+        const gone = new Map<string, RRoom>();
+        for (const r of rooms) if (r._errorValue) gone.set(r.id, r);
+        const reader: typeof tabled =
+          gone.size === 0
+            ? tabled
+            : (name, span, onError) => {
+                const d = splitDatum(name);
+                const room = d === undefined ? undefined : gone.get(d.room);
+                if (room !== undefined) {
+                  if (roomsOfRefusal.has(room)) refusalHits++;
+                  // error value: passed on (the room's own report)
+                  poisonHits++;
+                  return POISON;
+                }
+                return tabled(name, span, onError);
+              };
+        // The placement reader propagates the same room errors without publishing a partial table.
+        if (!publish) return reader;
+        table = frozen;
+        // A relational opening reads the same table through the same reader (ADR 0028 §5).
+        ctx.datums = {
+          table: frozen,
+          compass: { aliases: opts.compassAliases, why: opts.compassWhy },
+          read: (name, span, reword) => {
+            let refused = false;
+            const v = reader(name, span, (d) => {
+              refused = true;
+              pushDiag(reword ? reword(d) : d);
+            });
+            // The error value (a dropped room's datum, AF3) is a refusal too, already reported.
+            return v === undefined ? undefined : refused || v === POISON ? null : v.t === "num" ? v.v : null;
+          },
+        };
+        return reader;
+      }
+      // Never expose deferred rooms to the walls. Resolve the room tail
+      // under the original room reader, before publishing the second table.
+      if (pending) {
+        ctx.rooms = pending.early(grpRooms);
+        withDatumReader(pending.reader(freeze(ctx.rooms)), () => {
+          if (wallKind >= 0) resolveKind(wallKind);
+        });
+        pending.measure(grpWalls, order[wallKind]);
+        ctx.rooms = grpRooms;
+        withDatumReader(before, () => resolveKind(roomKind, pending.own));
+        pending.restoreOrder();
+      }
+      withDatumReader(freeze(grpRooms), () => {
         for (const i of passes) {
-          resolveKind(i);
+          if (!pending || i !== wallKind) resolveKind(i);
           if (i === wallKind && derivers.length > 0) refuseReservedIds();
           if (i === derivers[derivers.length - 1]) rewall();
         }
@@ -2438,15 +2570,28 @@ function resolveBody(
   //    elements a statement derives (`ElementDef.yieldsElements`) follow it.
   const poisoned = new Set<ResolvedElement>();
   let expected: ExpectedWarning[] | undefined;
+  let oldWindow: RRoofWindow | undefined, standingWindow: RRoofWindow | undefined;
+  let oldRoofs = 0,
+    standingRoofs = 0;
+  const bind = doorRuns(walls);
   const resolvedElements = entries
     .filter((e) => !dropped.has(e))
     .flatMap((e) => {
       const el = e.resolved!;
+      if (el.kind === "door" && needsDoorRun(el)) el.host = bind(el.host);
       const def = registry.byKind.get(el.kind);
       if (e.node.expectation) {
         expected ??= [];
         expected.push({ element: el, prefix: e.node.expectation });
         prefixedElements.add(el);
+      }
+      if (el.kind === "roof_window" && el.roof) {
+        if (el.status === "demolish") oldWindow ??= el;
+        else standingWindow ??= el;
+      }
+      if (el.kind === "roof" && el.surfaces) {
+        if (el.status !== "new") oldRoofs++;
+        if (el.status !== "demolish") standingRoofs++;
       }
       const kids = def?.yieldsElements?.(el) ?? [];
       if (plugins && !plugins.children(def, el, e, kids, poisoned)) return [];
@@ -2539,7 +2684,7 @@ function resolveBody(
           // A wall named by id (an opening's host, `wall <id>`, a piece's back, a roof's ring).
           for (const w of [n.attach?.wall, n.wall, n.against?.wall]) if (typeof w === "string") own.push(w);
           let out = own.map((id) => (inst ? `${inst}.${id}` : id));
-          if (refusedIds.size > 0) out = plugins!.filterReads(e, out, own, listedStart, listed?.length ?? 0);
+          if (refusedIds.size > 0 && plugins) out = plugins.filterReads(e, out, own, listedStart, listed?.length ?? 0);
           const k = e.node.kind;
           const byRooms =
             ((k === "door" || k === "window" || k === "opening") &&
@@ -2636,6 +2781,21 @@ function resolveBody(
   //     two sets: neither is part of the other's solid. The standing ones come first, since a demolished end
   //     may meet one as it is drawn. A crossing of the step budget names a wall.
   const siteBeforeCorners = currentStepSite();
+  // Only now do we know which roofs meet, including across placed groups. The paper probe
+  // measures extents only. Mark even an unavailable geometry reader in both memo keys.
+  let uncheckedWindows = false;
+  const windowInRoof = (oldRoofs > 1 && oldWindow) || (standingRoofs > 1 && standingWindow);
+  if (windowInRoof && !extras.probe) {
+    elementSite(windowInRoof);
+    const reader = terrainReader(extras.siteReader);
+    if (!reader) uncheckedWindows = true;
+    else
+      reader.checkRoofWindows(elements, walls, (w, message) => {
+        activeEntry = entryOf.get(w);
+        pushDiag({ severity: "error", code: "E_ROOF_WINDOW_FACE", message, span: w.span });
+        activeEntry = undefined;
+      });
+  }
   for (const demolished of [false, true]) {
     const set = walls.filter((w) => (w.status === "demolish") === demolished);
     if (set.length > 0) elementSite(set[0]!);
@@ -2646,7 +2806,9 @@ function resolveBody(
     const beside = demolished ? walls.filter((w) => w.status !== "demolish") : [];
     const faces = wallEndFaces(set, { below, beside });
     for (const [i, w] of set.entries()) wallEndsOfPoints.set(w.points, faces?.[i] ?? null);
+    survey?.check(set);
   }
+  enclosures?.verify(walls, elements, diagnostics);
   stepSite(siteBeforeCorners?.span, siteBeforeCorners?.file, siteBeforeCorners?.frame);
 
   // 3c. Register openings: each hosted door/window stands on its wall's line and voids its solid.
@@ -2655,6 +2817,7 @@ function resolveBody(
     if (e) entryOf.set(to, e);
   });
   registerOpenings(elements, walls);
+  for (const publish of afterHosting) publish();
   // 3d. A demolished wall hosts nothing (B3a). An authored door, window or opening the hosting
   //     rule gave a demolished wall is re-hosted, for the analysis only, on a STANDING wall that
   //     hosts it at its point (the same rule over the standing walls: a coincident `status new`
@@ -2838,6 +3001,7 @@ function resolveBody(
     ...(!ast.paper && ast.scaleSpan ? { scaleSpan: ast.scaleSpan } : {}),
     ...(sheet ? { sheet } : {}),
     north: ast.north,
+    ...(ast.northSpan ? { northSpan: ast.northSpan } : {}),
     ...(ast.hide ? { hide: ast.hide } : {}),
     // Absent unless declared, so the IR of a plan with no `site` is byte-identical.
     ...(ast.site ? { site: ast.site } : {}),
@@ -2907,8 +3071,10 @@ function resolveBody(
   if (paper && "stampAreas" in paper && paper.stampAreas) stampAreasOf.set(ir, paper.stampAreas);
   if (paper?.openingTags) openingTagsOfIr.set(ir, paper.openingTags);
   datumTablesOfIr.set(ir, datumTables);
+  if (uncheckedWindows) uncheckedRoofWindows.add(ir);
   if (zoneFrame.hints.size) zoneFillHints.set(ir, zoneFrame.hints);
   if (expected) expectedWarnings.set(ir, expected);
+  if (rootNames) furnitureNames.set(ir, rootNames);
   scopeTrace()?.finish(ir, [...ir.elements, ...ir.walls], (e) => entryOf.get(e));
   if (grounds) groundOfIr.set(ir, grounds);
   if (stepsGrounds) stepsGroundOfIr.set(ir, stepsGrounds);
@@ -2949,6 +3115,7 @@ function resolveBody(
     const north = ast.north;
     let walls: WallScan | undefined;
     const common = {
+      grid: g,
       snap,
       scan: (read: (plan: ResolvedPlan) => WallScan) => (walls ??= read(ir)),
       ...(extras.level ? { level: extras.level.level } : {}),

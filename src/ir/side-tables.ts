@@ -14,6 +14,7 @@
 
 import type { NodeBase, Point, ZoneNode } from "../ast.js";
 import type { Span } from "../diagnostics.js";
+import type { Expr } from "../expr.js";
 import type { Standing } from "../host-spot.js";
 import type { CeilingFacts } from "../datum.js";
 import type { WallEnds } from "../geometry/band.js";
@@ -21,7 +22,12 @@ import type { DatumTable } from "../room-datums.js";
 import type { KeepRecord, KeepResult } from "../keep.js";
 import type { WallGround } from "../terrain.js";
 import type { PaperOpeningTags } from "../opening-schedule.js";
-import type { ResolvedElement, ResolvedPlan, ROutdoor, RWall } from "./types.js";
+import type { RClearAllow, ResolvedElement, ResolvedPlan, ROutdoor, RWall } from "./types.js";
+
+/** The playground could draw this storey before the roof junction reader loaded. */
+export const uncheckedRoofWindows = new WeakSet<ResolvedPlan>();
+/** Final storey coordinates and contributing wall ids, shared with dependency analysis. */
+export const wallRoomSource = new WeakMap<ResolvedElement, { point: Point; walls: string[] }>();
 
 /** Zone headers to explain when drawing, by written site and source file. */
 export const zoneFillHints = new WeakMap<ResolvedPlan, ReadonlyMap<ZoneNode, string | undefined>>();
@@ -34,6 +40,11 @@ export interface ExpectedWarning {
 export const expectedWarnings = new WeakMap<ResolvedPlan, readonly ExpectedWarning[]>();
 /** A whole-statement deletion would leave this element's prefix behind, even on a miss. */
 export const prefixedElements = new WeakSet<ResolvedElement>();
+/** Reuse the resolver's family index. Only a literal can be quoted as an edit in a hint. */
+export type ClearEntry = RClearAllow & { source?: Expr };
+export const clearByFamily = new WeakMap<readonly RClearAllow[], ReadonlyMap<string, ClearEntry>>();
+/** Root names in use, and the authored names checked after furniture (including derived children). */
+export const furnitureNames = new WeakMap<ResolvedPlan, { taken: ReadonlySet<string>; later: readonly string[] }>();
 
 /** Lint checks for an existing `expect` by object identity, even when the prefix did not match. */
 export function carryPrefix<T extends ResolvedElement>(from: T, copy: T): T {
@@ -78,6 +89,9 @@ export function thawed<T extends ResolvedElement>(el: T): T {
  * `rewall` may be. A list the resolver did not hand out has none, and a caller then reads no grid.
  */
 export const gridOfWalls = new WeakMap<readonly RWall[], number>();
+
+/** Perpendicular supports of a measured wall, in storey coordinates, for opt-in depends. */
+export const wallFaceSupports = new WeakMap<RWall, readonly RWall[]>();
 
 /** Lazily read descendant openings in the frame of the group being settled.
  * An exhausted advice budget returns undefined, never an empty wall. */

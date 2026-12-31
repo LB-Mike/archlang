@@ -10,7 +10,6 @@
  *
  * Read as a contract: these assertions are what an MCP host is entitled to see.
  */
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +17,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { canonicalJson } from "../src/canonical-json.js";
 import {
+  clearCache,
   compile as coreCompile,
   edit as coreEdit,
   ERROR_CATALOG,
@@ -34,6 +34,7 @@ import pkg from "../package.json" with { type: "json" };
 // @ts-expect-error plain repository example outside the TypeScript program
 import { startingPlan } from "../../../tools/editor-host/shared-wall.mjs";
 import { PLAYGROUND_LIBRARY_REFRESH, playgroundLibraryJson } from "../../../scripts/gen-mcp-playground-libs.js";
+import { runArch } from "../../../test/helpers/cli.js";
 import { PINNED_ZLIB } from "../../../test/helpers/zlib-bytes.js";
 import { loadPlanLinks } from "../src/server.js";
 import {
@@ -62,6 +63,14 @@ import {
   TWO_STOREY,
   withheldPositions,
 } from "./helpers.js";
+
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+
+// The CLI must parse its own input even if the preceding MCP call mutated a memoized tree.
+function runFreshCli(args: readonly string[]) {
+  clearCache();
+  return runArch(args, { cwd: REPO });
+}
 
 /**
  * `compile`'s png cases need the core's optional renderer, installed with it in this repo. When
@@ -134,7 +143,7 @@ describe("lint tool", () => {
     const first = (out.diagnostics as Array<Record<string, unknown>>)[0]!;
     expect(first.severity).toBe("warning");
     // diagnosticToJson's projection is the whole point of the shim's `toJson` —
-    // a host gets line/col, not a raw byte span it would have to resolve itself.
+    // a host gets line/col, not a raw UTF-16 span it would have to resolve itself.
     expect(typeof first.line).toBe("number");
     expect(typeof first.col).toBe("number");
   });
@@ -255,15 +264,18 @@ describe("suggest tool", () => {
     const out = await call(client, "suggest", { source: 'plan "Bad" { room at (0,0) size 0x0 }' });
     expect(out).toMatchObject({ ok: false, error_kind: "source", suggestions: [] });
     expect(codes(out)).toEqual(["E_ROOM_SIZE"]);
-    const example = /Example: (\{.*?\})\. /.exec(
-      (await client.listTools()).tools.find((t) => t.name === "suggest")?.description ?? "",
-    )?.[1];
+    const description = (await client.listTools()).tools.find((t) => t.name === "suggest")?.description ?? "";
+    expect(description).toContain("On a flat plan");
+    const example = /Example: (\{.*?\})\. /.exec(description)?.[1];
     expect(example, "suggest's description carries an example call").toBeDefined();
     const answer = await call(client, "suggest", JSON.parse(example as string));
     expect(answer.ok).toBe(true);
     // A walled room with no door: an entrance, ready to paste.
     const found = answer.suggestions as Array<{ code: string }>;
     expect(found.map((x) => x.code)).toContain("W_NO_ENTRANCE");
+    const { source } = JSON.parse(example as string) as { source: string };
+    const commented = await call(client, "suggest", { source: source + " # }" });
+    expect(commented.suggestions).toMatchObject([{ code: "W_NO_ENTRANCE", insertAt: source.lastIndexOf("}") }]);
   });
 
   it("returns an empty list for a plan with nothing to suggest", async () => {
@@ -707,11 +719,7 @@ describe("fix tool (bounded fixpoint)", () => {
     try {
       const file = join(dir, "plan.arch");
       writeFileSync(file, NIB_TWO_WAYS, "utf8");
-      const cli = spawnSync(
-        process.execPath,
-        ["--import", "tsx", join(REPO, "src", "cli.ts"), "fix", file, "--unsafe", "--dry-run", "--json"],
-        { cwd: REPO, encoding: "utf8" },
-      );
+      const cli = await runFreshCli(["fix", file, "--unsafe", "--dry-run", "--json"]);
       expect(cli.stdout, cli.stderr).not.toBe("");
       const arch = JSON.parse(cli.stdout) as Record<string, unknown>;
       // Both clear the error: the CLI exits 0 and both say `ok`.
@@ -812,11 +820,7 @@ describe("fix tool (bounded fixpoint)", () => {
     try {
       const file = join(dir, "plan.arch");
       writeFileSync(file, ALIAS, "utf8");
-      const cli = spawnSync(
-        process.execPath,
-        ["--import", "tsx", join(REPO, "src", "cli.ts"), "fix", file, "--dry-run", "--json"],
-        { cwd: REPO, encoding: "utf8" },
-      );
+      const cli = await runFreshCli(["fix", file, "--dry-run", "--json"]);
       expect(cli.stdout, cli.stderr).not.toBe("");
       const arch = JSON.parse(cli.stdout) as Record<string, unknown>;
       // The same fix, the same nothing-skipped, the same edited source.
@@ -844,11 +848,7 @@ describe("fix tool (bounded fixpoint)", () => {
     try {
       const file = join(dir, "plan.arch");
       writeFileSync(file, AMBIGUOUS, "utf8");
-      const cli = spawnSync(
-        process.execPath,
-        ["--import", "tsx", join(REPO, "src", "cli.ts"), "fix", file, "--dry-run", "--json"],
-        { cwd: REPO, encoding: "utf8" },
-      );
+      const cli = await runFreshCli(["fix", file, "--dry-run", "--json"]);
       expect(cli.stdout, cli.stderr).not.toBe("");
       // Compile's warnings and lint's alike, as the CLI lists them (RM9.126 (7); until then this tool
       // listed the compile diagnostics alone).
@@ -1147,11 +1147,7 @@ describe("compile tool", () => {
     try {
       const file = join(dir, "plan.arch");
       writeFileSync(file, LOFT, "utf8");
-      const cli = spawnSync(
-        process.execPath,
-        ["--import", "tsx", join(REPO, "src", "cli.ts"), "compile", file, "--overlay", "headroom", "-o", "-"],
-        { cwd: REPO, encoding: "utf8" },
-      );
+      const cli = await runFreshCli(["compile", file, "--overlay", "headroom", "-o", "-"]);
       expect(cli.status, cli.stderr).toBe(0);
       expect(lines.output).toBe(cli.stdout);
     } finally {
@@ -1178,11 +1174,7 @@ describe("compile tool", () => {
     try {
       const file = join(dir, "plan.arch");
       writeFileSync(file, LOFT, "utf8");
-      const cli = spawnSync(
-        process.execPath,
-        ["--import", "tsx", join(REPO, "src", "cli.ts"), "compile", file, "--overlay", "woflv", "-o", "-"],
-        { cwd: REPO, encoding: "utf8" },
-      );
+      const cli = await runFreshCli(["compile", file, "--overlay", "woflv", "-o", "-"]);
       expect(cli.status, cli.stderr).toBe(0);
       expect(table.output).toBe(cli.stdout);
     } finally {
@@ -1214,11 +1206,7 @@ describe("compile tool", () => {
     try {
       const file = join(dir, "plan.arch");
       writeFileSync(file, LOFT, "utf8");
-      const cli = spawnSync(
-        process.execPath,
-        ["--import", "tsx", join(REPO, "src", "cli.ts"), "compile", file, "--overlay", "headroom,woflv", "-o", "-"],
-        { cwd: REPO, encoding: "utf8" },
-      );
+      const cli = await runFreshCli(["compile", file, "--overlay", "headroom,woflv", "-o", "-"]);
       expect(cli.status, cli.stderr).toBe(0);
       expect(both.output).toBe(cli.stdout);
     } finally {
@@ -1724,8 +1712,7 @@ describe("link tool", () => {
     const broken = await loadPlanLinks(() => Promise.reject(lost));
     expect(broken).toEqual({
       ok: false,
-      error:
-        "link could not load @chanmeng666/archlang/link; the core install looks incomplete, reinstall it (Cannot find module '/x/node_modules/@chanmeng666/archlang/dist/cli/link.js')",
+      error: "link could not load @chanmeng666/archlang/link; the core install looks incomplete, reinstall it",
     });
     // Any other failure is a bug, and is not dressed up as a version problem.
     await expect(loadPlanLinks(() => Promise.reject(new Error("boom")))).rejects.toThrow("boom");
@@ -1737,8 +1724,6 @@ describe("link tool", () => {
 // ---------------------------------------------------------------------------
 // source_hash (card CR5)
 // ---------------------------------------------------------------------------
-
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 describe("source_hash", () => {
   it("every tool that takes `source` returns it, appended last, on success and on refusal", async () => {
@@ -1800,11 +1785,7 @@ describe("source_hash", () => {
         // `output_hash`, the value to pass to `--expected-hash` next.
         const file = join(dir, `${name}.arch`);
         writeFileSync(file, out.source as string, "utf8");
-        const cli = spawnSync(
-          process.execPath,
-          ["--import", "tsx", join(REPO, "src", "cli.ts"), "fmt", file, "--json"],
-          { cwd: REPO, encoding: "utf8" },
-        );
+        const cli = await runFreshCli(["fmt", file, "--json"]);
         expect(cli.status, cli.stderr).toBe(0);
         expect(JSON.parse(cli.stdout).source_hash, name).toBe(out.output_hash);
       }
@@ -1882,11 +1863,7 @@ describe("source_hash", () => {
       for (const [name, bytes] of Object.entries(variants)) {
         const file = join(dir, `${name}.arch`);
         writeFileSync(file, bytes);
-        const cli = spawnSync(
-          process.execPath,
-          ["--import", "tsx", join(REPO, "src", "cli.ts"), "fmt", file, "--json"],
-          { cwd: REPO, encoding: "utf8" },
-        );
+        const cli = await runFreshCli(["fmt", file, "--json"]);
         // `fmt --json` reports `source_hash` for any file (EH1.18's parity contract, kept by AF6).
         // The BOM variant parses too: the lexer reads past a leading U+FEFF (RM9.168).
         const j = JSON.parse(cli.stdout) as { ok: boolean; parsed: boolean; source_hash: string };
@@ -1967,19 +1944,15 @@ describe("impact tool (AF25)", () => {
 `;
 
   /** `archlang impact <file> …args --json` on `source`, `against` written beside it. */
-  function cliImpact(source: string, args: string[], against?: string): { status: number | null; out: unknown } {
+  async function cliImpact(source: string, args: string[], against?: string) {
     const dir = mkdtempSync(join(tmpdir(), "mcp-impact-"));
     try {
       const file = join(dir, "plan.arch");
       writeFileSync(file, source, "utf8");
       if (against !== undefined) writeFileSync(join(dir, "old.arch"), against, "utf8");
       const extra = against !== undefined ? ["--against", join(dir, "old.arch")] : [];
-      const cli = spawnSync(
-        process.execPath,
-        ["--import", "tsx", join(REPO, "src", "cli.ts"), "impact", file, ...extra, ...args, "--json"],
-        { cwd: REPO, encoding: "utf8" },
-      );
-      return { status: cli.status, out: JSON.parse(cli.stdout) };
+      const cli = await runFreshCli(["impact", file, ...extra, ...args, "--json"]);
+      return { status: cli.status, out: JSON.parse(cli.stdout) as unknown };
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1993,7 +1966,7 @@ describe("impact tool (AF25)", () => {
 
   it("`set` returns the CLI's report: lets, what moved and why, areas, totals, and the lock verdict", async () => {
     const out = await call(await connect(), "impact", { source: WIDE, set: "W=4500", lock: ["d1", "r1"] });
-    const cli = cliImpact(WIDE, ["--set", "W=4500", "--lock", "d1,r1"]);
+    const cli = await cliImpact(WIDE, ["--set", "W=4500", "--lock", "d1,r1"]);
     expect(cli.status).toBe(2); // the CLI's gate: a locked element changed
     expect(asCli(out)).toEqual(cli.out);
     expect(out).toMatchObject({ ok: false, set: { name: "W", before: "4000", after: "4500" } });
@@ -2009,7 +1982,7 @@ describe("impact tool (AF25)", () => {
     const client = await connect();
     const edited = TWO_ROOMS.replace('size 3000x4000 label "Bedroom"', 'size 3000x4500 label "Bedroom"');
     const out = await call(client, "impact", { source: edited, against: TWO_ROOMS });
-    expect(asCli(out)).toEqual(cliImpact(edited, [], TWO_ROOMS).out);
+    expect(asCli(out)).toEqual((await cliImpact(edited, [], TWO_ROOMS)).out);
     expect((out.changed as Array<{ id?: string }>).map((c) => c.id)).toContain("b");
     const same = await call(client, "impact", { source: TWO_ROOMS, against: TWO_ROOMS });
     expect(same).toMatchObject({ ok: true, lets: [], changed: [], held: [] });
@@ -2043,7 +2016,7 @@ describe("impact tool (AF25)", () => {
     const before = await call(client, "impact", { source: WIDE, against: broken });
     expect(before).toMatchObject({ ok: false, error_kind: "source", argument: "against" });
     expect(codes(before)).toContain("E_PARSE");
-    expect(asCli(before)).toEqual(cliImpact(WIDE, [], broken).out);
+    expect(asCli(before)).toEqual((await cliImpact(WIDE, [], broken)).out);
     const after = await call(client, "impact", { source: broken, against: WIDE });
     expect(after).toMatchObject({ ok: false, error_kind: "source", argument: "source" });
     const setBroken = await call(client, "impact", { source: broken, set: "W=1" });
@@ -2057,7 +2030,7 @@ describe("impact tool (AF25)", () => {
     const broke = (out.diagnostics as { broke: Array<{ code: string }> }).broke.map((d) => d.code);
     expect(broke).toContain("E_ROOM_SIZE");
     const { unresolved, ...report } = out;
-    expect(asCli(report)).toEqual(cliImpact(bad, [], TINY).out);
+    expect(asCli(report)).toEqual((await cliImpact(bad, [], TINY)).out);
     expect(unresolved).toEqual([
       { argument: "source", diagnostics: [expect.objectContaining({ code: "E_ROOM_SIZE" })] },
     ]);
@@ -2448,11 +2421,7 @@ describe("reroll tool (AF25)", () => {
     try {
       const file = join(dir, "plan.arch");
       writeFileSync(file, ROW, "utf8");
-      const cli = spawnSync(
-        process.execPath,
-        ["--import", "tsx", join(REPO, "src", "cli.ts"), "reroll", file, "--json"],
-        { cwd: REPO, encoding: "utf8" },
-      );
+      const cli = await runFreshCli(["reroll", file, "--json"]);
       expect(cli.status, cli.stderr).toBe(0);
       // Every key matches the CLI's report, `complete` included: both come from the core's `rerollChecked`.
       expect(out).toEqual(JSON.parse(cli.stdout));
@@ -2483,11 +2452,7 @@ describe("reroll tool (AF25)", () => {
     try {
       const file = join(dir, "plan.arch");
       writeFileSync(file, 'plan "B" { room at (0,0) size 0x0 }', "utf8");
-      const cli = spawnSync(
-        process.execPath,
-        ["--import", "tsx", join(REPO, "src", "cli.ts"), "reroll", file, "--json"],
-        { cwd: REPO, encoding: "utf8" },
-      );
+      const cli = await runFreshCli(["reroll", file, "--json"]);
       expect(cli.status, cli.stderr).toBe(2);
       expect(bad).toEqual(JSON.parse(cli.stdout));
     } finally {
@@ -2534,16 +2499,13 @@ describe("reroll tool (AF25)", () => {
 
 describe("fmt and ast tools (AF25)", () => {
   /** `archlang <cmd> <file> --json` on `source`: its exit status and parsed stdout. */
-  function cli(cmd: "fmt" | "ast", source: string): { status: number | null; out: Record<string, unknown> } {
+  async function cli(cmd: "fmt" | "ast", source: string) {
     const dir = mkdtempSync(join(tmpdir(), "mcp-fmt-ast-"));
     try {
       const file = join(dir, "plan.arch");
       writeFileSync(file, source, "utf8");
-      const r = spawnSync(process.execPath, ["--import", "tsx", join(REPO, "src", "cli.ts"), cmd, file, "--json"], {
-        cwd: REPO,
-        encoding: "utf8",
-      });
-      return { status: r.status, out: JSON.parse(r.stdout) };
+      const r = await runFreshCli([cmd, file, "--json"]);
+      return { status: r.status, out: JSON.parse(r.stdout) as Record<string, unknown> };
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -2562,7 +2524,7 @@ describe("fmt and ast tools (AF25)", () => {
   it("fmt returns the CLI's report: the formatted text, changed, and its hash", async () => {
     const client = await connect();
     const out = await call(client, "fmt", { source: UGLY });
-    const c = cli("fmt", UGLY);
+    const c = await cli("fmt", UGLY);
     expect(c.status).toBe(0);
     expect(asCli(out, c.out)).toEqual(c.out);
     expect(out).toMatchObject({ ok: true, parsed: true, changed: true });
@@ -2576,7 +2538,7 @@ describe("fmt and ast tools (AF25)", () => {
 
   it("fmt refuses a source that does not parse, as the CLI does: unchanged text, the errors, error_kind source", async () => {
     const out = await call(await connect(), "fmt", { source: BROKEN });
-    const c = cli("fmt", BROKEN);
+    const c = await cli("fmt", BROKEN);
     expect(c.status).toBe(2);
     expect(asCli(out, c.out)).toEqual(c.out);
     expect(out).toMatchObject({ ok: false, parsed: false, changed: false, formatted: BROKEN, error_kind: "source" });
@@ -2586,13 +2548,13 @@ describe("fmt and ast tools (AF25)", () => {
   it("ast returns the CLI's span-bearing tree, and still a tree (with the errors) for a broken source", async () => {
     const client = await connect();
     const out = await call(client, "ast", { source: UGLY });
-    const c = cli("ast", UGLY);
+    const c = await cli("ast", UGLY);
     expect(c.status).toBe(0);
     expect(asCli(out, c.out)).toEqual(c.out);
     expect(out).toMatchObject({ ok: true });
     expect(JSON.stringify(out.ast)).toContain('"span"');
     const bad = await call(client, "ast", { source: BROKEN });
-    const cb = cli("ast", BROKEN);
+    const cb = await cli("ast", BROKEN);
     expect(cb.status).toBe(2);
     expect(asCli(bad, cb.out)).toEqual(cb.out);
     expect(bad).toMatchObject({ ok: false, error_kind: "source" });

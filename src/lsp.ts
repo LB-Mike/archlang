@@ -4,7 +4,7 @@
  * Every function takes `(source, offset, registry?)` and returns plain data —
  * no `vscode-languageserver` types — so it is zero-dependency, isomorphic, and
  * unit-testable. The VS Code server (`editors/vscode/src/server.ts`) is a thin
- * adapter that converts byte offsets ↔ LSP ranges and these results ↔ LSP types.
+ * adapter that converts UTF-16 offsets ↔ LSP ranges and these results ↔ LSP types.
  *
  * It is built on `parse()` + `lex()` (both memoized), the AST cursor
  * ({@link import("./cursor.js")}), the registry's parameter schemas (`src/element-docs.ts`), and the
@@ -29,6 +29,7 @@ import { statementReads } from "./cursor-reads.js";
 import { eachStatement, nodeAt, statementBodies, statementExprs } from "./cursor-walk.js";
 import {
   type Binding,
+  errorTokens,
   fnSig,
   type Names,
   type Occurrence,
@@ -48,7 +49,7 @@ import { defaultFootprint, fixtureSpec } from "./fixtures-catalog.js";
 // proving a candidate the request doesn't even overlap would be wasted work
 // on a large plan (library.arch, museum.arch).
 import { rerollInRange, type RerollOptions } from "./reroll.js";
-import { SCHEDULE_MODIFIERS, STATEMENT_STARTS, TITLE_FIELDS } from "./grammar/tokens.js";
+import { ATTRIBUTE_KEYWORDS, SCHEDULE_MODIFIERS, STATEMENT_STARTS, TITLE_FIELDS } from "./grammar/tokens.js";
 import { eachIdName, idDefinition, renameId, type RenameOutcome } from "./lsp-ids.js";
 
 // ---- keyword catalog (one place; T5.4 will source this from grammar/tokens) ----
@@ -57,6 +58,7 @@ const SETTING_KW: Record<string, string> = {
   units: "Drawing units (only `mm`).",
   grid: "Snap module in mm; 0 disables snapping.",
   height: "The building's default floor-to-floor storey height in mm. A `level` may override it.",
+  strip: "Lay out a row of rooms, e.g. `strip right at (0,0) gap 0 height 3000 { room size 3000 }`.",
   level: "One storey, with its own complete drawing of walls, rooms, dimension chains, axes, schedule and title block.",
   scale: "Drawing scale, e.g. `scale 1:50`.",
   north: "North orientation: up | down | left | right | <degrees>.",
@@ -74,6 +76,7 @@ const SETTING_KW: Record<string, string> = {
   import: 'Import components from a module: `import "lib.arch": a, b`.',
 };
 const CONTROL_KW: Record<string, string> = {
+  zone: 'Group statements in `zone wing "Wing" { … }`. Use `fill "#b9d9fa"` before the body for outdoor surfaces.',
   for: "Expand a body once per item: `for x in <array|range> { … }`.",
   if: "Conditionally expand a body: `if <cond> { … } else { … }`.",
   while: "Expand a body while a condition holds (bounded).",
@@ -202,23 +205,27 @@ function dropped(source: string, tokens: Token[], diagnostics: readonly Diagnost
   return out;
 }
 
+// The parse memo keys on registry identity. Use the same built-ins as compile() instead
+// of the editor's documented copy, but keep a caller's own registry for plugin syntax.
+function parseForEditor(source: string, registry: Registry) {
+  return registry === BUILTIN_REGISTRY ? parse(source) : parse(source, registry);
+}
+
 function analyze(source: string, registry: Registry, cursor?: Span, tokens = lex(source).tokens): Analysis | undefined {
-  // The parse memo is keyed by registry, and `compile()` uses the core's own built-in one: passing the
-  // documented copy would parse every version of the text twice.
-  const { plan, diagnostics } = registry === BUILTIN_REGISTRY ? parse(source) : parse(source, registry);
+  const { plan, diagnostics } = parseForEditor(source, registry);
   if (!plan) return undefined;
   const ids = new Set<unknown>();
   eachStatement(plan, (s) => ids.add((s as { id?: unknown }).id));
-  // A plugin statement's expressions are read through its `reads` (`pluginDefOf`), and none of
-  // an opaque one's are: its span is refused instead (`rename`).
+  // Input validation applies to both built-in and declared reads of plugin statements.
+  // An opaque statement's span is refused by `rename`.
   const plugged = new Map<Statement, readonly Expr[]>();
   const opaque = dropped(source, tokens, diagnostics);
-  eachStatement(plan, (s) => {
-    if (s.kind === "error" && s.span) opaque.push(s.span);
+  eachStatement(plan, (s, pluginSpan) => {
+    const sp = pluginSpan ?? s.span;
+    if (s.kind === "error" && sp) opaque.push(sp);
     const p = pluginDefOf(registry, s.kind);
-    if (!p) return;
+    if (!p && !pluginSpan) return;
     const r = statementReads(s, p);
-    const sp = s.span;
     const ok = r && sp && !r.ids.some((id) => !ids.has(id)) && r.exprs.every((e) => within(e, sp, source));
     plugged.set(s, ok ? r.exprs : []);
     if (!ok && sp) opaque.push(sp);
@@ -242,6 +249,12 @@ function wordAt(source: string, offset: number): { value: string; start: number;
   return start < end ? { value: source.slice(start, end), start, end } : undefined;
 }
 
+/** The enclosing string is a single token, but the resolver indexes the
+ * exact spans of ids it read inside interpolations. */
+function nameAt(tokens: Token[], source: string, offset: number) {
+  return identAt(tokens, offset) ?? (textAt(tokens, offset) === "expr" && wordAt(source, offset));
+}
+
 /** Visibility for a completion or a call that the parser has not finished reading.
  * Earlier passes can bind a name written below the cursor. */
 function visible(a: Analysis, i: number, caret: number, offset = caret): boolean {
@@ -257,13 +270,13 @@ const scopeSize = (b: Binding): number => (b.scope ? b.scope.end - b.scope.start
 function bindingAt(a: Analysis, source: string, offset: number): Occurrence | undefined {
   const found = occurrenceAt(a, offset);
   if (found || !a.opaque.some((sp) => inSpan(sp, offset))) return found;
-  const tok = identAt(a.tokens, offset) ?? (textAt(a.tokens, offset) === "expr" && wordAt(source, offset));
+  const tok = nameAt(a.tokens, source, offset);
   if (!tok) return undefined;
   const i = tokenFrom(a.tokens, tok.start);
   if (a.tokens[i - 1]?.type === "equals" && isIdentTok(a.tokens[i - 2], "id")) return undefined;
   let to: Binding | undefined;
-  for (const b of a.bindings)
-    if (b.name === tok.value && (!b.scope || inSpan(b.scope, offset)) && (!to || scopeSize(b) < scopeSize(to))) to = b;
+  for (const [index, b] of a.bindings.entries())
+    if (b.name === tok.value && visible(a, index, offset) && (!to || scopeSize(b) < scopeSize(to))) to = b;
   return to && { span: { start: tok.start, end: tok.end }, to };
 }
 
@@ -282,7 +295,7 @@ function elementSignature(keyword: string, params: readonly ParamDoc[] | undefin
 
 /** Hover info for the token at `offset`, or null. */
 export function hover(source: string, offset: number, registry: Registry = BUILTIN_REGISTRY): HoverResult | null {
-  const a = analyze(source, registry);
+  const a = analyze(source, registry, { start: offset, end: offset });
   if (!a) return null;
   const named = bindingAt(a, source, offset);
   if (named) return { contents: `\`\`\`arch\n${named.to.detail}\n\`\`\``, span: named.span };
@@ -291,6 +304,34 @@ export function hover(source: string, offset: number, registry: Registry = BUILT
   const span = { start: tok.start, end: tok.end };
   const word = tok.value;
 
+  if (word === "from" || word === "walls") {
+    const { stmt } = nodeAt(a.plan, tok.start);
+    const clause = stmt?.kind === "room" && stmt.seed?.clauseSpan;
+    if (clause && tok.start >= clause.start && tok.end <= clause.end)
+      return {
+        contents: "**from walls at (x, y)** · Pick a point inside a floor enclosed by horizontal and vertical walls.",
+        span: clause,
+      };
+  }
+  if (word === "face" || word === "to" || word === "jamb") {
+    const { stmt } = nodeAt(a.plan, tok.start);
+    const lead = openingLead(stmt);
+    const pos = lead?.pos;
+    if (pos?.kind === "from" && pos.jamb && tok.start >= pos.jamb.span.start && tok.end <= (lead?.posSpan?.end ?? 0))
+      return { contents: JAMB_HELP, span };
+  }
+  if (word === "face" || word === "left" || word === "right") {
+    const { stmt } = nodeAt(a.plan, tok.start);
+    if (stmt?.kind === "wall" && stmt.face && tok.start >= stmt.face.span.start && tok.end <= stmt.face.span.end) {
+      const left = stmt.face.side === "left";
+      const edge = "━━━━ measured face";
+      const run = "→ → → wall direction";
+      return {
+        contents: `**face ${stmt.face.side}** · Walk from the first point to the second.\n\n\`\`\`\n${left ? edge : run}\n${left ? run : edge}\n\`\`\``,
+        span: stmt.face.span,
+      };
+    }
+  }
   const def = registry.byKeyword.get(word);
   if (def) {
     const lines = [`\`\`\`arch\n${elementSignature(def.keyword, def.params)}\n\`\`\``];
@@ -299,16 +340,21 @@ export function hover(source: string, offset: number, registry: Registry = BUILT
       lines.push(`- \`${p.name}\` — ${p.doc}${p.default ? ` (default ${p.default})` : ""}`);
     return { contents: lines.join("\n\n"), span };
   }
-  if (word === "in" || word === "height" || word === "level") {
+  if (word === "in" || word === "height" || word === "level" || word === "strip" || word === "zone") {
     const { stmt } = nodeAt(a.plan, tok.start);
     // A plan setting is outside the statement list. A wall's height and an id named
     // `level` are not plan keywords.
     if (word === "height" && stmt && (stmt.kind !== "error" || stmt.span?.start !== tok.start)) return null;
-    if (word === "level" && stmt?.span?.start !== tok.start) return null;
+    if ((word === "level" || word === "strip" || word === "zone") && stmt?.span?.start !== tok.start) return null;
     let start = stmt?.span ? tokenFrom(a.tokens, stmt.span.start) : -1;
     // Recovery at an invalid zone header can absorb the indented body.
     if (word === "in" && stmt?.kind === "error" && isIdentTok(a.tokens[start], "zone"))
-      start = referenceHead(a.tokens, tokenFrom(a.tokens, tok.start), start).at;
+      start = referenceHead(
+        a.tokens,
+        tokenFrom(a.tokens, tok.start),
+        furniturePrefixes(a.tokens, () => a.plan),
+        start,
+      ).at;
     if (
       word === "in" &&
       (stmt?.kind === "furniture" || (stmt?.kind === "error" && isIdentTok(a.tokens[start], "furniture")))
@@ -328,7 +374,8 @@ export function hover(source: string, offset: number, registry: Registry = BUILT
   }
   if (Object.hasOwn(SETTING_KW, word)) return { contents: `**${word}** — ${SETTING_KW[word]}`, span };
   if (Object.hasOwn(CONTROL_KW, word)) return { contents: `**${word}** — ${CONTROL_KW[word]}`, span };
-  if (isBuiltin(word)) return { contents: `\`\`\`arch\n${BUILTIN_SIGS[word]}\n\`\`\`\n\nBuilt-in function.`, span };
+  if (isBuiltin(word) && a.tokens[tokenFrom(a.tokens, tok.end)]?.type === "lparen")
+    return { contents: `\`\`\`arch\n${BUILTIN_SIGS[word]}\n\`\`\`\n\nBuilt-in function.`, span };
 
   if (ENUM_KW.has(word)) return { contents: `**${word}** — a keyword value.`, span };
   return null;
@@ -361,16 +408,78 @@ const isIdentTok = (t: Token | undefined, value?: string): boolean =>
  * `parseIdOpt()` consumes the optional id BEFORE the category. `set furniture(…)` is excluded:
  * `furniture` there names the element kind whose defaults are being set, not a statement.
  */
-function closesFurniturePrefix(tokens: Token[], j: number): boolean {
-  if (j < 0) return false;
-  if (isIdentTok(tokens[j], "furniture")) return !isIdentTok(tokens[j - 1], "set");
-  return (
-    isIdentTok(tokens[j]) &&
-    tokens[j - 1]?.type === "equals" &&
-    isIdentTok(tokens[j - 2], "id") &&
-    isIdentTok(tokens[j - 3], "furniture") &&
-    !isIdentTok(tokens[j - 4], "set")
-  );
+function furniturePrefixes(tokens: Token[], getPlan: () => PlanNode | undefined) {
+  // Build this index at most once per request, only for a candidate prefix.
+  // A setting expression such as `height furniture` has no statement here.
+  let heads: Set<number> | undefined;
+  return (j: number): boolean => {
+    if (j < 0) return false;
+    const start = j >= 3 && idAt(tokens, j - 2) === j ? j - 3 : j;
+    if (!isIdentTok(tokens[start], "furniture") || isIdentTok(tokens[start - 1], "set")) return false;
+    if (!heads) {
+      const plan = getPlan();
+      if (!plan) return true;
+      const starts = new Set<number>();
+      eachStatement(plan, (s) => {
+        if (!s.span) return;
+        if (s.kind === "furniture") starts.add(s.span.start);
+        if (s.kind === "error") {
+          // A failed header can swallow several statements. Recover inner
+          // heads too, except where a clause or operator takes a value.
+          for (const i of errorTokens(tokens, s.span)) {
+            const t = tokens[i]!;
+            if (!isIdentTok(t, "furniture")) continue;
+            const prev = tokens[i - 1];
+            if (t.start === s.span.start || !prev || prev.type === "string" || !RECOVERY_PREFIXES.has(prev.value))
+              starts.add(t.start);
+          }
+        }
+      });
+      heads = starts;
+    }
+    return heads.has(tokens[start]!.start);
+  };
+}
+
+const JAMB_HELP =
+  "Measure from the named mark to the near jamb. The hinge can be at either end. With `face`, start at the wall face towards the opening.";
+
+function openingLead(s: Statement | null | undefined) {
+  if (s?.kind === "door" || s?.kind === "opening" || s?.kind === "window")
+    return s.attach ?? ("between" in s ? s.between : undefined);
+}
+
+/** Probe the proposed phrase in the actual opening slot. This keeps a length
+ * expression, a datum, and an unrelated use of `from` distinct. */
+function jambItem(
+  source: string,
+  tokens: Token[],
+  i: number,
+  offset: number,
+  registry: Registry,
+): CompletionItem | undefined {
+  const origin = isIdentTok(tokens[i], "from");
+  const to = isIdentTok(tokens[i], "to");
+  const mark = i - (to ? 1 : 0);
+  const from = origin ? i : mark - (isIdentTok(tokens[mark - 1], "face") ? 2 : 1);
+  if (!isIdentTok(tokens[from], "from")) return;
+  const next = tokens[i + 1];
+  const after = next?.type === "ident" && inTok(next, offset) ? tokens[i + 2] : next;
+  if (isIdentTok(after, "to") || isIdentTok(after, "jamb") || isIdentTok(after, "face")) return;
+  const label = origin ? "face" : to ? "jamb" : "to jamb";
+  const extra = origin ? "face start to jamb" : label;
+  const end = tokens[i]!.end;
+  const probe =
+    source.slice(0, end) +
+    " " +
+    extra +
+    (isIdentTok(after, "width") ? "" : " width 800") +
+    " " +
+    source.slice(after?.start ?? source.length);
+  const { plan } = parseForEditor(probe, registry);
+  const at = tokens[from]!.start;
+  const pos = plan && openingLead(nodeAt(plan, at).stmt)?.pos;
+  if (pos?.kind === "from" && pos.jamb?.span.start === at) return { label, kind: "keyword", doc: JAMB_HELP };
 }
 
 /** Last completed token before the word being typed, for contextual completions. */
@@ -390,17 +499,20 @@ function completionAnchor(tokens: Token[], offset: number): number {
 
 /** The optional colour follows the id or label on its line. A string already after the
  * word under the caret supplies the colour. Never insert a second clause or overwrite a label. */
-function zoneFillItem(source: string, tokens: Token[], anchor: number, offset: number): CompletionItem | undefined {
+function zoneFillItem(
+  source: string,
+  tokens: Token[],
+  anchor: number,
+  offset: number,
+  registry: Registry,
+  open: Token | undefined,
+): CompletionItem | undefined {
   // At a closing quote the label is complete, unlike an identifier touching the caret.
   const touching = tokens[anchor + 1];
   if (touching?.type === "string" && touching.end === offset) anchor++;
   const last = tokens[anchor];
   const id = last?.type === "string" ? anchor - 1 : anchor;
   if (!last || !isIdentTok(tokens[id - 1], "zone") || !isIdentTok(tokens[id])) return;
-  const before = tokens[id - 2];
-  // A room or variable named zone can precede another word. Only a statement can open a zone.
-  // Comments are trivia, so the token lines also cover a comment before the header.
-  if (before && before.line === tokens[id - 1]!.line && before.type !== "lcurly" && before.type !== "rcurly") return;
   if (tokens[id]!.value.includes(".") || source.slice(last.end, offset).includes(sourceLineBreak(source))) return;
   const next = tokens[anchor + 1];
   const typing = next?.type === "ident" && inTok(next, offset);
@@ -408,6 +520,20 @@ function zoneFillItem(source: string, tokens: Token[], anchor: number, offset: n
   const after = typing ? tokens[anchor + 2] : next;
   if (isIdentTok(after, "fill") || after?.type === "equals" || after?.type === "lparen") return;
   if (after?.type === "string" && !/^#[0-9a-f]{6}$/i.test(after.value)) return;
+  // A line break can precede a room id in `door between … zone and`, and two statements
+  // can share a line. Prefer the statement start, even for an unfinished zone header.
+  const before = tokens[id - 2];
+  if (before && before.type !== "lcurly" && before.type !== "rcurly") {
+    const { plan } = parseForEditor(source, registry);
+    const zone = tokens[id - 1]!;
+    const stmt = plan && nodeAt(plan, zone.start).stmt;
+    if (stmt?.span?.start !== zone.start) {
+      // A broken outer header can swallow a whole block. Fall back to the line boundary
+      // only if the error contains the opener. Even then, `between` or `and` can name a room.
+      if (stmt?.kind !== "error" || !stmt.span || !open || stmt.span.start >= open.start) return;
+      if (before.line === zone.line || (before.type === "ident" && NAMING.has(before.value))) return;
+    }
+  }
   const clause = 'fill "#b9d9fa"';
   return {
     label: "fill",
@@ -498,14 +624,16 @@ function opensStairBlock(tokens: Token[], i: number): boolean {
   return false;
 }
 
+type CompletionPlace = "piece" | "clause" | { open: Token; blocks: number[] } | null;
+
 /**
  * In a block `stair`: `piece`, where a `flight` or `landing` goes next (just inside the `{`,
  * after a piece's dimensions or in the word that starts one), or `clause`, where only an
- * expression goes. Otherwise the opening brace of a nested block, or null at plan level.
+ * expression goes. Otherwise the innermost opening brace and whether it is nested, or null outside a block.
  * Scan the tokens directly because `inTok` reads a cursor just after any token as still typing it, and just after a
  * `{` or a dimension nothing is being typed.
  */
-function completionPlace(tokens: Token[], offset: number): "piece" | "clause" | Token | null {
+function completionPlace(tokens: Token[], offset: number): CompletionPlace {
   const stack: number[] = [];
   let anchor = -1;
   for (let i = 0; i < tokens.length; i++) {
@@ -517,7 +645,7 @@ function completionPlace(tokens: Token[], offset: number): "piece" | "clause" | 
   }
   const open = stack.at(-1);
   if (open === undefined) return null;
-  if (!opensStairBlock(tokens, open)) return stack.length > 1 ? tokens[open]! : null;
+  if (!opensStairBlock(tokens, open)) return { open: tokens[open]!, blocks: stack };
   let piece = -1;
   let size = -1;
   let parens = 0;
@@ -581,12 +709,31 @@ function idHeader(tokens: Token[], i: number): boolean {
  * id=<w>` or `wall <category> thickness`, the category on the `wall`'s own line; never after `set`
  * or `against`. One pass, so the cost is linear in the tokens.
  */
-function declaredNames(tokens: Token[], offset: number): { names: Declared[]; scope: number } {
+function declaredNames(
+  source: string,
+  tokens: Token[],
+  offset: number,
+  blocks: number[],
+): { names: Declared[]; scope: number } {
+  // In a mixed file the lexer counts LF, while LSP counts lone CR too.
+  // Walk those extra breaks once, in declaration order.
+  const breaks = source.includes("\n") ? source.matchAll(/\r(?!\n)/g) : undefined;
+  let nextCR = breaks?.next().value;
+  let extra = 0;
+  const lineOf = (t: Token) => {
+    while (nextCR && nextCR.index < t.start) {
+      extra++;
+      nextCR = breaks?.next().value;
+    }
+    return t.line + extra;
+  };
   const names: Declared[] = [];
   const stack: number[] = []; // per open `{`: the body it belongs to, or -1
   let header: { level: boolean; depth: number; arms: number } | undefined;
   let stair = -1; // the id of the last stair statement a door may name a landing of, until one is seen
   let scope = -1;
+  const enclosing = new Set(blocks);
+  let inactiveDepth = 0;
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]!;
     if (t.type === "eof") break;
@@ -622,6 +769,9 @@ function declaredNames(tokens: Token[], offset: number): { names: Declared[]; sc
       }
     }
     if (t.type === "lcurly") {
+      // Authors still need the declarations of the false arms they are editing.
+      if (!inactiveDepth && isIdentTok(prev, "false") && isIdentTok(tokens[i - 2], "if") && !enclosing.has(i))
+        inactiveDepth = stack.length + 1;
       if (header && header.arms > 0) {
         header.arms--;
         stack.push(current);
@@ -631,13 +781,15 @@ function declaredNames(tokens: Token[], offset: number): { names: Declared[]; sc
       }
     } else if (t.type === "rcurly") {
       if (header && stack.length <= header.depth) header = undefined;
+      if (stack.length === inactiveDepth) inactiveDepth = 0;
       stack.pop();
-    } else if (isIdentTok(t, "stair") && prev?.type !== "equals") {
+    } else if (inactiveDepth) continue;
+    else if (isIdentTok(t, "stair") && prev?.type !== "equals") {
       stair = idAt(tokens, i + 1);
     } else if (isIdentTok(t, "down") && isIdentTok(prev, "dir")) stair = -1;
     else if (stair >= 0 && isIdentTok(t, "landing") && tokens[i + 1]?.type === "ident") {
-      const { value: name, line } = tokens[stair]!;
-      names.push({ name, what: "stair", line, scope: current, at: i });
+      const id = tokens[stair]!;
+      names.push({ name: id.value, what: "stair", line: lineOf(id), scope: current, at: i });
       stair = -1;
     } else if (
       (isIdentTok(t, "room") || isIdentTok(t, "wall")) &&
@@ -654,7 +806,7 @@ function declaredNames(tokens: Token[], offset: number): { names: Declared[]; sc
         word!.line === t.line &&
         (isIdentTok(tokens[cat + 1], "thickness") || idAt(tokens, cat + 1) >= 0);
       const id = lead >= 0 ? lead : isCategory ? idAt(tokens, cat + 1) : -1;
-      if (id >= 0) names.push({ name: tokens[id]!.value, what, line: t.line, scope: current, at: i });
+      if (id >= 0) names.push({ name: tokens[id]!.value, what, line: lineOf(t), scope: current, at: i });
       if (isCategory) names.push({ name: word!.value, what: "category", line: t.line, scope: current, at: i });
     } else if (isIdentTok(t, "walls") && isIdentTok(tokens[i + 1], "from") && isIdentTok(tokens[i + 2], "rooms"))
       for (const c of DERIVED_WALL_CATEGORIES)
@@ -668,6 +820,8 @@ function declaredNames(tokens: Token[], offset: number): { names: Declared[]; sc
  * this line. A room, wall or category named `door` is still a value. */
 const REFERENCE_HEADS = new Set(["room", "roof", "door", "window", "opening", "furniture", "for", "keep"]);
 const NAMING = new Set(["wall", "on", "into", "between", "and", "in", "against"]);
+// Words and punctuation before a value or name inside a recovered statement.
+const RECOVERY_PREFIXES = new Set([...VALUE_PREFIXES, ...NAME_PREFIXES, ...NAMING, ...ATTRIBUTE_KEYWORDS, ":", "x"]);
 
 /** The opening token of each completed group before a reference. Missing
  * parentheses are common during editing and must not hide a statement head. */
@@ -694,7 +848,12 @@ function groupOpeners(tokens: Token[], start: number, end: number): Map<number, 
   return pairs;
 }
 
-function referenceHead(tokens: Token[], anchor: number, zoneStart?: number): { at: number; placed: boolean } {
+function referenceHead(
+  tokens: Token[],
+  anchor: number,
+  closesFurniturePrefix: (j: number) => boolean,
+  zoneStart?: number,
+): { at: number; placed: boolean } {
   let placed = false;
   let pairs: Map<number, number> | undefined;
   let line = tokens[anchor]!.line;
@@ -724,7 +883,7 @@ function referenceHead(tokens: Token[], anchor: number, zoneStart?: number): { a
     if (
       before?.type === "equals" ||
       isIdentTok(before, "for") ||
-      closesFurniturePrefix(tokens, i - 1) ||
+      closesFurniturePrefix(i - 1) ||
       (before?.type === "ident" && NAMING.has(before.value))
     )
       continue;
@@ -738,8 +897,8 @@ function referenceHead(tokens: Token[], anchor: number, zoneStart?: number): { a
  * What the word at `offset` names when it is a reference to a room or a wall of this file, or null:
  * `rooms`; `walls` (a wall id or category); `roofWalls` (wall ids only); `on` (a wall, or a
  * room for `<room>.<edge>`); `landings` (a door's `on <stair>.landing`); or `against` (the `wall` keyword, then the rooms). `anchor` is the last
- * token closed before the cursor, which must stand on the cursor's line: a word that ended the
- * line before is a finished statement, not a slot.
+ * token closed before the cursor. A blank new line ends the slot, but an edge
+ * or a second room written on the next line still belongs to its selector.
  */
 function referenceSlot(
   tokens: Token[],
@@ -787,7 +946,14 @@ function referenceSlot(
  * the plan binds) and a category an `enum` (a word from a vocabulary): a new {@link COMPLETION_KINDS}
  * member is a public-surface commitment bought for an icon.
  */
-function referenceItems(source: string, tokens: Token[], anchor: number, offset: number): CompletionItem[] | null {
+function referenceItems(
+  source: string,
+  tokens: Token[],
+  anchor: number,
+  offset: number,
+  blocks: number[],
+  closesFurniturePrefix: (j: number) => boolean,
+): CompletionItem[] | null {
   // An unfinished list belongs to its wall selector. A comma or opening
   // parenthesis touching the caret is already complete, even without a space.
   const next = tokens[anchor + 1];
@@ -796,20 +962,24 @@ function referenceItems(source: string, tokens: Token[], anchor: number, offset:
   const list = tokens[start]?.type === "lparen" && isIdentTok(tokens[start - 1], "wall");
   const selector = list ? start - 1 : anchor;
   const t = tokens[selector];
-  if (t?.type !== "ident" || (!list && source.slice(t.end, offset).includes(sourceLineBreak(source)))) return null;
-  let head = referenceHead(tokens, selector);
+  if (t?.type !== "ident") return null;
+  const wrapped = !list && /[\r\n]/.test(source.slice(t.end, offset));
+  if (wrapped && !(["against", "on", "and"].includes(t.value) && next?.type === "ident" && inTok(next, offset)))
+    return null;
+  let head = referenceHead(tokens, selector, closesFurniturePrefix);
   // The selector itself can start a new line after the overhang.
   if (t.value === "wall" && head.at < 0) {
-    const wrapped = referenceHead(tokens, selector, -1);
+    const wrapped = referenceHead(tokens, selector, closesFurniturePrefix, -1);
     if (isIdentTok(tokens[wrapped.at], "roof")) head = wrapped;
   }
   const slot = referenceSlot(tokens, selector, head);
   if (slot === null || (list && slot !== "roofWalls")) return null;
-  const { names, scope } = declaredNames(tokens, offset);
+  const { names, scope } = declaredNames(source, tokens, offset, blocks);
   // `room id=study right-of ▸`: the room being declared is not its own neighbour.
   const relational = ["right-of", "left-of", "below", "above"].includes(t.value);
-  const own = relational ? names.find((d) => d.what === "room" && d.at === head.at) : undefined;
-  const visible = names.filter((d) => d.scope === scope && !(d.what === "room" && d.name === own?.name));
+  const own = relational ? names.find((d) => d.what === "room" && d.at === head.at)?.name : undefined;
+  const exclude = t.value === "and" ? tokens[selector - 1]?.value : own;
+  const visible = names.filter((d) => d.scope === scope && !(d.what === "room" && d.name === exclude));
   const of = (what: Declared["what"]): CompletionItem[] =>
     visible
       .filter((d) => d.what === what)
@@ -819,7 +989,7 @@ function referenceItems(source: string, tokens: Token[], anchor: number, offset:
           : { label: d.name, kind: "variable" as const, detail: `${what} · line ${d.line}` },
       );
   const items =
-    slot === "rooms"
+    slot === "rooms" || (slot === "against" && wrapped && next?.value.includes("."))
       ? of("room")
       : slot === "roofWalls"
         ? of("wall")
@@ -844,13 +1014,20 @@ function textAt(tokens: Token[], offset: number): "text" | "expr" | null {
   const t = tokens.find((t) => t.type === "string" && offset > t.start && offset <= t.start + 1 + (t.raw?.length ?? 0));
   if (!t) return null;
   let depth = 0;
+  let start = 0;
   const raw = t.raw!.slice(0, offset - t.start - 1);
   for (let i = 0; i < raw.length; i++) {
     if (raw[i] === "\\" && depth === 0) i++;
-    else if (raw[i] === "{") depth++;
-    else if (raw[i] === "}" && depth > 0) depth--;
+    else if (raw[i] === "{") {
+      if (depth === 0) start = i + 1;
+      depth++;
+    } else if (raw[i] === "}" && depth > 0) depth--;
   }
-  return depth > 0 ? "expr" : "text";
+  if (depth === 0) return "text";
+  // Match parseTemplate's fragment lexer, with the caret as the end of input.
+  if (raw.includes("#", start) && lex(raw.slice(start), true).comments.at(-1)?.span.end === raw.length - start)
+    return "text";
+  return "expr";
 }
 
 /**
@@ -863,7 +1040,7 @@ function textAt(tokens: Token[], offset: number): "text" | "expr" | null {
  *
  * A zone header offers `fill` with a quoted colour after the id or label.
  * A schedule subject offers its optional modifier alongside the next statement. In a `furniture` category slot it
- * returns the fixture vocabulary and nothing else (see {@link closesFurniturePrefix}), and in a
+ * returns the fixture vocabulary and nothing else (see {@link furniturePrefixes}), and in a
  * block `stair` its two pieces, or inside a piece the words of an expression, and no statement
  * (see {@link completionPlace}). The full set is returned mid-word too — both shipped clients
  * filter by the typed prefix themselves (VS Code's handler maps items 1:1 with no `filterText`,
@@ -877,6 +1054,7 @@ export function completion(
   registry: Registry = BUILTIN_REGISTRY,
   onWord?: (start: number, end: number) => void,
 ): CompletionItem[] {
+  offset = Math.min(offset, source.length);
   const { tokens, comments } = lex(source);
   if (comments.some((c) => offset > c.span.start && offset <= c.span.end)) return [];
   const text = textAt(tokens, offset);
@@ -892,18 +1070,39 @@ export function completion(
     if (word) onWord(word.start, Math.max(word.end, caret));
   }
   const place = text ? "clause" : completionPlace(tokens, offset);
+  const scope = typeof place === "object" ? place : null;
   const isSchedule = (i: number) => isIdentTok(tokens[i], "schedule") && tokens[i - 1]?.type !== "equals";
   if (!text) {
-    const fill = zoneFillItem(source, tokens, anchor, offset);
+    const fill = zoneFillItem(source, tokens, anchor, offset, registry, scope?.open);
     if (fill) return [fill];
     if (isSchedule(anchor)) return SCHEDULE_SUBJECTS.map((label) => ({ label, kind: "keyword" }));
-    if (closesFurniturePrefix(tokens, anchor)) return fixtureCategoryItems();
+    const closesFurniturePrefix = furniturePrefixes(tokens, () => parseForEditor(source, registry).plan);
+    if (closesFurniturePrefix(anchor)) return fixtureCategoryItems();
     if (place === "piece") return [...STAIR_PIECE_ITEMS];
-    const refs = referenceItems(source, tokens, anchor, offset);
+    const refs = referenceItems(source, tokens, anchor, offset, scope?.blocks ?? [], closesFurniturePrefix);
     if (refs !== null) return refs;
   }
 
   const items: CompletionItem[] = [];
+  const head =
+    isIdentTok(tokens[anchor]) && tokens[anchor - 1]?.type === "equals" && isIdentTok(tokens[anchor - 2], "id")
+      ? anchor - 3
+      : anchor;
+  if (
+    !text &&
+    isIdentTok(tokens[head], "room") &&
+    tokens[head - 1]?.type !== "equals" &&
+    !source.slice(tokens[anchor]!.end, offset).includes(sourceLineBreak(source))
+  ) {
+    items.push({
+      label: "from walls at",
+      insertText: "from walls at (1000, 1000)",
+      kind: "keyword",
+      doc: "Put a point inside a room enclosed by horizontal and vertical walls.",
+    });
+  }
+  const jamb = !text && jambItem(source, tokens, anchor, offset, registry);
+  if (jamb) items.push(jamb);
   const dims = (i: number) => isIdentTok(tokens[i], "dims") && tokens[i - 1]?.type !== "equals";
   if (!text && dims(anchor)) items.push({ label: "auto", kind: "keyword" });
   if (!text && dims(anchor - 1) && isIdentTok(tokens[anchor], "auto"))
@@ -927,10 +1126,10 @@ export function completion(
   const a = analyze(source, registry, { start, end: caret }, tokens);
   // An element's own braces (e.g. a wall path) keep the general list. Only a nested
   // statement body has its own scope. Its opener stays in the tree even at an unfinished EOF.
-  const block = a && place && typeof place === "object" ? nodeAt(a.plan, place.start) : undefined;
+  const block = a && scope && scope.blocks.length > 1 ? nodeAt(a.plan, scope.open.start) : undefined;
   const nested = block && (block.component || block.path.some((s) => statementBodies(s).length > 0));
   for (const kw of Object.keys(SETTING_KW)) {
-    if ((kw === "height" || kw === "level") && nested) continue;
+    if ((kw === "height" || kw === "level" || kw === "strip") && nested) continue;
     items.push({ label: kw, kind: "keyword", doc: SETTING_KW[kw] });
   }
   for (const kw of Object.keys(CONTROL_KW)) items.push({ label: kw, kind: "keyword", doc: CONTROL_KW[kw] });
@@ -967,10 +1166,10 @@ export function completion(
 
 /** The defining occurrence's span for the symbol at `offset`, or null. */
 export function definition(source: string, offset: number, registry: Registry = BUILTIN_REGISTRY): Span | null {
-  const a = analyze(source, registry);
+  const a = analyze(source, registry, { start: offset, end: offset });
   if (!a) return null;
   // A room's or a wall's id, on its declaration or a reference that resolved to it (RM9.53).
-  const tok = identAt(a.tokens, offset);
+  const tok = nameAt(a.tokens, source, offset);
   const id = tok && mayNameId(a.plan, tok) ? idDefinition(source, offset, registry) : undefined;
   if (id) return id;
   return bindingAt(a, source, offset)?.to.nameSpan ?? null;
@@ -981,7 +1180,7 @@ export function definition(source: string, offset: number, registry: Registry = 
  * name some statement declares with `id=`? Only then is the plan resolved for the reference
  * index, so a request on any other word costs what it did.
  */
-function mayNameId(plan: PlanNode, tok: Token): boolean {
+function mayNameId(plan: PlanNode, tok: { value: string }): boolean {
   const parts = new Set(tok.value.split("."));
   let found = false;
   eachIdName(plan, (n) => {
@@ -1010,11 +1209,9 @@ export function rename(
 export type { RenameOutcome };
 
 /**
- * {@link rename} with its reason: the edits, why a rename of the id at `offset` is refused, or
- * null where `offset` is on nothing that can be renamed. A room's or a wall's id (RM9.53) is
- * renamed through the resolver's reference index (`src/lsp-ids.ts`) and refused rather than
- * guessed; a `let`, function, parameter, loop variable or component is renamed by the scope walk
- * ({@link renameBinding}), whose refusals are null.
+ * {@link rename} with reasons for id and component-scope refusals. The resolver's reference
+ * index (`src/lsp-ids.ts`) handles room and wall ids. {@link renameBinding} handles bindings.
+ * Returns null if no target was found or no specific reason is available.
  */
 export function renameOutcome(
   source: string,
@@ -1024,7 +1221,7 @@ export function renameOutcome(
 ): RenameOutcome | null {
   const a = analyze(source, registry);
   if (!a) return null;
-  const tok = identAt(a.tokens, offset);
+  const tok = nameAt(a.tokens, source, offset);
   if (tok && mayNameId(a.plan, tok)) {
     const id = renameId(source, offset, newName, registry);
     if (id && "edits" in id) {
@@ -1034,14 +1231,23 @@ export function renameOutcome(
     }
     if (id) return id;
   }
-  const edits = renameBinding(a, source, offset, newName, registry);
-  if (edits) return { edits };
-  // In a string's `{…}` on a word that names an id: no lookup is recorded there, so say so.
+  const binding = renameBinding(a, source, offset, newName, registry);
+  if (binding) return binding;
+  // In a string's `{…}` on a word resembling an id with no recorded lookup.
   if (textAt(a.tokens, offset) === "expr") {
     let [start, end] = [offset, offset];
     while (/[\w.]/.test(source[start - 1] ?? "")) start--;
     while (/[\w.]/.test(source[end] ?? "")) end++;
-    const parts = new Set(source.slice(start, end).split("."));
+    const word = source.slice(start, end);
+    const dot = word.lastIndexOf(".");
+    if (dot > 0 && offset > start + dot) {
+      const decl = idDefinition(source, start + dot - 1, registry);
+      if (decl)
+        return {
+          refused: `place the cursor on the id "${source.slice(decl.start, decl.end)}" in this expression to rename it`,
+        };
+    }
+    const parts = new Set(word.split("."));
     let id: string | undefined;
     eachIdName(a.plan, (n) => {
       if (n.node.id !== undefined && parts.has(n.node.id)) id = n.node.id;
@@ -1093,11 +1299,18 @@ function renameBinding(
   offset: number,
   newName: string,
   registry: Registry,
-): TextEdit[] | null {
+): RenameOutcome | null {
   const target = occurrenceAt(a, offset)?.to;
   if (!target || !/^[A-Za-z_]\w*$/.test(newName) || /^(if|true|false)$/.test(newName)) return null;
   const root = rootOf(target);
-  if (root.mixed) return null;
+  // An unfinished or commented-out call can leave a free read without a
+  // storey. Renaming the declaration alone would break it when the call returns.
+  if (root.componentRisk === "incomplete")
+    return { refused: `an incomplete component call may also read "${target.name}"` };
+  if (root.componentRisk === "builtin")
+    return { refused: `a component may also use the built-in function "${target.name}"` };
+  if (target.planOrStorey && a.unresolved.has(target.name))
+    return { refused: `a component reads "${target.name}" without a known binding` };
   // The name written in text that was not read, or in a plugin statement whose expressions are
   // unknown (a string's `{…}` included), and no use found there, may be a use that cannot be
   // edited: refuse the whole rename rather than leave one bound to nothing (AF27).
@@ -1114,7 +1327,7 @@ function renameBinding(
   // Read the renamed statements back: each site must still be a name there. Only the grammar knows
   // which words an expression, a call or a clause takes for its own at each place. (A second
   // component of one name is not read at all, and is a name in use.)
-  if (target.kind === "component" && a.plan.components.has(newName)) return edits;
+  if (target.kind === "component" && a.plan.components.has(newName)) return { edits };
   const sites = [...starts].sort((x, y) => x - y);
   let out = "";
   let from = 0;
@@ -1123,7 +1336,11 @@ function renameBinding(
   // An `if` in place of each run left out: it begins a statement everywhere, so the one before
   // never reads on into the one after.
   let apart = false;
-  for (const cut of [...unread(a.plan, source, a.tokens, sites), { start: source.length, end: source.length }]) {
+  // Removing an otherwise unrelated call can disconnect a storey's
+  // binding from its read in the component during the reparse.
+  const keepCalls = a.plan.components.size > 0 && a.plan.body.some((s) => s.kind === "level");
+  const cuts = keepCalls ? [] : unread(a.plan, source, a.tokens, sites);
+  for (const cut of [...cuts, { start: source.length, end: source.length }]) {
     for (; k < sites.length && sites[k]! < cut.start; k++) {
       out += source.slice(from, sites[k]);
       wanted.push(out.length);
@@ -1140,7 +1357,7 @@ function renameBinding(
     from = cut.end;
   }
   const named = new Set(analyze(out, registry)?.occurrences.map((o) => o.span.start));
-  return wanted.every((at) => named.has(at)) ? edits : null;
+  return wanted.every((at) => named.has(at)) ? { edits } : null;
 }
 
 // ---- code actions (quickfix) ----
@@ -1163,14 +1380,14 @@ export interface CodeAction {
   isPreferred: boolean;
 }
 
-/** Do a diagnostic span and a request range touch (share ≥1 byte, or a shared endpoint)? */
+/** Do a diagnostic span and a request range touch (share ≥1 code unit, or a shared endpoint)? */
 const spansTouch = (a: Span, b: Span): boolean => a.start <= b.end && a.end >= b.start;
 
 /**
  * Quickfix code actions for the diagnostics overlapping `range` — one action per
  * {@link import("./diagnostics.js").FixSuggestion} on those diagnostics. Pure: it
  * re-resolves the source (the fixes are attached during resolve) and projects each
- * suggestion's edits (already in original-source byte coordinates) to
+ * suggestion's edits (already in original-source UTF-16 offsets) to
  * {@link TextEdit}s. `isPreferred` is set only when exactly one machine-applicable
  * action is produced, so the editor never auto-elevates an ambiguous choice.
  * Editors can include trusted lint diagnostics for this exact source. Both sets

@@ -58,6 +58,7 @@ import { resolveAll } from "../src/resolve-full.js";
 import { describeWithRowSums } from "./helpers/room-union-law.js";
 import { af7StrippedApi } from "./helpers/af7-notes.js";
 import { describe as suite, expect, it } from "vitest";
+import { type ByteRow, expectByteRows } from "./helpers/byte-rows.js";
 import { compile, describe, lint } from "../src/index.js";
 import { makeNodeWorld } from "../src/cli/io.js";
 import { clearResolveCache } from "../src/ir.js";
@@ -261,9 +262,11 @@ const BASELINE: [string, string][] = STAIR.digestFirst([
   // RM1.5a: the on-void hint quotes the gap from its room (was 6d40961d). net room stamps and basis note (was ce113645)
   ["inline:void-rectangles", "22af0eca1344a87ae672ad31d512fd91a0d846abafd4925c0e66636fbba0fc23"],
   // net room stamps and basis note (was 5384e5d6)
-  ["inline:void-placed", "7b2938f69a33240da8c1c9db3c55785d8fa4447d77c662377168518cb69a2229"],
+  // RM9.780: w3 overlaps room a despite its centre being outside the wall (was 7b2938f6).
+  ["inline:void-placed", "277dc813a9db82a869fc08032d6e52309b61b16e0b2aa71f57464422abd9ca60"],
   // net room stamps and basis note (was 910eea99)
-  ["inline:void-in-tiling", "e3c27f347fa280ff3912b15faf965e73514970b0b853351dd67371cda9c1ed98"], // RM9.510: a free wall end stops on its last point (was 50ae486a).
+  // RM9.718 (was e3c27f34). W_HABITABLE_NO_WINDOW hint only.
+  ["inline:void-in-tiling", "5348a4e1a23b91469103a68840ea7a70181c607dfc79920f56e353220c8bf41a"], // RM9.510: a free wall end stops on its last point (was 50ae486a).
   // net room stamps and basis note (was 38eeac22)
   ["inline:balcony-rails", "7247143946cae4015d6b5cf92187b8045a9d6a7256d04588be90cd3d57d6d9e6"],
   // RM1.5b: a printed negative half rounds away from zero (was 9d9a1600). net room stamps and basis note (was 7bf19576)
@@ -325,14 +328,16 @@ suite("void polygon and rail: the byte-identity law", () => {
   });
 
   it("AF7: each re-measured row moved by its added related notes alone (strip==old)", () => {
+    const rows: ByteRow[] = [];
     for (const [name, digest, beforeUnion] of AF7_MAIN) {
       const row = ROWS.find((r) => r.name === name)!;
-      expect(stairLawDigest(af7StrippedApi(API), row.src, worldOf(row.dir)), name).toBe(digest);
+      rows.push([name, digest, stairLawDigest(af7StrippedApi(API), row.src, worldOf(row.dir))]);
       if (beforeUnion) {
         const historical = af7StrippedApi({ ...API, describe: describeWithRowSums });
-        expect(stairLawDigest(historical, row.src, worldOf(row.dir)), name).toBe(beforeUnion);
+        rows.push([`${name} (before union)`, beforeUnion, stairLawDigest(historical, row.src, worldOf(row.dir))]);
       }
     }
+    expectByteRows(rows);
   });
 
   it.each(BASELINE)(

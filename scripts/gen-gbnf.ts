@@ -71,6 +71,7 @@ import {
 } from "../src/grammar/tokens.js";
 import { OPERATORS } from "../src/grammar/lexical-rules.js";
 import {
+  CLEAR_ZONES,
   USE_KINDS,
   FURNITURE_ANCHORS,
   SCHEDULE_SUBJECTS,
@@ -89,6 +90,7 @@ import { PAPER_ORIENTATIONS, PAPER_SIZES } from "../src/sheet.js";
 import { EDGE_WORDS } from "../src/room-datums.js";
 import { SEGMENT_COMPASS_WORDS } from "../src/segment-select.js";
 import { ID_AFTER_KIND_STATEMENTS, ORDER_FREE_STATEMENTS } from "../src/clause-order-lists.js";
+import { ALLOW_KEPT, ALLOW_NO_KIND } from "../src/clause-order.js";
 import { isDirectRun } from "./direct-run.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -517,9 +519,8 @@ function rules(): [string, string][] {
 
     // ---- level (one storey; a plan-level block, body = ordinary statements) ----
     // The optional `height <expr>` sits in the HEADER, after the name and before the
-    // block — the body is an ordinary statement list and a plan setting inside it is
-    // `E_LEVEL_MIX`, so there is nowhere else it could go. `slab` then `clear` follow it, in
-    // that order, as the parser reads them (MF-D1, RM-D17).
+    // block. A standalone `height` in the body is E_PARSE. The parser reads `slab`
+    // then `clear` after the header height (MF-D1, RM-D17).
     [
       "level-stmt",
       `"level" rws ( "-" ws )? number ( rws string )? ( rws "height" ws expr )? ( rws "slab" ws expr )? ( rws "clear" ws expr )? ws block`,
@@ -534,13 +535,14 @@ function rules(): [string, string][] {
     // ---- elements --------------------------------------------------------
     [
       "wall-stmt",
-      `"wall" rws id-opt ident rws id-after "thickness" ws expr ( ws wall-material )? ( ws "height" ws expr )? ( ws wall-status )? ( ( ws wall-retaining )? ( ws "${LOAD_BEARING}" )? ws wall-body | ( ws "${LOAD_BEARING}" )? ws wall-relation )`,
+      `"wall" rws id-opt ident rws id-after "thickness" ws expr ( ws wall-material )? ( ws "height" ws expr )? ( ( ws wall-status )? ( ( ws wall-retaining )? ( ws "${LOAD_BEARING}" )? ( ws wall-body | blank wall-face ) | ( ws "${LOAD_BEARING}" )? ws wall-relation ) | ws wall-retaining ws ( wall-status ( ws "${LOAD_BEARING}" )? | "${LOAD_BEARING}" ws wall-status ) ( ws wall-body | blank wall-face ) )`,
     ],
     // `status existing|demolish|new` (B3a): after `height`, before the body, as the parser reads it.
     ["wall-status", `"status" rws ( ${litAlt(WALL_STATUSES)} )`],
-    // `retaining left|right` (BW15.4): after `status`, side required, and only before a point body
+    // `retaining left|right` (BW15.4): either side of `status`, side required, and only before a point body
     // (a `between`/`around` wall's direction is not the author's, so the parser refuses it there).
     ["wall-retaining", `"retaining" rws ( ${litAlt(RETAINING_SIDES)} )`],
+    ["wall-face", `"face" blank ( ${litAlt(RETAINING_SIDES)} ) ws "{" ws point ws point ws "}"`],
     ["wall-body", `"{" ws point ws ( wall-vertex ws )+ ( "close" ws )? "}"`],
     // The pairwise forms (ADR 0028 §4) stand where the point list would: the rooms' shared
     // edge, or one ring on the outline of at least one listed room.
@@ -556,10 +558,13 @@ function rules(): [string, string][] {
     ["wall-vertex", `point | wall-arc`],
     ["wall-arc", `"arc" ws point ws "radius" ws expr ( rws arc-dir )? ( rws "major" )?`],
     ["arc-dir", `"cw" | "ccw"`],
-    // Two shapes: the rectangle (`at`/relational + `size`) and the explicit RING
-    // (`polygon` + >=3 points, no `size`). Both take the same trailing clauses, in any order;
-    // the rectangle's `size` is one of them, once.
-    ["room-stmt", `"room" rws id-opt ( room-rect | room-poly room-tail | room-circle room-tail )`],
+    // Only a rectangle takes a size. A point, polygon and circle share
+    // the remaining tail. Keep the room request on one line through at.
+    [
+      "room-stmt",
+      `"room" ( rws id-opt ( room-rect | room-poly room-tail | room-circle room-tail ) | blank ( "id" ws "=" ws ident blank )? room-seed room-tail )`,
+    ],
+    ["room-seed", `"from" blank "walls" blank "at" ws point`],
     // A rectangle is written by its centreline `size` or by its clear size (ADR 0039), never both:
     // `size` beside `clear`, `faces` without `clear` and either on a ring parse, and are always
     // `E_ROOM_CLEAR`, so the grammar does not offer them.
@@ -696,7 +701,7 @@ function rules(): [string, string][] {
      */
     [
       "attach-pos",
-      `"center" | "axis" rws axis-label | "corner" rws ref | attach-expr ws "%" | attach-expr ( rws "from" rws ref )?`,
+      `"center" | "axis" rws axis-label | "corner" rws ref | attach-expr ws "%" | attach-expr ( rws "from" rws ( ref | ( "face" rws )? ( "start" | "end" | edge-ref ) rws "to" rws "jamb" ) )?`,
     ],
     ["axis-label", `[0-9]+ | ident`],
     /*
@@ -726,8 +731,12 @@ function rules(): [string, string][] {
     // ADR 0029 §3), a catalogued code, and an order-free run cannot leave one out without the other.
     [
       "furniture-clause",
-      `"size" ws dims | "label" ws string | "rotate" ws expr | "facing" rws ref | "mirror" | "clear" rws ( "front" | "sides" ) ws expr | "in" rws ref`,
+      `"size" ws dims | "label" ws string | "rotate" ws expr | "facing" rws ref | "mirror" | "clear" rws ( ${CLEAR_ZONES.map((z) => `"${z}"`).join(" | ")} ) ws expr furn-allow* | "in" rws ref`,
     ],
+    // `ident` also takes the furniture clause words the parser refuses (ALLOW_NO_KIND, including
+    // `mirror`, `allow` and `within`). The resolver refuses ALLOW_KEPT, a repeated family and
+    // `within` on `front` or outside the positive range. The header gives both word lists.
+    ["furn-allow", `blank "allow" blank ident ( blank "within" ws expr )?`],
     [
       "dim-stmt",
       `"dim" ( ( rws dim-ref )? ws point ws "->" ws point | rws dim-curve ) ( ws "offset" ws expr )? ( ws "text" ws string )?`,
@@ -962,6 +971,9 @@ const HEADER = `# ArchLang GBNF grammar — a constrained-decoding grammar for l
 # statement shapes and enum vocabularies but accepts some token spacings and
 # attribute orders the parser is stricter about. It must never REJECT a valid .arch;
 # the parser + its catalogued diagnostics remain the source of truth for validity.
+# The furn-allow rule accepts any identifier.
+# After allow, the parser refuses ${[...ALLOW_NO_KIND].join(", ")}.
+# After allow, the resolver refuses ${[...ALLOW_KEPT].join(", ")}.
 # Deterministic bytes (no version / date).
 `;
 

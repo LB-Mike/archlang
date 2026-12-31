@@ -7,7 +7,7 @@
  *   rooms of `between A and B`; the room of `on <room>.<edge>`, `against <room>.<edge>` and
  *   `segment containing <room>.<edge>`; a `facing` target; the room of `in <room> anchor|
  *   centered`, and of `in <room>` on an `against wall` piece with no `side` (the side is
- *   inferred from it); `swing into <room>`; a pairwise wall's rooms; `dim radius|diameter`'s
+ *   inferred from it); `swing into <room>`; a pairwise wall's rooms; a measured corner's supporting wall; `dim radius|diameter`'s
  *   element; every room whose datum (`r.top|bottom|left|right|cx|cy`, or a compass alias) one
  *   of its expressions or `from <room>.<edge>` reads; and every AUTHORED host or backing wall
  *   (an opening's host, an `against wall` piece's wall, the walls a `roof overhang` follows).
@@ -70,7 +70,15 @@
  */
 
 import { noteAnalysisSteps } from "../analysis-steps.js";
-import type { PlanNode, Statement, StripNode, StripRoomChild, WallsFromRoomsNode, WallsPairClause } from "../ast.js";
+import type {
+  ComponentDef,
+  PlanNode,
+  Statement,
+  StripNode,
+  StripRoomChild,
+  WallsFromRoomsNode,
+  WallsPairClause,
+} from "../ast.js";
 import { hasStatementRow, statementReads } from "../cursor-reads.js";
 import { statementBodies } from "../cursor-walk.js";
 import type { Span } from "../diagnostics.js";
@@ -86,8 +94,9 @@ import type {
   RWall,
   RWallsFromRooms,
 } from "../ir.js";
+import { pluginStatements } from "../while-deprecation.js";
 import { BUILTIN_REGISTRY, type ElementDef, pluginDefOf } from "../registry.js";
-import { isPluginElement } from "../ir/side-tables.js";
+import { isPluginElement, wallFaceSupports, wallRoomSource } from "../ir/side-tables.js";
 import { clearInputOf } from "../room-clear.js";
 import { type ContactFact, contactIndex } from "./contacts.js";
 import type { KeepFact } from "./keep-facts.js";
@@ -129,19 +138,18 @@ export interface DerivedWallDepends {
   omitted?: "budget";
 }
 
-/** An element whose dependencies nothing proves (AF27): one of a plugin's kind (a new kind or
- *  a replaced built-in). */
+/** An element whose dependencies could not be established after plugin input validation. */
 export interface DependsUnknown {
   id: string;
   kind: string;
   /**
-   * Why. `reads-undeclared`: its plugin declares no `ElementDef.reads`. `reads-invalid`: the
-   * declaration is malformed (an entry that is not an expression, an id that is not a string or
-   * names no element of the storey, or `reads` threw). `no-statement`: its resolved element
+   * `reads-undeclared` means a required `ElementDef.reads` declaration is absent.
+   * `reads-invalid` means the declaration is invalid or the built-in reader failed input
+   * validation on a plugin statement without using `reads`. `no-statement`: its resolved element
    * carries no span that finds the statement it came from, so it has no `span` either.
    */
   reason: "reads-undeclared" | "reads-invalid" | "no-statement";
-  /** Its statement's byte span (absent on `no-statement`), in `file` when imported. */
+  /** Its statement's UTF-16 span (absent on `no-statement`), in `file` when imported. */
   span?: [number, number];
   file?: string;
 }
@@ -159,7 +167,7 @@ export interface DependsFacts {
   /** Present (true) only when a contact was left out of some row: the storey's contact search
    *  ran past its probe budget, or an element touched more than 64 room edges (`./contacts.ts`). */
   contacts_truncated?: true;
-  /** The elements whose dependencies nothing proves (a plugin's own kind, AF27), sorted by id;
+  /** The elements whose dependencies could not be established, sorted by id,
    *  present only when there is one. */
   unknown?: DependsUnknown[];
   /** The plan's keeps as static facts (`./keep-facts.ts`), present only when it declares one:
@@ -189,7 +197,7 @@ export interface StatementIndex {
   /** The `strip` line a room came from. `statement` finds none for it: the strip is the statement. */
   stripRoom(span: Span | undefined, file: string | undefined): StripRoom | undefined;
   /** What `s` reads; `undefined` when nothing proves it (a plugin with no `reads`), `null` when
-   *  its plugin's declaration is malformed (`statementReads`). */
+   *  plugin input validation fails (`statementReads`). */
   reads(s: Statement): Reads | null | undefined;
   /** Whether an element of `kind` whose statement is not found may still be given a row: a
    *  kind the core reads itself, with no plugin def for it. */
@@ -224,8 +232,32 @@ function stripRoomsOf(strip: StripNode): Array<[StripRoomChild, StripRoom]> {
       variants.set(variant, shared);
     }
     const own: StripNode = { ...rest, at: { x: ZERO, y: ZERO }, gap: ZERO, rooms: [room] };
+    if (pluginStatements.has(strip)) pluginStatements.add(shared).add(own);
     return [room, { shared, own, ...(i > 0 ? { previous: strip.rooms[i - 1]! } : {}) }];
   });
+}
+
+/** Visit each name in linked scope order, including aliases. The visitor owns
+ * the seen table and any charge for a definition. Descend only on its first
+ * visit, after the charge, with one suspended map cursor per open scope. */
+export function walkComponents(
+  root: PlanNode["components"],
+  visit: (c: ComponentDef, name: string, scope: PlanNode["components"], owner: string) => boolean | "leave",
+): void {
+  const frame = (scope: PlanNode["components"], owner = "") => ({ scope, owner, entries: scope.entries() });
+  const stack = [frame(root)];
+  while (stack.length) {
+    const { scope, owner, entries } = stack[stack.length - 1]!;
+    const item = entries.next();
+    if (item.done) {
+      stack.pop();
+      continue;
+    }
+    const [name, c] = item.value;
+    const descend = visit(c, name, scope, owner);
+    if (descend === "leave") stack.pop();
+    else if (descend && c.scope) stack.push(frame(c.scope, c.file));
+  }
 }
 
 /** Index every statement of the linked plan: its body, its components, their nested scopes.
@@ -235,7 +267,7 @@ export function indexStatements(plan: PlanNode, plugins?: readonly ElementDef[])
   const byKey = new Map<string, Statement>();
   const clauses = new Map<string, ClauseHit>();
   const stripRooms = new Map<string, StripRoom>();
-  const seen = new Set<unknown>();
+  const seen = new Set<ComponentDef>();
   const go = (body: readonly Statement[], file: string | undefined): void => {
     for (const s of body) {
       if (s.span && !byKey.has(key(s.span, file))) byKey.set(key(s.span, file), s);
@@ -244,16 +276,13 @@ export function indexStatements(plan: PlanNode, plugins?: readonly ElementDef[])
       for (const b of statementBodies(s)) go(b, file);
     }
   };
-  const comps = (m: ReadonlyMap<string, import("../ast.js").ComponentDef> | undefined): void => {
-    for (const c of m?.values() ?? []) {
-      if (seen.has(c)) continue;
-      seen.add(c);
-      go(c.body, c.file);
-      comps(c.scope);
-    }
-  };
   go(plan.body, undefined);
-  comps(plan.components);
+  walkComponents(plan.components, (c) => {
+    if (seen.has(c)) return false;
+    seen.add(c);
+    go(c.body, c.file);
+    return true;
+  });
   const memo = new Map<Statement, Reads | null | undefined>();
   // The registry's rule (`pluginDefOf`), over the compile's plugins: the last of a kind wins.
   const byKind = new Map(plugins?.map((p) => [p.kind, p]));
@@ -319,6 +348,70 @@ export function reserveRoofHosts(ir: ResolvedPlan, index: StatementIndex): void 
 
 /** What JSON prints of a contact beside its room and edge: `{"room":"","edge":""},`. */
 const CONTACT_CHARS = 22;
+
+/** Lazily index the walls the tape touches. Equal faces remain separate reads,
+ * even when the opening lands on a different body. A derived id stays internal.
+ * Each fact pays once for the index, then for the ids and names in each row. */
+export function jambReads(ir: ResolvedPlan, index: StatementIndex, fits: (steps: number) => boolean) {
+  const walls = new Map<string, RWall>();
+  const derived = new Map<string, Expr>();
+  const names = new Map<Expr, Set<string>>();
+  let indexed = false;
+  const pair = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+  return (e: ResolvedElement) => {
+    const tape = e.kind === "door" || e.kind === "opening" || e.kind === "window" ? e._jamb : undefined;
+    if (!tape?.face) return;
+    if (!indexed) {
+      if (!fits(ir.walls.length + ir.elements.length)) return null;
+      for (const wall of ir.walls) walls.set(wall.id, wall);
+      for (const s of ir.elements) {
+        if (s.kind !== "walls") continue;
+        const node = index.statement(s.span, s._file);
+        if (node?.kind !== "walls") continue;
+        const prefix = s._instance ? s._instance + "." : "";
+        const pairs = new Map<string, Expr>();
+        for (const p of node.pairs ?? []) {
+          if (!fits(1)) return null;
+          if (p.kind === "thickness") {
+            if (!fits(2 * prefix.length + p.a.id.length + p.b.id.length + 1)) return null;
+            pairs.set(pair(prefix + p.a.id, prefix + p.b.id), p.thickness);
+          }
+        }
+        for (const w of s._derivedWalls) {
+          const between = w._derived?.between;
+          if (!fits(1 + listSteps(between ?? []))) return null;
+          derived.set(w.id, between ? (pairs.get(pair(between[0], between[1])) ?? node.partition) : node.exterior);
+        }
+      }
+      indexed = true;
+    }
+    const on = new Set<string>();
+    const params = new Set<string>();
+    if (!fits(1 + tape.faceWallIds.size)) return null;
+    const add = (local: string) => {
+      if (!fits(local.length + (e._instance?.length ?? 0) + 4)) return false;
+      const id = e._instance ? `${e._instance}.${local}` : local;
+      const wall = walls.get(id);
+      if (!wall) return true;
+      const node = index.statement(wall.span, wall._file);
+      const thickness = derived.get(id) ?? (node?.kind === "wall" ? node.thickness : undefined);
+      if (!wall._derived) on.add(id);
+      if (thickness) {
+        let read = names.get(thickness);
+        if (!read) {
+          read = exprNames([thickness]);
+          names.set(thickness, read);
+        }
+        if (!fits(listSteps(read))) return false;
+        for (const name of read) params.add(name);
+      }
+      return true;
+    };
+    for (const id of tape.faceWallIds) if (!add(id)) return null;
+    if (tape.supportWallId && !add(tape.supportWallId)) return null;
+    return { on, params };
+  };
+}
 
 /** What one plan's `depends` rows have been charged so far, over the storeys read. */
 export interface DependsSpent {
@@ -426,6 +519,7 @@ function readDepends(ir: ResolvedPlan, index: StatementIndex): DependsFacts {
     return { names, steps: listSteps(names) };
   };
   reserveRoofHosts(ir, index);
+  const measured = jambReads(ir, index, fits);
   for (const e of ir.elements as ResolvedElement[]) {
     if (e.kind === "walls") continue;
     const on = new Set<string>();
@@ -501,6 +595,34 @@ function readDepends(ir: ResolvedPlan, index: StatementIndex): DependsFacts {
           continue;
         }
         params = r.names;
+        const tape = core ? measured(e) : undefined;
+        if (tape === null) {
+          unlisted();
+          continue;
+        }
+        if (tape) {
+          for (const id of tape.on) on.add(id);
+          params = [...params, ...tape.params];
+        }
+        // A corner reads the other support's thickness, never its finished axis.
+        const supports = e.kind === "wall" && wallFaceSupports.get(e as RWall);
+        if (supports) {
+          let listed = true;
+          for (const support of supports) {
+            const node = index.statement(support.span, support._file);
+            const width = namesOfWidth(node?.kind === "wall" ? node.thickness : undefined);
+            if (!fits(support.id.length + 3 + width.steps)) {
+              listed = false;
+              break;
+            }
+            on.add(support.id);
+            params = [...params, ...width.names];
+          }
+          if (!listed) {
+            unlisted();
+            continue;
+          }
+        }
         const walled = e.kind === "room" ? clearReads(e as RRoom) : undefined;
         if (walled) {
           if (!fits(walled.steps)) {
@@ -518,6 +640,16 @@ function readDepends(ir: ResolvedPlan, index: StatementIndex): DependsFacts {
           const parts = [index.reads(line.shared), index.reads(line.own)];
           const before = line.previous && roomOfLine.get(line.previous);
           roomOfLine.set(line.own.rooms[0]!, e.id);
+          if (parts.includes(null)) {
+            unknown.push({
+              id: e.id,
+              kind: e.kind,
+              reason: "reads-invalid",
+              span: [e.span!.start, e.span!.end],
+              ...(e._file !== undefined ? { file: e._file } : {}),
+            });
+            continue;
+          }
           let steps = before !== undefined ? before.length + 3 : 0;
           for (const p of parts) if (p) steps += stepsOfReads(p, undefined);
           if (!fits(steps)) {
@@ -532,6 +664,15 @@ function readDepends(ir: ResolvedPlan, index: StatementIndex): DependsFacts {
         unlisted();
         continue;
       }
+    }
+    // The final subdivision already names these walls in storey coordinates.
+    const source = e.kind === "room" && wallRoomSource.get(e);
+    if (source) {
+      if (!fits(listSteps(source.walls))) {
+        unlisted();
+        continue;
+      }
+      for (const id of source.walls) on.add(id);
     }
     if (hostWallIds) for (const id of hostWallIds) on.add(id);
     if (hostWallId !== undefined) on.add(hostWallId);

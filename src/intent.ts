@@ -28,19 +28,37 @@ import { resolvePlan, resolveAllUnmemoised } from "./resolve-full.js";
 import { diag as catalogDiag } from "./diag.js";
 import { type Diagnostic, sourceLineAt } from "./diagnostics.js";
 import { describe } from "./describe-full.js";
+import { measurementTick, twiceGridArea } from "./measurement-grid.js";
 import type { DescribeOptions, RoomSummary, SceneSummary } from "./describe.js";
 import { buildingLight, type StoreyLight } from "./analyze/storey-light.js";
 import type { GrossAreaReason } from "./analyze/gross-area.js";
 import { fullCircleArc } from "./geometry/arc.js";
-import { polygonLabelPoint } from "./geometry/polygon.js";
+import { polygonLabelPoint, polygonSignedArea2 } from "./geometry/polygon.js";
 import { ringWithArcs } from "./geometry/polygon-extra.js";
-import { isCirculationRoom, roomsMatchingConcept } from "./intent-concepts.js";
-import { type InfeasibilityProof, intentRequirements, proveInfeasible } from "./intent-feasibility.js";
+import { isCirculationLabel, isCirculationRoom, roomsMatchingConcept } from "./intent-concepts.js";
+import {
+  entryQualifier,
+  type InfeasibilityProof,
+  intentRequirements,
+  minimumRooms,
+  proveInfeasible,
+} from "./intent-feasibility.js";
 import { makeNaming, type NameableRoom, sizeWords } from "./naming.js";
 import { areaNeedsPrecision } from "./area-reading.js";
-import { fmt2, MODEL_RANGE_MM, plainDigits, roundAway, roundArea } from "./num-format.js";
+import {
+  type Dec,
+  decAdd,
+  decOf,
+  decSub,
+  fmt2,
+  MODEL_RANGE_MM,
+  plainDigits,
+  roundAway,
+  roundArea,
+  roundHundredths,
+} from "./num-format.js";
 import { chargeSteps, currentSteps, MAX_EVAL_STEPS, tryChargeSteps, withStepMeter } from "./expr.js";
-import { storeyClearSpans } from "./clear-spans.js";
+import { type ClearReading, storeyClearSpans } from "./clear-spans.js";
 import {
   claimByConcept,
   type Entry,
@@ -295,6 +313,10 @@ export interface AssertionResult {
   /** On a `room-windows` assertion that fails for too many windows only, so its correction prompt asks to
    *  remove one, not to add one. NON-ENUMERABLE, as {@link contact}. */
   tooMany?: true;
+  /** Rooms to remove to pass the count after allowing for extra circulation rooms. Non-enumerable. */
+  excessRooms?: number;
+  /** Reachability found a whole storey without an arrival. Non-enumerable. */
+  cutOffStorey?: true;
 }
 
 /**
@@ -359,6 +381,8 @@ export interface IntentViolation {
    *  `predicate` is the one the conflict is judged against (the total-area ceiling's, for a
    *  capacity conflict). Absent on every other code. */
   conflicts?: string[];
+  /** The assumptions behind an additive capacity proof, shared with its feedback. Non-enumerable. */
+  floorAssumption?: string;
 }
 
 /** The result of checking a brief's {@link Intent} against a plan. `ok` is true when the
@@ -384,9 +408,6 @@ export interface IntentCheckResult {
 // compileIntent — lower an Intent to the flat predicate list.
 // ---------------------------------------------------------------------------
 
-/** Concepts that count as circulation for the policy-B room-count band. */
-const CIRCULATION_CONCEPTS = new Set(["hall", "corridor"]);
-
 /** Lower an {@link Intent} to predicates AND a parallel array of JSON-pointer-ish paths
  *  (paths[i] blames predicates[i] to the originating Intent field). Kept internal so the
  *  exported {@link compileIntent} can return the bare `Predicate[]` (its object shapes are
@@ -403,13 +424,13 @@ function compileWithPaths(e: Intent): { predicates: Predicate[]; paths: string[]
     // Expected circulation = the min counts of any circulation concepts the brief names.
     let expectedCirc = 0;
     for (const inc of e.roomsInclude ?? []) {
-      if (CIRCULATION_CONCEPTS.has(inc.concept)) expectedCirc += inc.count?.min ?? 1;
+      if (isCirculationLabel(inc.concept)) expectedCirc += minimumRooms(inc.count);
     }
     push({ kind: "room-count", exact: e.rooms, expectedCirc, gate: true }, "/rooms");
   }
 
   (e.roomsInclude ?? []).forEach((inc, i) => {
-    const min = inc.count?.min ?? 1;
+    const min = minimumRooms(inc.count);
     push(
       {
         kind: "room-exists",
@@ -439,7 +460,7 @@ function compileWithPaths(e: Intent): { predicates: Predicate[]; paths: string[]
         {
           kind: "room-windows",
           concept: inc.concept,
-          min: inc.windows.min ?? 1,
+          min: minimumRooms(inc.windows),
           ...(inc.windows.max !== undefined ? { max: inc.windows.max } : {}),
           ...(inc.windows.facing !== undefined ? { facing: inc.windows.facing } : {}),
           gate: true,
@@ -588,44 +609,48 @@ const allRooms = (summary: SceneSummary): RoomSummary[] => storeysOf(summary).fl
 function totalFloorArea(summary: SceneSummary): number {
   const storeys = storeysOf(summary);
   if (storeys.length === 1) return storeys[0]!.totals.floor_area_m2;
-  return r2(storeys.reduce((n, s) => n + s.totals.floor_area_m2, 0));
+  return roundHundredths(storeys.reduce((n, s) => n + s.totals.floor_area_m2, 0));
 }
 
 /*
  * A floor-area band is a limit, so it is judged on the EXACT area, never on the printed one
  * (card RM9.1): `describe()` rounds each room to 0.01 m² and sums the rounded figures, so five
  * rooms of exactly 40.000 m² print 40.01. The exact area is read back from the geometry the
- * summary already carries unrounded: a `floor_circle` is πR², any other room the shoelace area of
- * its `floor_polygon`. Straight edges use exact decimal products. A total is rounded ONCE,
+ * summary already carries unrounded: a `floor_circle` is πR², a size room gives both side lengths,
+ * and a polygon gives its vertices and any arcs. Straight edges use 0.000001 mm coordinates. A total is rounded ONCE,
  * after summing, to a whole mm². A figure the geometry
  * does not reproduce, a room whose exact area does not round to its `area_m2` or a storey total
  * that differs from its printed components and rows, is judged as printed.
  */
 
-/** Shoelace on the summary's decimal coordinates. Keep the signed products
- * and the final half exact, even far from the origin or on a reflected ring. */
-function ringAreaMm2(ring: readonly { x: number; y: number }[]): Dec {
+/** Both a placed polygon and a size room can produce the same JSON corners.
+ * Read them on the same grid, without any dependence on object identity. */
+function straightAreaMm2(r: RoomSummary): Dec {
+  const { floor_polygon: ring, bbox } = r;
   chargeSteps(ring.length);
-  let twice = decOf(0);
-  for (let i = 0; i < ring.length; i++) {
-    const a = ring[i]!;
-    const b = ring[(i + 1) % ring.length]!;
-    const cross = decSub(decMul(decOf(a.x), decOf(b.y)), decMul(decOf(b.x), decOf(a.y)));
-    twice = decAdd(twice, cross);
+  if (ring.length === 4) {
+    const [a, b, c, d] = ring;
+    const { x, y, w, h } = bbox;
+    if (
+      a!.x === x &&
+      a!.y === y &&
+      b!.x === x + w &&
+      b!.y === y &&
+      c!.x === b!.x &&
+      c!.y === y + h &&
+      d!.x === x &&
+      d!.y === c!.y
+    )
+      return { units: BigInt(measurementTick(w)) * BigInt(measurementTick(h)), scale: 12 };
   }
-  return decMul(decAbs(twice), { units: 5n, scale: 1 });
+  // One half of a square tick is 5 × 10⁻¹³ mm².
+  return { units: twiceGridArea(ring) * 5n, scale: 13 };
 }
 
 /** An arc-edged ring in mm² (card ARC2). Add each circular segment `(r²/2)(sweep − sin sweep)`
- *  to the world-coordinate shoelace. Circular segments are floating-point measurements. */
+ *  to the shoelace relative to the first vertex. Circular segments are floating-point measurements. */
 function arcRingAreaMm2(r: RoomSummary): number {
-  const ring = r.floor_polygon;
-  let s = 0;
-  for (let i = 0; i < ring.length; i++) {
-    const a = ring[i]!;
-    const b = ring[(i + 1) % ring.length]!;
-    s += a.x * b.y - b.x * a.y;
-  }
+  const s = polygonSignedArea2(r.floor_polygon);
   let bulge = 0;
   for (const a of r.floor_arcs ?? []) bulge += (a.r * a.r * (a.sweep - Math.sin(a.sweep))) / 2;
   return Math.abs(s / 2 + bulge);
@@ -635,8 +660,8 @@ function arcRingAreaMm2(r: RoomSummary): number {
  *  room's printed `area_m2`. */
 function exactRoomMm2(r: RoomSummary): Dec | undefined {
   const c = r.floor_circle;
-  const mm2 = c ? decOf(Math.PI * c.r * c.r) : r.floor_arcs ? decOf(arcRingAreaMm2(r)) : ringAreaMm2(r.floor_polygon);
-  // Preserve the evidence rule: whole mm² must reproduce the published row.
+  const mm2 = c ? decOf(Math.PI * c.r * c.r) : r.floor_arcs ? decOf(arcRingAreaMm2(r)) : straightAreaMm2(r);
+  // RM9.763 relies on this two-stage evidence check: whole mm² must reproduce the printed row.
   return roundArea(wholeMm2(mm2)) === r.area_m2 ? mm2 : undefined;
 }
 
@@ -678,10 +703,10 @@ function outlineRoom(row: RoomSummary): RRoom {
 /** Replay the schedule's component rule on the summary. With no walls the sweep's unrounded
  * netMm2 is exactly the outline. A union can print the same hundredth as its separate rows.
  * Check the total against the same rounded contributions before trusting the exact ones. */
-function overlappingTotalMm2(summary: SceneSummary): number | undefined {
+function overlappingTotalMm2(summary: SceneSummary): Dec | undefined {
   const storeys = storeysOf(summary);
   chargeSteps(storeys.length);
-  let mm2 = 0;
+  let mm2 = decOf(0);
   for (const s of storeys) {
     // Rebuild, check overlaps, verify the printed total and accumulate the exact figures.
     chargeSteps(4 * s.rooms.length);
@@ -691,14 +716,24 @@ function overlappingTotalMm2(summary: SceneSummary): number | undefined {
     if (outlineRoomTotal(s.rooms, (r) => r.area_m2, union) !== s.totals.floor_area_m2) return undefined;
     const seen = new Set<object>();
     for (const [i, room] of rooms.entries()) {
-      const own = roomAreaMm2(room);
-      if (roundArea(own) !== s.rooms[i]!.area_m2) return undefined;
+      const row = s.rooms[i]!;
+      let own = roomAreaMm2(room);
+      // The summary cannot distinguish a size from an axis-aligned four-point
+      // polygon. Retry the original ring only when the rectangle misses its row.
+      if (!room.poly && roundArea(own) !== row.area_m2) {
+        chargeSteps(row.floor_polygon.length);
+        own = roomAreaMm2({ size: room.size, poly: row.floor_polygon });
+      }
+      if (roundArea(own) !== row.area_m2) return undefined;
       const area = union?.covered.get(room.id);
-      if (!area) mm2 += own;
-      else if (!seen.has(area)) {
+      if (!area) {
+        const row = s.rooms[i]!;
+        const single = row.floor_circle || row.floor_arcs ? decOf(own) : straightAreaMm2(row);
+        mm2 = decAdd(mm2, single);
+      } else if (!seen.has(area)) {
         if (area.netMm2 === undefined) return undefined;
         seen.add(area);
-        mm2 += area.netMm2;
+        mm2 = decAdd(mm2, decOf(area.netMm2));
       }
     }
   }
@@ -710,13 +745,14 @@ function overlappingTotalMm2(summary: SceneSummary): number | undefined {
 function exactTotalFloorArea(summary: SceneSummary): number {
   if (summary.diagnostics.some((d) => d.code === "W_ROOM_OVERLAP")) {
     const read = withStepMeter(0, () => overlappingTotalMm2(summary));
-    return "value" in read && read.value !== undefined ? roundArea(read.value, 1_000_000) : totalFloorArea(summary);
+    return "value" in read && read.value !== undefined ? wholeMm2(read.value) / 1_000_000 : totalFloorArea(summary);
   }
   let mm2 = decOf(0);
   for (const s of storeysOf(summary)) {
     chargeSteps(s.rooms.length);
     // `describe()` prints a storey's total as its rooms' printed areas summed, in this order.
-    if (r2(s.rooms.reduce((n, r) => n + r.area_m2, 0)) !== s.totals.floor_area_m2) return totalFloorArea(summary);
+    if (roundHundredths(s.rooms.reduce((n, r) => n + r.area_m2, 0)) !== s.totals.floor_area_m2)
+      return totalFloorArea(summary);
     for (const r of s.rooms) {
       const x = exactRoomMm2(r);
       if (x === undefined) return totalFloorArea(summary);
@@ -897,6 +933,11 @@ function trialDoor(
   return {};
 }
 
+function withRoomExcess(result: AssertionResult, excess: number): AssertionResult {
+  if (!result.pass && excess > 0) Object.defineProperty(result, "excessRooms", { value: excess });
+  return result;
+}
+
 /** Check one predicate that does NOT participate in the room assignment pool.
  *  (`room-exists`/`room-area`/`room-windows`/`room-fixtures` are handled by their own checkers.) */
 function checkOne(
@@ -905,6 +946,13 @@ function checkOne(
 ): AssertionResult {
   switch (p.kind) {
     case "room-count": {
+      if (!summary.ok)
+        return {
+          predicate: p,
+          pass: false,
+          unread: true,
+          detail: "rooms: cannot count rooms: the plan did not resolve",
+        };
       // Policy B (approved rubric): exact, OR a surplus of up to one room per storey
       // attributable to circulation — the plan has at least that many more circulation
       // rooms than the brief's named circulation, because each storey needs its own hall or
@@ -916,26 +964,29 @@ function checkOne(
       let pass = exactMatch;
       let note = "";
       const surplus = got - p.exact;
-      if (surplus >= 1 && surplus <= storeysOf(summary).length) {
+      let allowance = 0;
+      if (surplus >= 1) {
         for (const s of storeysOf(summary)) {
           chargeSteps(2 * s.rooms.length);
           for (const room of s.rooms) chargeSteps(room.label?.length ?? 0);
         }
         const planCirc = allRooms(summary).filter(isCirculationRoom).length;
-        if (planCirc >= p.expectedCirc + surplus) {
+        allowance = Math.min(storeysOf(summary).length, Math.max(0, planCirc - p.expectedCirc));
+        if (surplus <= allowance) {
           pass = true;
           note =
             surplus === 1
               ? " (surplus is a circulation room — policy B)"
               : ` (surplus is ${surplus} circulation rooms — policy B)`;
-        } else {
+        } else if (surplus <= storeysOf(summary).length) {
           note = " (surplus is not a circulation room)";
         }
       }
       // Subscore grading is stricter than the gate: only an exact match is a perfect
       // rooms score; a policy-B pass still records its delta as 0.5.
       const score = exactMatch ? 1 : pass || Math.abs(surplus) <= 1 ? 0.5 : 0;
-      return { predicate: p, pass, detail: `rooms: expected ${p.exact}, got ${got}${note}`, score };
+      const detail = `rooms: expected ${p.exact}, got ${got}${note}`;
+      return withRoomExcess({ predicate: p, pass, detail, score }, surplus - allowance);
     }
     case "total-area": {
       if (!summary.ok)
@@ -969,7 +1020,9 @@ function checkOne(
       // A level's room facts already include arrivals by live shafts. Only the
       // entrance test and the success count need to be lifted to the building.
       const storeys = storeysOf(summary);
-      chargeSteps(6 * storeys.length + (summary.vertical?.reachable_levels.length ?? 0));
+      const omitted = summary.vertical?.transfers_omitted ?? [];
+      chargeSteps(6 * storeys.length + (summary.vertical?.reachable_levels.length ?? 0) + omitted.length);
+      const unchecked = new Set(omitted);
       const entrance = hasEntrance(summary);
       const reachableLevels = new Set(summary.vertical?.reachable_levels);
       const cutOff: number[] = [];
@@ -979,6 +1032,9 @@ function checkOne(
       else {
         for (const [i, storey] of storeys.entries()) {
           const level = summary.levels?.[i]?.level;
+          // Direct arrivals alone cannot disprove reachability. A definite failure
+          // elsewhere still takes precedence over an unfinished transfer search.
+          if (level !== undefined && unchecked.has(level)) continue;
           if (level !== undefined && !storey.access.hasEntrance && !reachableLevels.has(level)) {
             cutOff.push(level);
             continue;
@@ -1007,6 +1063,13 @@ function checkOne(
       const unread = found ? unreadStoreys(summary) : [];
       if (unread.length > 0)
         return { predicate: p, pass: false, detail: `reachable: ${unreadPhrase(unread)}${suffix}`, unread: true };
+      if (found && omitted.length > 0)
+        return {
+          predicate: p,
+          pass: false,
+          unread: true,
+          detail: `reachable: not measured on level${omitted.length > 1 ? "s" : ""} ${omitted.join(", ")} because the transfer search was incomplete${suffix}`,
+        };
       const pass = found;
       if (cutOff.length > 0) {
         // A shaft can join a cut-off storey and still not count: it is live only from a
@@ -1016,7 +1079,9 @@ function checkOne(
         );
       }
       const detail = pass ? `reachable: all ${count} room(s) reachable` : `reachable: ${causes.join("; ")}`;
-      return { predicate: p, pass, detail: detail + suffix };
+      const result = { predicate: p, pass, detail: detail + suffix };
+      if (cutOff.length) Object.defineProperty(result, "cutOffStorey", { value: true });
+      return result;
     }
   }
 }
@@ -1080,9 +1145,16 @@ function matchedRooms(
     const total = first.rooms.length;
     chargeSteps(storeysOf(summary).length + 4 * total + first.entries.reduce((n, e) => n + e.matches.length, 0));
     const claims = new Array<number>(total).fill(0);
-    for (const e of first.entries) for (const r of e.matches) claims[r]!++;
     chargeSteps(first.rooms.reduce((n, r) => n + (r.label?.length ?? 0), 0));
     const hall = first.rooms.map(isCirculationRoom);
+    // The charge above covers each match. A zero maximum rules out the spare-hall
+    // allowance for that room, but another entry can still claim it (rubric §2).
+    for (const e of first.entries) {
+      for (const r of e.matches) {
+        claims[r]!++;
+        if (e.need.max === 0) hall[r] = false;
+      }
+    }
     const spares = spareHalls(
       count,
       summary,
@@ -1145,6 +1217,9 @@ function matchedRooms(
   };
 }
 
+const roomCountText = (n: number): string => `${n} ${n === 1 ? "room" : "rooms"}`;
+const roomExcessText = (n: number): string => `${roomCountText(n)} too many`;
+
 /** A `room-exists` check over the rooms {@link assignRooms} credited to this predicate
  *  (rubric §2 one-room-one-concept — a single "WC" room can't clear both a `bathroom` and
  *  a `wc` expectation). */
@@ -1153,12 +1228,18 @@ function checkRoomExists(
   assigned: readonly RoomSummary[],
 ): AssertionResult {
   const n = assigned.length;
-  const pass = missRooms(p, n) === 0;
+  if (missRooms(p, n) === 0)
+    return { predicate: p, pass: true, detail: `label: concept "${p.concept}" ok (found ${n})` };
   const want = p.max !== undefined ? `${p.min}–${p.max}` : `${p.min}`;
-  const detail = pass
-    ? `label: concept "${p.concept}" ok (found ${n})`
-    : `label: no room matching concept "${p.concept}" (needed ${want}, found ${n})`;
-  return { predicate: p, pass, detail };
+  const excess = n - (p.max ?? n);
+  const issue =
+    excess > 0
+      ? `${roomExcessText(excess)} matching`
+      : n === 0
+        ? "no room matching"
+        : `${roomCountText(p.min - n)} short for`;
+  const detail = `label: ${issue} concept "${p.concept}" (needed ${want}, found ${n})`;
+  return withRoomExcess({ predicate: p, pass: false, detail }, excess);
 }
 
 // Keep the exact assignment beside the assertion, like contact. Two entries with
@@ -1601,8 +1682,8 @@ function spanReader(source: string, opts: DescribeOptions) {
   let resolved: ReturnType<typeof resolvePlan> | undefined;
   let used = 0;
   const scans = new Map<ResolvedPlan, ReturnType<typeof storeyClearSpans>>();
-  const readings = new Map<RoomSummary, number | string>();
-  return ({ room, level }: StoreyRoom): number | string => {
+  const readings = new Map<RoomSummary, ClearReading | string>();
+  return ({ room, level }: StoreyRoom): ClearReading | string => {
     const cached = readings.get(room);
     if (cached !== undefined) return cached;
     resolved ??= resolvePlan(source, opts);
@@ -1640,34 +1721,40 @@ function checkRoomDimension(
   const what = `${nameOfBound(bound, index)} ${clear ? "clear span" : p.axis}`;
   if ("reason" in bound) return unmeasured(p, what, "mm", bound.reason);
   if (!bound.rect) return unmeasured(p, what, "mm", "room-not-rectangular", levelOf(bound).level);
-  const v = p.directional
+  const value = p.directional
     ? "clearSpanMm measures the shorter span only and takes no direction"
     : clear
       ? (readSpan?.(bound.at) ?? "a summary alone has no resolved wall scan")
       : p.axis === "width"
         ? bound.rect.w
         : bound.rect.h;
-  if (typeof v === "string") {
+  if (typeof value === "string") {
     return {
       predicate: p,
       pass: false,
-      detail: `size: cannot measure ${what}: ${v}`,
-      measure: { what, unit: "mm", clearSpanIssue: v, ...levelOf(bound) },
+      detail: `size: cannot measure ${what}: ${value}`,
+      measure: { what, unit: "mm", clearSpanIssue: value, ...levelOf(bound) },
     };
   }
   const lo = p.minMm ?? 0;
   const hi = p.maxMm ?? INF;
-  const pass = v >= lo && v <= hi;
-  const delta = spanResidual(v, lo, hi);
+  const v = typeof value === "number" ? value : value.measured;
+  const delta = spanResidual(value, lo, hi);
+  const pass = typeof value === "number" ? v >= lo && v <= hi : lo <= hi && delta === 0;
   // Preserve the usual hundredths unless they hide a miss or change the verdict.
   const precise = clear || (r2(v) >= lo && r2(v) <= hi) !== pass || (!pass && r2(delta) === 0);
   const measured = precise ? v : r2(v);
   const residual = precise ? delta : r2(delta);
-  const reading = clear ? `${plainDigits(v)} mm between wall faces` : `${plainDigits(measured)} mm on centrelines`;
+  // At a tie the separately rounded measurement can equal the missed bound.
+  const showRaw =
+    typeof value !== "number" && !pass && delta !== 0 && value.raw !== v && spanResidual(v, lo, hi) !== delta;
+  const reading = clear
+    ? `${plainDigits(showRaw ? value.raw : v)} mm between wall faces`
+    : `${plainDigits(measured)} mm on centrelines`;
   const miss = clear
     ? residual === 0
       ? "a bound that is not a number"
-      : `${plainDigits(Math.abs(residual))} mm ${residual < 0 ? "short" : "over"}`
+      : `${plainDigits(Math.abs(residual))} mm ${residual < 0 ? "short" : "over"}${showRaw ? " after rounding" : ""}`
     : `residual ${signedText(residual)} mm`;
   const detail = pass
     ? `size: ${what} ${reading} within ${band(lo, hi)} mm`
@@ -1754,6 +1841,7 @@ export function checkPredicates(
 }
 
 const INTENT_BUDGET = "not measured: the intent check reached its step budget";
+const UNRESOLVED_ACCESS = "not measured: the plan did not resolve";
 
 function checkWithPlan(
   preds: Predicate[],
@@ -1788,9 +1876,16 @@ function checkWithPlan(
   // Read independent checks, including the policy B count, before matching.
   let needsRooms = false;
   if (!read(() => tryChargeSteps(2 * preds.length))) return preds.map(unavailable);
-  const independent = preds.map((p) => {
-    if (p.kind === "room-exists") needsRooms = true;
-    if (p.kind === "room-exists" || isRoomAsk(p)) return undefined;
+  const independent = preds.map<AssertionResult | undefined>((p) => {
+    if (!summary.ok && (p.kind === "adjacent" || p.kind === "reachable"))
+      return { predicate: p, pass: false, unread: true, detail: UNRESOLVED_ACCESS };
+    if (p.kind === "room-exists" || isRoomAsk(p)) {
+      // An unresolved room list is not a measured zero, even for a maximum-only brief.
+      if (!summary.ok)
+        return { predicate: p, pass: false, unread: true, detail: "cannot check rooms: the plan did not resolve" };
+      if (p.kind === "room-exists") needsRooms = true;
+      return undefined;
+    }
     return (
       read(() => {
         if (p.kind === "gross-area") return checkGrossArea(p, summary);
@@ -1943,28 +2038,7 @@ function blame(a: AssertionResult, message: string, summary: SceneSummary): Retu
  * states is the sum of the operands it shows. No epsilon extends a tolerance or band.
  */
 
-/** A finite number as an exact decimal: `units / 10^scale`. */
-interface Dec {
-  units: bigint;
-  scale: number;
-}
-
-const decOf = (n: number): Dec => {
-  const s = plainDigits(n);
-  const dot = s.indexOf(".");
-  return dot < 0
-    ? { units: BigInt(s), scale: 0 }
-    : { units: BigInt(s.slice(0, dot) + s.slice(dot + 1)), scale: s.length - dot - 1 };
-};
-
 const decMul = (a: Dec, b: Dec): Dec => ({ units: a.units * b.units, scale: a.scale + b.scale });
-
-const decAdd = (a: Dec, b: Dec): Dec => {
-  const k = Math.max(a.scale, b.scale);
-  return { units: a.units * 10n ** BigInt(k - a.scale) + b.units * 10n ** BigInt(k - b.scale), scale: k };
-};
-
-const decSub = (a: Dec, b: Dec): Dec => decAdd(a, { ...b, units: -b.units });
 const decAbs = (a: Dec): Dec => (a.units < 0n ? { ...a, units: -a.units } : a);
 
 /** Round a non-negative sum once, with a half mm² going up. */
@@ -1989,11 +2063,14 @@ function decimalDifference(a: number, b: number): number {
 }
 
 /** Preserve even a half-lattice miss without printing floating-point subtraction noise. */
-function spanResidual(value: number, lo: number, hi: number): number {
+function spanResidual(reading: number | ClearReading, lo: number, hi: number): number {
+  const value = typeof reading === "number" ? reading : reading.raw;
   if (value >= lo && value <= hi) return 0;
   const bound = value < lo ? lo : value > hi ? hi : NaN;
   // A caller that skips `intentFromJson` can pass a bound that is no number.
   if (!Number.isFinite(bound)) return bandResidual(value, lo, hi);
+  // A library caller may also supply a finite bound outside the model range.
+  if (typeof reading !== "number" && Math.abs(bound) <= MODEL_RANGE_MM) return reading.margin(bound);
   return decimalDifference(value, bound);
 }
 
@@ -2035,18 +2112,24 @@ function infeasibleViolation(
   if (at < 0) at = paths.findIndex((p) => proof.conflicts.includes(p));
   const predicate = predicates[at];
   if (predicate === undefined) return undefined;
+  const terms = proof.demand?.terms;
+  const assumption =
+    terms && (terms.length > 1 || terms[0]!.rooms > 1) ? `non-overlapping rooms${entryQualifier(terms.length)}` : "";
   const { code, message } = diag(
     "E_INTENT_INFEASIBLE",
-    `intent ${proof.conflicts.join(" + ")}: no plan can meet these numbers together: ${proofArithmetic(proof)}`,
+    `intent ${proof.conflicts.join(" + ")}: no plan${assumption ? ` with ${assumption}` : ""} can meet these numbers together: ${proofArithmetic(proof)}`,
   );
-  return { code, message, gate: true, predicate, conflicts: proof.conflicts };
+  const violation = { code, message, gate: true, predicate, conflicts: proof.conflicts };
+  if (assumption) Object.defineProperty(violation, "floorAssumption", { value: assumption });
+  return violation;
 }
 
 /**
  * Check a brief's {@link Intent} against ArchLang `source`. Compiles the intent to
  * predicates, evaluates them over `describe(source)`'s facts, and returns the passes,
- * subscores, and catalogued violations. A non-compiling plan yields an empty summary, so
- * every gating assertion fails naturally and `diagnostics` carries the compile errors.
+ * subscores, and catalogued violations. If the plan does not resolve, its room count,
+ * room-based checks, total area, adjacency and reachability are unmeasured.
+ * `diagnostics` carries the compile errors.
  *
  * `ok` is true when the plan compiled AND no GATING assertion failed (advisory
  * adjacency/reachability misses are listed and scored but never clear `ok`).
@@ -2095,7 +2178,7 @@ export function validateIntent(source: string, intent: Intent, opts: DescribeOpt
       ? { readSpan: spanReader(source, opts) }
       : {}),
   }).map((a) =>
-    a.pass || a.detail === INTENT_BUDGET || a.predicate.kind !== "adjacent"
+    !summary.ok || a.pass || a.detail === INTENT_BUDGET || a.predicate.kind !== "adjacent"
       ? a
       : withContact(a, adjacencyContact(a.predicate.a, a.predicate.b, summary, tol, tryDoor)),
   );
@@ -2138,14 +2221,29 @@ function feedbackForViolation(v: IntentViolation, result: IntentCheckResult): st
   switch (v.code) {
     case "E_INTENT_INFEASIBLE":
       return (
-        `Relax one of: ${(v.conflicts ?? []).join(", ")}. These numbers cannot all hold, so no edit to the plan meets them; ` +
-        `ask whoever wrote the brief which one gives, and fix this before the area misses it causes.`
+        `Relax one of: ${(v.conflicts ?? []).join(", ")}. These numbers cannot all hold` +
+        `${v.floorAssumption ? ` for ${v.floorAssumption}` : ""}. Ask the brief's author which limit can change.`
       );
     case "E_INTENT_ROOM_MISSING": {
+      if (a?.excessRooms && p.kind === "room-exists") return `${fact}. Reduce the matching count to ${p.max}.`;
+      if (p.kind === "room-exists" && p.min > 1)
+        return `Add enough rooms matching "${p.concept}" to reach ${p.min} (${fact}).`;
       const concept = p.kind === "room-exists" ? p.concept : "";
       return `Add a room for "${concept}" — a \`room\` whose label, \`uses\`, or type matches the concept (${fact}).`;
     }
     case "E_INTENT_ROOM_COUNT":
+      if (a?.excessRooms && p.kind === "room-count") {
+        const minimum = result.assertions.reduce(
+          (n, { predicate: q }) => n + (q.kind === "room-exists" ? q.min : 0),
+          0,
+        );
+        if (minimum > p.exact)
+          return `${roomExcessText(a.excessRooms)} (${fact}). The required rooms exceed the total. Raise "rooms" or lower the required counts in "roomsInclude".`;
+        return (
+          `${roomExcessText(a.excessRooms)} (${fact}). Reduce the count to ${p.exact} plus any allowed circulation rooms. ` +
+          "You can keep up to one extra hall or corridor per storey beyond those requested (policy B)."
+        );
+      }
       return `Room count is off (${fact}). Add or remove rooms to hit the target; one extra circulation room (a hall/corridor) is allowed (policy B).`;
     case "E_INTENT_ROOM_AREA": {
       const concept = p.kind === "room-area" ? p.concept : "";
@@ -2161,6 +2259,8 @@ function feedbackForViolation(v: IntentViolation, result: IntentCheckResult): st
     case "E_INTENT_NO_DOOR":
       return `Add an exterior entrance — a \`door\` on a perimeter wall — so the plan is enterable (${fact}).`;
     case "E_INTENT_UNREACHABLE":
+      if (a?.cutOffStorey)
+        return `Give each cut-off storey an exterior door or a stair, lift or escalator from a reachable room, then add interior doors as needed (${fact}).`;
       return `Add interior doors to connect the unreachable room(s) to the rest of the plan (${fact}).`;
     case "E_INTENT_NO_WINDOW": {
       const concept = p.kind === "room-windows" ? p.concept : "";
@@ -2169,7 +2269,7 @@ function feedbackForViolation(v: IntentViolation, result: IntentCheckResult): st
         return p.kind === "room-windows" && p.max === 0
           ? `Remove every window${facing} of the "${concept}" room, a \`glazed_sliding\` door to the outside${facing === "" ? " and a `roof_window` over it" : ""} included, or put a solid door in its place (${fact}).`
           : `Remove windows${facing} from the "${concept}" room, or merge two into a wider one, until the count is within the brief's (${fact}).`;
-      return `Add a window${facing} to the "${concept}" room — e.g. \`window on <wall> at <pos>\` (${fact}).`;
+      return `Add a window${facing} to the "${concept}" room — e.g. \`window on <wall> at <pos> width 900\` (${fact}).`;
     }
     case "E_INTENT_FIXTURE_COUNT": {
       const concept = p.kind === "room-fixtures" ? p.concept : "";
@@ -2196,6 +2296,10 @@ function feedbackForViolation(v: IntentViolation, result: IntentCheckResult): st
       return `Resize that room's \`size\` (on centrelines) to the dimension the brief states; every other number may flex around it (${fact}).`;
     case "E_INTENT_UNMEASURED":
       if (a?.detail === INTENT_BUDGET) return fact;
+      if (a?.detail === UNRESOLVED_ACCESS)
+        return `Resolve the plan errors before checking ${p.kind === "adjacent" ? "adjacency" : "reachability"} (${fact}).`;
+      if (p.kind === "room-count") return `Resolve the plan errors before counting rooms (${fact}).`;
+      if (p.kind === "room-exists" || isRoomAsk(p)) return `Resolve the plan errors before checking rooms (${fact}).`;
       if (p.kind === "total-area") return `Resolve the plan errors before checking the total floor area (${fact}).`;
       if (p.kind === "reachable" || p.kind === "adjacent")
         return `Draw the walls that come out as fewer, longer segments, or delete those already gone, and check again (${fact}).`;
@@ -2226,7 +2330,7 @@ function adjacencyFeedback(a: string, b: string, contact: AdjacencyContact | und
   if (contact.kind === "shared-wall") {
     if (contact.door) return `${who} share a wall${on(contact)} with no door: add \`${contact.door}\` (${fact}).`;
     if (contact.refused)
-      return `${who} share a wall${on(contact)} with no door, but a centred 800 mm \`door between\` them is refused there (${contact.refused}); place one on that wall with \`door on <wall> at …\` or \`at (x,y)\` (${fact}).`;
+      return `${who} share a wall${on(contact)} with no door, but a centred 800 mm \`door between\` them is refused there (${contact.refused}); place one on that wall with \`door on <wall> at <pos> width <mm>\` or \`door at (x,y) width <mm>\` (${fact}).`;
     return `${who} share a wall${on(contact)} with no door: add a \`door between\` them, and compile to check it stands (${fact}).`;
   }
   const touch =
@@ -2522,14 +2626,18 @@ export const INTENT_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
           concept: {
             type: "string",
             description:
-              'A brief-level room concept the plan must contain (e.g. "bathroom", "living-room"). Matched against produced rooms by label → room_type → uses.',
+              'A room concept to check in the plan (e.g. "bathroom", "living-room"). Matched against produced rooms by label → room_type → uses.',
           },
           count: {
             type: "object",
             additionalProperties: false,
-            description: "How many rooms of this concept the brief calls for (default: at least 1).",
+            description: "How many rooms of this concept the brief calls for.",
             properties: {
-              min: { type: "integer", minimum: 0, description: "Minimum rooms of this concept (default 1)." },
+              min: {
+                type: "integer",
+                minimum: 0,
+                description: "Minimum rooms of this concept. Defaults to 1, or to 0 when max is 0.",
+              },
               max: { type: "integer", minimum: 0, description: "Maximum rooms of this concept." },
             },
           },
@@ -2558,8 +2666,7 @@ export const INTENT_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
               min: {
                 type: "integer",
                 minimum: 0,
-                description:
-                  "Minimum windows (defaults to 1 when `windows` is present, so a room with none is `min: 0, max: 0`).",
+                description: "Minimum windows. Defaults to 1, or to 0 when max is 0.",
               },
               max: {
                 type: "integer",
@@ -2743,7 +2850,7 @@ export interface IntentBasis {
    *  faces, as `describe()` prints it) and whether THAT figure is in the band. The verdict above it
    *  stays the centreline one; this says what the band would say read net. */
   net?: { room: string; net_m2?: number; verdict: NetVerdict }[];
-  /** A room-area band only: how many rooms the band needs within it (its `count.min`, default 1). */
+  /** A room-area band only: how many rooms the band needs within it (its `count.min`, see {@link minimumRooms}). */
   needs?: number;
   /** A total-area band only: the plan's net floor (`totals.net_floor_area_m2`, summed over the
    *  storeys) and whether the plan's net floor is in the band. The verdict reads the floor BEFORE
@@ -3024,7 +3131,7 @@ export function intentScope(
       const nets = storeys.map((st) => st.totals.net_floor_area_m2);
       const net =
         summary.ok && !a.unread && nets.every((n) => n !== undefined)
-          ? r2(nets.reduce((t, n) => t! + n!, 0)!)
+          ? roundHundredths(nets.reduce((t, n) => t! + n!, 0)!)
           : undefined;
       base.net_total = {
         ...(net !== undefined ? { net_m2: net } : {}),

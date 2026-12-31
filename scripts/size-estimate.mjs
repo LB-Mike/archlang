@@ -31,6 +31,7 @@ export const DEFAULT_ENTRY = "playground/src/actions.ts";
 /** The specifiers `playground/vite.config.js` resolves to the built core, here to the source each is built from. */
 export const CORE_ALIASES = {
   "archlang/review": "src/cli/review.ts",
+  "archlang/inspect-path": "src/inspect-path.ts",
   "archlang/share": "src/share.ts",
   "archlang/error-catalog": "src/error-catalog.ts",
   "archlang/compile-path": "src/compile-path.ts",
@@ -38,6 +39,7 @@ export const CORE_ALIASES = {
   "archlang/pdf-path": "src/pdf-path.ts",
   "archlang/site-keeps-path": "src/site-keeps-path.ts",
   "archlang/keep-measures-path": "src/keep-measures-path.ts",
+  "archlang/opening-measure": "src/opening-measure.ts",
   archlang: "src/index.ts",
   "@chanmeng666/archlang-3d/browser": "packages/archlang-3d/src/browser.ts",
   "@chanmeng666/archlang-3d": "packages/archlang-3d/src/index.ts",

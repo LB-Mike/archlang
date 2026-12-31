@@ -8,7 +8,10 @@
 import { defineEntries, e, w } from "./entry.js";
 
 const cornerHint =
-  "A hint can explain why there is no suggested move. The nearest point may be a wall corner, or a room corner may fall between the jambs.";
+  "The check skips storeys without walls. A wall of thickness t reaches t/2 + max(t, 1) mm from its centreline. The nearest point may be a wall corner, or a room corner may fall between the jambs. Among equally near walls, the note favours a matching wall reference, then walls with explicit ids, then category and id in code unit order. For automatic ids the wall dimensions and directed segments take precedence over the id.";
+
+const onWall =
+  "Use `on <wall> at <position>` for a wall with an id. A percentage measures the whole wall, including every side of a closed wall. `wall <id|category>` only filters walls and leaves the point where it is.";
 
 export const OPENINGS_ENTRIES = defineEntries({
   E_ARC_DOORWAY_WIDTH: e(
@@ -54,9 +57,9 @@ export const OPENINGS_ENTRIES = defineEntries({
     "wall id=w1 exterior thickness 200 { (0,0) (4000,0) }\ndoor sliding on w1 at 50% width 1200 open 1   # fixed: within [0,1]",
   ),
   E_DOOR_LIFT: e(
-    "A garage door's `lift` needs a `head`, and `lift high` a length below it.",
+    "Garage doors with `lift standard` or `lift high` need a `head`, and `lift high` a length below it. `lift vertical` needs neither.",
     "`lift standard|high <mm>|vertical` says where a `garage` door's panel goes when it opens, and the plan draws how far it reaches into the room: the `head` for `standard`, the `head` less the length for `high`. Either is refused on a door that writes no `head`, because the default head is an assumption and a depth drawn from it would look measured. The length after `high` counts from the head of the opening up to where the panel turns level, so it must be more than 0 (at 0 the panel turns at the head: `lift standard`) and less than the `head` (from there on nothing is left to turn level: `lift vertical`). `lift vertical` reaches nowhere into the room and needs no `head`.",
-    "Write the door's `head` in millimetres; for `lift high`, a length more than 0 and less than it, or the word the length already means: `lift standard` or `lift vertical`.",
+    "For `lift standard` or `lift high`, write `head` in mm. The `high` length must be positive and below the head. Use `lift vertical` for no overhead panel.",
     "wall id=w exterior thickness 240 { (0,0) (6000,0) }\ndoor garage on w at 50% width 3500 lift standard   # error: no head",
     "height 4000\nwall id=w exterior thickness 240 { (0,0) (6000,0) }\ndoor garage on w at 50% width 3500 lift standard head 3500   # fixed: the panel is 3500 deep",
   ),
@@ -125,7 +128,7 @@ export const OPENINGS_ENTRIES = defineEntries({
   ),
   E_SWING_SIDE: e(
     "`swing inward` or `swing outward` on a wall with no single inside.",
-    "`swing inward|outward` is relative to the building: `inward` opens the leaf towards the one face of the host wall that has floor (probed one wall thickness off each face, against every room's own shape), `outward` away from it. A wall between two rooms (or one free-standing inside a room) has floor on both faces, a garden wall has it on neither, and a door with no host wall has no faces at all, so neither word picks a side, and guessing one would put the leaf where the author did not mean it. The door falls back to its default swing. A door whose placement was refused is not told this as well: the refusal is the report.",
+    "`swing inward|outward` is relative to the building: `inward` opens the leaf towards the one face of the host wall that has floor (on a wall at least 400 mm thick, check 1 mm past each face first, then one wall thickness from the centreline if both sides agree. On thinner walls use only the latter distance), `outward` away from it. A wall between two rooms (or one free-standing inside a room) has floor on both faces, a garden wall has it on neither, and a door with no host wall has no faces at all, so neither word picks a side, and guessing one would put the leaf where the author did not mean it. The door falls back to its default swing. A door whose placement was refused is not told this as well: the refusal is the report.",
     "Name the room the leaf opens into with `swing into <room>`, or write the wall-relative `swing in|out` (`in` is the right-hand side of the wall's drawn direction on the page, `out` the left).",
     "wall id=w1 partition thickness 100 { (3000,0) (3000,3000) }\nroom id=a at (0,0) size 3000x3000\nroom id=b at (3000,0) size 3000x3000\ndoor on w1 at 50% width 800 swing inward   # error: floor on both faces",
     "wall id=w1 partition thickness 100 { (3000,0) (3000,3000) }\nroom id=a at (0,0) size 3000x3000\nroom id=b at (3000,0) size 3000x3000\ndoor on w1 at 50% width 800 swing into a   # fixed: the room the leaf opens into",
@@ -145,8 +148,8 @@ export const OPENINGS_ENTRIES = defineEntries({
     "window at (0,0) width 1200   # fixed: a positive width",
   ),
   E_OPENING_DATUM: e(
-    "An opening's position names no datum that applies to its run.",
-    "A relational opening (`door|opening … between A and B`, `door|window|opening … on <room>.<edge>`) is placed along the shared edge run or the edge by `center`, `<mm> from start|end`, `<mm> from <room>.<edge>` or `axis <label>` (ADR 0028 §5). A door or a cased opening must write one (a door is held to an end or an edge, never centred by default); a plain `at <mm>` or `at <pct>%` names no datum there. `from <room>.<edge>` needs an edge perpendicular to the run through one of its ends (not a parallel edge, a centre line `cx|cy`, or an edge meeting the run elsewhere), and `axis <label>` an axis that crosses the run. On a pair that shares several edges only `from <room>.<edge>` picks one, so the code here means an edge that meets none of them at an end, and any other position is `E_OPENING_HOST_AMBIGUOUS`. On the existing `on <wall> at …` form the same datums are read where the datum line crosses the wall's straight run at exactly one point. Arithmetic on a positioning axis in any of these positions (`at axis.2 + 500`, under `from` or `%` too) is refused here as well: an axis is a plan coordinate and a position along a wall a distance along it, so the result would land on the axis only on a wall that starts at 0. The compiler refuses rather than pick a position (ADR 0005). The span points at the position or the datum.",
+    "The opening has no usable datum or the grid changes its measurement.",
+    "A relational opening (`door|opening … between A and B`, `door|window|opening … on <room>.<edge>`) is placed along the shared edge run or the edge by `center`, `<mm> from start|end`, `<mm> from <room>.<edge>` or `axis <label>` (ADR 0028 §5). A door or a cased opening must write one (a door is held to an end or an edge, never centred by default); a plain `at <mm>` or `at <pct>%` names no datum there. `from <room>.<edge>` needs an edge perpendicular to the run through one of its ends (not a parallel edge, a centre line `cx|cy`, or an edge meeting the run elsewhere), and `axis <label>` an axis that crosses the run. On a pair that shares several edges only `from <room>.<edge>` picks one, so the code here means an edge that meets none of them at an end, and any other position is `E_OPENING_HOST_AMBIGUOUS`. On the existing `on <wall> at …` form the same datums are read where the datum line crosses the wall's straight run at exactly one point. Arithmetic on a positioning axis in any of these positions (`at axis.2 + 500`, under `from` or `%` too) is refused here as well: an axis is a plan coordinate and a position along a wall a distance along it, so the result would land on the axis only on a wall that starts at 0. With `to jamb` the grid must preserve the width and the distance to the near jamb. With `from face` there must be a perpendicular wall at the mark and all such faces must agree. A missing face, conflicting faces or a grid that moves the opening all give this error. The span points at the position or the datum.",
     "Write a position the run can read: `at 600 from start`, `at 600 from end`, `at center`, or an edge through one end of the run (`from a.top` on a vertical run). On a pair that shares several edges only the edge will do: write the position the hint quotes. For arithmetic on an axis, write `at axis <label>` to stand on it, or the distance along the wall the hint quotes. A fix can add an end to a bare offset or replace a parallel edge (maybe-incorrect). Edit any placeholders.",
     "room id=a at (0,0) size 4000x3000\nroom id=b at (4000,0) size 3000x3000\nwalls from rooms exterior 200 partition 100\ndoor between a and b width 800   # error: a door needs a position",
     "room id=a at (0,0) size 4000x3000\nroom id=b at (4000,0) size 3000x3000\nwalls from rooms exterior 200 partition 100\ndoor between a and b at 1500 from start width 800   # fixed: the door has a position",
@@ -188,21 +191,24 @@ export const OPENINGS_ENTRIES = defineEntries({
   ),
   W_DOOR_OFF_WALL: w(
     "Door does not lie on any wall.",
-    `A door's position is not within tolerance of any wall segment, so it has no host. ${cornerHint}`,
-    "Move the door onto a wall, or name its host with `wall <id|category>`. The diagnostic points at the nearest wall.",
-    "door at (9999,9999) width 900   # warning: not on a wall",
+    `A door's position is outside the reach of the nearest matching wall, or no wall matches its reference. ${cornerHint}`,
+    `Move the door onto a wall. ${onWall}`,
+    "wall id=w exterior thickness 200 { (0,0) (4000,0) }\ndoor at (2000,500) width 900 wall w",
+    "wall id=w exterior thickness 200 { (0,0) (4000,0) }\ndoor on w at center width 900",
   ),
   W_WINDOW_OFF_WALL: w(
     "Window does not lie on any wall.",
-    `A window's position is not within tolerance of any wall segment, so it has no host. ${cornerHint}`,
-    "Move the window onto a wall, or name its host with `wall <id|category>`. The diagnostic points at the nearest wall.",
-    "window at (9999,9999) width 1200   # warning: not on a wall",
+    `A window's position is outside the reach of the nearest matching wall, or no wall matches its reference. ${cornerHint}`,
+    `Move the window onto a wall. ${onWall}`,
+    "wall id=w exterior thickness 200 { (0,0) (4000,0) }\nwindow at (2000,500) width 1200 wall w",
+    "wall id=w exterior thickness 200 { (0,0) (4000,0) }\nwindow on w at center width 1200",
   ),
   W_OPENING_OFF_WALL: w(
     "Opening does not lie on any wall.",
-    `A cased opening's position is not within tolerance of any wall segment, so it has no host. ${cornerHint}`,
-    "Move the opening onto a wall, or name its host with `wall <id|category>`. The diagnostic points at the nearest wall.",
-    "opening at (9999,9999) width 1000   # warning: not on a wall",
+    `A cased opening's position is outside the reach of the nearest matching wall, or no wall matches its reference. ${cornerHint}`,
+    `Move the opening onto a wall. ${onWall}`,
+    "wall id=w exterior thickness 200 { (0,0) (4000,0) }\nopening at (2000,500) width 1000 wall w",
+    "wall id=w exterior thickness 200 { (0,0) (4000,0) }\nopening on w at center width 1000",
   ),
   W_OPENING_AT_JUNCTION: w(
     "An opening runs into a wall junction, or leaves too short a nib of wall beside a jamb.",

@@ -39,7 +39,7 @@ import { type EdgeLoop, loopBBox, loopsContain, PointInterner, unionBBox, wallBa
 import { segmentsOfWall } from "../geometry.js";
 import type { RDoor, ResolvedPlan, RRoom, RWall, RWindow } from "../ir.js";
 import type { WallStatus } from "../grammar/tokens.js";
-import { fmt0, roundArea } from "../num-format.js";
+import { fmt0, roundArea, roundHundredths } from "../num-format.js";
 import { memoRoomNetAreaMm2, storeyNetAreaBands, withNetAreaBudget } from "./net-area-memo.js";
 import { meteredRoomFigure, storeyFigureAdmit } from "./net-area-figures.js";
 import {
@@ -47,15 +47,17 @@ import {
   boxesMeet,
   type Curve,
   curvesOfLoop,
+  gridLine,
   MAX_NET_CURVES,
   MAX_NET_PROBE_WORK,
   type NetAreaAdmit,
   type NetAreaBand,
   netAreaPairWork,
   netAreaProbeWork,
-  pieceCount,
+  type Split,
   regionBoundary,
   roomRegion,
+  SAME_MM,
   splitCurves,
 } from "./net-area.js";
 
@@ -150,6 +152,49 @@ function inBands(bands: readonly NetAreaBand[], p: Point): boolean {
   );
 }
 
+/** Choose probes before splitting. A single centre and grid radii keep
+ * distinct circular supports farther apart than the fixed probe. */
+function outlinePolicy(curves: readonly Curve[], clip: boolean) {
+  let arcs = 0;
+  let centre: Point | undefined;
+  let adaptive = false;
+  for (const curve of curves) {
+    if (curve.t === "line") {
+      // Coarse keys suffice on whole-mm axes. Closer parallel lines
+      // can share a key, so compare their supports in the adaptive walk.
+      if (!gridLine(curve) || !Number.isInteger(curve.a.x === curve.b.x ? curve.a.x : curve.a.y)) adaptive = true;
+      continue;
+    }
+    arcs++;
+    const { center, r: radius } = curve.arc;
+    centre ??= center;
+    if (center.x !== centre.x || center.y !== centre.y || !Number.isInteger(radius * 1000)) adaptive = true;
+  }
+  // A grid line can shave a sub-micron cap from an off-grid disk.
+  if (centre && arcs < curves.length && (!Number.isInteger(centre.x * 1000) || !Number.isInteger(centre.y * 1000)))
+    adaptive = true;
+  const neighbours = centre && adaptive && clip ? curves : undefined;
+  return { arcs, neighbours };
+}
+
+/** With no splits yet, each curve contributes at least one piece. */
+function outlineWork(curves: readonly Curve[], policy: ReturnType<typeof outlinePolicy>, splits?: readonly Split[][]) {
+  const { neighbours } = policy;
+  let pieces = curves.length;
+  let arcs = policy.arcs;
+  if (splits) {
+    for (let i = 0; i < curves.length; i++) {
+      pieces += splits[i]!.length;
+      if (curves[i]!.t === "arc") arcs += splits[i]!.length;
+    }
+  }
+  // Two comparisons per candidate allow a repeated wall to match
+  // behind a nearby room edge in the same bucket.
+  const arcChecks = 2 * (neighbours ? pieces : arcs);
+  const visits = neighbours ? pieces * neighbours.length : 0;
+  return { pieces, arcChecks, neighbours, visits };
+}
+
 /**
  * Each wall's share of the storey's wall-solid outline (mm), by index into `walls`, or why it is
  * omitted. See the module header for the definition.
@@ -179,16 +224,21 @@ export function wallFaceLengths(
   // split is made and nothing is asked of the caller, so the storey is refused for its own work and
   // not for a total others spent (RM1.3f).
   const probe = bands.length + curves.length;
-  if (netAreaProbeWork(curves.length, probe, 0) > MAX_NET_PROBE_WORK) return { ok: false, reason: "too-much-work" };
+  const policy = outlinePolicy(curves, true);
+  const workFor = (o: ReturnType<typeof outlineWork>) => netAreaProbeWork(o.pieces, probe, 0) + o.arcChecks + o.visits;
+  if (workFor(outlineWork(curves, policy)) > MAX_NET_PROBE_WORK) return { ok: false, reason: "too-much-work" };
   // The caller's total (the storey's net-area meter, RM1.3d) is offered each count before the
   // work it pays for, as a room's net perimeter offers them: the split's pair tests, then the walk.
   if (admit && !admit(netAreaPairWork(curves.length))) return { ok: false, reason: "plan-budget" };
-  const splits = splitCurves(curves);
+  // Distinct wall radii can leave a real gap even inside the room-to-wall
+  // alignment tolerance. Split and test the same supports throughout.
+  const splits = splitCurves(curves, undefined, undefined, SAME_MM);
   // Every probe may ask every band (its box, then its edges); charged before the walk.
-  const work = netAreaProbeWork(pieceCount(splits), probe, 0);
+  const outline = outlineWork(curves, policy, splits);
+  const work = workFor(outline);
   if (work > MAX_NET_PROBE_WORK) return { ok: false, reason: "too-much-work" };
   if (admit && !admit(work)) return { ok: false, reason: "plan-budget" };
-  regionBoundary(
+  const area = regionBoundary(
     curves,
     (p) => inBands(bands, p),
     { x: 0, y: 0 },
@@ -196,7 +246,11 @@ export function wallFaceLengths(
       byWall[owner[piece.curve]!]! += piece.length;
     },
     splits,
+    undefined,
+    { ...outline, arcMm: SAME_MM },
   );
+  // A crowded bucket can exhaust the comparison pool during the walk.
+  if (!Number.isFinite(area)) return { ok: false, reason: "too-much-work" };
   return { ok: true, byWall };
 }
 
@@ -228,12 +282,15 @@ export function roomNetPerimeter(
   if (admit && !admit(netAreaPairWork(curves.length))) return undefined;
   const splits = splitCurves(curves);
   const bandEdges = near.reduce((n, b) => n + b.loops.reduce((m, l) => m + l.length, 0), 0);
-  const work = netAreaProbeWork(pieceCount(splits), near.length + bandEdges, region.insideCost);
-  if (work > MAX_NET_PROBE_WORK) return undefined;
+  const outline = outlineWork(curves, outlinePolicy(curves, near.length > 0), splits);
+  const { pieces, visits } = outline;
+  const work = netAreaProbeWork(pieces, near.length + bandEdges, region.insideCost) + outline.arcChecks;
+  if (work + visits > MAX_NET_PROBE_WORK) return undefined;
   if (admit && !admit(work)) return undefined;
-  if (visit && admit && !admit(pieceCount(splits))) return undefined;
+  if (visits && admit && !admit(visits)) return undefined;
+  if (visit && admit && !admit(pieces)) return undefined;
   let len = 0;
-  regionBoundary(
+  const area = regionBoundary(
     curves,
     (p) => region.inside(p) && !inBands(near, p),
     { x: region.box.minX, y: region.box.minY },
@@ -242,8 +299,11 @@ export function roomNetPerimeter(
       visit?.(piece, curves[piece.curve]!);
     },
     splits,
+    undefined,
+    outline,
   );
-  return Number.isFinite(len) ? len : undefined;
+  // An exhausted comparison pool stops the walk. Never publish a partial length.
+  return Number.isFinite(area) && Number.isFinite(len) ? len : undefined;
 }
 
 /**
@@ -251,7 +311,7 @@ export function roomNetPerimeter(
  * printed figure gives the figure a reader computes by hand.
  */
 export function withWaste(floorM2: number, pct: number): number {
-  return Math.round((Math.round(floorM2 * 100) * (100 + pct)) / 100) / 100;
+  return roundHundredths((Math.round(floorM2 * 100) * (100 + pct)) / 10_000);
 }
 
 /** Aggregate after measuring the standing solid once. Face credits correspond to runs by index. */

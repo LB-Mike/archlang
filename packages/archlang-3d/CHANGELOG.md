@@ -2,6 +2,42 @@
 
 ## [Unreleased]
 
+## [0.20.3] - 2026-12-30
+
+### Fixed
+
+- A two-point wall marked `close` counts once when choosing a flat roof's height,
+  so a shorter wall no longer pulls the roof down by counting twice.
+- On an L-shaped roof, a section along a roof window's side now opens the ceiling
+  lining only when the cut includes the frame.
+- A window between rooms on both sides of a thick wall no longer gets an exterior
+  sill just because one room is shallow.
+
+## [0.20.2] - 2026-12-30
+
+### Changed
+
+- The README shows how to check a minimum window width with the installed
+  core package.
+
+### Fixed
+
+- In sections through a roof window, the lining now opens on the same side
+  as the frame at the jambs, head and sill, including on a gable with a wing.
+- A section through an exterior wall no longer draws a heavy joint line where
+  rounding separated the wall top from a pitched roof.
+- With ArchLang 1.84.0, `archlang3d` identifies an import cycle at the reference
+  back to the entry file.
+- The guide clarifies that a passage under a raised gable wall keeps the
+  nominal wall height as its default head.
+- In the 3D preview, separate floor openings stay open in either order, even
+  when one fits into the bend of an L-shaped opening. Short windows keep
+  their glass below the slab above. Paired corner windows share the wall
+  above and below them, and their linings and sills meet diagonally.
+  Curved window frames fit thin walls. Furniture follows a raised floor
+  even when placed by coordinates. Outdoor mounting heights use the ground
+  at each piece.
+
 ## [0.20.1] - 2026-12-28
 
 ### Fixed

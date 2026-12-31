@@ -14,11 +14,52 @@ are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.72.0] - 2026-12-31
+
 ### Changed
 
-- A warning matched by `expect` now appears as an **Expected** hint. Hover over the dots
-  in the editor to read the reason. The Problems panel omits hints, and the language
-  server offers no quick fix for them. An unfulfilled prefix still appears as a warning.
+- **Rebundled the core at `@chanmeng666/archlang@1.86.0`.**
+
+## [0.71.0] - 2026-12-30
+
+### Added
+
+- You can now place an opening by the gap `to jamb`, trace a room `from walls at`
+  an interior point and `allow` furniture in a declared clear zone.
+
+### Changed
+
+- The extension bundles `@chanmeng666/archlang@1.85.0`.
+
+### Fixed
+
+- Formatting keeps comments with settings and leaves trailing comments outside the plan.
+
+## [0.70.1] - 2026-12-30
+
+### Changed
+
+- **Rebundled the core at `@chanmeng666/archlang@1.84.1`.**
+
+## [0.70.0] - 2026-12-30
+
+### Changed
+
+- A warning matched by `expect` becomes an **Expected** hint with the reason
+  and no quick fix. An unfulfilled prefix still gives a warning.
+- The extension bundles ArchLang 1.84.0, including measured wall faces and
+  completions for room and zone names across line breaks.
+
+### Fixed
+
+- Renaming a variable used by a component leaves unrelated storeys' variables
+  alone. You can jump to a room's definition and rename it from a label
+  expression such as `"{hall.right}"`. Give the room a `label` first if
+  the new ID would change its inferred use.
+- Completing a room name after `against` or `on` keeps the edge suffix across
+  comments and line breaks. After `between … and`, suggestions exclude the
+  first room. Rooms and walls inside `if false` no longer appear in suggestions
+  outside that branch. Completion and hover explain `strip` and `zone`.
 
 ## [0.69.0] - 2026-12-28
 

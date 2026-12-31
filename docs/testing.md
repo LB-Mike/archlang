@@ -148,6 +148,7 @@ build. The table gives one Linux run per suite on Node 24 with no `dist/`, using
 | `dishwasher-door/check.mjs` | Core geometry, placement, impact, lint and description, turning-space categories, `example.arch` and inline plans. The exit tests bundle the core entry. | 15.68 |
 | `reusable-parts/check.mjs` | Parser, resolution and virtual files, `replay.mjs` and CLI, `parts.json`, `cases.json`, `task.json`, `results.txt`, cabin, guest pair and both plans in `parts/` | 10.66 |
 | `stair-elevations/check.mjs` | Core compilation, overrides, description, lint and resolution, 3D adaptation, mesh and sections, `stair.arch` | 3.76 |
+| `window-swing/check.mjs` | Core resolution, SVG compilation, Plan JSON, description and lint, `w.arch`, `host.json` and inline plans | 32.92 |
 | `extend-without-fork/author_check.mjs` | Public core API, installed host, survey marker, symbol cases and inline examples | 7.88 |
 | `mask-to-plan/check_areas.mjs` | CI checks the area calculation via plan conversion, compilation and description on `example/{areas.json,plan.json,plan.arch}`. It does not run the converter or the standalone command. | 7.16 |
 | `remodel/check.py` and `check_status.py` | One CLI bundle, Python reconciliation, line and status helpers, `before.arch`, `examples/remodel.arch` and inline plans. Python is optional locally. | 40.72 |
@@ -232,7 +233,7 @@ failure, give `node -p "process.version + ' zlib ' + process.versions.zlib + ' s
 `npm -v`, the platform and the failed assertion.
 
 **Re-measuring a byte-identity digest.** A prose edit to an example can move its digest without a
-compiler change: a diagnostic's `span` shifts by the bytes added above it. Diff the `lint()` payloads
+compiler change: a diagnostic's `span` shifts by the UTF-16 code units added above it. Diff the `lint()` payloads
 field by field — if only `span`s moved, uniformly, and the SVG did not, re-measure and record the
 reason in the row's comment and the commit message (`test/byte-identity-baseline.ts` § "The evidence a
 re-measure needs"; the file's header keeps only the rules). Anything else is a compiler change and must be explained. Copy
@@ -312,6 +313,11 @@ table literal. Record the measured tree and the patch in the baseline's header.
 
 ## 5. Ad-hoc sweeps ("did anything move?")
 
+- **Diagnostic locations after a single edit.** `npx tsx scripts/slip-sweep.ts` samples edits
+  in clean plans under `examples/` and prints the first diagnostic's coverage, the count and
+  whether `archlang fix --dry-run` restored the original bytes. Add `--sample` for the two
+  inputs used in `test/slip-sweep.test.ts`. The full report is in the repository at
+  `docs/plans/ai-first-language/slip-sweep.md`.
 - **Prove a sweep can fail before trusting it to pass.** Plant a change (append bytes to one baseline
   file), confirm the sweep names that file, then restore. Pair each file with its own digest (join on
   the name) rather than stripping text.

@@ -317,13 +317,6 @@ Two follow-up suggestions from davepoon's review of the ArchLang plugin listing,
 (comment: [issuecomment-7236555341](https://github.com/davepoon/buildwithclaude/pull/871#issuecomment-7236555341)).
 He checked `plugins/archlang` at `50b5ac2`. Neither suggestion blocked the merge.
 
-### 3.23 · `check:no-npx-in-plugin` scanner skips dot-directories and reads binary files — `todo`
-
-Found in review of the CI step that now runs `scripts/check-no-npx-in-plugin.mjs`: (1) the
-scanner skips dot-directories, so an `npx` call under one is never seen; (2) it reads binary
-files as text, so a binary asset can match or hide a match. Decide the walk rule (which
-dot-directories a plugin can ship, an extension allow-list) and pin it with a fixture test.
-
 ### SK.1 · Pin the CLI version in the Claude skills — `todo`
 
 **Observed** ([davepoon's review](https://github.com/davepoon/buildwithclaude/pull/871#issuecomment-7236555341)
@@ -986,9 +979,9 @@ make each re-measure cheap enough to raise the budget.
 
 Left open by routing "which side of this wall has floor" through `wallFaceProbes`
 (`src/geometry.ts`) and giving `roomOfVertical` the room's shape. Neither was in that change's scope.
-Both closed their SHAPE half in W5a; P.1's message half closed with #404.
+W5a closed the shape half of P.1 and #404 closed its message half.
 
-- P.2 · `swing into <rectangle room>` on an arc host picks its side off the chord — closed by W5a → archived (lab)
+- P.2 · `swing into <rectangle room>` on an arc host now probes both sides at the door — closed by RM9.742 → archived (lab)
 
 ## Axonometric view findings
 
@@ -1130,7 +1123,7 @@ the candidate modelling range in M.1.
 
 - 6.6 · A trig/hypot cross-engine audit — measured: no divergence; replacement not motivated → archived (lab)
 
-### 6.7 · `while` and reassignment removal at 2.0 (owner decision: remove at the next MAJOR, no code before then) — `parked`
+### 6.7 · Removal of `while`, reassignment and boolean names at 2.0 (owner decision: remove at the next MAJOR, no code before then) — `parked`
 
 _In the 2.0 bucket: in no schedule, done with V.5, V.6 and PS0.16's escalation at 2.0._
 
@@ -1143,6 +1136,10 @@ plan, one migration note, one byte-identity sweep. No shipped example, `test/fix
 
 Checklist:
 
+- [ ] **Reject `true` and `false` as declaration names.** Replace `W_BOOLEAN_NAME_DEPRECATED`
+      in `Parser.#declName` with an error for `let` and component names, function and component
+      parameters, `for` variables and `as` aliases. Tell users to rename the declaration and its
+      references, including qualified uses such as `true.r.right`. Keep boolean literals and room IDs.
 - [ ] **Escalate, do not delete, the parse.** `Parser.parseWhile` and `Parser.parseAssign`
       (`src/parser.ts`) keep recognising both forms so the error can point at the construct and
       carry the rewrite. `W_WHILE_DEPRECATED`/`W_REASSIGN_DEPRECATED` become errors under new
@@ -2472,13 +2469,12 @@ Left by the reviews of those PRs (RR.1–RR.8 from #837–#850, RR.9–RR.18 fro
 
 - RR.1 · A door fix re-prints its statement with no step charge — done by #855 → archived (lab)
 
-### RR.2 · A re-printing fix drops interior comments and rounds long decimals — `todo`
+### RR.2 · Reprinting a door or window can drop interior comments — `todo`
 
-The `W_UNKNOWN_FURNITURE` and door fixes replace the whole statement with `statementText()`, so a
-comment between the clauses of a multi-line statement is lost, and `1000.12345` comes back as
-`1000.123`. Both are in the `maybe-incorrect` tier and `docs/furniture.md` names the comment loss.
-One way: edit only the kind word's span, derived at resolve time from the node's span and the
-source tokens, without adding a parse-node field (that moved five parse digests in #848 round 1).
+Some fixes, including the `open` clamp and removal of a clause a door or window kind does
+not accept, still reprint the whole statement. A comment between clauses can disappear.
+Edit just the offending clause or value. The furniture spelling fix already edits only the
+kind word, and attaching an opening to a wall copies the other clauses from the source.
 **Gate:** a multi-line statement with comments keeps them after `archlang fix --unsafe`.
 
 - RR.3 · `E_LEVEL_MIX` lists the plan-level settings by hand — done by #857 → archived (lab)
@@ -2630,18 +2626,17 @@ past the importer's end). (2) The section, `walls from rooms` and `open between`
 cross-file test. (3) A future dataset regeneration would include `related` in its diagnostic rows (decide
 before regenerating; RM-D47). **Gate:** (1) and (2) each with a test; (3) a stated decision.
 
-### NR.7 · AF6 leftovers (#946) — `todo`
+### NR.7 · AF6 leftovers (#946) — `note`
 
-(1) `repair` and every fix producer still print an untouched literal with more than three decimals at 0.001
-when they rewrite its statement. (2) The keep texts (`src/keep.ts`, `src/impact.ts`) say "as `arch fmt` prints
-it" but use the 3-decimal printer. (3) The playground's Format button says "Already formatted" on a plan it
-refused. **Gate:** each item fixed with a test, or stated as a limit at its site.
+`repair` edits the affected placement tokens. Fixes and keep descriptions preserve the
+precision of untouched operands (see `test/source-rewrite-precision.test.ts`). The playground
+reports a Format refusal before checking for unchanged output (`playground/e2e/actions.spec.ts`).
 
 ### NR.8 · A plan saved with a byte-order mark does not parse (#946) — `todo`
 
 `validate` on a BOM-prefixed plan gives `E_PARSE: Unexpected character "\uFEFF"` (seen in the MCP hash-parity
 test). Editors on Windows write one; an agent reading such a file gets a parse error on line 1. One way: the
-lexer skips a leading U+FEFF (spans stay byte offsets of the original). **Gate:** a BOM plan compiles to the
+lexer skips a leading U+FEFF (spans keep the original UTF-16 offsets). **Gate:** a BOM plan compiles to the
 same SVG as the plan without it. Done by #1656 (RM9.168): the lexer skips a U+FEFF at the start of a whole
 source; the next `backlog:archive` run moves this entry.
 
@@ -3115,8 +3110,7 @@ the near-axis trimmed mitre up to 1.25 mm; a single leaning wall reads h·tanθ 
 
 ### SR.42 · BND.1 residue (#1081) — `todo`
 
-A plain Vite consumer must mark `clipper2-wasm` and `@resvg/resvg-js` external; `arch-plan@0.1.2` still carries the old
-URL form; the gate-select five-trees set is at its 30-file ceiling.
+`arch-plan@0.1.2` still carries the old URL form; the gate-select five-trees set is at its 30-file ceiling.
 
 ### SR.43 · New-card candidates from the RM9.28 benchmark (summary §7, #1075) — `todo`
 

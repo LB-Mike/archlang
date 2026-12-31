@@ -242,7 +242,7 @@ export interface RWall extends RBase {
    * layer; never by `describe()`, `lint()` or `keep`. Absent unless written.
    */
   loadBearing?: true;
-  /** Byte span of an authored hatch `scale` EXPRESSION (a bare literal has none), so the
+  /** UTF-16 span of an authored hatch `scale` EXPRESSION (a bare literal has none), so the
    *  drawn-tile range check (`checkDrawnSizes`) blames the clause. Internal; never in the
    *  Scene/SVG/exports (the `_` prefix keeps it out). */
   _hatchScaleSpan?: Span;
@@ -413,7 +413,7 @@ export interface RRoom extends RBase {
    *  Recorded for EVERY room shape — dropping a rectangle's would silently disable both
    *  the anchor and `W_ROOM_LABEL_OUTSIDE` there. */
   labelAt?: Point;
-  /** Byte span of the `at (x,y)` clause behind {@link RRoom.labelAt}, so a diagnostic
+  /** UTF-16 span of the `at (x,y)` clause behind {@link RRoom.labelAt}, so a diagnostic
    *  raised about it blames the clause and not the whole `room` statement. Recorded on
    *  the RECTANGULAR paths only, because they are the ones whose containment check is
    *  deferred out of the resolver — a relational room does not know its own floor until
@@ -448,6 +448,7 @@ export interface RRoom extends RBase {
   _idAuthored?: boolean;
 }
 export interface RDoor extends RBase {
+  _jamb?: import("../opening-measure.js").JambReading;
   kind: "door";
   /** Jamb direction on a curved host. */
   jambs?: import("../geometry/arc.js").JambForm;
@@ -495,7 +496,7 @@ export interface RDoor extends RBase {
    * (`swing_building`). Frame-invariant, so a `place` frame carries it unchanged.
    */
   _swingBuilding?: DoorSwingBuilding;
-  /** Byte span of the authored `slide` clause, or the zero-width insertion point —
+  /** UTF-16 span of the authored `slide` clause, or the zero-width insertion point —
    *  see {@link import("./ast.js").DoorNode.slideSpan}. Internal: never in the Scene. */
   _slideSpan?: Span;
   /** `attached` (`on <wall> at <pos>`) vs `absolute` (`at (x,y)`) vs `relational`
@@ -579,6 +580,7 @@ export interface WindowCorner {
   with?: string;
 }
 export interface RWindow extends RBase {
+  _jamb?: import("../opening-measure.js").JambReading;
   jambs?: "radial";
   kind: "window";
   at: Point;
@@ -628,6 +630,7 @@ export interface RWindow extends RBase {
   _head?: number;
 }
 export interface ROpening extends RBase {
+  _jamb?: import("../opening-measure.js").JambReading;
   kind: "opening";
   /** Jamb direction on a curved host. */
   jambs?: import("../geometry/arc.js").JambForm;
@@ -690,11 +693,11 @@ export interface RFurniture extends RBase {
   /** The authored placement CLAUSE, expressions evaluated — see {@link FurnitureAuthored}.
    *  Absent for the absolute `at (x,y)` form, whose coordinate IS what the author wrote. */
   _authored?: FurnitureAuthored;
-  /** Byte span of the authored `rotate` clause, or the zero-width point where one
+  /** UTF-16 span of the authored `rotate` clause, or the zero-width point where one
    *  can be inserted — copied from {@link import("./ast.js").FurnitureNode.rotateSpan}
    *  so an orientation lint fix can rewrite it. Internal; never reaches the Scene. */
   _rotateSpan?: Span;
-  /** The literal `size` token's byte span and its two numbers swapped (`2200x900` for
+  /** The literal `size` token's UTF-16 span and its two numbers swapped (`2200x900` for
    *  `900x2200`), from {@link import("./ast.js").FurnitureNode.sizeSpan}, so
    *  `W_FOOTPRINT_TRANSPOSED` can offer the swap. Absent for an expression size or none.
    *  Internal; never reaches the Scene, `describe()` or Plan JSON. */
@@ -716,15 +719,30 @@ export interface RFurniture extends RBase {
   /** `facing <id>` (ADR 0029 §3): the target's id, namespaced by a `place` frame as the piece's
    *  own id is. The derived turn is {@link RFurniture.rotate}. Present only when declared. */
   _facing?: string;
-  /** The `facing` clause's byte span, for the settle pass's refusals. */
+  /** The `facing` clause's UTF-16 span, for the settle pass's refusals. */
   _facingSpan?: Span;
-  /** `clear front|sides <mm>` (ADR 0029 §4), evaluated. Present only when declared. */
-  _clear?: { front?: number; sides?: number };
+  /** `clear front|sides|left|right <mm> [allow <kind> [within <mm>]]…` (ADR 0029 §4), evaluated. Present only when declared. */
+  _clear?: {
+    front?: number;
+    sides?: number;
+    left?: number;
+    right?: number;
+    frontAllow?: readonly RClearAllow[];
+    sidesAllow?: readonly RClearAllow[];
+    leftAllow?: readonly RClearAllow[];
+    rightAllow?: readonly RClearAllow[];
+  };
   /** The author wrote this piece's `id=` (set only then). Read by lint's seat hint. Internal. */
   _idAuthored?: true;
   /** `against wall <id|category>`: the id of the one wall it resolved to, namespaced by a
    *  `place` frame as the piece's own id is. Read only by `describe --facts depends`. Internal. */
   _againstWall?: string;
+}
+/** One `allow` of a declared clear zone, evaluated: the kind as written, matched by catalogue family. */
+export interface RClearAllow {
+  kind: string;
+  /** Measured from the piece's back edge towards its front; absent when an allowed piece may stand anywhere. */
+  within?: number;
 }
 /** A resolved `section` mark (RM6.1): its cut line, measured verbatim like a `dim`'s ends. */
 export interface RSection extends RBase {
@@ -805,13 +823,13 @@ export interface RDim extends RBase {
    */
   _swapText?: string;
   /**
-   * Byte span of the authored `offset` clause, or the zero-width point where one can be
+   * UTF-16 span of the authored `offset` clause, or the zero-width point where one can be
    * inserted — copied from {@link import("./ast.js").DimNode.offsetSpan} so the
    * `W_DIM_OVERLAP` lint fix can re-tier the dimension. Internal; never reaches the Scene.
    */
   _offsetSpan?: Span;
   /**
-   * Byte span of the authored `text "…"` string literal, quotes included — set only when the
+   * UTF-16 span of the authored `text "…"` string literal, quotes included — set only when the
    * text is ONE literal with no `{…}` interpolation, so the `W_DIM_TEXT_MISMATCH` lint fix can
    * rewrite it without baking a literal over an authored expression. Internal; never reaches
    * the Scene, `describe()` or Plan JSON.
@@ -1247,6 +1265,8 @@ export interface ResolvedPlan {
    */
   sheet?: ResolvedSheet;
   north: NorthDir;
+  /** Distinguishes an authored `north up` from the default when exporting Plan JSON. */
+  northSpan?: Span;
   /** The sheet marks the plan hides. Absent unless written, and read only by the sheet. */
   hide?: ChromeHide;
   /**
@@ -1362,9 +1382,8 @@ export interface ResolvedPlan {
    * Did the SOURCE author a height anywhere — this storey's or any other's, a wall's, an
    * opening's, an imported module's?
    *
-   * The gate behind the byte-identity law: `describe()` emits its height block only when
-   * this is true, so every plan written before the datum layer produces the summary it
-   * always did. It is whole-PLAN rather than per-storey on purpose — a building whose
+   * This controls opening heights and Plan JSON. A slab, clear height, datum, ground
+   * level or terrain can open `describe().heights` independently. A building whose
    * second floor declares a height and whose ground floor does not should report heights
    * for both, or the two pages disagree about whether the third dimension exists.
    * Internal: never serialized into the Scene/SVG/exports.

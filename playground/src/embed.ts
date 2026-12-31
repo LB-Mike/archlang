@@ -11,16 +11,24 @@
  *   editable=1    show a compact editor pane + live re-render on input
  *   theme=<key>   force a named render theme (blueprint | dark | mono | presentation | rendered)
  */
-import { compile } from "./compiler.js";
+import { compile, makeVirtualWorld } from "./compiler.js";
 import { embedCompileOptions, embedRenders, hashParam, isEditable, renderDecision } from "./embed-params.js";
 import { createPanZoom } from "./pan-zoom.js";
-import { worldFor } from "./lib-world.js";
 import { libFilesFor, libFilesNow } from "./libs.js";
-import { KEEPS_NOT_CHECKED, keepMeasuresFor, keepMeasuresNow, keepsUnchecked } from "./keep-measures-page.js";
-import { siteKeepsNow, soon, terrainUnchecked, TERRAIN_NOT_CHECKED } from "./site-keeps.js";
-import { siteKeepsUrlFor } from "./site-keeps-page.js";
-import { LINK_TOO_LARGE_NOTICE, readShared, shareIdFromHash } from "./share.js";
-import { createSharedNotice, SHARED_PLAN_NOTICE_SHORT, shouldShowSharedNotice } from "./shared-notice.js";
+import {
+  KEEPS_NOT_CHECKED,
+  keepMeasuresFor,
+  keepMeasuresNow,
+  keepsUnchecked,
+  sheetRenderersNow,
+  drawingPending,
+  pendingMeasures,
+} from "./keep-measures-page.js";
+import { siteKeepsNow, soon, terrainUnchecked, uncheckedNotice } from "./site-keeps.js";
+import { openingsReady, siteKeepsUrlFor } from "./site-keeps-page.js";
+import { readShared, SHARED_PLAN_NOTICE_SHORT, shareIdFromHash } from "./embed-share.js";
+import { LINK_TOO_LARGE_NOTICE, unreadableLink } from "./share.js";
+import { createSharedNotice } from "./shared-notice.js";
 // The fallback plan for a hash-less embed: the canonical smallest complete plan,
 // imported verbatim (`?raw`) so it can never drift from examples/one-room.arch. `embed` makes it this page's
 // own copy: shared with the playground's list of examples, it would be a chunk, and a request, of its own.
@@ -54,7 +62,14 @@ let hasGoodRender = false;
 /** The last good drawing, and whether it is what the stage shows. A plan whose keeps were not checked is drawn
  *  over it without becoming it, so a later error puts this one back: "the previous plan" the strip names. */
 let good = "";
-let goodShown = false;
+let shownPlan: "good" | "unchecked" | undefined;
+
+function showLastGood(): void {
+  if (hasGoodRender && shownPlan !== "good") {
+    showSvgInStage(stage, pz, good, renders.shown(false));
+    shownPlan = "good";
+  }
+}
 
 /**
  * The renders' bookkeeping (embed-params.ts `embedRenders`): the newest render, whether anything is
@@ -68,19 +83,36 @@ const renders = embedRenders(() => import("./error-card.js"));
 function render(source: string, refit: boolean): void {
   const at = renders.begin();
   // A plan that imports reads the playground's bundled library modules (libs.ts, card SR8.2).
-  // A plan that writes `keep site` or a terrain is compiled with the reader of it, once that has loaded
+  // A plan that writes `keep site`, a terrain or a roof window is compiled with the reader of it, once that has loaded
   // (site-keeps-page.ts). So is one that writes any other keep, with what measures it (keep-measures-page.ts).
   // If either load fails the strip names the checks still missing from the preview.
+  // A slow or failed load must never replace the previous plan with an incomplete drawing.
+  // A late success still goes through renderWhenReady's newest-request check.
   const site = siteKeepsNow();
-  const { svg, errors, diagnostics, ast } = compile(
-    source,
-    { ...opts, ...worldFor(source) },
-    site,
-    undefined,
-    keepMeasuresNow(),
-  );
+  let result: ReturnType<typeof compile>;
+  try {
+    // A late reader changes the result even with identical text. Give
+    // each attempt its own World so the resolver cannot reuse a storey
+    // whose keeps were unchecked, even on a plan with no imports.
+    result = compile(
+      source,
+      { ...opts, world: makeVirtualWorld(libFilesNow(source) ?? {}) },
+      site,
+      undefined,
+      keepMeasuresNow() ?? pendingMeasures,
+      sheetRenderersNow(),
+    );
+  } catch (error) {
+    if (!drawingPending(error)) throw error;
+    showLastGood();
+    errEl.hidden = false;
+    errEl.textContent = error.message + (shownPlan ? " Showing the previous plan." : "");
+    return;
+  }
+  const { svg, errors, diagnostics, ast, windowsUnchecked } = result;
   let notice = keepsUnchecked(source) ? KEEPS_NOT_CHECKED : "";
-  if (terrainUnchecked(ast, site)) notice = notice ? `${notice} ${TERRAIN_NOT_CHECKED}` : TERRAIN_NOT_CHECKED;
+  const terrain = terrainUnchecked(ast, site);
+  if (terrain || windowsUnchecked) notice = (notice ? notice + " " : "") + uncheckedNotice(terrain, windowsUnchecked);
   const decision = renderDecision(hasGoodRender, errors, notice || null);
   hasGoodRender = decision.hasGoodRender;
   if (decision.error !== null) {
@@ -90,13 +122,12 @@ function render(source: string, refit: boolean): void {
     errEl.hidden = true;
   }
   if (!decision.showSvg) {
-    if (!goodShown) showSvgInStage(stage, pz, good, renders.shown(false));
-    goodShown = true;
+    showLastGood();
     return;
   }
   if (errors.length === 0) {
-    goodShown = decision.error === null;
-    if (goodShown) good = svg;
+    shownPlan = decision.error === null ? "good" : "unchecked";
+    if (shownPlan === "good") good = svg;
     showSvgInStage(stage, pz, svg, renders.shown(refit));
     return;
   }
@@ -104,7 +135,9 @@ function render(source: string, refit: boolean): void {
   // render tries the load again. A card that arrives after a newer render has run is not shown.
   renders.card().then(
     ({ renderErrorSvg }) => {
-      if (renders.current(at)) showSvgInStage(stage, pz, renderErrorSvg(source, diagnostics), renders.shown(refit));
+      if (!renders.current(at)) return;
+      shownPlan = undefined;
+      showSvgInStage(stage, pz, renderErrorSvg(source, diagnostics), renders.shown(refit));
     },
     () => {},
   );
@@ -122,20 +155,21 @@ let asked = 0;
  */
 function renderWhenReady(source: string, refit: boolean): void {
   const mine = ++asked;
-  const libs = libFilesNow(source) ? undefined : libFilesFor(source);
-  // A promise only until each reader has loaded.
-  const keeps = siteKeepsUrlFor(source);
-  const readers = [typeof keeps === "string" ? undefined : keeps, keepMeasuresFor(source)].filter(
-    (p) => p !== undefined,
+  renders.begin(); // invalidate a pending drawing or card before this request waits
+  const files = libFilesNow(source);
+  const libs = files ? undefined : libFilesFor(source)?.catch(() => undefined);
+  const opening = libs ? libs.then((map) => openingsReady(source, map)) : openingsReady(source, files);
+  const readers = [siteKeepsUrlFor(source), keepMeasuresFor(source), opening].filter(
+    (p) => p !== undefined && typeof p !== "string",
   );
-  if (!libs && readers.length === 0) {
+  if (readers.length === 0) {
     render(source, refit);
     return;
   }
   // A reader is waited for no longer than `SITE_KEEPS_WAIT_MS`; one that arrives after that draws
   // the plan again, checked.
   let drawn = false;
-  void Promise.all([libs?.catch(() => undefined), ...readers.map((p) => soon<unknown>(p))]).then(() => {
+  void Promise.all([libs, ...readers.map((p) => soon<unknown>(p))]).then(() => {
     drawn = true;
     if (mine === asked) render(source, refit);
   });
@@ -157,18 +191,13 @@ toolbar?.addEventListener("click", (e) => {
 
 async function init() {
   const read = await readShared();
-  if (read && "refused" in read) {
+  // Keep the specific errors for an oversized source or a short link with no stored plan.
+  if ((read && "refused" in read) || (!read && shareIdFromHash(location.hash))) {
     errEl.hidden = false;
-    errEl.textContent = LINK_TOO_LARGE_NOTICE;
+    errEl.textContent = read ? LINK_TOO_LARGE_NOTICE : "This short link names no stored plan.";
     return;
   }
   const shared = read ? read.src : null;
-  // A short link that names no stored plan says so, rather than drawing the fallback as if it were the plan.
-  if (shared === null && shareIdFromHash(location.hash) !== null) {
-    errEl.hidden = false;
-    errEl.textContent = "This short link names no stored plan.";
-    return;
-  }
   const source = shared ?? fallbackPlan;
 
   // This page IS the third-party surface: it exists to be framed by someone else's
@@ -178,9 +207,8 @@ async function init() {
   // one-room fallback — rather than the playground's presets: importing those
   // would ship a quarter of a megabyte of example text into every iframe on the
   // internet to silence a notice that, on this page, is almost always correct.
-  if (shouldShowSharedNotice(shared, [fallbackPlan])) {
-    previewWrap.prepend(createSharedNotice(SHARED_PLAN_NOTICE_SHORT));
-  }
+  const notice = shared === null ? unreadableLink(location.hash) : shared !== fallbackPlan && SHARED_PLAN_NOTICE_SHORT;
+  if (notice) previewWrap.prepend(createSharedNotice(notice));
 
   const editable = isEditable(location.hash);
   if (editable) {

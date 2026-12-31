@@ -15,28 +15,29 @@
 
 [3D 可选展示](v3.md#presentation-3d)（RM-D376、377）暂缓。先保加载、低端电脑与手机流畅。
 
-核主线和 PR。[取卡与分工](v3.md#scope-work) · [AI 本位](design/ai-native.md) · [AF52–63、AF97–103](v3.md#agent-design) · [空间复查分工 RM-D444](design/spatial-review.md) · [GR5 验收](design/gr5-replay.md) · [AF64–79](design/extension-scope.md) · [第三方模组开发 AF80–88](design/extension-author.md)。已完成只另开卡。
+[取卡与分工](v3.md#scope-work) · [AI 本位](design/ai-native.md) · [AF52–63、AF97–103](v3.md#agent-design) · [空间复查分工 RM-D444](design/spatial-review.md) · [GR5 验收](design/gr5-replay.md) · [AF64–79](design/extension-scope.md) · [第三方模组开发 AF80–88](design/extension-author.md)。已完成只另开卡。
 
-按下表取卡。协调者按所有者不在场推进（[RM-D437](rulings.md#rm-d437)）；派工前先查开放 PR 与 `codex/` 分支排重。行内按序，行间并行（RM-D194）。合并见 `cloud.md` § Merging。
+协调者按所有者不在场推进（[RM-D437](rulings.md#rm-d437)）。派工前核主线、开放 PR 与 `codex/` 分支排重。行内按序，行间并行（RM-D194）。合并见 `cloud.md` § Merging。
 
 | 车道 | 卡（按序） | 主要文件 |
 |---|---|---|
-| 核心 | [RM9.743](cards.md#rm9-743)、RM9.744（发版等这两张）、[RM9.700](cards.md#rm9-700)、RM9.702、RM9.703、RM9.757、RM9.758（外部用户）、RM9.688、RM9.664、RM9.682、RM9.683、[RM9.704](cards.md#rm9-704) 至 715、RM9.726、[RM9.734](cards.md#rm9-734) 至 752（747 归 3D）、RM9.755；[RM9.586](cards.md#rm9-586)（先定卡文与 ADR 0037 的矛盾） | `src/` |
-| 3D | [RM9.666](cards.md#rm9-666) 余下；[RM4.1](cards.md#rm4-1) 最后 | `packages/archlang-3d/`、`src/geometry/` |
-| 演练场、MCP 与导出 | [RM9.756](cards.md#rm9-756)（外部用户）、[RM9.725](cards.md#rm9-725)、[RM9.730](cards.md#rm9-730) 至 733、753、754；[RM9.180](cards.md#rm9-180)（部署后一天量）；[RM4.2](cards.md#rm4-2) 余下 | `playground/`、`packages/mcp-worker/` |
-| 测试 | [RM9.723](cards.md#rm9-723)；[RM9.698](cards.md#rm9-698)、RM9.717；[RM9.599](cards.md#rm9-599)（与 2.0 一起，[RM-D453](rulings.md#rm-d453)）；[RM9.490](cards.md#rm9-490)、[TR14](cards.md#tr14)、[TR49](cards.md#tr49) | `.github/`、`test/` |
+| 核心 | 外部用户在先：[RM9.852](cards.md#rm9-852)、[RM9.854](cards.md#rm9-854)、[RM9.799](cards.md#rm9-799)、800、[RM9.856](cards.md#rm9-856)、[RM9.703](cards.md#rm9-703)；再 [RM9.704](cards.md#rm9-704) 至 707、712 至 715、773、793、807、813、820、822；然后 [RM9.827](cards.md#rm9-827) 至 866 中的 `todo`；[RM9.586](cards.md#rm9-586)（先定卡文与 ADR 0037 的矛盾） | `src/` |
+| 3D | [RM9.844](cards.md#rm9-844)、[RM9.850](cards.md#rm9-850)；[RM9.666](cards.md#rm9-666) 余下；[RM4.1](cards.md#rm4-1) 最后（连 [RM9.838](cards.md#rm9-838)） | `packages/archlang-3d/`、`src/geometry/` |
+| 演练场、MCP 与导出 | [RM9.847](cards.md#rm9-847)；[RM9.180](cards.md#rm9-180) 余下；[RM4.2](cards.md#rm4-2) 余下 | `playground/`、`packages/mcp-worker/` |
+| 公共页面 | [RM9.870](cards.md#rm9-870) 至 878，先做前四张 | `docs-site/` |
+| 测试 | [RM9.698](cards.md#rm9-698)；[RM9.841](cards.md#rm9-841)、[RM9.857](cards.md#rm9-857)；[RM9.599](cards.md#rm9-599)（与 2.0 一起，[RM-D453](rulings.md#rm-d453)）；[RM9.490](cards.md#rm9-490)、[TR14](cards.md#tr14)、[TR49](cards.md#tr49) | `.github/`、`test/` |
 
-**接手改图。** 上表与复核优先项之后，按[原车道续排](v3.md#agent-continuation)取 [AF104](cards.md#af104) 与 [AF109](cards.md#af109)。见[跨项目验收](design/agent-continuation.md)。
+上表与复核优先项后[接手改图](v3.md#agent-continuation)，取 AF105、107、108（AF104 已合，[验收](design/agent-continuation.md)）。
 
-**量具与声明。** 之后按[向 Rattle 学](v3.md#borrow-rattle)取 [AF115](cards.md#af115)、[AF126](cards.md#af126)、[AF124](cards.md#af124)，三张互不依赖，都不改产品行为。见[差距与不借的部分](design/borrow-rattle.md)。
+[量具与声明](v3.md#borrow-rattle)（[范围](design/borrow-rattle.md)）后取 TR5、[四页 AF128–AF136](v3.md#four-sheets)（构件等 AF106）、[收图与算量 AF137–AF153](v3.md#quantity-review)。
 
 [外联续排 RM9.718–721](v3.md#social)，722 停放。
 
-[画廊 RM9.727–729](v3.md#community-gallery)。
+[画廊](v3.md#community-gallery) · [改图复核](v3.md#audit-cases) · [94 项复核](v3.md#parked-review)。
 
 **协调者：** Claude 插件审查被拒，已申诉（RM-D322，CASE-341598A0）：由 Grok Bot 或所有者在浏览器查看；结案前各车道都不改会进 `plugins/archlang/` 的源（`skills/`、版本号等，见 `docs/integrations.md`）。镜像工作流 `plugin-branch-mirror.yml` 已停用（RM-D387），结案后 `gh workflow enable` 恢复。
 
-**核心车道（云端）**　先看开着的 PR。依次：上表各卡 → 问所有者 [RM-D335](rulings.md#rm-d335) 第三项（带翼的图能否公开）。已到期：growth 需求读数、测量、插件申诉。评审余项见 v3 的分组表。`spec.llm.md` 余量很小，加语法先腾位；spec 文字随 PR（[RM-D303](rulings.md#rm-d303)）。再按 v3 §3 取卡。AF43 第 4 步等审核。原归所有者的小事已定，见各卡“已定”行。RM9.94 (1)、RM9.109 (3) 另余。等所有者：[RM9.305](cards.md#rm9-305) 第四点；冻结的 `eval/rubric.md` 第 79 行「贪心分配」改不改（RM9.689）。
+**核心车道（云端）**　先看开着的 PR。依次：上表各卡 → 问所有者 [RM-D335](rulings.md#rm-d335) 第三项（带翼的图能否公开）。已到期：growth 需求读数、测量、插件申诉。评审余项见 v3 的分组表。`spec.llm.md` 余量很小，加语法先腾位；spec 文字随 PR（[RM-D303](rulings.md#rm-d303)）。再按 v3 §3 取卡。AF43 第 4 步等审核。原归所有者的小事已定，见各卡“已定”行。RM9.94 (1)、RM9.109 (3) 另余。等所有者：[RM9.305](cards.md#rm9-305) 第四点。
 
 **剖面车道（云端）**　DS13、DS15、RM9.77 已合。[DS23](../drawing-set/design/roof-plan.md) 已合；BW12 另出稿（RM-D286、RM-D293）。楼梯画好前不在公共页面宣传剖面立面。
 

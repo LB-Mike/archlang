@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 // inline copy), welded by test/share-codec.test.ts. The home page's per-example links are
 // a fourth CONSUMER of that encoder, never a fourth copy of it.
 import { encodePlanHash, PLAYGROUND_ORIGIN } from "../scripts/gen-permalink.mjs";
+import { planAt, shownPlan, WIDTHS } from "./.vitepress/theme/home-plan.js";
 import { adrFiles } from "./adr-pages.mjs";
 import { rewriteLinks } from "./link-rewrite.mjs";
 import { siteMarkdown } from "./site-markdown.mjs";
@@ -32,11 +33,17 @@ import {
 } from "./three-d.mjs";
 import { DEMO_PICTURES, DEMOS, demosPage } from "./demos.mjs";
 import { featuresPage, PICTURE_ROUTE as FEATURE_PICTURES } from "./features.mjs";
+import { jobPictures, JOBS, PICTURE_ROUTE as JOB_PICTURE_ROUTE } from "./job-pictures.mjs";
 import { insertFigures, PICTURE_ROUTE as PAGE_PICTURE_ROUTE, pagePictures } from "./page-pictures.mjs";
 import { PICTURE_ROUTE, wordsPage } from "./words.mjs";
+import { loadContributions } from "../scripts/contributions.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..");
+
+// Stops the build at an outside contribution /extend cannot show: one with no sentence on what it
+// lets a reader do. `gen:doors` writes the list into the page; this reads the same file, offline.
+loadContributions();
 
 /** Where an example's "Open in Playground" link points. */
 const PLAYGROUND = PLAYGROUND_ORIGIN;
@@ -70,6 +77,7 @@ const PAGES = [
   ["docs/says-no.md", "says-no.md"],
   ["docs/repair-a-room.md", "repair-a-room.md"],
   ["docs/whats-new.md", "whats-new.md"],
+  ["docs/related-work.md", "related-work.md"],
   ["spec.llm.md", "spec.md"],
 ];
 
@@ -361,12 +369,11 @@ const galleryPlans = [...component("HomeGallery.vue").matchAll(/\{ example: "([^
   (m) => m[1],
 );
 const sheets = [...component("SheetGrid.vue").matchAll(/\bexample: "([^"]+)"/g)].map((m) => m[1]);
-const factsPlan = /const PLAN = "([^"]+)"/.exec(component("FactsSection.vue"))?.[1];
 const guidePlans = [...readFileSync(join(here, "guide.md"), "utf8").matchAll(/EXAMPLES\["([^"]+)"\]/g)].map(
   (m) => m[1],
 );
-if (!factsPlan || !guidePlans.length || !galleryPlans.length || !sheets.length) {
-  throw new Error("sync-docs: cannot identify the examples used by the guide, facts, gallery or sheets");
+if (!guidePlans.length || !galleryPlans.length || !sheets.length) {
+  throw new Error("sync-docs: cannot identify the examples used by the guide, gallery or sheets");
 }
 function subset(table, names) {
   return Object.fromEntries(
@@ -379,8 +386,8 @@ function subset(table, names) {
 writeFileSync(
   join(themeDir, "examples-data.js"),
   generated +
-    `export const EXAMPLES = ${JSON.stringify(subset(sources, [factsPlan, ...guidePlans]), null, 2)};\n\n` +
-    `export const EXAMPLE_LINKS = ${JSON.stringify(subset(links, [factsPlan, ...galleryPlans, ...sheets]), null, 2)};\n`,
+    `export const EXAMPLES = ${JSON.stringify(subset(sources, guidePlans), null, 2)};\n\n` +
+    `export const EXAMPLE_LINKS = ${JSON.stringify(subset(links, [...galleryPlans, ...sheets]), null, 2)};\n`,
 );
 // The page-local examples-sources.js follows the drawings and totals below.
 
@@ -630,15 +637,12 @@ console.log(`  ${gallery.length} agent gallery plans → public/gallery/  (+ .vi
 // claim what the compiler no longer says: the build fails if the edit stops doing what the card
 // shows.
 //
-// The hero is different. It DISPLAYS an agent-gallery pair, and the gallery is not corpus: "a
-// compiler change may redraw them freely; it may not break them" (test/agent-gallery.test.ts),
-// and no test pins its bytes. So the hero never fails the build: if its entry is gone, it falls
-// back to another gallery entry, then to an example with no brief, and says so.
+// The hero's plan is a file of its own, which a visitor changes on the page (home-plan.js). It is
+// checked in every state the two controls can reach: no finding with the door, one without it.
 // ───────────────────────────────────────────────────────────────────────────────
 const HOME_PROOFS = {
-  // The hero: one agent-gallery pair, its brief in a chat bubble, its source streamed. `fallback`
-  // is the example shown, with no brief, if the gallery has no compiled entry at all.
-  hero: { gallery: "studio", fallback: "laneway-house" },
+  // The hero: the small plan, and the one finding it gives with its bedroom door taken out.
+  hero: { file: "docs/lessons/jobs/home-plan.arch", code: "W_ROOM_DISCONNECTED" },
   // "Exact": areas and reachability, computed, on one plan; and its slider: the plan drawn at each
   // of `values` of one top-level `let` (the plan's own value among them), with `room`'s area read
   // by describe() at each. The flat grows to the east: the living room gets wider.
@@ -934,19 +938,35 @@ const framedOn = (window, svg, fail) => {
   }
 }
 {
-  // The hero: never a build failure. `gallery` holds only the entries that compiled above.
-  const wanted = HOME_PROOFS.hero.gallery;
-  const entry = gallery.find((g) => g.id === wanted) ?? gallery[0];
-  if (entry) {
-    if (entry.id !== wanted) console.warn(`  ⚠ home hero: gallery entry "${wanted}" is missing; showing "${entry.id}"`);
-    const { id, title, model, brief, source, link } = entry;
-    // LF, as every other source this script reads; the `#z=` link carries the file as read.
-    home.hero = { id, title, model, brief, source: source.replace(/\r\n/g, "\n"), link, gallery: true };
-  } else {
-    const id = HOME_PROOFS.hero.fallback;
-    console.warn(`  ⚠ home hero: no gallery entry compiled; showing examples/${id}.arch with no brief`);
-    home.hero = { id, title: id, model: null, brief: null, source: sources[id], link: links[id], gallery: false };
+  const { file, code } = HOME_PROOFS.hero;
+  const id = file.slice(file.lastIndexOf("/") + 1, -".arch".length);
+  // LF, as every other source this script reads.
+  const source = readFileSync(join(repo, file), "utf8").replace(/\r\n/g, "\n");
+  // What lint() says without the door, and where. The page shows it as it is, so that no page of the
+  // site ships the linter for it: hence it has to be the same finding at every width.
+  const shown = shownPlan(source);
+  const findingAt = (width) => {
+    const d = lint(planAt(shown, { width, door: false }))[0];
+    return d?.span && { message: d.message, span: { start: d.span.start, end: d.span.end } };
+  };
+  const finding = findingAt(WIDTHS[0]);
+  for (const width of WIDTHS) {
+    if (!finding || JSON.stringify(findingAt(width)) !== JSON.stringify(finding)) {
+      homeFailures.push(`HOME_PROOFS.hero: ${file} says something else without its door when ${width} wide`);
+    }
+    for (const door of [true, false]) {
+      const text = planAt(shown, { width, door });
+      // Every diagnostic, so a compile warning counts as well as an error.
+      const compiled = compile(text, { noCache: true }).diagnostics.map((d) => d.code);
+      const found = [...compiled, ...lint(text).map((d) => d.code)].join(", ");
+      if (found !== (door ? "" : code)) {
+        homeFailures.push(
+          `HOME_PROOFS.hero: ${file}, ${width} wide, ${door ? "with" : "without"} its door: found "${found}"`,
+        );
+      }
+    }
   }
+  home.hero = { id, file, source, finding, link: `${PLAYGROUND}/#z=${encodePlanHash(source)}` };
 }
 if (homeFailures.length > 0) {
   console.error(`\nsync-docs FAILED — ${homeFailures.length} home page proof problem(s):`);
@@ -1077,6 +1097,24 @@ try {
   );
 }
 
+// THE FIVE JOBS' PICTURES (job-pictures.mjs): one before-and-after drawing per job of
+// site-shared/jobs.json, side by side and stacked. They go to public/job-pictures/, cleared first so a
+// renamed job leaves no stale file. A surface reads the addresses, sizes and alt texts from jobs.json.
+{
+  let jobs;
+  try {
+    jobs = jobPictures(repo, core, JSON.parse(readFileSync(join(repo, JOBS), "utf8")));
+  } catch (e) {
+    console.error(`\nsync-docs FAILED — the jobs' pictures: ${e.message}`);
+    process.exit(1);
+  }
+  const dest = join(publicDir, JOB_PICTURE_ROUTE.slice(1));
+  rmSync(dest, { recursive: true, force: true });
+  mkdirSync(dest, { recursive: true });
+  for (const [file, svg] of Object.entries(jobs.files)) writeFileSync(join(dest, file), svg);
+  console.log(`  ${Object.keys(jobs.files).length} job pictures → public${JOB_PICTURE_ROUTE}/`);
+}
+
 // PICTURES ON THE CONTENT PAGES (page-pictures.mjs, card RM9.245): a figure goes into the SITE copy
 // of a canonical doc written above (its raw /<route>.md copy keeps the canonical bytes), or, on a
 // hand-written page, where the page writes <PagePictures id="…" />. The pictures go to
@@ -1123,14 +1161,14 @@ try {
 }
 
 // The hand-written pages' raw markdown at /<route>.md. Last, because it needs the built core (the
-// home page's facts band is `describe()`, the agent gallery's sheet names come from
+// home page's 3D links are minted from their sources, the agent gallery's sheet names come from
 // `compile().pages`), the home hero chosen above and the /words and /features cards; the transform
 // lives in site-markdown.mjs.
 for (const [src, dest] of SITE_PAGES) {
   const md = siteMarkdown(src, {
     repo,
     compile,
-    describe,
+    lint,
     encodePlanHash,
     levelSvgName,
     playground: PLAYGROUND,

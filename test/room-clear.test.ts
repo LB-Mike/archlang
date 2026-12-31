@@ -3,7 +3,7 @@
  *
  * The form is input only. Every equivalence below compares a `clear` plan with the plan its
  * author would have worked out by hand, the same text with `size <W>x<H>` in its place, padded
- * so the two sources are the same length and every byte span agrees; then the SVG, `describe()`,
+ * so the two sources are the same length and every UTF-16 span agrees; then the SVG, `describe()`,
  * `lint()` and `compile().diagnostics` must be the same bytes.
  */
 
@@ -430,6 +430,36 @@ suite("clear <W>x<D>: where the form does not apply", () => {
     const m = metres.find((d) => d.code === "W_LENGTH_IN_METRES")!;
     expect(m.message).toBe('Room "a" clear 4 x 3 is read as 4 mm x 3 mm: lengths are millimetres');
     expect(m.hints).toEqual(["If you meant metres, write `clear 4000x3000`."]);
+  });
+
+  // 200 + 500/2 + 100/2 = 500 and 2500 + 500/2 + 500/2 = 3000.
+  const coarse =
+    "  room id=a at (0,0) clear 200x2500\n  room id=b right-of a size 3000x3000\n" +
+    "  walls from rooms exterior 500 partition 100";
+
+  it("snaps only after adding the two half walls (RM9.711)", () => {
+    const src = plan(`  grid 500\n${coarse}`);
+    expect(codes(src)).toEqual([]);
+    expect(room(src, "a")).toMatchObject({ bbox: { w: 500, h: 3000 }, area_m2: 1.5, net_area_m2: 0.5 });
+  });
+
+  it.each([0, 90, 180, 270])("keeps the coarse-grid centreline at %i degrees and its reflection", (angle) => {
+    for (const mirror of ["", " mirror x"]) {
+      const frame = `place unit() as u at (32000000,-32000000) rotate ${angle}${mirror}`;
+      const [clear, sized] = pair(`  grid 500\n  component unit() {\n${coarse}\n  }\n  ${frame}`, [
+        ["clear 200x2500", "size 500x3000"],
+      ]);
+      expect(errors(clear), frame).toEqual([]);
+      expect(surface(clear), frame).toBe(surface(sized));
+    }
+  });
+
+  it("rejects a nonpositive tape or a centreline still snapped to zero (RM9.711)", () => {
+    const src = (w: number) =>
+      plan(`  grid 500\n  room id=a at (0,0) clear ${w} x 2900\n  walls from rooms exterior 100 partition 100`);
+    for (const w of [0, -1, 149.9]) expect(errors(src(w)).map((d) => d.code)).toEqual(["E_ROOM_SIZE"]);
+    expect(errors(src(150))).toEqual([]);
+    expect(room(src(150), "a").bbox).toEqual({ x: 0, y: 0, w: 500, h: 3000 });
   });
 
   it("a centreline size the grid moves is said out loud", () => {

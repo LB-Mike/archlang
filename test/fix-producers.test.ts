@@ -25,6 +25,23 @@ const shell = (door: string): string => `plan "P" {
 }`;
 
 describe("off-wall opening fix (W_*_OFF_WALL → attachment form)", () => {
+  it.each(["door", "window", "opening"])("attaches a %s without reprinting the other clauses (RM9.770)", (kind) => {
+    const wall = "wall id=w exterior thickness 200 { (0,0) (4000,0) }";
+    for (const [width, mm] of [
+      ["1/0.00125", 800],
+      ["(1 / 0.00100)", 1000],
+    ] as const) {
+      const src = `plan "P" { ${wall} ${kind} at (1500,500) head 2100.00004 wall w  width ${width} }`;
+      const d = compile(src).diagnostics.find((d) => d.code?.endsWith("_OFF_WALL"))!;
+      const { output, applied } = applyFixes(src, d.fixes!);
+      expect(applied).toHaveLength(1);
+      expect(output).toBe(src.replace("at (1500,500)", "on w at 37.5%").replace(" wall w ", " "));
+      expect(compile(output).diagnostics).toEqual([]);
+      expect(resolvePlan(output).ir!.elements.find((e) => e.kind === kind)).toMatchObject({ width: mm });
+      if (kind === "door") expect(describePlan(output).doors[0]!.width).toBe(mm);
+    }
+  });
+
   it("rewrites a floating door onto its nearest wall (machine-applicable) and the applied plan hosts it", () => {
     const src = shell("door id=d at (2500,9000) width 900 wall exterior hinge left swing in");
     const diag = compile(src).diagnostics.find((d) => d.code === "W_DOOR_OFF_WALL");
@@ -491,7 +508,7 @@ describe("off-wall placements (RM9.637)", () => {
       const src = plan(arc, `${kind} at (1000,-1500) # keep me${eol} width 800`);
       // The default pass must retain every byte. The explicit opt-in
       // still has to give a valid attachment and clear the warning.
-      paste(src, `${kind} on w at 25% width 800`, true);
+      paste(src, `${kind} on w at 25% # keep me${eol} width 800`, true);
     }
     const out = paste(plan(arc, `${kind} at (1000,-1500) width 800 # keep me`), `${kind} on w at 25% width 800`);
     expect(out).toContain("width 800 # keep me");
@@ -653,9 +670,11 @@ describe("off-wall edit boundaries (RM9.637b)", () => {
     // RM9.675 (was 3f977fb6). Hint only for the window at the (8000,5000) turn.
     "inline:window-refusals": "6b797ab684910f8c3aae550abeefbd9b31094cd07d12d877d1a8b5204b012ded",
     // RM9.675 (was ca43ced4). Hint only for the Verge/Edges split between the jambs.
-    "inline:edge-words-as-names": "7140870e2a558f0c299ab2abe2256b4cd7338aad857ae9fea388fbea6adb472c",
+    // RM9.718 (was 7140870e). W_HABITABLE_NO_WINDOW hint only.
+    "inline:edge-words-as-names": "eb58c3533646642e0e79b7c7909c9f4df7e5f119e8caf4faa0787121d6a2b338",
     // RM9.675 (was b34f089a). Hint only for the Flat/Rise split between the jambs.
-    "inline:clause-words-as-names": "82c325856f6adbbd184edfb2b69e35201fd56acbea52f6761520ec9984e29cd2",
+    // RM9.718 (was 82c32585). W_HABITABLE_NO_WINDOW hint only.
+    "inline:clause-words-as-names": "f04bf7f699208322aa4cd444068cbdf545f0528504eadbfe9ebee56bac9cab98",
     "test/fixtures/zones-wings.arch": "05e5754b1ef4d845d012e7127061099b84d362ef123ce8fbdada14a137ddd27b",
     // RM9.675 (was 1d122d51). Hint only for the door at the w3 turn.
     "test/resolve-order/rooms-and-walls-diagnose.arch":

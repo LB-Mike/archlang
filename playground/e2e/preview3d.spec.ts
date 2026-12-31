@@ -1678,6 +1678,8 @@ test.describe("the 3D stage (card PG1)", () => {
       await (window as W).__preview3d?.ready;
     });
     const lost = page.locator("#preview3d .p3d-lost");
+    const inspect = page.locator(".inspect-launch");
+    await expect(inspect).toBeEnabled();
     await expect(lost).toBeHidden();
     const end = await current(page);
     // The extension's own forced loss, on the WebGL canvas the replay draws into.
@@ -1701,6 +1703,7 @@ test.describe("the 3D stage (card PG1)", () => {
 
     await lose();
     await expect(lost).toBeVisible();
+    await expect(inspect).toBeDisabled();
     // A mouse here (the touch words are the touch-screen spec's): it says what to do, and is a button.
     await expect(lost).toHaveText("3D preview paused. Click to draw it again.");
     await expect(lost).toHaveRole("button");
@@ -1716,9 +1719,12 @@ test.describe("the 3D stage (card PG1)", () => {
     await expect.poll(() => current(page), { message: "the restore drew a new frame" }).not.toBe(flat);
     expect(await current(page), "the frame it was on: the end frame").toBe(end);
 
+    await expect(inspect).toBeEnabled();
+
     // Lost again, and the browser does not give it back: a press of the message draws it again.
     await lose();
     await expect(lost).toBeVisible();
+    await expect(inspect).toBeDisabled();
     await paintOver();
     await lost.click();
     await expect(lost).toBeHidden();
@@ -1727,6 +1733,9 @@ test.describe("the 3D stage (card PG1)", () => {
       await (window as W).__preview3d?.ready;
     });
     await expect.poll(() => current(page), { message: "the press drew a new frame" }).toBe(end);
+    await expect(inspect).toBeEnabled();
+    await inspect.click();
+    await expect(page.locator(".inspect-dock")).toBeVisible();
   });
 });
 
@@ -2244,6 +2253,10 @@ test.describe("startup chunks", () => {
     // On a plan with a survey or site keep, these extra files also precede its first drawing.
     expect(describeReach, "ordinary facts do not fetch the site reader").not.toContain(siteKeeps);
     const siteReach = reach([siteKeeps]);
+    const opening = one(/^opening-core-[\w-]{8}\.js$/, "one opening measurement chunk");
+    expect(viewDynamic).toContain(opening);
+    for (const path of [firstUsePath, booted, describeReach, siteReach, lintReach, reach([editor])])
+      expect(path, "ordinary plans do not need the opening reader").not.toContain(opening);
     expect(siteReach, "a survey or site keep must draw before describe() loads").not.toContain(describes);
     const describeMarkers = SENTINELS.filter(([, , owner]) => owner === "describe");
     expect(describeMarkers.length, "at least one marker for describe code").toBeGreaterThan(0);
@@ -2255,7 +2268,7 @@ test.describe("startup chunks", () => {
     }
     // Every chunk the worker runs, whether it imports it by name or by URL, reaches none of the view
     // path's: one that does needs a document, the worker fails and the page compiles in its place.
-    for (const chunk of [compiler, describes, lintChunk, siteKeeps])
+    for (const chunk of [compiler, describes, lintChunk, siteKeeps, opening])
       for (const file of viewPath)
         expect(reach([chunk]), `${chunk} (the worker runs it) imports the view path's ${file}`).not.toContain(file);
     // Its code, not only its door: a string only a lint rule (and the catalogue and suggest, which
@@ -2342,6 +2355,7 @@ test.describe("startup chunks", () => {
     const consumers: Record<string, string[]> = {
       describe: describeReach,
       keep: [keepMeasures],
+      opening: [opening],
       card: cardReach,
       fix: reach([fixText]),
       press: pressReach,
@@ -2434,6 +2448,72 @@ test.describe("startup chunks", () => {
 
 test.describe("3D inspection", () => {
   test.use({ reducedMotion: "reduce" });
+  test("Inspect is disabled without a model and follows model changes", async ({ page }) => {
+    const noWalls = `plan "Yard" {
+  room id=a at (0,0) size 3000x2000
+}`;
+    await page.goto(`/${await shareHash(noWalls)}&3d&edit`);
+    await waitFor3d(page);
+    const launch = page.locator(".inspect-launch");
+    const dock = page.locator(".inspect-dock");
+    const message = page.locator("#preview3d .p3d-message");
+    await expect(message).toContainText("The plan has no walls");
+    await expect(launch).toBeDisabled();
+    await expect(launch).toHaveCSS("cursor", "default");
+
+    await setEditorSource(page, SIMPLE_PLAN);
+    await expect(launch).toBeEnabled();
+    await launch.click();
+    await expect(dock).toBeVisible();
+
+    await setEditorSource(page, noWalls);
+    await expect(message).toContainText("The plan has no walls");
+    await expect(launch).toBeDisabled();
+    await expect(launch).toHaveAttribute("aria-expanded", "false");
+    await expect(dock).toBeHidden();
+  });
+
+  test("Show source selects the room in an unopened CRLF link", async ({ page }) => {
+    const room = "room id=a at (0,0) size 3000x2000";
+    const src = `plan "J" {\r\n  wall exterior thickness 150 { (0,0) (3000,0) }\r\n  ${room}\r\n}`;
+    await page.goto(`/${await shareHash(src)}&3d`);
+    await waitFor3d(page);
+    await expect(page.locator(".cm-content")).toHaveCount(0);
+    await page.locator(".inspect-launch").click();
+    const dock = page.locator(".inspect-dock");
+    await dock.getByLabel("Inspect an element").selectOption({ label: "L1 · Room · a" });
+    await dock.getByRole("button", { name: "Show source" }).click();
+    // The LF render rebinds the inspection dock after the first editor focus.
+    await expect(page.locator(".cm-content")).toBeVisible();
+    await expect(page.locator("html[data-rendering]")).toHaveCount(0);
+    await expect(page.locator(".cm-content")).toBeFocused();
+    await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe(room);
+    await expect(page.locator(".cm-activeLine")).toHaveText(room);
+  });
+
+  test("Find in 3D and Show source agree on the child room of a strip", async ({ page }) => {
+    const src = `plan "K" {
+  wall exterior thickness 150 { (0,0) (3000,0) }
+  strip right at (0,0) gap 0 height 2000 {
+    room id=a size 3000
+  }
+}`;
+    await page.goto(`/${await shareHash(src)}&edit`);
+    await waitForPlan(page);
+    await page.locator(".cm-content").focus();
+    await page.keyboard.press("ControlOrMeta+Home");
+    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
+    for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowRight");
+    await expect(page.locator(".cm-activeLine")).toHaveText("room id=a size 3000");
+    await page.getByRole("button", { name: "Find in 3D" }).click();
+    await waitFor3d(page);
+    const dock = page.locator(".inspect-dock");
+    await expect(dock.locator("option:checked")).toHaveText("L1 · Room · a");
+    await dock.getByRole("button", { name: "Show source" }).click();
+    await expect(page.locator(".cm-content")).toBeFocused();
+    await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe("room id=a size 3000");
+  });
+
   test("selects a room in the viewport, locates the source both ways and resets a cut", async ({ page }) => {
     await page.goto(`/${await shareHash(SIMPLE_PLAN)}&3d`);
     await waitFor3d(page);

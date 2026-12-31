@@ -45,13 +45,13 @@ import {
 } from "./fixtures.js";
 
 test.describe("the homepage renders", { tag: "@prod" }, () => {
-  test("/ serves HTML carrying the hand-written agents band", async ({ page }) => {
+  test("/ serves HTML carrying the category line", async ({ page }) => {
     const res = await page.goto("/");
     expect(res?.status()).toBe(200);
-    // Prose in docs-site/index.md, not a component — it survives a theme refactor, which is
-    // what makes it a stable "we got the real homepage, not a fallback" marker. The same
-    // marker scripts/smoke.mjs uses against production.
-    await expect(page.getByText("An interface, not just an image.")).toBeVisible();
+    // The line under the h1 that names the category, pinned by test/docs-home-copy.test.ts, which
+    // makes it a stable "we got the real homepage, not a fallback" marker. The same marker
+    // scripts/smoke.mjs uses against production.
+    await expect(page.getByText("A declarative language for floor plans.")).toBeVisible();
   });
 });
 
@@ -585,14 +585,14 @@ test.describe("the landing page does not scroll sideways", () => {
     await page.goto("/");
     const client = await page.evaluate(() => document.documentElement.clientWidth);
     for (const sel of [
+      ".jobs",
       ".same-source",
       ".why",
       ".how",
       ".built-with",
       ".home-gallery",
       ".isisnt",
-      ".facts",
-      ".agents",
+      ".start-here",
       ".topics",
     ]) {
       const box = await page.locator(sel).boundingBox();
@@ -672,6 +672,111 @@ test.describe("the ADR index's sidebar item", () => {
       }
     });
   }
+});
+
+test("Tab enters the short privacy sidebar before On this page", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/privacy", { waitUntil: "domcontentloaded" });
+  await hydrated(page);
+  const sidebar = page.locator(".VPSidebar");
+  const menu = page.locator('button[aria-controls="VPSidebarNav"]');
+  await menu.press("Enter");
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  expect(await sidebar.evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true);
+  await expect(page.locator("#VPSidebarNav")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(sidebar.locator('[role="button"]').first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+});
+
+test("the Guide sidebar stays visible as it slides closed", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/guide");
+  await hydrated(page);
+  await page.locator('button[aria-controls="VPSidebarNav"]').press("Enter");
+  const sidebar = page.locator(".VPSidebar");
+  await expect(sidebar).toBeInViewport({ ratio: 1 });
+  const midway = await sidebar.evaluate(async (el) => {
+    // Sample the actual closing transitions at the same instant, even on a busy runner.
+    await Promise.all(el.getAnimations().map((animation) => animation.finished));
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "Escape" }));
+    await Promise.resolve();
+    const animations = el.getAnimations();
+    const slide = animations.find((a) => a instanceof CSSTransition && a.transitionProperty === "transform");
+    if (!slide?.effect) throw new Error("missing sidebar slide");
+    const half = Number(slide.effect.getTiming().duration) / 2;
+    for (const animation of animations) animation.currentTime = half;
+    const box = el.getBoundingClientRect();
+    return { moving: box.left < 0 && box.right > 0, visible: getComputedStyle(el).visibility };
+  });
+  expect(midway).toEqual({ moving: true, visible: "visible" });
+  await expect(sidebar).toBeHidden();
+});
+
+test("Tab skips the closed Guide sidebar and reaches its controls when visible", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 400 }); // 1280 × 800 at 200% zoom
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/guide");
+  await hydrated(page);
+  const menu = page.locator('button[aria-controls="VPSidebarNav"]');
+  const outline = page.locator(".VPLocalNavOutlineDropdown button");
+  const heading = page.locator("main .header-anchor").first();
+  const toggle = page.locator('.VPSidebar [role="button"]').first();
+  const link = page.locator(".VPSidebar a.link:visible").first();
+  const skipClosed = async () => {
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await outline.press("Tab");
+    await expect(heading).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(outline).toBeFocused();
+  };
+  const open = async () => {
+    await menu.press("Enter");
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Tab");
+    await expect(toggle).toBeFocused();
+    await expect(toggle).toBeInViewport({ ratio: 1 });
+  };
+
+  await skipClosed();
+  await open();
+  await page.keyboard.press("Space");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Tab");
+  await expect(link).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  await skipClosed();
+
+  await open();
+  await page.locator(".VPBackdrop").click({ position: { x: 600, y: 200 } });
+  await expect(menu).toBeFocused();
+  await skipClosed();
+
+  await open();
+  await page.setViewportSize({ width: 960, height: 600 });
+  await expect(menu).toBeHidden();
+  await expect(page.locator(".VPBackdrop")).toHaveCount(0);
+  await outline.press("Tab");
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 959, height: 600 });
+  await expect(menu).toBeFocused();
+  await skipClosed();
+
+  await open();
+  await page.keyboard.press("Tab");
+  await expect(link).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL("/start");
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".VPSidebar")).toBeHidden();
+  await expect(page.locator(".VPSidebar:focus-within")).toHaveCount(0);
 });
 
 /**

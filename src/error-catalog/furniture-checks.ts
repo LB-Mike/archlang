@@ -65,14 +65,14 @@ export const FURNITURE_CHECKS_ENTRIES = defineEntries({
   ),
   W_FURN_CLEAR_FRONT: w(
     "A declared `clear front` is not free.",
-    "The piece declares `clear front <mm>` (ADR 0029 §4) and something stands inside that depth in front of it: a solid piece of furniture, a wall body, a hinged door's swing or a `column`. The warning states the declared depth, the depth measured free and what stands there. Only a piece that declares the zone is judged, never by a catalogue default. An obstacle that only touches the zone at a point or along a line leaves it clear. A catalogued clearance is a floor: a shallower declared `clear front` does not silence `W_FURN_CLEARANCE`, and both are measured.",
+    "The piece declares `clear front <mm>` (ADR 0029 §4) and something stands inside that depth in front of it: a solid piece of furniture, a wall body, a hinged door's swing or a `column`. The warning states the declared depth, the depth measured free and what stands there. Only a piece that declares the zone is judged, never by a catalogue default. An obstacle that only touches the zone at a point or along a line leaves it clear. A catalogued clearance is a floor: a shallower declared `clear front` does not silence `W_FURN_CLEARANCE`, and both are measured. A piece of a kind the zone names with `allow <kind>` does not count; a `clear front` with an `allow` leaves `W_FURN_CLEARANCE` running at any depth.",
     "Move the obstruction or the piece apart by the shortfall the warning quotes, or lower the declared depth if less will do.",
     "furniture wardrobe at (0,0) size 1800x600 clear front 600\nfurniture bed at (0,900) size 1500x2000   # lint: the bed leaves 300 mm",
     "furniture wardrobe at (0,0) size 1800x600 clear front 600\nfurniture bed at (0,1200) size 1500x2000   # fixed: the bed leaves 600 mm",
   ),
   W_FURN_CLEAR_SIDES: w(
-    "A declared `clear sides` is not free.",
-    "The piece declares `clear sides <mm>` (ADR 0029 §4): that depth must be free along both edges beside its back (a bed's long sides). A solid piece, a wall body, a door swing or a `column` stands inside it on at least one side. The warning names the narrower side's free depth.",
+    "A declared `clear sides`, `clear left` or `clear right` is not free.",
+    "The piece declares `clear sides <mm>` (ADR 0029 §4): that depth must be free along both edges beside its back (a bed's long sides). `clear left <mm>` or `clear right <mm>` asks for one of them, the piece's own left or right. A solid piece, a wall body, a door swing or a `column` stands inside it on at least one side asked for. The warning names the narrower side's free depth, and for one side of a turned or mirrored piece a hint names its edge on the page. A piece of a kind the zone names with `allow <kind> [within <mm>]` does not count. It counts again if the part beside the declaring piece reaches past `within`, measured from the declaring piece's back edge. In that case the hints give a distance to move it back when possible and the `within` value that includes it.",
     "Move the obstruction or the piece apart by the shortfall, or declare only the zones the piece needs.",
     "furniture bed at (0,0) size 1500x2000 clear sides 500\nfurniture wardrobe at (1700,0) size 600x1800   # lint: 200 mm on the right side",
     "furniture bed at (0,0) size 1500x2000 clear sides 500\nfurniture wardrobe at (2000,0) size 600x1800   # fixed: 500 mm on the right side",
@@ -139,7 +139,7 @@ export const FURNITURE_CHECKS_ENTRIES = defineEntries({
   ),
   W_FURNITURE_WALL_COLLISION: w(
     "Furniture penetrates a wall.",
-    "A furniture/fixture rectangle intrudes into a wall's solid (it crosses the wall's thickness band rather than sitting flush against its face), so it would physically pass through the wall — a coordinate or size mistake. A piece merely touching the wall face is fine. Measured in the wall's own frame, so a wall at any angle is checked; a CURVED wall edge (`arc`) is not checked at all.",
+    "A piece of furniture or a fixture extends into a wall. Touching the wall face is fine. The check covers straight walls at any angle and curved edges (`arc`). On a curve it measures depth radially and excludes the space between parallel door jambs throughout the wall thickness.",
     "The message names the wall the piece crosses by its kind and the line it runs on, and how far into its thickness; the hint names it by id. For a piece placed `against wall <id>`, `offset` is the distance along that wall to the piece's CENTRE, not its edge (omitted, it is the segment's midpoint): a 600 mm fridge at `offset 4100` spans 3800–4400 along the wall, so it crosses a 100 mm partition standing at 4000; the hint gives the `offset` that clears it. Otherwise move or resize the piece so it sits fully inside the room, against the wall face rather than through it, or place it with `against wall <id>` or `in <room> anchor <edge> flush`.",
     "furniture sofa at (350,2300) size 2000x900   # lint: crosses the partition at y3000",
   ),

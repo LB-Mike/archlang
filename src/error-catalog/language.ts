@@ -189,7 +189,7 @@ export const LANGUAGE_ENTRIES = defineEntries({
   ),
   E_UNKNOWN_PROFILE: e(
     "The lint profile asked for does not exist.",
-    "`lint(source, { profile })` (and `lintWithCoverage`, `lintCoverage`, `lintReport`) was given a name that is no built-in profile (`LINT_PROFILE_NAMES` lists them), usually a misspelt one. Running the default ruleset instead would report a plan clean under a profile it was never held to, so no rule runs and the coverage report is `null`. The message echoes at most 64 characters of the name and lists the profiles; a near one is a did-you-mean hint. It is reported at byte 0, since the fault is the option and not the source, before the plan is read. In the library, no profile or the empty string is the default ruleset and is no error. A bad `ruleset` number is reported beside it (`E_RULESET_VALUE`). The CLI (exit 3) and the hosted servers refuse an unknown profile themselves, the empty string among them, so only a library caller sees this code.",
+    "`lint(source, { profile })` (and `lintWithCoverage`, `lintCoverage`, `lintReport`) was given a name that is no built-in profile (`LINT_PROFILE_NAMES` lists them), usually a misspelt one. Running the default ruleset instead would report a plan clean under a profile it was never held to, so no rule runs and the coverage report is `null`. The message echoes at most 64 characters of the name and lists the profiles; a near one is a did-you-mean hint. It is reported at source offset 0, since the fault is the option and not the source, before the plan is read. In the library, no profile or the empty string is the default ruleset and is no error. A bad `ruleset` number is reported beside it (`E_RULESET_VALUE`). The CLI (exit 3) and the hosted servers refuse an unknown profile themselves, the empty string among them, so only a library caller sees this code.",
     "Pass one of the names the message lists, or leave `profile` out for the default ruleset (it has no name; `default` is refused too). Numbers of your own go in `ruleset`, with or without a profile.",
     'lint(source, { profile: "uk-residental-advisory" })   # error: no such profile; did you mean "uk-residential-advisory"?',
   ),
@@ -220,6 +220,13 @@ export const LANGUAGE_ENTRIES = defineEntries({
     "Add at least one element (wall, room, …).",
     'plan "Empty" { units mm }   # warning',
     'plan "Empty" { units mm\n  column at (0,0) size 300x300 }   # fixed: the plan draws something',
+  ),
+  W_BOOLEAN_NAME_DEPRECATED: w(
+    "Using `true` or `false` as a name is deprecated.",
+    "In an expression, `true` or `false` on its own is a boolean literal. A qualified reference such as `true.r.right` still works. ArchLang 2.0 will reject these names for `let`, components, parameters, loop variables and `as` aliases. Room IDs are unaffected.",
+    "Rename the declaration and its references before 2.0. Leave boolean literals unchanged.",
+    "let true = 1   # warning: true is a boolean literal",
+    "let flag = 1   # fixed: use a distinct name",
   ),
   W_WHILE_DEPRECATED: w(
     "`while` is deprecated and will be removed in a future major version.",

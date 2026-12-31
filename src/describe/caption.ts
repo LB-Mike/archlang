@@ -21,8 +21,7 @@ import { roomCurveCount, roomEdges } from "../geometry/room-ring.js";
 import { VERTEX_EPS } from "../geometry/polygon.js";
 import { segmentsOfWall } from "../geometry.js";
 import type { RDoor, ResolvedPlan, ROpening, ROutdoor, RRoom } from "../ir.js";
-import { roundArea } from "../num-format.js";
-import { r2 } from "./shared.js";
+import { roundArea, roundHundredths } from "../num-format.js";
 import type { RoomSummary, SceneSummary } from "./types.js";
 import type { SceneNode } from "../scene.js";
 import { nameOrId } from "../element-name.js";
@@ -78,6 +77,8 @@ export interface Spoken {
   /** Give each text node of `ranges` (the nodes `dims auto` drew) what its figure says aloud,
    *  as {@link SceneNode.spoken}; the nodes are replaced in `nodes`, never changed. */
   dims(nodes: SceneNode[], ranges: readonly { from: number; to: number }[]): void;
+  /** The clear size printed on a room, spoken by its primary control. */
+  clear(el: ResolvedPlan["elements"][number]): Pick<SceneNode, "clearSizeSpoken"> | undefined;
 }
 
 /**
@@ -93,13 +94,14 @@ export interface Captions {
   storeys(levels: readonly { level: number; name?: string; ir: ResolvedPlan }[]): string[];
   /** {@link Spoken.dims}, when the words are spoken. */
   dims?: Spoken["dims"];
+  clear?: Spoken["clear"];
 }
 
 /** The {@link Captions} in the words of `spoken`; without them, with `describe()`'s ids and no `dims auto` figure named. */
 export const captionsIn = (spoken?: Spoken): Captions => ({
   storey: (ir) => captionForPlan(ir, spoken),
   storeys: (levels) => levelCaptions(levels, spoken),
-  ...(spoken ? { dims: spoken.dims } : {}),
+  ...(spoken ? { dims: spoken.dims, clear: spoken.clear } : {}),
 });
 
 /** The totals a caption prints. */
@@ -285,7 +287,7 @@ type CaptionSource = Omit<CaptionInput, "entrances" | "building"> & { access: { 
  * The building's floor area: sum the printed storey totals, lowest first, and round once.
  */
 export const buildingFloorArea = (storeys: readonly Pick<CaptionSource, "totals">[]): number =>
-  r2(storeys.reduce((n, s) => n + s.totals.floor_area_m2, 0));
+  roundHundredths(storeys.reduce((n, s) => n + s.totals.floor_area_m2, 0));
 
 /** Each storey's {@link buildCaption}, led by the building's figures. */
 export function storeyCaptions(

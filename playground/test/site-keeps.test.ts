@@ -20,6 +20,7 @@ import {
 } from "../src/compile-worker.js";
 import { sceneMemoStats } from "../../src/scene-memo.js";
 import { SITE_KEEPS_KEY, siteKeepsNow, soon } from "../src/site-keeps.js";
+import { BUNDLED_LIBS } from "../src/bundled-libs.js";
 import { siteKeepsUrlFor, writesSiteKeep } from "../src/site-keeps-page.js";
 
 /** lint-core.ts's own URL, spelled here as compile-worker.test.ts spells it. */
@@ -42,6 +43,31 @@ const req = (source: string, over: Partial<CompileRequest> = {}): CompileRequest
 
 // First in the file: nothing has loaded the reader yet.
 suite("a compile job without the reader of the site keeps", () => {
+  const measured = PLAN("wall partition thickness 200face left { (0,0) (4000,0) }");
+  it("does not request the survey reader for an opening alone on a cold page", () => {
+    expect(siteKeepsNow()).toBeUndefined();
+    for (const mark of ["start", "end", "a.top", "left.top", "right.bottom"]) {
+      expect(siteKeepsUrlFor(PLAN(`window on a.top at 600 from face ${mark} to jamb width 800`))).toBeUndefined();
+    }
+    expect(siteKeepsNow()).toBeUndefined();
+  });
+
+  it("recognises face walls outside labels and comments with bounded work", () => {
+    expect(siteKeepsUrlFor('label "face left {" # face right {')).toBeUndefined();
+    expect(siteKeepsUrlFor('label "from walls at" # from walls at')).toBeUndefined();
+    const text = "face #".repeat(33_334);
+    expect(siteKeepsUrlFor(text)).toBeUndefined();
+    expect(siteKeepsUrlFor(text + "\n   left.top to jamb")).toBeUndefined();
+  });
+
+  it("never previews face points as centrelines when geometry has not loaded", () => {
+    const pending = runCompileJob(req(measured));
+    expect(pending.diagnostics.map((d) => d.code)).toContain("E_WALL_FACE");
+    expect(pending.svg).toBe("");
+    expect(siteKeepsUrlFor(PLAN("wall partition thickness 200 { (0,0) (4000,0) }"))).toBeUndefined();
+    for (const lib of Object.values(BUNDLED_LIBS)) expect(lib).not.toMatch(/(?:\b|\d)face\s+(?:left|right)\b/);
+  });
+
   it("blocks a written site keep until the facts can rule out an inactive branch", async () => {
     const conditional = req(PLAN("if 1 == 0 { keep site far max 1 }"));
     const active = req(PLAN("for i in 0..2 { if i == 1 { keep # split\n site far max 1 } }"));
@@ -102,6 +128,76 @@ suite("a compile job without the reader of the site keeps", () => {
     expect(after.size - before.size).toBe(1);
   });
 
+  it("keeps a legal window visible and discloses an unchecked join when the reader fails", async () => {
+    const src = `plan "Two roofs" {
+      units mm
+      roof polygon (0,0) (6000,0) (6000,4000) (0,4000) ridge x pitch 35
+      roof polygon (8000,0) (14000,0) (14000,4000) (8000,4000) ridge x pitch 35
+      roof_window at (3000,1000) width 780 length 1180
+    }`;
+    expect(siteKeepsNow()).toBeUndefined();
+    const original = (globalThis as { Worker?: unknown }).Worker;
+    (globalThis as { Worker?: unknown }).Worker = undefined;
+    try {
+      for (const offline of [true, false]) {
+        const client = createCompileClient(undefined, {
+          siteKeepsFor: () => (offline ? Promise.reject(new Error("offline")) : new Promise<string>(() => {})),
+          siteKeepsWaitMs: 5,
+        });
+        const preview = (await client.run(req(src)))!;
+        expect(preview.errors).toEqual([]);
+        expect(preview.svg).toContain('data-arch-kind="roof_window"');
+        expect(preview.svg).toEqual(core.compile(src, { annotate: true }).svg);
+        expect(siteNotice(preview, preview.whole)).toContain("Roof window joins were not checked");
+      }
+    } finally {
+      (globalThis as { Worker?: unknown }).Worker = original;
+    }
+    const none = runCompileJob(req(src.replace("roof_window at", "# roof_window at")));
+    expect(siteNotice(none, none.whole)).toBeUndefined();
+    const single = runCompileJob(req(src.replace("roof polygon (8000", "# roof polygon (8000")));
+    expect(single.errors).toEqual([]);
+    expect(siteNotice(single, single.whole)).toBeUndefined();
+    // The second roof will only be built after the window comes out.
+    const extension = src.replace("pitch 35\n      roof_window", "pitch 35 status new\n      roof_window");
+    const removed = runCompileJob(req(extension.replace("length 1180", "length 1180 status demolish")));
+    expect(removed.errors).toEqual([]);
+    expect(siteNotice(removed, removed.whole)).toBeUndefined();
+    const kept = runCompileJob(req(extension));
+    expect(kept.errors).toEqual([]);
+    expect(siteNotice(kept, kept.whole)).toContain("Roof window joins were not checked");
+  });
+
+  it("has no bundled room request hidden behind an import", () => {
+    const libs = Object.entries(BUNDLED_LIBS);
+    expect(libs.length).toBeGreaterThan(0);
+    for (const [path, source] of libs) {
+      const plan = core.parse(source).plan;
+      expect(plan, path).toBeTruthy();
+      expect(
+        JSON.stringify(plan, (_, v: unknown) => (v instanceof Map ? [...v] : v)),
+        path,
+      ).not.toContain('"seed":');
+    }
+  });
+
+  it("does not cache an unavailable enclosure as a room", async () => {
+    const src = PLAN("room id=r from   walls at (8000,9000)");
+    expect(siteKeepsNow()).toBeUndefined();
+    expect(runCompileJob(req(src)).diagnostics.map((d) => d.code)).toContain("E_ROOM_WALL_SHAPE");
+    expect(core.compile(src).errors).toEqual([]);
+  });
+
+  it("reports only the missing reader when a door and furniture need the room", () => {
+    const src = PLAN(
+      "room id=r from walls at (8000,9000)\ndoor on top at r.cx - 5000 width 900\n" +
+        "furniture table at (7000,10000) size 1200x800 in r",
+    ).replace("wall exterior", "wall id=top exterior");
+    expect(siteKeepsNow()).toBeUndefined();
+    expect(core.compile(src).errors).toEqual([]);
+    expect(runCompileJob(req(src)).diagnostics.map((d) => d.code)).toEqual(["E_ROOM_WALL_SHAPE"]);
+  });
+
   it("draws a provisional survey on a failed load, then checks it on the next request", async () => {
     const src =
       'plan "地形" { site { terrain # survey\n { tri (0,0,0) (1000,0,0) (2000,0,0) } }\n' +
@@ -134,6 +230,46 @@ suite("a compile job without the reader of the site keeps", () => {
     } finally {
       (globalThis as { Worker?: unknown }).Worker = original;
     }
+  });
+
+  it("loads the reader on a face keyword, then retries the same drawing with resolved axes", async () => {
+    expect(await siteKeepsUrlFor(measured)).toBe(SITE_KEEPS_URL);
+    expect(siteKeepsUrlFor('label "A # B" ' + measured)).toBe(SITE_KEEPS_URL);
+    expect(siteKeepsUrlFor('label "A \\"# B" ' + measured)).toBe(SITE_KEEPS_URL);
+    expect(siteKeepsUrlFor(measured.replace("face left", "face # side\n left"))).toBe(SITE_KEEPS_URL);
+    for (const side of ["left", "right"])
+      expect(siteKeepsUrlFor(measured.replace("left {", `${side} # turn\n  # next\r\n {`))).toBe(SITE_KEEPS_URL);
+    expect(siteKeepsUrlFor("keep site coverage max 40%")).toBe(SITE_KEEPS_URL);
+    expect(siteKeepsUrlFor("site { terrain {} }")).toBe(SITE_KEEPS_URL);
+    const result = runCompileJob(req(measured));
+    expect(result.errors).toEqual([]);
+    expect(result.svg).toBe(core.compile(measured, { annotate: true }).svg);
+  });
+
+  it("loads the same reader for roof windows and checks joined faces", async () => {
+    const src = `plan "Wing" {
+      units mm
+      wall id=a exterior thickness 200 { (0,0) (8000,0) (8000,6000) (0,6000) close }
+      wall id=b exterior thickness 200 { (2000,6000) (6000,6000) (6000,9000) (2000,9000) close }
+      roof overhang 200 wall a ridge x pitch 45 eaves 1000
+      roof overhang 200 wall b ridge y pitch 45 eaves 1000
+      roof_window at (3000,5000) width 800 length 1000
+    }`;
+    expect(await siteKeepsUrlFor(src)).toBe(SITE_KEEPS_URL);
+    expect(runCompileJob(req(src)).diagnostics.map((d) => d.code)).toContain("E_ROOF_WINDOW_FACE");
+    expect(runCompileJob(req(src.replace("(3000,5000)", "(1200,4500)"))).diagnostics).toEqual([]);
+  });
+
+  it("loads the enclosure reader on the phrase and rechecks the same text", async () => {
+    const src = PLAN("room id=r from   walls at (8000,9000)");
+    expect(await siteKeepsUrlFor(src)).toBe(SITE_KEEPS_URL);
+    const titled = src.replaceAll("\n", " ").replace('plan "S"', 'plan "Survey #1"');
+    expect(core.compile(titled).errors).toEqual([]);
+    expect(siteKeepsUrlFor(titled)).toBe(SITE_KEEPS_URL);
+    const out = runCompileJob(req(src));
+    expect(out.errors).toEqual([]);
+    expect(out.whole?.rooms).toMatchObject([{ id: "r", area_m2: 120, net_area_m2: 115.64 }]);
+    expect(out.svg).toBe(core.compile(src, { annotate: true }).svg);
   });
 
   it("with the reader loaded, the job's facts are describe()'s", async () => {
@@ -334,10 +470,10 @@ suite("the reader loads only for a source that writes `keep site`", () => {
           const line = src.slice(src.lastIndexOf("\n", m.index) + 1, m.index);
           if (/^\s*(?:\*|\/\*)|\/\/|[`"']/.test(line)) continue;
           seen.push(f);
-          // `compile` takes two more: the captions, and what measures the other keeps (keep-measures.test.ts).
+          // `compile` also takes captions, measures, sheet renderers and, on the main page, edit advice (keep-measures.test.ts).
           expect(call, `${f}: ${call}`).toMatch(
             name === "compile"
-              ? /,\s*(?:siteKeepsNow\(\)|site),\s*(?:describeDoor\.value\?\.captions|undefined),\s*(?:KEEP_MEASURES|keepMeasuresNow\(\)),?\s*\)$/
+              ? /,\s*(?:siteKeepsNow\(\)|site),\s*(?:describeDoor\.value\?\.captions|undefined),\s*(?:KEEP_MEASURES,\s*SHEET_RENDERERS,\s*EDIT_ADVICE|keepMeasuresNow\(\) \?\? pendingMeasures,\s*sheetRenderersNow\(\)),?\s*\)$/
               : /,\s*(?:siteKeepsNow\(\)|site),?\s*\)$/,
           );
         }

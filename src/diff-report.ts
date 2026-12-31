@@ -21,6 +21,7 @@
 
 import type { Diagnostic } from "./diagnostics.js";
 import {
+  derivedWallKey,
   type ImpactChange,
   type ImpactOptions,
   impactOf,
@@ -101,8 +102,10 @@ function countsOf(ir: ResolvedPlan): Record<DiffGroupName, number> {
     n[groupOf(e.kind)]++;
   }
   for (const w of ir.walls) {
-    if (seen.has(w.id)) continue;
-    seen.add(w.id);
+    // A room named "exterior" and the derived shell both count.
+    const key = w._derived ? derivedWallKey(w.id) : w.id;
+    if (seen.has(key)) continue;
+    seen.add(key);
     n.walls++;
   }
   return n;
@@ -163,6 +166,8 @@ function recording(world: World | undefined): { world: World | undefined; read: 
         read.set(path, text);
         return text;
       },
+      ...(world.entry === undefined ? {} : { entry: world.entry }),
+      ...(world.isEntry ? { isEntry: (path: string) => world.isEntry!(path) } : {}),
       ...(world.refusal ? { refusal: (path: string) => world.refusal!(path) } : {}),
       ...(world.now ? { now: () => world.now!() } : {}),
     },

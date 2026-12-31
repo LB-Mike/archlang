@@ -648,6 +648,17 @@ export const PAGE_PICTURES = [
     },
   },
   {
+    page: "docs-site/guide.md",
+    key: "wall-ends",
+    component: true,
+    alt: [
+      'A horizontal line labelled "Written ends" links blue ticks at the written top ends of two vertical walls. The left wall stops at its tick. The right wall extends half its thickness above its tick to meet a horizontal wall.',
+    ],
+    caption:
+      'The blue ticks on the horizontal line labelled "Written ends" mark the top point you wrote for each vertical wall. The left end is free. The right end is joined.',
+    show: { example: "docs/lessons/pages/wall-ends.arch", texts: ["Written ends"] },
+  },
+  {
     page: "docs/import.md",
     key: "two-rooms",
     at: "Two ways into ArchLang from outside it",
@@ -752,6 +763,16 @@ export const PAGE_PICTURES = [
     alt: ["The floor plan of a kitchen open to a dining room, with a table, a cooker and a sink."],
     caption: "What ArchLang draws: the kitchen and dining room from the example below.",
     show: { strip: [{ after: "## The same plan, in each" }] },
+  },
+  {
+    page: "docs/related-work.md",
+    key: "mirror",
+    at: "| Part and source |",
+    first: true,
+    fit: 260,
+    alt: ["Four homes in a row. Each pair has its bathrooms side by side along the shared wall."],
+    caption: "One component, four homes. Mirroring the second and fourth brings each pair of bathrooms together.",
+    show: { strip: [{ plan: "examples/terrace-row.arch" }] },
   },
   {
     page: "docs/whats-new.md",
@@ -971,7 +992,7 @@ export function figureHtml(fig) {
  * The figures for every page and the files their pictures are served from.
  *
  * @param {string} repo the repository root
- * @param {object} core the compiler, as the caller has it built: `compile`, `describe`, `lint`,
+ * @param {object} core the compiler, as the caller has it built: `compile`, `describe`, `lintAfterCompile`,
  *   `impact`, `applyLetOverride`, `validateIntent`, `intentFromJson`, `roomsMatchingConcept`,
  *   `FIXTURE_FAMILY_MATERIALS`
  * @param {{ cards: Array<{ key: string, pictures: Array<{ src: string, width: number, height: number, alt: string, caption?: string }>, facts?: object, message?: string }> }} features
@@ -983,7 +1004,7 @@ export function pagePictures(repo, core, features, table = PAGE_PICTURES) {
   const {
     compile,
     describe,
-    lint,
+    lintAfterCompile,
     impact,
     applyLetOverride,
     validateIntent,
@@ -1109,7 +1130,7 @@ export function pagePictures(repo, core, features, table = PAGE_PICTURES) {
   /** Every finding of `lint()` and `compile()` on `source`. */
   const findings = (source) => [
     ...compile(source, { noCache: true }).diagnostics.filter((d) => d.severity !== "info"),
-    ...lint(source),
+    ...lintAfterCompile(source),
   ];
 
   const files = {};

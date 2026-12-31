@@ -7,13 +7,15 @@
  */
 import type { Scene } from "archlang";
 import { compile } from "./compiler.js";
-import { KEEP_MEASURES } from "./keep-measures-core.js";
+import { EDIT_ADVICE, KEEP_MEASURES, SHEET_RENDERERS } from "./keep-measures-core.js";
 import { copyText, TextNotReady } from "./copy-text.js";
-import { worldFor } from "./lib-world.js";
-import { siteKeepsNow, terrainUnchecked } from "./site-keeps.js";
-import { exampleNameFor } from "./examples.js";
+import { OPENING_FAILED } from "./opening-reader.js";
+import { preparePlan, worldFor } from "./lib-world.js";
+export { preparePlan };
+import { siteKeepsNow, terrainUnchecked, uncheckedNotice } from "./site-keeps.js";
+import { exampleNameForText } from "./examples.js";
 import { buildChatPrompt, CHAT_HOSTS, type ChatHost, chatHostUrl, isChatHost } from "./llm-prompt.js";
-import { createShortLink, encodeSrc, set3dFlag, shareableHref, updateHash } from "./share-write.js";
+import { createShortLink, encodeSrc, fitsFullLink, set3dFlag, shareableHref, updateHash } from "./share-write.js";
 import { closeMenu as closeMenuAnimated } from "./menu-motion.js";
 import { COPY_FAILED, type FlashOpts, undoable } from "./notice-core.js";
 import { mountSnapshots } from "./snapshots.js";
@@ -21,7 +23,7 @@ import { KEYS, readStr, writeStr } from "./storage.js";
 import { lazyOnce } from "./lazy-once.js";
 import { sparesData } from "./save-data.js";
 import { withLinkLevel } from "./levels.js";
-import { saveBlob, svgToPng } from "./raster-export.js";
+import { saveBlob, sourceDownload, svgToPng } from "./raster-export.js";
 // The page's events (ruling RM-D86): a download, a copy and a link made are counted by kind only.
 import { countEvent } from "./telemetry.js";
 import { EXPORT_FORMATS, type ExportFormat } from "../worker/event-core.js";
@@ -83,6 +85,7 @@ function closeMenu(menu: HTMLDetailsElement | null): void {
 type Describes = typeof import("./describe-core.js");
 
 interface ActionsCtx {
+  builtIns: Readonly<Record<string, string>> | undefined;
   getSource: () => string;
   loadSource: (src: string, refit?: boolean) => void;
   flash: (msg: string, opts?: FlashOpts) => void;
@@ -182,11 +185,8 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
   for (const type of ["pointerenter", "focus"]) els.repairBtn?.addEventListener(type, warmActionsCore);
 
   /**
-   * Run a press of Format, Finish or Repair: await the core, then read the source as it is THEN and
-   * apply, in one synchronous step with no await between the read and the apply. So a press applies
-   * to the current document, and two presses during one load apply in turn, the second to the
-   * first's result (each continuation runs whole before the next). When the core did not load, the
-   * status says so and nothing runs.
+   * Read the current document once the action loads. If it also needs the
+   * opening reader, check that the text still matches before applying.
    */
   async function onPress(what: string, run: (core: ActionsCore, src: string) => void): Promise<void> {
     let core: ActionsCore;
@@ -196,7 +196,21 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
       flash(`${what} did not load: ${reason(err)}`);
       return;
     }
-    run(core, getSource());
+    const src = getSource();
+    try {
+      const pending = what !== "Format" && preparePlan(src);
+      if (pending) {
+        await pending;
+        if (src !== getSource()) {
+          flash("The plan changed. Press again to use the current plan.");
+          return;
+        }
+      }
+      run(core, src);
+    } catch (err) {
+      if (err !== OPENING_FAILED) throw err;
+      flash(OPENING_FAILED.message);
+    }
   }
 
   // Format (idempotent, comment-preserving) — rewrite the source in place.
@@ -269,16 +283,30 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
   // Embed — build an <iframe> snippet pointing at the chrome-less embed page.
   els.embedBtn?.addEventListener("click", () => void showEmbed());
 
-  const fullLink = () => shareableHref(withLinkLevel(location.href, ctx.getLinkLevel()));
+  // Both copy buttons and Embed can produce a full link. Check before posting or changing the URL.
+  function sourceForLink(): string | null {
+    const source = getSource();
+    if (fitsFullLink(source)) return source;
+    flash("Source too large for a link. No link copied.", { action: sourceDownload(source) });
+    return null;
+  }
+
+  async function fullLink(): Promise<string | null> {
+    const source = sourceForLink();
+    if (source === null) return null;
+    await updateHash(source, isEditing, is3d, ctx.getLinkLevel);
+    return shareableHref(withLinkLevel(location.href, ctx.getLinkLevel()));
+  }
 
   // Copy permalink (B5) — the hash carries the source; copy the full URL. A shared link carries
   // the plan and never the edit-mode flag, so whoever opens it sees the drawing first; copied from
   // the 3D preview it keeps `&3d` (card X5), so it opens on the 3D preview.
   els.copyLinkBtn.addEventListener("click", async () => {
     closeMenu(els.shareMenu);
-    await updateHash(getSource(), isEditing, is3d, ctx.getLinkLevel); // ensure the URL reflects the latest edit
+    const full = await fullLink();
+    if (full === null) return;
     try {
-      await navigator.clipboard.writeText(fullLink());
+      await navigator.clipboard.writeText(full);
       flash("Link copied");
       countEvent({ e: "share", fmt: "full" });
     } catch {
@@ -286,15 +314,15 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
     }
   });
 
-  // Copy short link (ADR 0034) — the one action that sends the plan to a server, and only
-  // because it was chosen next to the note that says so. Any failure (offline, refused, a host
-  // with no server) copies the full link instead, which always works. A short link's id names the
-  // plan alone (`/s/<id>` lands on its `#z=` link) and the storey rides behind it (RM9.352), so it
+  // Copy short link (ADR 0034) sends the plan only when it fits in a full link. If the
+  // request fails (offline, refused, a host with no server), copy that link instead.
+  // A short link's id names the plan alone (`/s/<id>` lands on its `#z=` link).
+  // The storey rides behind it (RM9.352), so it
   // opens on the drawing even from the 3D preview; the full link it falls back to keeps `&3d`.
   els.copyShortLinkBtn?.addEventListener("click", async () => {
     closeMenu(els.shareMenu);
-    await updateHash(getSource(), isEditing, is3d, ctx.getLinkLevel);
-    const full = fullLink();
+    const full = await fullLink();
+    if (full === null) return;
     const storey = ctx.getShortLinkLevel();
     // The server call can take a few seconds (share-write.ts's timeout): say so while it runs.
     working("Making a short link…");
@@ -378,18 +406,35 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
     }
   });
 
+  class PromptUnavailable extends Error {}
+
   /**
    * The full paste-ready prompt (source + facts + diagnostics) for the current plan: the text, or,
    * while `describe()`, or the fix texts of a plan with diagnostics, are not in yet, a promise of it.
-   * A survey that could not be checked cannot supply a complete prompt.
+   * An unchecked survey or roof window join cannot supply a complete prompt.
    */
-  function llmPrompt(): string | Promise<string> | undefined {
+  function llmPrompt(): string | Promise<string> {
     const source = getSource();
-    // A plan that imports reads the bundled library modules (libs.ts, card SR8.2), as its render did.
+    const pending = preparePlan(source);
+    return pending ? pending.then(() => preparedPrompt(source)) : preparedPrompt(source);
+  }
+
+  function preparedPrompt(source: string): string | Promise<string> {
     const world = worldFor(source);
     const site = siteKeepsNow();
-    const { diagnostics, ast } = compile(source, world, site, undefined, KEEP_MEASURES);
-    if (terrainUnchecked(ast, site)) return undefined;
+    const { diagnostics, ast, windowsUnchecked } = compile(
+      source,
+      world,
+      site,
+      undefined,
+      KEEP_MEASURES,
+      SHEET_RENDERERS,
+      EDIT_ADVICE,
+    );
+    const terrain = terrainUnchecked(ast, site);
+    if (terrain || windowsUnchecked) {
+      throw new PromptUnavailable("Couldn't copy the prompt. " + uncheckedNotice(terrain, windowsUnchecked));
+    }
     const prompt = ({ describe, llmPromptText }: Describes, texts: FixText | undefined) =>
       llmPromptText({
         source,
@@ -412,10 +457,6 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
   async function copyPrompt(): Promise<boolean> {
     try {
       const prompt = llmPrompt();
-      if (prompt === undefined) {
-        flash("Couldn't copy the prompt because terrain checks did not load. Reload the page to try again.");
-        return false;
-      }
       const copied = copyText(prompt);
       if (typeof prompt === "string") await copied;
       else {
@@ -424,7 +465,9 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
       }
       return true;
     } catch (err) {
-      flash(err instanceof TextNotReady ? COPY_FAILED.promptNotLoaded : COPY_FAILED.prompt);
+      const cause = err instanceof TextNotReady ? err.cause : err;
+      if (cause === OPENING_FAILED || cause instanceof PromptUnavailable) flash((cause as Error).message);
+      else flash(err instanceof TextNotReady ? COPY_FAILED.promptNotLoaded : COPY_FAILED.prompt);
       return false;
     }
   }
@@ -531,9 +574,12 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
 
   mountDivider();
 
-  // Share → Export → Download: a button per format.
+  // Share & export → Download: a button per format.
   for (const btn of els.downloadBtns) {
     btn.addEventListener("click", () => {
+      // Return focus before the panel disappears, even with reduced motion. A held PNG
+      // press can arrive after the user has already moved elsewhere.
+      if (document.activeElement === btn) els.shareMenu?.querySelector("summary")?.focus();
       closeMenu(els.shareMenu);
       void downloadCurrent(btn.dataset.download ?? "svg");
     });
@@ -548,7 +594,7 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
   /** {@link showRepair}'s apply, synchronous: `src` is the source as it is now. */
   function repairNow(core: ActionsCore, src: string) {
     if (els.repairPanel)
-      core.showRepair(els.repairPanel, core.repair(src), (fixed) => {
+      core.showRepair(els.repairPanel, core.repair(src, worldFor(src).world), (fixed) => {
         loadSource(fixed, false);
         flash(undoable("Repaired"));
       });
@@ -557,13 +603,18 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
   /** The Embed dialog (embed-dialog.ts), its own chunk, loaded on the press, for the plan and the storey as
    *  they are now. A failed load says so, and the next press tries again. */
   async function showEmbed() {
-    const src = getSource();
-    const example = exampleNameFor(src);
+    const src = sourceForLink();
+    if (src === null) return;
+    const theme = getThemeOverride();
+    const level = getLevel();
     // The gallery drawing is the source's own theme; under a View override it would
     // not be the picture on screen, so that case gets the plain link.
-    const drawn = example && !getThemeOverride() ? { example, level: getLevel() } : undefined;
     try {
-      const { openEmbedDialog } = await import("./embed-dialog.js");
+      const [{ openEmbedDialog }, example] = await Promise.all([
+        import("./embed-dialog.js"),
+        exampleNameForText(src, ctx.builtIns, "edit"),
+      ]);
+      const drawn = example && !theme ? { example, level } : undefined;
       const hash = await encodeSrc(src);
       countEvent({ e: "share", fmt: "embed" });
       const returnTo = els.shareMenu?.querySelector<HTMLElement>("summary") ?? null;
@@ -588,6 +639,7 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
     for (const b of buttons) b.setAttribute("aria-busy", "true");
     try {
       await preparing("GLB", async () => {
+        await preparePlan(source);
         const [plan3d, writer] = await loadGlbExport();
         await writer.downloadPlanGlb(plan3d, source, worldFor(source).world);
       });
@@ -624,7 +676,8 @@ export function mountActions(ctx: ActionsCtx): ActionsHandle {
         const scene = getScene();
         if (!scene) return;
         const { toDxf } = await preparing("DXF", loadActionsCore);
-        saveBlob(new Blob([toDxf(scene, { roomAreas: true })], { type: "application/dxf" }), "dxf", level);
+        const dxf = toDxf(scene, { roomAreas: true, onDiagnostic: (d) => flash(d.message) });
+        saveBlob(new Blob([dxf], { type: "application/dxf" }), "dxf", level);
       } else if (format === "txt") {
         // The zero-dep ASCII plan — the same bytes `arch compile -f txt` emits.
         const scene = getScene();

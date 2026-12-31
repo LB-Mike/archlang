@@ -52,6 +52,8 @@ export default defineConfig({
     "src/cli.ts",
     "src/cli/link.ts",
     "src/cli/review.ts",
+    // Private 3D inspector measurements, kept separate from the Checks overlay.
+    "src/inspect-path.ts",
     "src/share.ts",
     "src/compile-path.ts",
     "src/describe-path.ts",
@@ -62,6 +64,8 @@ export default defineConfig({
     "src/pdf-path.ts",
     "src/site-keeps-path.ts",
     "src/keep-measures-path.ts",
+    // Isolate the near-jamb calculation for the playground (RM9.845).
+    "src/opening-measure.ts",
   ],
   format: ["esm"],
   dts: { entry: ["src/index.ts", "src/cli.ts", "src/cli/link.ts", "src/share.ts"] },

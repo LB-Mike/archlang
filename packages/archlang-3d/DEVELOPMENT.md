@@ -26,6 +26,9 @@ const mesh = r.ok ? buildMesh(r.scene) : null; // closed, outward-wound shells; 
   body and opening cuts. Neither surrendering nor reclaiming a joint changes which walls follow
   the roof. A notch with zero height cannot warn, even if another wall owns part of the joint.
   A failed cut keeps the original join and records `roof-joint-cut-unresolved`.
+- A core `room … from walls at (x,y)` supplies the same centreline rectangle or polygon
+  as an explicitly drawn room. The adapter takes that outline for the finish and keeps
+  the original walls and door cuts. See `test/room-from-walls.test.ts`.
 - `src/scene3d/`: the types, `scene3d.schema.json` and a zero-dependency validator.
   In `build.ts`, `standingRoofs` omits each `status demolish` roof before building the level
   and records one `roof-demolish-omitted` row per roof. A core without that field keeps every roof.
@@ -58,6 +61,14 @@ const mesh = r.ok ? buildMesh(r.scene) : null; // closed, outward-wound shells; 
   `steps.ts`: the plan of an `outdoor` surface's `steps`, tread by tread. Their height (`Outdoor.steps.drop`) comes
   from the core's `describe()` (`stepsFacts` in the adapter, asked only for a plan that writes the clause).
 - `src/curves.ts`: arcs to a chord tolerance (default 2 mm).
+- `scene3d/build.ts` splits paired window cuts along the corner mitre before building
+  sills and lintels. `mesh/openings.ts` follows the same mitre for reveal linings
+  and trim clearance. `mesh/slab.ts` checks a polygon opening against accepted
+  cells with `BoxTree.intersects`. In `mesh/build.ts`, a window shortened by a slab uses the
+  same rail sizing as a written short window. Curved frames and glass stay within
+  the host thickness. Furniture placement and trim clearance share the named room's
+  lift or the highest finish under the centre. Outdoor wall fixtures move with the
+  wall and report their underside above the local finish at each fixture's centre.
 - `src/mesh/`: Mesh3D — slab (rooms ∪ wall outline less voids, `slab.ts`, and what of an `outdoor` surface lies over
   a room of the storey right below, `slab-outdoor.ts`, up to the faces of a wall that goes on past it; as thick as the storey's
   `level … slab`, `Level.slab`, else 200 mm ledgered `slab-default-200`), floors, columns, walls
@@ -277,7 +288,8 @@ const mesh = r.ok ? buildMesh(r.scene) : null; // closed, outward-wound shells; 
   roof thickness it assumes in its ledger, and `withRoofs` and `withDetails`, the plan with its pitched roofs and with
   what is round them. The sheet and the visibility checks for stairs, plinths and pitched roofs
   share the excavated intervals below ground. The top level reads the cropped building lines.
-  `adaptForDrawing` records passage spans during the wall-height walk. The existing storey
+  `adaptForDrawing` records passage spans during the wall-height walk. An omitted passage
+  head defaults to the nominal wall height before any gable extension. The existing storey
   index matches these to resolved openings without spending any of the visibility allowance.
   Sections also keep the joined outlines of standing walls. The span of the building includes
   the extrema on those arcs between chord vertices. Only the reported overruns round to whole mm.

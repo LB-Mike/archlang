@@ -14,7 +14,7 @@
  * path holding `access` is the shape the secret scanner reads as a credential.
  *
  * Why the rows hold: a plan with no block gets {@link PLAIN_SHEET_TEXT}, whose `word` returns the English
- * each site held as a literal, whose `num` is the identity and whose `mm` is `fmt2` itself. No optional
+ * each site held as a literal, whose `num` is the identity and whose `mm` uses `fmtMm`. No optional
  * field joins the Scene, the chrome or the render context unless the block is written, and a column
  * reads `Math.max` only for a word the plan wrote, so no float operation moves. Nothing is evaluated, so no
  * step is charged. No row's parse error moves: `sheet` is read only when the word `text` and `{` follow
@@ -62,6 +62,7 @@ import { join } from "node:path";
 import { describeWithRowSums } from "./helpers/room-union-law.js";
 import { af7StrippedApi } from "./helpers/af7-notes.js";
 import { describe as suite, expect, it } from "vitest";
+import { type ByteRow, expectByteRows } from "./helpers/byte-rows.js";
 import { compile, describe, lint } from "../src/index.js";
 import { makeNodeWorld } from "../src/cli/io.js";
 import { clearResolveCache } from "../src/ir.js";
@@ -263,14 +264,16 @@ suite("sheet text: the byte-identity law", () => {
   });
 
   it("AF7: each re-measured row moved by its added related notes alone (strip==old)", () => {
+    const rows: ByteRow[] = [];
     for (const [name, digest, beforeUnion] of AF7_MAIN) {
       const row = ROWS.find((r) => r.name === name)!;
-      expect(stairLawDigest(af7StrippedApi(API), row.src, worldOf(row.dir)), name).toBe(digest);
+      rows.push([name, digest, stairLawDigest(af7StrippedApi(API), row.src, worldOf(row.dir))]);
       if (beforeUnion) {
         const historical = af7StrippedApi({ ...API, describe: describeWithRowSums });
-        expect(stairLawDigest(historical, row.src, worldOf(row.dir)), name).toBe(beforeUnion);
+        rows.push([`${name} (before union)`, beforeUnion, stairLawDigest(historical, row.src, worldOf(row.dir))]);
       }
     }
+    expectByteRows(rows);
   });
 
   it.each(BASELINE)(

@@ -25,6 +25,7 @@
       // The review sheet (vite.config.js aliases it to `dist/cli/review.js`, which the build
       // gives no declaration file): its types are read from the source.
       "archlang/review": ["../src/cli/review.ts"],
+      "archlang/inspect-path": ["../src/inspect-path.ts"],
       // The share-link subpath, read from the source: Playwright resolves these `paths` at RUN
       // time for the specs that import share.ts in Node, and a .d.ts there would load as nothing.
       "archlang/share": ["../src/share.ts"],
@@ -38,6 +39,7 @@
       "archlang/site-keeps-path": ["../src/site-keeps-path.ts"],
       // The keep measures' build entry, likewise (card RM9.627).
       "archlang/keep-measures-path": ["../src/keep-measures-path.ts"],
+      "archlang/opening-measure": ["../src/opening-measure.ts"],
       // The describe door's build entry, likewise (card RM9.285).
       "archlang/describe-path": ["../src/describe-path.ts"],
       // The PDF door's build entry, likewise (backlog U.18).

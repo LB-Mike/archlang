@@ -10,8 +10,8 @@
 import { resolvePlan } from "../resolve-full.js";
 import { roundArea } from "../num-format.js";
 import { outlineRoomTotal } from "../analyze/room-union.js";
-import type { NorthDir, TitleNode } from "../ast.js";
-import { TITLE_FIELD_KEY } from "../ast.js";
+import type { TitleNode } from "../ast.js";
+import { CLEAR_ZONES, TITLE_FIELD_KEY } from "../ast.js";
 import type {
   RRoom,
   RDoor,
@@ -103,6 +103,19 @@ function pairsJson(stmt: RWallsFromRooms): Pick<WallsFromRoomsJson, "open" | "be
 /** Rectangle corners of a resolved sized element, clockwise from top-left. */
 export function rectPolygon(x: number, y: number, w: number, h: number): PointJson[] {
   return rectRing({ x, y, w, h });
+}
+
+/** A piece's declared clear zones: every depth, then what may stand in each. */
+function clearJson(c: NonNullable<RFurniture["_clear"]>): Partial<FurnitureJson> {
+  const out: Partial<FurnitureJson> = {};
+  const allow: NonNullable<FurnitureJson["clear_allow"]> = {};
+  for (const zone of CLEAR_ZONES) {
+    if (c[zone] !== undefined) out[`clear_${zone}`] = c[zone];
+    const list = c[`${zone}Allow`];
+    if (list) allow[zone] = list.map((x) => ({ ...x }));
+  }
+  if (Object.keys(allow).length > 0) out.clear_allow = allow;
+  return out;
 }
 
 /**
@@ -291,8 +304,7 @@ export function resolvedToJson(
     };
   });
 
-  // The vertical datum's gate — one boolean, the same one `describe()` reads, so
-  // the two surfaces can never disagree about whether this plan has heights.
+  // Same gate as opening heights in `describe()`. A ground level alone only opens its summary block.
   const heights = ir._heightsAuthored;
 
   // Authored walls only: a derived wall is exported as the statement that derives it.
@@ -441,8 +453,7 @@ export function resolvedToJson(
         ? { against_edge: a.edge, ...(a.offset !== undefined ? { offset: a.offset } : {}) }
         : {}),
       ...(f._facing !== undefined && f._instance === undefined ? { facing: f._facing } : {}),
-      ...(f._clear?.front !== undefined ? { clear_front: f._clear.front } : {}),
-      ...(f._clear?.sides !== undefined ? { clear_sides: f._clear.sides } : {}),
+      ...(f._clear ? clearJson(f._clear) : {}),
       ...(f.label !== undefined ? { label: f.label } : {}),
       ...mark(f),
     };
@@ -523,7 +534,7 @@ export function resolvedToJson(
     ...(ir.grid > 0 ? { grid: ir.grid } : {}),
     ...(scale !== undefined ? { scale } : {}),
     ...(ir.sheet ? { paper: paperJson(ir.sheet) } : {}),
-    ...(northIsDefault(ir.north) ? {} : { north: ir.north }),
+    ...(ir.northSpan || ir.north !== "up" ? { north: ir.north } : {}),
     // Emitted only when declared, so every payload a pre-site plan produced is unchanged.
     // A `site` with no `street` (RM-D144) is `siteWithoutStreet`, left out: version 1's `site`
     // requires `street` (the schema is kept), and what the block holds is reported in `dropped`
@@ -565,10 +576,6 @@ export function resolvedToJson(
   // binding for symmetry with the resolved-element filters above.
   void windowEls;
   return out;
-}
-
-function northIsDefault(n: NorthDir): boolean {
-  return n === "up";
 }
 
 /** The title block, one JSON key per `TITLE_FIELDS` word (`drawn_by`, not `drawnBy`). */

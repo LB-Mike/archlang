@@ -24,6 +24,12 @@ export const TITLE_FIELDS = ["project", "drawn_by", "date", "number", "revision"
 export type TitleField = (typeof TITLE_FIELDS)[number];
 
 /**
+ * The words read after a furniture `clear <zone> <mm>`, by `isClause`: `allow <kind>`, then `within <mm>`.
+ * They belong to that zone, so they are no clauses of the statement and stand nowhere else.
+ */
+export const ALLOW_WORDS = ["allow", "within"] as const;
+
+/**
  * A roof's own clauses, in their one written order: read only on a `roof` statement's line, so the parser
  * offers one as a did-you-mean only on such a line. `verge` follows the `overhang`, the others the outline.
  */
@@ -97,7 +103,7 @@ export const ATTRIBUTE_KEYWORDS = [
   "turn",
   // The `title { … }` field words, from their one list.
   ...TITLE_FIELDS,
-  "from",
+  "from", // Also starts the room shape `from walls at`. All three words already have highlighting.
   "as",
   "right-of",
   "left-of",
@@ -165,6 +171,9 @@ export const ATTRIBUTE_KEYWORDS = [
   "around",
   // `furniture … facing <id>` (ADR 0029 §3): the quarter-turn is derived from the target.
   "facing",
+  // `furniture … clear <zone> <mm> allow <kind> [within <mm>]` (ADR 0029 §4): read only after a zone's
+  // depth, on its line, so contextual: `let allow = 1` and `room id=within` keep parsing.
+  ...ALLOW_WORDS,
   // `segment containing <room>.<edge>` (plan card PS3.5): a segment selector. The compass
   // selector words (`segment north`) are already here or in `enum`.
   "containing",
@@ -209,10 +218,11 @@ export const ATTRIBUTE_KEYWORDS = [
   // `show route <kind>` (RM9.79): a plan setting read only when `route` follows it, so contextual
   // like `sheet`, never a `STATEMENT_STARTS` word: `room id=show` and `let show = 1` keep parsing.
   "show",
-  // `wall … retaining left|right` (BW15.4): leads a wall-head clause, read only after a wall's
+  // `wall … retaining left|right` (BW15.4): leads a wall-head clause, before or after
   // `status`, so contextual: `room id=retaining` and `let retaining = 1` keep parsing. Its values
   // (`RETAINING_SIDES`) are the `enum` words `left` and `right`.
   "retaining",
+  "face",
   // `wall … load_bearing` (RM9.63): a bare annotation word among a wall's head clauses, read only
   // there, so contextual: `room id=load_bearing` and `let load_bearing = 1` keep parsing.
   "load_bearing",
@@ -402,7 +412,7 @@ export const KEYWORDS = {
     // this file's standing rule is that a word appears in exactly one category once.
     // `none` earns its place twice over: it is also the `wall … material none` value.
     "none",
-    // `furniture … clear front|sides <mm>` (ADR 0029 §4): the two zones `clear` names.
+    // `furniture … clear front|sides|left|right <mm>` (ADR 0029 §4): `left` and `right` are above.
     "front",
     "sides",
     "lawn",
@@ -747,6 +757,7 @@ export const UNRESERVED_KEYWORDS: readonly string[] = [
   "fire",
   "service",
   "retaining",
+  "face",
   "load_bearing",
   "terrain",
   "tri",
@@ -756,6 +767,7 @@ export const UNRESERVED_KEYWORDS: readonly string[] = [
   "sheet",
   "status",
   "turn",
+  ...ALLOW_WORDS,
   ...ROOF_CLAUSE_WORDS,
   ...OUTDOOR_STEPS_WORDS,
 ];

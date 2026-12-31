@@ -327,7 +327,7 @@ const BASELINE: [string, string][] = [
   ["examples/gallery-l.arch", "44561c17d3762806f148e1828df896133fdd77cc84cb1a1251adf61639c0c4fe"],
 
   // RM9.667: round deducted stamps once (was 5948c564).
-  ["examples/garden-house.arch", "a62791c59319d8b163915bccc8becfef16f93f5b1c4432a260b39fcd1974f0dd"], // RM1.5b: a printed negative half rounds away from zero (was 4f274d93)
+  ["examples/garden-house.arch", "eaaec18276813ac81f4e9ef8c6973dd584c3a5910d2e1c7a366ba7f8a6cc59da"], // RM9.735: pool fence over lawn (was a62791c5). RM1.5b: a printed negative half rounds away from zero (was 4f274d93)
 
   ["examples/garden-loft.arch", "87be3e2caf9f61f306e3199ed78200e68580f68005ee545225d36a812a56657f"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 19dbd5f0)
 
@@ -379,16 +379,19 @@ const BASELINE: [string, string][] = [
   ["examples/showcase/courtyard-home.arch", "6a446de424e97528d8a71896b332e3482b07672f3ae7318f88b830f18f3982e8"], // RM9.516: a default sill is marked `sill_default` (was b46ad65c). RM1.3e: the three doors onto the courtyard the house shuts in are no entrances (was 95c933bf).
 
   // RM9.651: 17.955 m² of terrace rounds to 17.96 and adds 0.01 to the outdoor total (was 8e2c61fb).
-  ["examples/showcase/drafting-sheets.arch", "22a812517056530efb6d644f42076c9527d9af82cfbc6e8d511debc01393c2fa"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 0089e632). RM9.516: a default sill is marked `sill_default` (was 7a4a5c1b)
+  // RM9.755. Start beside the car at the garage entrance. (was 22a812517056530efb6d644f42076c9527d9af82cfbc6e8d511debc01393c2fa)
+  ["examples/showcase/drafting-sheets.arch", "b8f6e0fa945751422da79ccbf00bd56417d377866189fd86a62f19e17977c43e"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 0089e632). RM9.516: a default sill is marked `sill_default` (was 7a4a5c1b)
 
   [
     "examples/showcase/drafting-sheets.blueprint.arch",
     // RM9.651: 17.955 m² of terrace rounds to 17.96 and adds 0.01 to the outdoor total (was b918ca76).
-    "7720b8a347a8bfa49b2ed4327b32b5a741e64d4223f0a0b53a2077c23586921f", // RM9.621: the wall-thickness figures leave the floor for one line of words (was 23a9f5d6). RM9.516: a default sill is marked `sill_default` (was a73aa26f)
+    // RM9.755. Start beside the car at the garage entrance. (was 7720b8a347a8bfa49b2ed4327b32b5a741e64d4223f0a0b53a2077c23586921f)
+    "10b51cc8f26e87097897e81f77c232d7a3e81b8b96967ea7da16ac3f974b5584", // RM9.621: the wall-thickness figures leave the floor for one line of words (was 23a9f5d6). RM9.516: a default sill is marked `sill_default` (was a73aa26f)
   ],
 
   // RM9.651: 17.955 m² of terrace rounds to 17.96 and adds 0.01 to the outdoor total (was 591d4cf0).
-  ["examples/showcase/drafting-sheets.dark.arch", "c09210f8f885fba37d709087748b1b0750ccd8e8932265eb4b7e84fc6bb28413"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 69194615). RM9.516: a default sill is marked `sill_default` (was 88f8c5a1)
+  // RM9.755. Start beside the car at the garage entrance. (was c09210f8f885fba37d709087748b1b0750ccd8e8932265eb4b7e84fc6bb28413)
+  ["examples/showcase/drafting-sheets.dark.arch", "fce116fbc20fab9ad737880516b514abdcc47dacc477fe656580bfac1607435a"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 69194615). RM9.516: a default sill is marked `sill_default` (was 88f8c5a1)
 
   [
     "examples/showcase/drafting-sheets.materials.arch",
@@ -396,30 +399,35 @@ const BASELINE: [string, string][] = [
   ],
 
   // RM9.651: 17.955 m² of terrace rounds to 17.96 and adds 0.01 to the outdoor total (was df286a09).
-  ["examples/showcase/drafting-sheets.mono.arch", "04570af1a10aab3bfe2d16b76e5242577deaccc4ef39a99b1b563e02ede6170d"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 50490a87). RM9.516: a default sill is marked `sill_default` (was 0ac333d9)
+  // RM9.755. Start beside the car at the garage entrance. (was 04570af1a10aab3bfe2d16b76e5242577deaccc4ef39a99b1b563e02ede6170d)
+  ["examples/showcase/drafting-sheets.mono.arch", "ef61b0fdde7b40fc9ac84bba429f119dc00c09ff8f5a7e06fa52aade569c842f"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 50490a87). RM9.516: a default sill is marked `sill_default` (was 0ac333d9)
 
   [
     "examples/showcase/drafting-sheets.presentation.arch",
     // RM9.651: 17.955 m² of terrace rounds to 17.96 and adds 0.01 to the outdoor total (was 7f6dfece).
-    "5a04c216ea68ed9a26ade57ae3d1b10495b71c9d5b25cff7d76bf051f058751a", // RM9.621: the wall-thickness figures leave the floor for one line of words (was db2f26cf). RM9.516: a default sill is marked `sill_default` (was 37112b7f)
+    // RM9.755. Start beside the car at the garage entrance. (was 5a04c216ea68ed9a26ade57ae3d1b10495b71c9d5b25cff7d76bf051f058751a)
+    "ff06afbb8f1ed6690897babb008bc8db3b52f3bfb43b004993b385304bf6aa9f", // RM9.621: the wall-thickness figures leave the floor for one line of words (was db2f26cf). RM9.516: a default sill is marked `sill_default` (was 37112b7f)
   ],
 
   [
     "examples/showcase/drafting-sheets.rendered.arch",
     // RM9.651: 17.955 m² of terrace rounds to 17.96 and adds 0.01 to the outdoor total (was 24998266).
-    "0987c2211f6b83962ea7fda0a5c4016036e9cb72409b716a23399813f2716be0", // RM9.621: the wall-thickness figures leave the floor for one line of words (was 39c7f572). RM9.516: a default sill is marked `sill_default` (was 3ca008ff)
+    // RM9.755. Start beside the car at the garage entrance. (was 0987c2211f6b83962ea7fda0a5c4016036e9cb72409b716a23399813f2716be0)
+    "f0bef87323b848fa44c1a39b79b8bf2831336ac88a03f6ef35edd7b8e47521dd", // RM9.621: the wall-thickness figures leave the floor for one line of words (was 39c7f572). RM9.516: a default sill is marked `sill_default` (was 3ca008ff)
   ],
 
   [
     "examples/showcase/drafting-sheets.theme-from.arch",
     // RM9.651: 17.955 m² of terrace rounds to 17.96 and adds 0.01 to the outdoor total (was 9ade66c7).
-    "ba76b55a5b75b17606a7606d1c09a61d232cab0747361978b4d786f316a8cc88", // RM9.621: the wall-thickness figures leave the floor for one line of words (was 029ecfb2). RM9.516: a default sill is marked `sill_default` (was 35442655)
+    // RM9.755. Start beside the car at the garage entrance. (was ba76b55a5b75b17606a7606d1c09a61d232cab0747361978b4d786f316a8cc88)
+    "4753b4526261068a1e8b7eadedf1e53b3f2288f5bd4e98c0ef48aa21ee000568", // RM9.621: the wall-thickness figures leave the floor for one line of words (was 029ecfb2). RM9.516: a default sill is marked `sill_default` (was 35442655)
   ],
 
   [
     "examples/showcase/drafting-sheets.theme-override.arch",
     // RM9.651: 17.955 m² of terrace rounds to 17.96 and adds 0.01 to the outdoor total (was 1050f2c2).
-    "5a261a0ddd9b9faf2355a2d2fd171b283b0ac3cce30a7f5283bc82bc3f28cb2c", // RM9.621: the wall-thickness figures leave the floor for one line of words (was 599bbc7c). RM9.516: a default sill is marked `sill_default` (was 2ff4a35e)
+    // RM9.755. Start beside the car at the garage entrance. (was 5a261a0ddd9b9faf2355a2d2fd171b283b0ac3cce30a7f5283bc82bc3f28cb2c)
+    "73f7e6d700357000f3624d0f7bd5d616b35a6fb7a8a8d6f138e5029702280592", // RM9.621: the wall-thickness figures leave the floor for one line of words (was 599bbc7c). RM9.516: a default sill is marked `sill_default` (was 2ff4a35e)
   ],
 
   ["examples/showcase/ferry-terminal.arch", "49be40b594c600fc199da21d0d0132d14d69f13938d76b788b5c2cdb1f0ebdb7"], // RM9.516: a default sill is marked `sill_default` (was 7aa41043)
@@ -483,7 +491,8 @@ const BASELINE: [string, string][] = [
     "c2cd4b32ceaa44ed93b13d9c42c6335ab7412e80f09a591c20f2d9ae1255f044", // RM9.621: the wall-thickness figures leave the floor for one line of words (was 5ac896e0). RM9.516: a default sill is marked `sill_default` (was bc8fa037)
   ],
 
-  ["test/fixtures/dense-bays.arch", "f8b2c12aea6a7160100ddc41df7292bff1f0e5da85d4bd664485c1b080faf6cd"], // RM1.5b: a printed negative half rounds away from zero (was 1d13d546)
+  // RM9.718 (was f8b2c12a). W_HABITABLE_NO_WINDOW hint only.
+  ["test/fixtures/dense-bays.arch", "3b97e244ddebceb2f0a817829e716e4e7d76d552ded1880c08844ae38cf33d48"], // RM1.5b: a printed negative half rounds away from zero (was 1d13d546)
 
   // RM9.667: round deducted stamps once (was 073427f2).
   ["test/fixtures/dense-office.arch", "d40f3c89bd271e0f8deacdf87ea879d10fbf4e9348d215493b5daec04e97fa71"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was d605e065)
@@ -517,15 +526,18 @@ const BASELINE: [string, string][] = [
 
   ["test/fixtures/schedule-sheet.arch", "879976e7f7efbe5404d2456aca934172674fef4df1f92d7c74347865792b05ed"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 51e7435c)
 
-  ["test/fixtures/section/marks.arch", "a053b9b561a56cf929853d2821bb6f3f769c7813599dcef376f50bdbb75b53f2"], // RM9.516: a default sill is marked `sill_default` (was 1c2b3448)
+  // RM9.718 (was a053b9b5). W_HABITABLE_NO_WINDOW hint only.
+  ["test/fixtures/section/marks.arch", "aebd47af11553feaa14861eef41757b4f43177365d978d018bf3f709df8d160d"], // RM9.516: a default sill is marked `sill_default` (was 1c2b3448)
 
   ["test/fixtures/shared-grid/shared-grid.arch", "ecb2d730cff9a9b670ee26884be93e637fbba3eba582d19d12f929117e9a71d5"],
 
   ["test/fixtures/sheet-text/sheet-text.arch", "d774060058075095a39230d99d46cee47fec2b035f5b53d1dd0a943fc81a0ecc"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 8ec603be). RM1.5b: a printed negative half rounds away from zero (was 8e7d6c92)
 
-  ["test/fixtures/slab-clear/levels.arch", "6c6e6da325e125215ac919db0f0b8f0a276391b13937fbf8cf73e0d2c3fd4cfd"], // RM1.5b: a printed negative half rounds away from zero (was 9a322ece)
+  // RM9.718 (was 6c6e6da3). W_HABITABLE_NO_WINDOW hint only.
+  ["test/fixtures/slab-clear/levels.arch", "3ecccadee2fbebdf6fd65da018861813b453c7c7f1b9d04027d611ad6a7b2586"], // RM1.5b: a printed negative half rounds away from zero (was 9a322ece)
 
-  ["test/fixtures/slab-clear/single.arch", "f70d244f69c11db789e70fc06547430f173f8a5dbe64f04fc74d9fb17789dfd8"],
+  // RM9.718 (was f70d244f). W_HABITABLE_NO_WINDOW hint only.
+  ["test/fixtures/slab-clear/single.arch", "efca4d2ff44ccf209c9499e5e14b1c3785ce0848b0a8047f53642d46be6f10c4"],
 
   ["test/fixtures/star30.arch", "88fecbd9b21a3a62713bcf91a15cb736be1f28f259d2cd69efb81aa9167ab33d"],
 
@@ -573,7 +585,8 @@ const BASELINE: [string, string][] = [
 
   ["inline:load-bearing-other-head-clauses", "e1a00fb41b3a3c8b35a174d082e8c16ab08a8ad813ce790f8206a7cf11624592"], // RM9.510: a free wall end stops on its last point (was 5d701974). RM1.5b: a printed negative half rounds away from zero; RM9.516: a default sill is marked `sill_default` (was c067d0b8)
 
-  ["inline:load-bearing-remodel-legend-all", "97f11e08201a38f051b4d542ff9037a3ab1ad1e62b05a446a284354d1124de1b"], // RM9.510: no wall moves; the Scene marks an end that keeps its cap (was a5c432a4). RM9.551: lint hints name a change that was tried (was b613c966)
+  // RM9.718 (was 97f11e08). W_HABITABLE_NO_WINDOW hint only.
+  ["inline:load-bearing-remodel-legend-all", "1829757c61eee6449992404fac2509007a43da5e5ba3a17b0990c73b2d107c90"], // RM9.510: no wall moves; the Scene marks an end that keeps its cap (was a5c432a4). RM9.551: lint hints name a change that was tried (was b613c966)
 
   ["inline:load-bearing-pairwise-and-derived", "b9457f489cf975ab8472c28fe337c1e2587e8012afe92985597f8c55910b51fa"],
 

@@ -42,12 +42,12 @@ import { failExpected, failNear, missingClause, readClauses, type TailClause } f
 import { PLAIN_SHEET_TEXT, type SheetText } from "../sheet-text.js";
 import type { RenderSizes, SceneNode, ScenePrim } from "../scene.js";
 import type { RBoards, RelConstraint, RRoom } from "../ir.js";
-import { chargeSteps, closest } from "../expr.js";
+import { chargeSteps, closest, MAX_EVAL_STEPS } from "../expr.js";
 import { fixesFrom, ownStatement, roomAlignAxisFix, roomAlignFix } from "../fix-producers.js";
-import { noteIdUse, numericEdit, numericSpan, recordWordSpan, wordSpanOf } from "../id-spans.js";
+import { noteIdUse, recordWordSpan, wordSpanOf } from "../id-spans.js";
 import { type ClearEdge, type ClearInput, recordClearInput, refuseClear, SHARED_EDGE } from "../room-clear.js";
-import { ARC_STEP_DEG, type Arc, arcExtremes, arcFromChord } from "../geometry/arc.js";
-import { type EdgeLoop, loopBBox } from "../geometry/band.js";
+import { ARC_STEP_DEG, type Arc, arcExtremes, arcFromChord, minArcRadius } from "../geometry/arc.js";
+import { type EdgeLoop, edgeIsNull, edgeStart, loopAreaFrom, loopBBox } from "../geometry/band.js";
 import { toPathLoop } from "../geometry/joinery.js";
 import {
   ringArcMaxChordAngle,
@@ -56,15 +56,11 @@ import {
   ringOfEdges,
   roomRing,
 } from "../geometry/room-ring.js";
+import { boxesMeet, curveCrossings, curvesOfLoop, netAreaPairWork, ON_MM } from "../analyze/net-area.js";
+import { onFace } from "../analyze/connectors.js";
 import { ROOM_CONTAINMENT_SLACK_MM } from "../analyze/rooms.js";
 import { arcRadiusAdvice, readArcClause } from "./wall.js";
-import {
-  effectiveVertices,
-  pointInPolygon,
-  polygonBounds,
-  polygonLabelPoint,
-  polygonSelfIntersects,
-} from "../geometry/polygon.js";
+import { effectiveVertices, polygonBounds, polygonLabelPoint, polygonSelfIntersects } from "../geometry/polygon.js";
 import { roomStamp, type StampContext } from "../room-stamp.js";
 import { fmt3, fmtMessage, fmtOutOfRange, MODEL_RANGE_MM, outOfRangeDiagnostic, plainDigits } from "../num-format.js";
 import {
@@ -279,7 +275,7 @@ export function roomStampPrim(
  * radius, a polygon's crossing count); the advisory itself must read identically, since
  * an agent keys off the code and a human off the sentence.
  */
-function labelOutsideDiag(id: string, labelAt: Point, span: Span | undefined): Diagnostic {
+export function labelOutsideDiag(id: string, labelAt: Point, span: Span | undefined): Diagnostic {
   return {
     severity: "warning",
     message: `Room "${id}" pins its label at (${fmtMessage(labelAt.x)}, ${fmtMessage(labelAt.y)}), which is outside the room`,
@@ -427,10 +423,10 @@ function parseTail(ctx: ParseCtx, node: RoomNode, start: number, sized = false):
         return node.clear === undefined;
       },
       read(keep) {
-        const keyword = ctx.next();
+        ctx.next();
         const sizeStart = ctx.peek().start;
         const size = ctx.parseDimensions();
-        const sizeSpan = numericSpan(keyword, ctx.spanFrom(sizeStart));
+        const sizeSpan = ctx.spanFrom(sizeStart);
         if (!keep) return;
         node.size = size;
         node.sizeSpan = sizeSpan;
@@ -581,15 +577,20 @@ function rectSize(n: RoomNode, id: string, ctx: ResolveCtx): { size: { w: number
   const exprs = n.size ?? n.clear!;
   const span = (n.size ? n.sizeSpan : n.clearSpan) ?? n.span;
   const c = { w: evaluateIn(ctx, exprs.w), h: evaluateIn(ctx, exprs.h) };
-  let size = { w: ctx.snap(c.w), h: ctx.snap(c.h) };
-  const bad = size.w <= 0 || size.h <= 0;
-  if (bad)
+  const snapped = (w = c.w, h = c.h) => ({ w: ctx.snap(w), h: ctx.snap(h) });
+  const invalid = ({ w, h }: typeof c): boolean => {
+    if (w > 0 && h > 0) return false;
     ctx.diag({
       severity: "error",
       message: `Room "${id}" must have a positive size`,
       code: "E_ROOM_SIZE",
       span: n.span,
     });
+    return true;
+  };
+  // The tape must be positive, but only the centreline size belongs on the grid.
+  const size = n.size ? snapped() : c;
+  const bad = invalid(size);
   const metres = noteRoomSize(ctx, id, exprs, c, n.size ? "size" : "clear", span);
   if (n.size) {
     if (!metres) noteSnap(ctx, `Room "${id}"`, "size", [c.w, c.h], [size.w, size.h], span);
@@ -597,13 +598,13 @@ function rectSize(n: RoomNode, id: string, ctx: ResolveCtx): { size: { w: number
     if (extra) refuseClear(ctx, id, n.clear ? "it also has a `size`" : "`faces` needs `clear`", extra, true);
     return { size };
   }
-  if (bad) return { size };
+  if (bad) return { size: snapped() };
   const walls = ctx.wallsToCome?.();
   // The plan's one `E_ELEMENT_LIMIT` says why there is no statement to read: not once more for each room (RM9.594).
-  if (!walls && ctx.pastElementLimit) return { size };
+  if (!walls && ctx.pastElementLimit) return { size: snapped() };
   if (!walls) {
     refuseClear(ctx, id, "it needs the wall thicknesses of a `walls from rooms` statement beside it", span);
-    return { size };
+    return { size: snapped() };
   }
   const named = walls.named?.get(id);
   chargeSteps(4 + (named?.size ?? 0) + (n.faces?.length ?? 0));
@@ -641,7 +642,7 @@ function rectSize(n: RoomNode, id: string, ctx: ResolveCtx): { size: { w: number
         `the ${edges[e].as} thickness of \`walls from rooms\` for its ${e} edge is not known before the rooms are placed`,
         span,
       );
-      return { size };
+      return { size: snapped() };
     }
     // One the statement itself refuses (its own report) adds nothing here.
     if (!(t > 0)) edges[e].thickness = 0;
@@ -650,13 +651,14 @@ function rectSize(n: RoomNode, id: string, ctx: ResolveCtx): { size: { w: number
     c.w + (edges.left.thickness + edges.right.thickness) / 2,
     c.h + (edges.top.thickness + edges.bottom.thickness) / 2,
   ] as const;
-  size = { w: ctx.snap(written[0]), h: ctx.snap(written[1]) };
-  noteSnap(ctx, `Room "${id}"`, "centreline size", written, [size.w, size.h], span);
-  return { size, clear: { edges, span } };
+  const centre = snapped(written[0], written[1]);
+  if (invalid(centre)) return { size: centre };
+  noteSnap(ctx, `Room "${id}"`, "centreline size", written, [centre.w, centre.h], span);
+  return { size: centre, clear: { edges, span } };
 }
 
 /** A room's `floor` word held to the patterns; another is `W_UNKNOWN_MATERIAL` and draws none. */
-function floorOf(n: RoomNode, ctx: ResolveCtx): Pick<RRoom, "floor" | "boards"> {
+export function floorOf(n: RoomNode, ctx: ResolveCtx): Pick<RRoom, "floor" | "boards"> {
   if (n.floor === undefined) return {};
   if (n.floor.boards !== undefined) {
     const boards = boardsOf(n.floor.boards, ctx);
@@ -733,7 +735,7 @@ function boardsOf(b: FloorBoards, ctx: ResolveCtx): RBoards | undefined {
  * no boards. The count is the ring's extent across the boards over the pitch, so a relational room,
  * whose corner is not yet known, is counted the same. Returns the room it was given.
  */
-function boardsWithinBound(room: RRoom, n: RoomNode, ctx: ResolveCtx): RRoom {
+export function boardsWithinBound(room: RRoom, n: RoomNode, ctx: ResolveCtx): RRoom {
   const b = room.boards;
   if (b === undefined) return room;
   const pitch = b.width + b.joint;
@@ -826,6 +828,33 @@ export const room: ElementDef = {
       const r = parseSnapLength(ctx);
       const node: RoomNode = { kind: "room", id, circle: { c, r }, line: kw.line };
       parseTail(ctx, node, kw.start);
+      return node;
+    }
+    const from = ctx.peek();
+    if (
+      from.type === "ident" &&
+      from.value === "from" &&
+      ctx.peek(-1).line === from.line &&
+      ctx.peek(1).line === from.line &&
+      ctx.peek(2).line === from.line &&
+      ctx.peek(1).value === "walls" &&
+      ctx.peek(2).value === "at"
+    ) {
+      ctx.next();
+      ctx.eatKeyword("walls");
+      const clause = ctx.spanFrom(from.start);
+      ctx.eatKeyword("at");
+      const start = ctx.peek().start;
+      const point = ctx.parsePoint();
+      const node: RoomNode = {
+        kind: "room",
+        id,
+        seed: { point, span: ctx.spanFrom(start), clauseSpan: clause },
+        line: kw.line,
+      };
+      parseTail(ctx, node, kw.start);
+      if (node.clear || node.faces || (ctx.isKeyword("at") && ctx.peek().line === ctx.peek(-1).line))
+        ctx.fail("A room from walls takes only one shape", from);
       return node;
     }
     if (ctx.isKeyword("at")) {
@@ -1224,10 +1253,9 @@ function resolveCircle(n: RoomNode, id: string, ctx: ResolveCtx): RRoom {
  * consumer written against a rectangle still reads a truthful extent (and the ones
  * that must not approximate a polygon check `poly` and either generalise or decline).
  *
- * Two errors are returned, never thrown: a ring with fewer than three *effective*
- * vertices (duplicates and straight-through points removed) draws no floor, and a
- * self-intersecting ring has no well-defined interior — so neither has an area,
- * a centroid or a containment test worth computing.
+ * Straight rings need three effective vertices after removing duplicates and
+ * straight-through points. An arc and its chord can enclose a floor with two.
+ * Both kinds must have a well-defined interior.
  */
 function resolvePolygon(n: RoomNode, id: string, ctx: ResolveCtx): RRoom {
   const snaps: VertexSnap[] = [];
@@ -1249,18 +1277,17 @@ function resolvePolygon(n: RoomNode, id: string, ctx: ResolveCtx): RRoom {
   // a straight ring is the ring it always was.
   const curved = n.arcs ? resolveRingArcs(n, id, written, closes, ctx) : undefined;
   const poly = curved ? curved.poly : written;
-  const effective = effectiveVertices(poly);
+  const effective = curved ? poly : effectiveVertices(poly);
   const label = n.label !== undefined ? ctx.evalStr(n.label) : undefined;
   let ringRefused = false;
-  if (effective.length < 3) {
-    ringRefused = true;
-    ctx.diag({
-      severity: "error",
-      message: `Room "${id}" is a degenerate polygon — ${effective.length} effective vertices after removing duplicate and collinear points (3 are needed)`,
-      code: "E_ROOM_POLY_DEGENERATE",
-      span: n.span,
-    });
-  } else if (polygonSelfIntersects(effective)) {
+  // Use the exact boundary for both validation and the label. A shallow arc
+  // may enclose a floor with its chord without adding a single sample.
+  const boundary = curved && validationEdges(curved.edges);
+  if (
+    boundary
+      ? boundary.length > 2 && curvedSelfIntersects(boundary)
+      : effective.length >= 3 && polygonSelfIntersects(effective)
+  ) {
     ringRefused = true;
     ctx.diag({
       severity: "error",
@@ -1268,11 +1295,30 @@ function resolvePolygon(n: RoomNode, id: string, ctx: ResolveCtx): RRoom {
       code: "E_ROOM_POLY_SELF_INTERSECT",
       span: n.span,
     });
+  } else if (
+    boundary ? boundary.length < 2 || loopAreaFrom(boundary, written[0]!.x, written[0]!.y) === 0 : effective.length < 3
+  ) {
+    ringRefused = true;
+    // If no arc solved, the arc diagnostic already explains why the ring failed.
+    if (boundary || !n.arcs) {
+      ctx.diag({
+        severity: "error",
+        message: boundary
+          ? `Room "${id}" is a degenerate polygon — a curved ring needs at least two vertices and nonzero area`
+          : `Room "${id}" is a degenerate polygon — ${effective.length} effective vertices after removing duplicate and collinear points (3 are needed)`,
+        code: "E_ROOM_POLY_DEGENERATE",
+        span: n.span,
+      });
+    }
   }
   // The extent of the EXACT boundary: a bulge reaches past its chord's vertices.
   const bbox = curved ? edgeLoopBounds(curved.edges) : polygonBounds(poly);
   const labelAt = n.labelAt ? ctx.snapPt(ctx.evalPt(n.labelAt)) : undefined;
-  if (labelAt && effective.length >= 3 && !pointInPolygon(labelAt.x, labelAt.y, effective)) {
+  if (
+    labelAt &&
+    (boundary || effective.length >= 3) &&
+    !onFace(labelAt, { ...bbox, poly: effective, edges: boundary })
+  ) {
     ctx.diag(labelOutsideDiag(id, labelAt, n.labelAtSpan ?? n.span));
   }
   return boardsWithinBound(
@@ -1293,6 +1339,101 @@ function resolvePolygon(n: RoomNode, id: string, ctx: ResolveCtx): RRoom {
     n,
     ctx,
   );
+}
+
+/** arcFromChord accepts a micron-grid tie even when the raw half-chord is
+ * slightly longer than the radius. Validate that clamped semicircle through
+ * both written joints without changing the reported radius or widening ON_MM. */
+function validationEdges(edges: EdgeLoop): EdgeLoop {
+  chargeSteps(2 * edges.length); // filter and area, before allocating
+  const boundary: EdgeLoop = [];
+  for (const e of edges) {
+    if (edgeIsNull(e)) continue;
+    if (e.t === "arc") {
+      const half = minArcRadius(e.arc.a, e.arc.b);
+      if (half > e.arc.r) {
+        boundary.push({ t: "arc", arc: { ...e.arc, r: half } });
+        continue;
+      }
+    }
+    boundary.push(e);
+  }
+  return boundary;
+}
+
+/** A repeated vertex or any interior contact (including a tangency) makes
+ * the ring non-simple. Adjacent edges may meet again away from their joint.
+ * Two edges already share both ends, so only a retrace could cross, ruled
+ * out by the zero-area check. */
+function curvedSelfIntersects(edges: EdgeLoop): boolean {
+  const n = edges.length;
+  const all = netAreaPairWork(n);
+  const small = n + all <= MAX_EVAL_STEPS / 2;
+  chargeSteps(small ? n + all : n);
+  const curves = curvesOfLoop(edges);
+  type Interval = { i: number; low: number; high: number };
+  let order: Interval[] | undefined;
+  if (!small) {
+    // Prepay the broad phase in two instalments. Projection and counting
+    // come first, then the balance of the cheaper of a sweep and the
+    // original all-pairs check. Neither choice can cost more than the latter.
+    const planning = 4 * (4 * n + 2 * Math.ceil(n * Math.log2(n)));
+    chargeSteps(planning);
+    let work = all;
+    for (const [x, y] of [
+      [1, 0],
+      [0, 1],
+      [1, 1],
+      [1, -1],
+    ] as const) {
+      // A diagonal can lose ON_MM on each axis, plus rounding at model scale.
+      const pad = x && y ? 2 * ON_MM + 1e-7 : ON_MM;
+      const starts = curves
+        .map(({ box: b }, i) => ({
+          i,
+          low: x * b.minX + y * (y < 0 ? b.maxY : b.minY),
+          high: x * b.maxX + y * (y < 0 ? b.minY : b.maxY) + pad,
+        }))
+        .sort((a, b) => a.low - b.low);
+      const ends = starts.map((s) => s.high).sort((a, b) => a - b);
+      let expired = 0;
+      let cost = planning + n;
+      for (let k = 0; k < n; k++) {
+        while (ends[expired]! < starts[k]!.low) expired++;
+        cost += k - expired;
+      }
+      if (cost < work) {
+        work = cost;
+        order = starts;
+      }
+    }
+    chargeSteps(work - planning);
+  }
+  let joint: Point | undefined;
+  let hit = false;
+  const cut = (p: Point) => {
+    chargeSteps(1);
+    if (!joint || Math.hypot(p.x - joint.x, p.y - joint.y) > ON_MM) hit = true;
+  };
+  for (let k = 0; k < n; k++) {
+    const first = order ? order[k]!.i : k;
+    for (let l = k + 1; l < n; l++) {
+      if (order && order[l]!.low > order[k]!.high) break;
+      const second = order ? order[l]!.i : l;
+      // Preserve argument order and adjacency in the original ring.
+      const i = Math.min(first, second);
+      const j = Math.max(first, second);
+      if (!boxesMeet(curves[i]!.box, curves[j]!.box, ON_MM)) continue;
+      const a = edgeStart(edges[i]!);
+      const b = edgeStart(edges[j]!);
+      // curveCrossings only records interior cuts, not endpoint-to-endpoint hits.
+      if (a.x === b.x && a.y === b.y) return true;
+      joint = j === i + 1 ? b : i === 0 && j === n - 1 ? a : undefined;
+      curveCrossings(curves[i]!, curves[j]!, cut, cut, ON_MM, true);
+      if (hit) return true;
+    }
+  }
+  return false;
 }
 
 /** The `{x, y, w, h}` box of an exact boundary (`loopBBox`: a bulge's closed-form extremes). */
@@ -1412,7 +1553,7 @@ function solveRingArc(
               title: `use the minimum radius ${min}`,
               applicability: "machine-applicable" as const,
               fixId: "arc-radius-min",
-              edits: [numericEdit(span, min)],
+              edits: [{ span, newText: min }],
             },
           ],
         }

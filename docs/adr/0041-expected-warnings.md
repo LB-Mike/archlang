@@ -32,6 +32,15 @@ The rulings of 2026-11-18 and 2026-12-02 set these constraints.
 - `--strict` and `next` skip matches. The score cap and evaluation count them exactly as before.
   The new form requires a byte-identity law and room in the generated spec.
 
+*Amended 2026-12-30 (decided by delegation, at the owner's request):* the first point is about warnings. It does not
+cover `allow <kind>` on a furniture `clear` zone, which needs no reason. A clear zone is the
+author's own requirement: without `clear` nothing is checked, and `allow` states that requirement more
+exactly. It follows a written `clear` only and covers furniture. It refuses `any`, `door`, `wall` and `column`
+and leaves `W_FURN_CLEARANCE` and every other check running. For each zone, `describe()` lists up to
+50 qualifying ids in source order in `allowed`, fewer if the list reaches its work limit.
+It counts any remaining qualifying ids in `allowed_omitted`.
+The rules for `expect` are unchanged.
+
 ## Binding
 
 ### Where to write it

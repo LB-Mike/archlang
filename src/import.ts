@@ -15,13 +15,14 @@
 
 import type { ComponentDef, ImportNode, PlanNode, Statement } from "./ast.js";
 import { LEVEL_SHARED_KINDS } from "./ast.js";
-import type { Diagnostic } from "./diagnostics.js";
+import type { Diagnostic, FixEdit } from "./diagnostics.js";
 import type { Registry } from "./registry.js";
 import type { World } from "./world.js";
 import { offsetToLineCol } from "./diagnostics.js";
 import { plainDigits } from "./num-format.js";
 import { literalOf } from "./expr.js";
 import { parse } from "./parser.js";
+import { pluginStatements } from "./while-deprecation.js";
 import { setReads } from "./registry.js";
 import { pushAll } from "./many.js";
 
@@ -106,32 +107,40 @@ export function moduleBindings(def: ComponentDef): ModuleBindings | undefined {
 function bindingsOf(body: Statement[], registry: Registry): Statement[] {
   const out: Statement[] = [];
   for (const s of body) {
+    let copy: Statement;
     switch (s.kind) {
       case "let":
       case "assign":
         out.push(s);
-        break;
+        continue;
       case "set": {
         const over = s.over.filter((o) => setReads(registry, s.target, o.key));
-        if (over.length > 0) out.push({ ...s, over });
+        if (!over.length) continue;
+        copy = { ...s, over };
         break;
       }
       case "zone":
         pushAll(out, bindingsOf(s.body, registry));
-        break;
+        continue;
       case "for":
       case "while": {
         const inner = bindingsOf(s.body, registry);
-        if (inner.length > 0) out.push({ ...s, body: inner });
+        if (!inner.length) continue;
+        copy = { ...s, body: inner };
         break;
       }
       case "if": {
         const then = bindingsOf(s.then, registry);
-        const els = s.else ? bindingsOf(s.else, registry) : [];
-        if (then.length > 0 || els.length > 0) out.push({ ...s, then, ...(s.else ? { else: els } : {}) });
+        const els = s.else && bindingsOf(s.else, registry);
+        if (!then.length && !els?.length) continue;
+        copy = { ...s, then, ...(els && { else: els }) };
         break;
       }
+      default:
+        continue;
     }
+    if (pluginStatements.has(s)) pluginStatements.add(copy);
+    out.push(copy);
   }
   return out;
 }
@@ -212,10 +221,28 @@ function reportMarksLeftOut(
   }
 }
 
+/** Source trivia belongs to the file that provided the statement. Keep the
+ * linker's existing index beside the linked plan, off the memoised parse tree. */
+export const modulesOf = new WeakMap<PlanNode, ReadonlyMap<string, Module | null>>();
+
+/** Look up an overlapping lexer comment. A quoted # is ordinary text. */
+export function coversComment(comments: NonNullable<PlanNode["comments"]>, { span: { start, end } }: FixEdit): boolean {
+  if (start === end) return false;
+  let lo = 0;
+  let hi = comments.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (comments[mid]!.span.end <= start) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < comments.length && comments[lo]!.span.start < end;
+}
+
 /** One loaded module: the components it exports, plus the whole-file body it *is*. */
 interface Module {
   /** The source actually parsed, for legacy diagnostic positions without another World read. */
   src: string;
+  comments?: PlanNode["comments"];
   comps: CompMap;
   /** The module's own top-level statements — the body of its implicit whole-file component. */
   body: Statement[];
@@ -260,12 +287,14 @@ function wholeFileComponent(
   };
 }
 
+type ImportSite = [target: CompMap, imp: ImportNode, importer: string];
+
 /**
  * Load a module's component set (its own components plus those it imports),
  * memoized per canonical path. Returns `null` (and emits a diagnostic at the
  * import site) on a missing module or a cycle.
  */
-function loadModule(
+function* loadModule(
   path: string,
   world: World,
   registry: Registry,
@@ -274,10 +303,10 @@ function loadModule(
   stack: Set<string>,
   cache: Map<string, Module | null>,
   parseModule: typeof parse,
-): Module | null {
+): Generator<ImportSite, Module | null> {
   const cached = cache.get(path);
   if (cached !== undefined) return cached;
-  if (stack.has(path)) {
+  if (stack.has(path) || world.isEntry?.(path)) {
     diag("E_IMPORT_CYCLE", `Cyclic import of module "${path}"`);
     return null;
   }
@@ -297,14 +326,18 @@ function loadModule(
   // import site as the module's own code and `<path>:<line>:<col>`. Never the module's
   // message: a parse message quotes the offending token, and a file the import reached is
   // not necessarily one the importer may read, so the token was an oracle on its content.
-  // (Most warnings are dropped — see below for the two named exceptions.)
+  // (Most warnings are dropped — see below for the language deprecations.)
   for (const d of pdiags) {
     if (d.severity === "error") {
       const at = d.span ? offsetToLineCol(src, d.span.start) : undefined;
       const where = at ? `${path}:${plainDigits(at.line)}:${plainDigits(at.col)}` : path;
       const code = d.code ?? "E_PARSE";
       diag("E_IMPORT_PARSE", `In module "${path}": ${code} at ${where} (run \`archlang explain ${code}\`)`);
-    } else if (d.code === "W_WHILE_DEPRECATED" || d.code === "W_REASSIGN_DEPRECATED") {
+    } else if (
+      d.code === "W_WHILE_DEPRECATED" ||
+      d.code === "W_REASSIGN_DEPRECATED" ||
+      d.code === "W_BOOLEAN_NAME_DEPRECATED"
+    ) {
       // W7: forwarded (unlike every other module warning) because the deprecation is
       // about the LANGUAGE FORM, not this plan's own content — an importer should still
       // learn a library it pulled in uses a construct scheduled for removal. Tagged with
@@ -334,11 +367,11 @@ function loadModule(
     bindingsByDef.set(linked, bindings);
     comps.set(k, linked);
   }
-  for (const imp of plan?.imports ?? [])
-    mergeImport(comps, imp, path, world, registry, diagnostics, stack, cache, parseModule);
+  for (const imp of plan?.imports ?? []) yield [comps, imp, path];
   stack.delete(path);
   const mod: Module = {
     src,
+    comments: plan?.comments,
     comps,
     body: plan?.body ?? [],
     imperial: plan?.imperial,
@@ -349,7 +382,7 @@ function loadModule(
 
 /** Resolve one import statement and merge its components into `target`. True when it bound a whole
  *  file (`import … as`). */
-function mergeImport(
+function* mergeImport(
   target: CompMap,
   imp: ImportNode,
   importer: string | undefined,
@@ -359,7 +392,7 @@ function mergeImport(
   stack: Set<string>,
   cache: Map<string, Module | null>,
   parseModule: typeof parse,
-): boolean {
+): Generator<ImportSite, boolean> {
   // These offsets identify the statement in its importer, even if the target cannot be read.
   const site = { span: imp.span, ...(importer !== undefined ? { file: importer } : {}) };
   const diag = (code: string, message: string) => {
@@ -370,7 +403,7 @@ function mergeImport(
     diag("E_IMPORT_CONFLICT", `Imported name "${name}" conflicts with an existing component`);
   const r = resolveSpec(imp.spec, importer === undefined ? "" : dirOf(importer));
   if ("error" in r) return diag("E_IMPORT_BAD_SPEC", r.error);
-  const mod = loadModule(r.path, world, registry, diagnostics, diag, stack, cache, parseModule);
+  const mod = yield* loadModule(r.path, world, registry, diagnostics, diag, stack, cache, parseModule);
   if (!mod) return false;
 
   // `import "<path>" as <name>` — the whole file becomes one component (see
@@ -424,14 +457,31 @@ export function link(
   // Clone the components map so the (possibly stage-cached) parsed AST is never mutated.
   const merged: CompMap = new Map(plan.components);
   const stack = new Set<string>();
+  if (world.entry !== undefined) stack.add(world.entry);
   const cache = new Map<string, Module | null>();
-  const whole = plan.imports.filter((imp) =>
-    mergeImport(merged, imp, undefined, world, registry, diagnostics, stack, cache, parseModule),
-  );
+  // Suspend one importer at a time. Finish its child (including the
+  // cache insertion and name bindings) before reading the next sibling.
+  const whole = plan.imports.filter((imp) => {
+    const frame = (target: CompMap, item: ImportNode, from?: string) =>
+      mergeImport(target, item, from, world, registry, diagnostics, stack, cache, parseModule);
+    const frames = [frame(merged, imp)];
+    for (;;) {
+      const next = frames[frames.length - 1]!.next();
+      if (!next.done) {
+        const [target, item, from] = next.value;
+        frames.push(frame(target, item, from));
+      } else {
+        frames.pop();
+        if (!frames.length) return next.value;
+      }
+    }
+  });
   reportMarksLeftOut(plan, whole, registry, cache, diagnostics);
 
   // The imperial literals of every module loaded count with the plan's own (UF.13).
   let imperial = plan.imperial ?? 0;
   for (const m of cache.values()) imperial += m?.imperial ?? 0;
-  return { plan: { ...plan, components: merged, ...(imperial ? { imperial } : {}) }, diagnostics, modules: cache };
+  const linked = { ...plan, components: merged, ...(imperial ? { imperial } : {}) };
+  modulesOf.set(linked, cache);
+  return { plan: linked, diagnostics, modules: cache };
 }

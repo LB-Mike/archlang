@@ -18,22 +18,26 @@ imports `archlang-3d` or `three`.
 | --- | --- | --- |
 | `playground/src/glb-export.ts` | `../../packages/archlang-3d/src/glb/write.js` | writeGlb is exported only from archlang-3d's Node entry, but the writer is browser-agnostic; read from source |
 | `playground/tsconfig.json` | `paths archlang` | mirrors the Vite alias: a root node_modules/archlang symlink points at the vscode extension |
+| `playground/tsconfig.json` | `paths archlang/inspect-path` | types for the private 3D measurements entry come from source because it has no declaration file |
 | `playground/tsconfig.json` | `paths archlang/review` | types for the review sheet come from src/: the build emits no declaration for dist/cli/review.js |
 | `playground/tsconfig.json` | `paths archlang/share` | the share-link subpath read from src/share.ts: Playwright resolves tsconfig paths at run time for the specs that import share.ts in Node, where a .d.ts would load as an empty module |
 | `playground/tsconfig.json` | `paths archlang/error-catalog` | types for the diagnostic catalogue come from src/: the build emits no declaration for dist/error-catalog.js |
 | `playground/tsconfig.json` | `paths archlang/compile-path` | types for the compiler door's build entry come from src/: the build emits no declaration for dist/compile-path.js (card 3.19) |
 | `playground/tsconfig.json` | `paths archlang/site-keeps-path` | types for the site keeps' build entry come from src/: the build emits no declaration for dist/site-keeps-path.js (ADR 0038) |
+| `playground/tsconfig.json` | `paths archlang/opening-measure` | the playground loads the near-jamb calculation from its own build entry (RM9.845) |
 | `playground/tsconfig.json` | `paths archlang/keep-measures-path` | types for the keep measures' build entry come from src/: the build emits no declaration for dist/keep-measures-path.js (card RM9.627) |
 | `playground/tsconfig.json` | `paths archlang/describe-path` | types for the describe door's build entry come from src/: the build emits no declaration for dist/describe-path.js (card RM9.285) |
 | `playground/tsconfig.json` | `paths archlang/pdf-path` | types for the PDF door's build entry come from src/: the build emits no declaration for dist/pdf-path.js (backlog U.18) |
 | `playground/tsconfig.json` | `paths @chanmeng666/archlang-3d` | mirrors the Vite alias: archlang-3d is read from source, its published exports name a dist/ that may not be built |
 | `playground/tsconfig.json` | `paths @chanmeng666/archlang-3d/browser` | the browser entry is a second exports subpath of archlang-3d whose dist/ may not be built; without this mapping tsc cannot resolve what the Vite alias serves |
 | `playground/vite.config.js` | `alias archlang` | the playground consumes the built core (dist/index.js), keeping one import path |
+| `playground/vite.config.js` | `alias archlang/inspect-path` | the 3D inspector imports dist/inspect-path.js independently of the Checks overlay |
 | `playground/vite.config.js` | `alias archlang/review` | Checks overlay reads the review sheet, a CLI file with no export; listed before the bare name (prefix match) |
 | `playground/vite.config.js` | `alias archlang/share` | the share-link decoder, the core's ./share export, built (dist/share.js); listed before the bare name (prefix match) |
 | `playground/vite.config.js` | `alias archlang/error-catalog` | the edit-mode diagnostics panel reads the catalogue from its own built file with no export (dist/error-catalog.js), so it stays out of the compiler chunk; listed before the bare name (prefix match) |
 | `playground/vite.config.js` | `alias archlang/compile-path` | the compiler door reads compileDrawing from its build entry (dist/compile-path.js), which dist/index.js does not export, so the compiler chunk carries no error card (card 3.19); listed before the bare name (prefix match) |
 | `playground/vite.config.js` | `alias archlang/site-keeps-path` | the site keeps' door reads siteKeepReader from its build entry (dist/site-keeps-path.js), which dist/index.js does not export, so no compile or describe chunk carries the lot's geometry (ADR 0038); listed before the bare name (prefix match) |
+| `playground/vite.config.js` | `alias archlang/opening-measure` | the playground loads the near-jamb calculation from its own build entry (RM9.845) |
 | `playground/vite.config.js` | `alias archlang/keep-measures-path` | the keep measures' door reads KEEP_MEASURES from its build entry (dist/keep-measures-path.js), which dist/index.js does not export, so the compiler chunk carries none of it (card RM9.627); listed before the bare name (prefix match) |
 | `playground/vite.config.js` | `alias archlang/describe-path` | the describe door reads describeWithoutClearHeights from its build entry (dist/describe-path.js), which dist/index.js does not export, so the embed page loads none of describe() (card RM9.285); listed before the bare name (prefix match) |
 | `playground/vite.config.js` | `alias archlang/pdf-path` | Download PDF reads toPdf from its build entry (dist/pdf-path.js), so the exporter is a chunk of its own that only a PDF download loads (backlog U.18); listed before the bare name (prefix match) |
@@ -82,9 +86,11 @@ imports `archlang-3d` or `three`.
 | `vitest.config.ts` | `alias archlang/error-catalog` | the playground's diagnostics panel imports the catalogue by name; to src/error-catalog.ts, listed before the bare name (prefix match) |
 | `vitest.config.ts` | `alias archlang/compile-path` | the playground's compiler door imports its build entry by name; to src/compile-path.ts, listed before the bare name (prefix match) |
 | `vitest.config.ts` | `alias archlang/site-keeps-path` | the playground's site keeps door imports its build entry by name; to src/site-keeps-path.ts, listed before the bare name (prefix match) |
+| `vitest.config.ts` | `alias archlang/opening-measure` | the playground loads the near-jamb calculation from its own build entry (RM9.845) |
 | `vitest.config.ts` | `alias archlang/keep-measures-path` | the playground's keep measures door imports its build entry by name; to src/keep-measures-path.ts, listed before the bare name (prefix match) |
 | `vitest.config.ts` | `alias archlang/describe-path` | the playground's describe door imports its build entry by name; to src/describe-path.ts, listed before the bare name (prefix match) |
 | `vitest.config.ts` | `alias archlang/pdf-path` | the playground's PDF door imports its build entry by name; to src/pdf-path.ts, listed before the bare name (prefix match) |
+| `vitest.config.ts` | `alias archlang/inspect-path` | tests read the 3D inspector measurements from src/inspect-path.ts without a build |
 | `vitest.config.ts` | `alias archlang/review` | the playground's Checks panel imports the review sheet by name; to src/cli/review.ts, listed before the bare name (prefix match) |
 | `vitest.config.ts` | `alias @chanmeng666/archlang` | the MCP shim and archlang-3d import the core by its published name; this runs their tests against src/ |
 | `vitest.config.ts` | `alias @chanmeng666/archlang/link` | the Node-only subpath, listed before the bare name since an alias also matches name/...; to src/cli/link.ts |

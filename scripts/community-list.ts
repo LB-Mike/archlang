@@ -42,6 +42,10 @@ export interface CommunityEntry extends Entry {
   tier: "package" | "tool";
   /** Where it is published: "npm" or "GitHub". */
   on: string;
+  /** What it is for: the `id` of one of {@link Community.groups} (card RM9.876). */
+  group: string;
+  /** What it produces, in a few words: /extend's card says this before the project's name. */
+  makes: string;
   /** One real picture of what it produces (card RM9.241, RM-D317), or null when there is none yet. */
   picture: Picture | null;
 }
@@ -68,6 +72,8 @@ export interface Community {
   noPicture: string;
   /** The marking a picture's caption ends with, after "independent <tier>" ({@link pictureCaption}). */
   pictureNote: string;
+  /** /extend's community groups, in page order; `id` is the heading's anchor, `title` slugified. */
+  groups: { id: string; title: string }[];
   official: OfficialEntry[];
   community: CommunityEntry[];
 }
@@ -80,7 +86,7 @@ export const pictureFile = (p: Picture): string => `./docs-site/public${p.src}`;
 
 /**
  * The one line under a picture (RM-D317): the entry, its author, its licence and its marking, all from
- * the registration. `BuiltWith.vue` writes the same line from the same fields.
+ * the registration. `BuiltWith.vue` and `PackageCards.vue` write the same line from the same fields.
  */
 export const pictureCaption = (c: Community, e: CommunityEntry): string =>
   `${e.name} by ${e.author} · ${e.licence} licence · independent ${e.tier}, ${c.pictureNote}`;
@@ -142,7 +148,7 @@ export const PAGE_SURFACES: readonly (Surface & { template: string })[] = [
   {
     file: "README.md",
     style: "readme",
-    anchor: "## For your agent",
+    anchor: "## Limits",
     template: "scripts/templates/README.md",
   },
 ];
@@ -257,6 +263,27 @@ function pictureGrid(c: Community): string {
   return ["<table>", ...rows, "</table>"].join("\n");
 }
 
+/**
+ * What a project is, for the README's short list: its `what` up to the first comma, colon, bracket or full
+ * stop that leaves three words or more. /extend, `llms.txt` and the served JSON carry the whole of it.
+ */
+export function whatLead(what: string): string {
+  for (const m of what.matchAll(/[,:](?=\s)| \(|\.(?=\s|$)/g)) {
+    const lead = what.slice(0, m.index);
+    if (lead.split(" ").length >= 3) return lead;
+  }
+  return what;
+}
+
+/**
+ * What a project's picture text says it is not, beyond the compliance check {@link Community.communityNote}
+ * already rules out for all of them: "not a structural design" for the roof frame, else nothing.
+ */
+export function whatNot(e: CommunityEntry): string {
+  const not = /\bis (not an? (?!compliance check)[^.]*?)(?: or a compliance check)?\./.exec(e.picture?.alt ?? "")?.[1];
+  return not ? `, ${not}` : "";
+}
+
 /** A separately hosted maintainer example keeps its credit, outside the third-party picture grid. */
 function externalExample(c: Community, e: OfficialEntry, style: "readme" | "llms"): string[] {
   if (!e.external) return [];
@@ -275,7 +302,7 @@ export function renderBlock(c: Community, style: Style): string {
       "## Packages and extensions",
       "",
       `The packages and tools built on ArchLang that we know of, also as JSON: ${c.json}`,
-      `${start} online. Offline, releases after 1.74.1 carry it in the package's README.md, under “First extension”.`,
+      `${start} online. Offline, releases after 1.86.0 carry it in the package's examples/write-an-extension.md (from 1.75.0 to 1.86.0, in its README.md).`,
       "",
       "Official packages and examples by the ArchLang maintainers",
       ...c.official.flatMap((e) => [listLine(e), ...externalExample(c, e, style)]),
@@ -285,26 +312,22 @@ export function renderBlock(c: Community, style: Style): string {
     ].join("\n");
   } else if (style === "readme") {
     body = [
-      "## Packages and extensions",
+      "## Built by others",
       "",
-      `The packages and tools built on ArchLang that we know of, in one list (also [as JSON](${c.json})).`,
-      "",
-      "What the community projects make, one picture each:",
+      c.communityNote,
       "",
       pictureGrid(c),
       "",
-      "**Official packages and examples by the ArchLang maintainers**",
+      ...c.community.map(
+        (e) => `- [${e.name}](${e.page}): ${whatLead(e.what)}${whatNot(e)}, by ${e.author} (independent ${e.tier})`,
+      ),
       "",
-      officialTable(c),
+      `What each does in full and how to start it: [the whole list](https://archlang.uk/extend), also [as JSON](${c.json}). [Add your project](${c.criteria}).`,
+      "",
+      `**From the ArchLang maintainers:** ${c.official.map((e) => `[${e.name}](${e.page})`).join(" · ")}`,
       "",
       ...c.official.flatMap((e) => externalExample(c, e, style)),
-      "**Community**, built by others:",
-      "",
-      communityTable(c),
-      "",
-      `${c.communityNote} [Listing criteria](${c.criteria}).`,
-      "",
-      `${start} online or open the two programs below offline.`,
+      `**Make your own:** ${start} online, or offline from [\`examples/write-an-extension.md\`](examples/write-an-extension.md), which npm installs with the package.`,
     ].join("\n");
   } else {
     // /extend shows these packages as cards first (components/PackageCards.vue, card RM9.231), so

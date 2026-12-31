@@ -11,7 +11,7 @@ A fact about one module lives in that module's header, not here. The workspace s
 
 ```
 source (.arch)
-  └─ src/lexer.ts        → Token[] (byte spans)
+  └─ src/lexer.ts        → Token[] (UTF-16 spans)
   └─ src/parser.ts       → PlanNode (src/ast.ts); recovers, never throws (recovery is guided by
                          the failed statement's indentation); memoised by content
   └─ src/import.ts       links `import`s through the World seam (the one I/O phase)
@@ -43,7 +43,7 @@ source (.arch)
   else receives its environment through the `World` seam (`src/world.ts`).
 - **Numbers print through `src/num-format.ts`** (`fmt2`/`fmt3`/`fmt4`); output is byte-pinned.
 - **The memoised parse-stage `PlanNode` is shared** — anything downstream clones before mutating.
-- **Errors are returned, never thrown**, for user-source problems: push a `Diagnostic` with a byte
+- **Errors are returned, never thrown**, for user-source problems: push a `Diagnostic` with a UTF-16
   `span` and an `E_*`/`W_*` code catalogued in its family file, `src/error-catalog/<family>.ts`
   (`src/error-catalog.ts` merges them); a new site writes `diag(code, …)` (`src/diagnostics.ts`).
 - **Adding an element = one module** in `src/elements/` exporting an `ElementDef`, registered in
@@ -65,8 +65,9 @@ source (.arch)
   their labels and selected room schedule cells. The contours are `overlays: ["headroom"]`
   (`src/overlays/headroom.ts`): `compileUncached` alone hands the pipeline that layer, which draws
   describe's `headroom` lines and a `ridge x|y` roof's ridge after a storey's every node and after its Scene is offered to `lint()`;
-  the DXF numbers them and the PDF draws them after everything else (RM-D241). `describe()` and Plan JSON report heights only when
-  the source authored one, gated by the single whole-plan flag `ResolvedPlan._heightsAuthored`.
+  the DXF numbers them and the PDF draws them after everything else (RM-D241). `ResolvedPlan._heightsAuthored` controls opening
+  heights and Plan JSON. A slab, clear height, datum, ground level or terrain can also open
+  `describe().heights` on its own.
   One clause is a named exception (RM-D397): `door garage … lift` draws its open panel as deep as the `head` says
   (`overheadPanel`, `src/elements/door-panels.ts`); its clear depth is `src/describe/lift-depth.ts`,
   the headroom above it `src/describe/lift-headroom.ts`.
@@ -81,9 +82,9 @@ source (.arch)
 
 Core at the root; workspaces `editors/vscode`, `playground`, `docs-site`, `packages/*` share one
 lockfile. `docs-site/sync-docs.mjs` copies `docs/*.md` + root artifacts into the site at build time.
-The docs site (`docs-site/`, outside the module map's globs) has a home built from `CompileSeam.vue`,
-`SameSource.vue`, `WhyCards.vue`, `HowSteps.vue`, `DoorsCard.vue`, `HomeGallery.vue` and
-`IsIsntTable.vue`; `/start` and `/3d` are pages.
+The docs site (`docs-site/`, outside the module map's globs) has a home built from `CompileSeam.vue`
+(the first screen; its plan and controls: `home-plan.js`), then the sections `docs-site/index.md`
+names, in its order; `/start` and `/3d` are pages.
 `eval/` authorability harness, `dataset/` HF dataset generator, `scripts/` generators + smoke,
 `bench/` timings. Plan corpora: `examples/` is the shipped, user-facing example set (npm tarball,
 playground gallery, digest tables; `.claude/rules/examples.md`); `docs/gallery/` holds only the

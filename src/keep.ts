@@ -16,8 +16,8 @@
  * `<mm>`), put on the 0.001 mm lattice ONCE by `sign(v)·round(|v|·1000)` (R6 as amended by PS4.3b,
  * `diffH`), never the difference of values rounded one by one. Every quantity is held in
  * HALF-lattice units (0.0005 mm) so a centre line (`cx`, `cy`) is compared at twice its value and
- * never rounded, and a wall face (centreline ± t/2) is exact; `min clear`'s scan works on the
- * values put on the lattice one by one, as before. A keep's own `<mm>` is never snapped.
+ * never rounded, and a wall face (centreline ± t/2) is exact. `min clear` joins runs on the
+ * lattice but measures between their original faces. A keep's own `<mm>` is never snapped.
  *
  * Budget (design §4, R11, R13). Expansion charges one step per target before the record is
  * allocated (its expressions are charged as every expression is); the measure charges once,
@@ -75,7 +75,7 @@ export const halfOf = (v: number): number => 2 * lattice(v);
 export interface KeepRecord {
   node: KeepNode;
   /** The evaluated numbers of a keep that reads the lot: each setback in mm, in the order written,
-   *  or the one limit (`coverage` as a fraction of 1, `far` as written). */
+   *  or the one limit as written (`coverage` in percent, `far` as a ratio). */
   site?: { sides?: { side: "front" | "side" | "rear"; mm: number }[]; max?: number };
   /** The evaluated `<mm>` (`offset`, `min clear`, `fixed`). */
   mm?: number;
@@ -314,7 +314,7 @@ export function expandKeep(
       return;
     }
     // The limit is compared on a lattice of 0.000001: one that rounds to nothing there is no limit.
-    if (Math.round((coverage ? v / 100 : v) * 1e6) < 1) {
+    if (v < (coverage ? 0.00005 : 0.0000005)) {
       refuse(
         { code: "E_KEEP_VALUE" },
         coverage
@@ -324,7 +324,7 @@ export function expandKeep(
       );
       return;
     }
-    rec.site = { max: coverage ? v / 100 : v };
+    rec.site = { max: v };
   }
   if (node.form === "stacked") {
     const levels: number[] = [];
@@ -533,11 +533,18 @@ export interface Body {
   /** The run's own extent, before it is carried on: whether it meets a room is read on this. */
   lo0: number;
   hi0: number;
-  face?: FaceRun;
+  /** Each original segment retains its own faces and reach even when joined. */
+  faces: WallFace[];
 }
 
-/** The original millimetres of one straight segment before any lattice rounding
- * or collinear merge. Only a drawing needs the residual between adjacent ends. */
+interface WallFace extends FaceRun {
+  /** Across coordinate at the second endpoint, before any rounding. */
+  endC: number;
+  /** Along and across limits in clear ticks, prepared only for a joined scan. */
+  band?: [from: number, to: number, left: number, right: number];
+}
+
+/** One straight segment in mm, before any collinear merge. */
 export interface FaceRun {
   vertical: boolean;
   c: number;
@@ -611,14 +618,13 @@ export function wallBodies(ir: Pick<ResolvedPlan, "walls">, mode: "joined" | "fa
       if (vertical || horizontal) {
         const [p, q] = vertical ? [a.y, b.y] : [a.x, b.x];
         const [lo, hi] = [Math.min(p, q), Math.max(p, q)];
-        const body: Body = { vertical, c: vertical ? a.x : a.y, half, lo, hi, lo0: lo, hi0: hi };
-        if (mode === "faces") {
-          const axis = vertical ? "y" : "x";
-          const start = Math.min(s.a[axis], s.b[axis]);
-          const end = Math.max(s.a[axis], s.b[axis]);
-          body.face = { vertical, c: vertical ? s.a.x : s.a.y, half: s.thickness / 2, start, end };
-        }
-        raw.push(body);
+        const across = vertical ? "x" : "y";
+        const c = a[across];
+        const axis = vertical ? "y" : "x";
+        const start = Math.min(s.a[axis], s.b[axis]);
+        const end = Math.max(s.a[axis], s.b[axis]);
+        const faces = [{ vertical, c: s.a[across], endC: s.b[across], half: s.thickness / 2, start, end }];
+        raw.push({ vertical, c, half, lo, hi, lo0: lo, hi0: hi, faces });
       } else if (a.x !== b.x || a.y !== b.y) {
         oblique.push({
           a: { x: BigInt(a.x), y: BigInt(a.y) },
@@ -670,61 +676,33 @@ function obliqueMeets(o: ObliqueBody, X0: number, X1: number, Y0: number, Y1: nu
   return tMin < L2 && tMax > 0n;
 }
 
-/** Whether an oblique body holds the point `p` (half-lattice), closed, decided exactly. */
-function obliqueHolds(o: ObliqueBody, p: { x: number; y: number }): boolean {
-  const px = BigInt(p.x) - o.a.x;
-  const py = BigInt(p.y) - o.a.y;
-  const dx = o.b.x - o.a.x;
-  const dy = o.b.y - o.a.y;
-  const L2 = dx * dx + dy * dy;
-  const n = -dy * px + dx * py;
-  const t = dx * px + dy * py;
-  return n * n <= o.half * o.half * L2 && t >= 0n && t <= L2;
-}
-
 /** A keep, an independent brief and the clear room stamp read the same wall bands.
  * The drawing needs opposing faces, whereas a keep measures the widest free interval. */
-export function roomWallCuts(r: RRoom, sc: WallScan, runs?: FaceRun[]) {
+export function roomWallCuts(
+  r: RRoom,
+  sc: WallScan,
+  read: FaceRun[] | ((run: Body, spans: boolean, why: Required<KeepSkipped>) => void),
+) {
   chargeSteps(1 + sc.straight.length + sc.curved.length + sc.oblique.length);
   const X0 = halfOf(r.at.x);
   const X1 = halfOf(r.at.x + r.size.w);
   const Y0 = halfOf(r.at.y);
   const Y1 = halfOf(r.at.y + r.size.h);
-  const xCuts: [number, number][] = [];
-  const yCuts: [number, number][] = [];
   const why: Required<KeepSkipped> = { not_spanning: 0, ends_in_curved_or_oblique: 0, curved: 0, oblique: 0 };
   const meets = (x0: number, x1: number, y0: number, y1: number): boolean => x0 < X1 && x1 > X0 && y0 < Y1 && y1 > Y0;
-  /** A straight run's end that lies in a curved or oblique wall, which carries no run. */
-  const endsInUnread = (b: Body): boolean => {
-    chargeSteps(2 * (sc.curved.length + sc.oblique.length));
-    for (const e of [b.lo0, b.hi0]) {
-      const p = b.vertical ? { x: b.c, y: e } : { x: e, y: b.c };
-      if (sc.curved.some((o) => p.x >= o.x0 && p.x <= o.x1 && p.y >= o.y0 && p.y <= o.y1)) return true;
-      if (sc.oblique.some((o) => obliqueHolds(o, p))) return true;
-    }
-    return false;
-  };
   for (const b of sc.straight) {
-    // Meeting the room is read on the run's own body; spanning it, on the joined outline.
-    const [x0, x1, y0, y1] = b.vertical
-      ? [b.c - b.half, b.c + b.half, b.lo0, b.hi0]
-      : [b.lo0, b.hi0, b.c - b.half, b.c + b.half];
-    if (!meets(x0, x1, y0, y1)) continue;
-    // A drawing checks the unrounded reach between the perpendicular faces.
-    // Only a keep or brief needs a joined body spanning the entire room.
-    if (runs && b.face) {
-      chargeSteps(1);
-      runs.push(b.face);
+    // A drawing checks coverage of each unjoined face on the original lattice.
+    if (Array.isArray(read)) {
+      const lo = b.c - b.half;
+      const hi = b.c + b.half;
+      if (b.vertical ? meets(lo, hi, b.lo0, b.hi0) : meets(b.lo0, b.hi0, lo, hi)) {
+        chargeSteps(1);
+        read.push(b.faces[0]!);
+      }
       continue;
     }
     const spans = b.vertical ? b.lo <= Y0 && b.hi >= Y1 : b.lo <= X0 && b.hi >= X1;
-    if (!spans) {
-      if (endsInUnread(b)) why.ends_in_curved_or_oblique++;
-      else why.not_spanning++;
-      continue;
-    }
-    if (b.vertical) xCuts.push([x0, x1]);
-    else yCuts.push([y0, y1]);
+    read(b, spans, why);
   }
   for (const o of sc.curved) if (meets(o.x0, o.x1, o.y0, o.y1)) why.curved++;
   for (const o of sc.oblique) if (obliqueMeets(o, X0, X1, Y0, Y1)) why.oblique++;
@@ -732,7 +710,7 @@ export function roomWallCuts(r: RRoom, sc: WallScan, runs?: FaceRun[]) {
   const reasons: KeepSkipped = {};
   for (const k of ["not_spanning", "ends_in_curved_or_oblique", "curved", "oblique"] as const)
     if (why[k] > 0) reasons[k] = why[k];
-  return { skipped, reasons, why, xCuts, yCuts, X0, X1, Y0, Y1 };
+  return { skipped, reasons, why, X0, X1, Y0, Y1 };
 }
 
 // ---- `stacked` ----------------------------------------------------------------------------
@@ -771,9 +749,12 @@ export type MeasureSiteKeeps = (
   ring: readonly Point[],
 ) => (rec: KeepRecord, seq: number, text: string) => KeepResult;
 
-/** The site chunk supplies both lot and survey measurements. Its callable interface
+/** The site chunk supplies lot, survey and roof junction checks. Its callable interface
  * also lets the worker recognise the reader it loads by URL. */
 export type SiteKeepReader = MeasureSiteKeeps & {
+  checkRoofWindows: typeof import("./analyze/roof-valleys.js").checkRoofWindows;
+  wallSurvey: typeof import("./ir/wall-survey.js").wallSurvey;
+  wallRooms: typeof import("./ir/wall-rooms.js").wallRooms;
   readTerrain: typeof import("./terrain.js").readTerrain;
   terrainMissesPlan: typeof import("./terrain.js").terrainMissesPlan;
 };
@@ -781,10 +762,10 @@ export type SiteKeepReader = MeasureSiteKeeps & {
 /** Why a site keep read by no reader is unknown ({@link evaluateSiteKeeps}). */
 export const SITE_KEEP_NOT_LOADED = "not-loaded";
 
-/** Whether a survey was read, a site keep was handed to {@link evaluateSiteKeeps}, or a memo answered with a result of one, since the innermost {@link memoisedBySiteKeeps} began. */
+/** Whether a survey or roof junction was read, a site keep was handed to {@link evaluateSiteKeeps}, or a memo answered with a result of one, since the innermost {@link memoisedBySiteKeeps} began. */
 let lotRead = false;
 
-/** A missing reader counts too. Its unchecked result must never answer for a checked one. */
+/** A missing reader counts for terrain, wall faces and rooms from walls. Never reuse an unchecked result. */
 export function terrainReader(reader: SiteKeepReader | undefined): SiteKeepReader | undefined {
   lotRead = true;
   return reader;
@@ -793,7 +774,7 @@ export function terrainReader(reader: SiteKeepReader | undefined): SiteKeepReade
 /**
  * A memo over `cache` whose key holds the site keeps' reader only for a result that read one.
  *
- * A plan with no survey or site keep resolves and draws the same whoever reads the lot, so its result is
+ * A plan with no survey, roof window check or site keep resolves and draws the same whoever reads the lot, so its result is
  * kept under `key` alone and every entry shares the one object, reader or none. A result under
  * which terrain or a site keep was evaluated is kept under `key` and the reader's identity, so a compile
  * handed no reader ("not checked") and one handed it never answer for each other. Which it is

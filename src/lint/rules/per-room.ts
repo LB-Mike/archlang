@@ -10,7 +10,7 @@
  * are off, ask for no access graph and file no skip, so default `lint()` is byte-identical.
  */
 
-import { openingContact } from "../../analyze/connector-facts.js";
+import { onPerimeter, openingContact } from "../../analyze/connector-facts.js";
 import { EXTERIOR_NODE, pointInRoomBox, roomAreaMm2 } from "../../analyze.js";
 import { largestPerimeterGapEdges } from "../../analyze/edge-cover.js";
 import { rectOf } from "../../analyze/size-rect.js";
@@ -28,10 +28,11 @@ import type { Diagnostic } from "../../diagnostics.js";
 import { zoneFixtureCategories } from "../../fixtures-catalog-facts.js";
 import { areaNeedsPrecision } from "../../area-reading.js";
 import { fmt2, fmtWritten, plainDigits, roundArea } from "../../num-format.js";
-import { deficitMm, mm, shortfall } from "../measure.js";
+import { deficitMm } from "../measure.js";
 import { missedDoorHints } from "../missed-doors.js";
 import type { UseKind } from "../../ast.js";
 import type { RDoor, RRoom } from "../../ir.js";
+import { wallRoomSource } from "../../ir/side-tables.js";
 import type { LintContext, LintRule } from "../context.js";
 import { capFirst } from "../../naming.js";
 import { DEFAULT_RULESET, DOUBLE_BED_MIN_WIDTH_MM, type LintRuleset } from "../ruleset.js";
@@ -66,6 +67,8 @@ function shaftRooms(ctx: LintContext): ReadonlySet<string | null | undefined> {
   return rooms;
 }
 
+const waysIn = new WeakMap<LintContext, (room: RRoom) => boolean>();
+
 /** A door on a stair landing. */
 const onLanding = (c: LintContext["connectors"][number]): boolean => c.kind === "door" && c._foot !== undefined;
 
@@ -76,11 +79,30 @@ const onLanding = (c: LintContext["connectors"][number]): boolean => c.kind === 
  * lift that stops in the room is one too ({@link shaftRooms}): a loft has no other.
  */
 export function hasWayIn(ctx: LintContext, r: RRoom): boolean {
-  const rect = ctx.roomRects.get(r.id)!;
-  if (ctx.connectors.some((c) => !onLanding(c) && openingContact(c, rect, ctx.roomRects, ctx.rules.tolMm))) return true;
-  if (ctx.openRuns.some((c) => c.openRun?.between.includes(r.id))) return true;
-  if (shaftRooms(ctx).has(r.id)) return true;
-  return ctx.connectors.some(onLanding) && ctx.access().edges.some((e) => e.on && e.between.includes(r.id));
+  let has = waysIn.get(ctx);
+  if (!has) {
+    const plain = ctx.connectors.filter((c) => !onLanding(c));
+    const perimeter = onPerimeter(
+      plain.map((el) => ({ el })),
+      ctx.roomRects,
+      ctx.rules.tolMm,
+    );
+    const runs = new Set(ctx.openRuns.flatMap((c) => c.openRun?.between ?? []));
+    let landed: Set<string> | undefined;
+    const known = new Map<string, boolean>();
+    const check = (id: string) => {
+      if (runs.has(id) || shaftRooms(ctx).has(id) || perimeter(ctx.roomRects.get(id)!).length) return true;
+      if (plain.length === ctx.connectors.length) return false;
+      landed ??= new Set(ctx.access().edges.flatMap((e) => (e.on ? e.between : [])));
+      return landed.has(id);
+    };
+    has = ({ id }) => {
+      if (!known.has(id)) known.set(id, check(id));
+      return known.get(id)!;
+    };
+    waysIn.set(ctx, has);
+  }
+  return has(r);
 }
 
 /** Furniture categories that count as a plumbing fixture for a wet room — derived
@@ -317,6 +339,14 @@ export function bedroomBeds(ctx: LintContext, r: RRoom): BedReading {
   return b.category === "double_bed" || Math.min(b.size.w, b.size.h) > DOUBLE_BED_MIN_WIDTH_MM ? "double" : "single";
 }
 
+/** Compare lengths at drawing precision, after subtracting the two wall faces.
+ * At a half tick, account for rounding in the face coordinates and subtraction.
+ * Even at the model boundary this covers less than 0.00003 of one tick. */
+function drawnMm(end: number, start = 0): number {
+  const noise = 4 * Number.EPSILON * Math.max(Math.abs(end), Math.abs(start));
+  return Math.round((end - start + noise) * 1000) / 1000;
+}
+
 /**
  * A rectangular room's CLEAR short side (mm): the least distance between the inner faces of
  * the walls on opposite edges ({@link innerFaceOfRoomEdge}, the innermost face of every wall
@@ -332,7 +362,7 @@ export function roomClearShortSideMm(ctx: LintContext, r: RRoom): number | null 
   const right = face("right") ?? rect.x + rect.w;
   const top = face("top") ?? rect.y;
   const bottom = face("bottom") ?? rect.y + rect.h;
-  return Math.min(right - left, bottom - top);
+  return Math.min(drawnMm(right, left), drawnMm(bottom, top));
 }
 
 /**
@@ -362,8 +392,8 @@ export function garageClearDepth(ctx: LintContext, r: RRoom): { mm: number; door
         ? Math.abs(d.host.b.y - d.host.a.y) > Math.abs(d.host.b.x - d.host.a.x)
         : onSide && !onEnd;
     const mm = across
-      ? (face("right") ?? rect.x + rect.w) - (face("left") ?? rect.x)
-      : (face("bottom") ?? rect.y + rect.h) - (face("top") ?? rect.y);
+      ? drawnMm(face("right") ?? rect.x + rect.w, face("left") ?? rect.x)
+      : drawnMm(face("bottom") ?? rect.y + rect.h, face("top") ?? rect.y);
     if (best === null || mm > best.mm) best = { mm, door: d };
   }
   return best ?? "no-door";
@@ -481,7 +511,7 @@ function mainDoubleOf(ctx: LintContext, beds: ReadonlyMap<string, BedReading>): 
   for (const r of doubles) {
     const mm = roomClearShortSideMm(ctx, r);
     if (mm === null) return null;
-    if (mm >= main) return null;
+    if (mm >= drawnMm(main)) return null;
     if (widest === null || mm > widest.mm) widest = { id: r.id, mm };
   }
   return widest?.id ?? null;
@@ -606,11 +636,16 @@ export const perRoomRules: LintRule = {
       const mm2 = net ?? roomAreaMm2(r);
       // Limits keep their historical precision, independently of the printed area.
       // Residential profiles use whole mm², outline rules use hundredths after conversion.
-      // Preserve the original rectangle product for this comparison only.
-      const m2 = (byNet || r.poly || r.circle || r.edges ? mm2 : r.size.w * r.size.h) / 1_000_000;
-      const a = byNet ? roundArea(mm2, 1_000_000) : Math.round(m2 * 100) / 100;
+      // Placed outlines use the same half-step tolerance as their printed rows.
+      // A rectangle's authored dimensions are independent of placement. Keep
+      // the legacy product and conversion order for its minimum-area check.
+      const printed = roundArea(mm2);
+      const a = byNet
+        ? roundArea(mm2, 1_000_000)
+        : r.poly || r.circle || r.edges
+          ? printed
+          : Math.round(((r.size.w * r.size.h) / 1_000_000) * 100) / 100;
       if (floor !== null && a < floor.m2) {
-        const printed = roundArea(mm2);
         // Quote at most whole mm². If that would erase the shortfall, use the
         // reading that triggered the warning, which is strictly below the limit.
         const whole = byNet ? a : roundArea(mm2, 1_000_000);
@@ -690,7 +725,9 @@ export const perRoomRules: LintRule = {
       }
 
       // A wet room not fully walled in (a partition that stops short leaves it open).
-      if (isWetRoom(r) && !ctx.openRunsStop) {
+      // A verified wall enclosure can close through a cap even where the
+      // finite axis falls short of the next centreline.
+      if (isWetRoom(r) && !ctx.openRunsStop && !wallRoomSource.has(r)) {
         let gap = 0;
         // Reserve one step per read, including each end of a crowded
         // joint. A refused measurement never supplies a partial verdict.
@@ -755,14 +792,15 @@ export const perRoomRules: LintRule = {
         // could not park in does not become sound by having no car drawn in it.
         const bays = Math.max(1, cars);
         const need = bays * CAR_BAY_WIDTH_MM;
-        const have = Math.min(rect.w, rect.h);
+        const have = drawnMm(Math.min(rect.w, rect.h));
         if (have < need) {
+          const d = deficitMm(need, have);
           const drawn = cars === 0 ? "no car drawn, so one bay is assumed" : `${cars} car${cars === 1 ? "" : "s"}`;
           out.push({
             severity: "warning",
             code: "W_GARAGE_TOO_NARROW",
             ...at(r),
-            message: `${capFirst(nameOf(r, "garage"))} is ${mm(have)} mm across its short side, under the ${mm(need)} mm ${bays} bay${bays === 1 ? "" : "s"} need (${drawn}) — ${mm(shortfall(need, have))} mm short.`,
+            message: `${capFirst(nameOf(r, "garage"))} is ${d.available} mm across its short side, under the ${d.required} mm ${bays} bay${bays === 1 ? "" : "s"} need (${drawn}) — ${d.short} mm short.`,
             hints: [
               `A parking bay wants ${CAR_BAY_WIDTH_MM} mm of clear width — body plus a door opening each side.`,
               cars > 1
@@ -782,8 +820,8 @@ export const perRoomRules: LintRule = {
       if (ask !== null) {
         const have = roomClearShortSideMm(ctx, r);
         if (have === null) ctx.skip("non-rectangular-room", r);
-        else if (have < ask.mm) {
-          const d = deficitMm(ask.mm, have);
+        else if (have < drawnMm(ask.mm)) {
+          const d = deficitMm(drawnMm(ask.mm), have);
           out.push(
             cite(rules, ask.key, {
               severity: "warning",
@@ -808,8 +846,8 @@ export const perRoomRules: LintRule = {
         const depth = garageClearDepth(ctx, r);
         if (depth === null) ctx.skip("non-rectangular-room", r);
         else if (depth === "no-door") ctx.skip("no-vehicle-door", r);
-        else if (depth.mm < depthNeed) {
-          const d = deficitMm(depthNeed, depth.mm);
+        else if (depth.mm < drawnMm(depthNeed)) {
+          const d = deficitMm(drawnMm(depthNeed), depth.mm);
           const source = GARAGE_DEPTH_SOURCE[depthNeed];
           out.push(
             cite(rules, "garageDepthMm", {
@@ -837,15 +875,16 @@ export const perRoomRules: LintRule = {
         if (vehicle.length > 0) {
           const widest = vehicle.reduce((a, b) => (b.width > a.width ? b : a));
           const cars = parkedCars(ctx, rect);
-          const singles = vehicle.filter((d) => d.width >= GARAGE_DOOR_SINGLE_MM).length;
+          const width = drawnMm(widest.width);
+          const singles = vehicle.filter((d) => drawnMm(d.width) >= GARAGE_DOOR_SINGLE_MM).length;
           const need =
-            widest.width < GARAGE_DOOR_SINGLE_MM
+            width < GARAGE_DOOR_SINGLE_MM
               ? GARAGE_DOOR_SINGLE_MM
-              : cars >= 2 && widest.width < GARAGE_DOOR_DOUBLE_MM && singles < 2
+              : cars >= 2 && width < GARAGE_DOOR_DOUBLE_MM && singles < 2
                 ? GARAGE_DOOR_DOUBLE_MM
                 : null;
           if (need !== null) {
-            const d = deficitMm(need, widest.width);
+            const d = deficitMm(need, width);
             const two = need === GARAGE_DOOR_DOUBLE_MM;
             const door = vehicle.length === 1 ? "a vehicle door" : "vehicle doors at most";
             out.push({

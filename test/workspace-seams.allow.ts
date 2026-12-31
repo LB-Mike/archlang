@@ -31,6 +31,11 @@ export const ALLOW: readonly Seam[] = [
   },
   {
     file: "playground/tsconfig.json",
+    specifier: "paths archlang/inspect-path",
+    why: "types for the private 3D measurements entry come from source because it has no declaration file",
+  },
+  {
+    file: "playground/tsconfig.json",
     specifier: "paths archlang/review",
     why: "types for the review sheet come from src/: the build emits no declaration for dist/cli/review.js",
   },
@@ -53,6 +58,11 @@ export const ALLOW: readonly Seam[] = [
     file: "playground/tsconfig.json",
     specifier: "paths archlang/site-keeps-path",
     why: "types for the site keeps' build entry come from src/: the build emits no declaration for dist/site-keeps-path.js (ADR 0038)",
+  },
+  {
+    file: "playground/tsconfig.json",
+    specifier: "paths archlang/opening-measure",
+    why: "the playground loads the near-jamb calculation from its own build entry (RM9.845)",
   },
   {
     file: "playground/tsconfig.json",
@@ -86,6 +96,11 @@ export const ALLOW: readonly Seam[] = [
   },
   {
     file: "playground/vite.config.js",
+    specifier: "alias archlang/inspect-path",
+    why: "the 3D inspector imports dist/inspect-path.js independently of the Checks overlay",
+  },
+  {
+    file: "playground/vite.config.js",
     specifier: "alias archlang/review",
     why: "Checks overlay reads the review sheet, a CLI file with no export; listed before the bare name (prefix match)",
   },
@@ -108,6 +123,11 @@ export const ALLOW: readonly Seam[] = [
     file: "playground/vite.config.js",
     specifier: "alias archlang/site-keeps-path",
     why: "the site keeps' door reads siteKeepReader from its build entry (dist/site-keeps-path.js), which dist/index.js does not export, so no compile or describe chunk carries the lot's geometry (ADR 0038); listed before the bare name (prefix match)",
+  },
+  {
+    file: "playground/vite.config.js",
+    specifier: "alias archlang/opening-measure",
+    why: "the playground loads the near-jamb calculation from its own build entry (RM9.845)",
   },
   {
     file: "playground/vite.config.js",
@@ -353,6 +373,11 @@ export const ALLOW: readonly Seam[] = [
   },
   {
     file: "vitest.config.ts",
+    specifier: "alias archlang/opening-measure",
+    why: "the playground loads the near-jamb calculation from its own build entry (RM9.845)",
+  },
+  {
+    file: "vitest.config.ts",
     specifier: "alias archlang/keep-measures-path",
     why: "the playground's keep measures door imports its build entry by name; to src/keep-measures-path.ts, listed before the bare name (prefix match)",
   },
@@ -365,6 +390,11 @@ export const ALLOW: readonly Seam[] = [
     file: "vitest.config.ts",
     specifier: "alias archlang/pdf-path",
     why: "the playground's PDF door imports its build entry by name; to src/pdf-path.ts, listed before the bare name (prefix match)",
+  },
+  {
+    file: "vitest.config.ts",
+    specifier: "alias archlang/inspect-path",
+    why: "tests read the 3D inspector measurements from src/inspect-path.ts without a build",
   },
   {
     file: "vitest.config.ts",

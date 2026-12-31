@@ -95,8 +95,8 @@ let cjkOverride: FontFace | null | undefined;
  * The CJK face from the optional `@chanmeng666/archlang-font-cjk` package, or `null`
  * when it is not installed (or does not export a readable font). Resolved once.
  *
- * The specifier is cast through `as string` and carries the bundler-ignore comments —
- * the same pattern as `pdfkit` and `@resvg/resvg-js` — so neither TypeScript nor a
+ * The specifier is a constant and carries the bundler-ignore comments — the same pattern
+ * as `pdfkit` and `@resvg/resvg-js` (`src/optional-import.ts`) — so neither TypeScript nor a
  * downstream webpack/Vite/esbuild build tries to resolve an 11 MB font package for a
  * browser bundle; this path only ever runs under Node, from a PDF or PNG render.
  */
@@ -237,6 +237,7 @@ export function fontCoverage(path: string): Promise<Coverage> {
   if (!hit) {
     hit = (async () => {
       const fs = await import(/* webpackIgnore: true */ /* @vite-ignore */ "node:fs");
+      const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
       const fd = fs.openSync(path, "r");
       try {
         const read = (pos: number, len: number): Uint8Array => {
@@ -244,7 +245,7 @@ export function fontCoverage(path: string): Promise<Coverage> {
           let got = 0;
           while (got < len) {
             const n = fs.readSync(fd, buf, got, len - got, pos + got);
-            if (n <= 0) throw new Error(`font '${path}' is truncated`);
+            if (n <= 0) throw new Error(`font '${name}' is truncated`);
             got += n;
           }
           return buf;
@@ -258,7 +259,7 @@ export function fontCoverage(path: string): Promise<Coverage> {
           const tag = String.fromCharCode(dir[rec]!, dir[rec + 1]!, dir[rec + 2]!, dir[rec + 3]!);
           if (tag === "cmap") return parseCmap(read(dv.getUint32(rec + 8), dv.getUint32(rec + 12)));
         }
-        throw new Error(`font '${path}' has no cmap table`);
+        throw new Error(`font '${name}' has no cmap table`);
       } finally {
         fs.closeSync(fd);
       }

@@ -73,6 +73,8 @@ import { faceLengthInRoom } from "../../analyze/connector-checks.js";
 import { edgeIds } from "../../analyze/edge-ids.js";
 import type { Point } from "../../ast.js";
 import type { Diagnostic } from "../../diagnostics.js";
+import { inDecimals, isDecimal, onDecimals } from "../../decimal-reading.js";
+import { DIAGNOSTIC_STEPS } from "../../expr.js";
 import { fmt3, snapToGrid } from "../../num-format.js";
 import {
   distPointToWallSegment,
@@ -100,10 +102,13 @@ import {
   requiredOpeningNib,
   sameSeg,
   standingJunctionSpans,
+  unitOf,
 } from "../../opening-junctions.js";
+import { toMatrix } from "../../algebra/d4.js";
+import { jambText } from "../../opening-measure.js";
 import { relationalClause } from "../relational-clause.js";
 import { cite } from "../rule-ref.js";
-import { pairAllowance, type StoreyAllowance } from "../storey-allowance.js";
+import { FREE_PAIR_STEPS, pairAllowance, storeyAllowance, type StoreyAllowance } from "../storey-allowance.js";
 import { pairReads } from "../pair-steps.js";
 import {
   type InLineView,
@@ -138,10 +143,6 @@ interface Junction extends JunctionSpan {
 const dot = (a: Point, b: Point): number => a.x * b.x + a.y * b.y;
 const cross = (a: Point, b: Point): number => a.x * b.y - a.y * b.x;
 const sub = (a: Point, b: Point): Point => ({ x: a.x - b.x, y: a.y - b.y });
-const unitOf = (v: Point): Point | null => {
-  const l = Math.hypot(v.x, v.y);
-  return l > 0 ? { x: v.x / l, y: v.y / l } : null;
-};
 
 /**
  * Where an opening sits on its host segment, or null when it is not on it (an `at (x,y)`
@@ -603,6 +604,26 @@ export function wallPosition(ctx: LintContext, seg: WallSegment, s: number): num
   return acc + s;
 }
 
+/** Invert only the movement. The hook, gap and run are in the component frame. */
+export function movedJamb(ctx: LintContext, el: Hosted, at: Point): string | undefined {
+  const r = el._jamb;
+  const frame = ctx.frameOf(el);
+  if (!r?.editable || !frame || ctx.at(el).file !== undefined) return;
+  const [a, b, c, d] = toMatrix(frame);
+  const dx = at.x - el.at.x,
+    dy = at.y - el.at.y;
+  const shift = r.run.vertical ? b * dx + d * dy : a * dx + c * dy;
+  // Subtracting the translated points can leave a few ulps on a grid step.
+  // Quote only the same local landing we checked, never a different tick.
+  const local = r.hook + r.direction * (r.gap + el.width / 2) + shift;
+  const grid = ctx.ir.grid;
+  const snapped = snapToGrid(local, grid);
+  const centre = grid && isDecimal(grid) ? (inDecimals(() => onDecimals(snapped)) ?? snapped) : snapped;
+  if (Math.abs(centre - local) > EPS) return;
+  if (centre - el.width / 2 < r.run.r0 || centre + el.width / 2 > r.run.r1) return;
+  return jambText(r, centre, el.width);
+}
+
 /** The source clause that puts `el` at `at` — in the form it was written in. */
 function placeClause(ctx: LintContext, o: OnRun, at: Point, s: number): string {
   // A relational opening is quoted in its own form, measured from the start of its run
@@ -736,15 +757,21 @@ function moveHints(
       near === null
         ? ""
         : `, ${mm(near.nib)} mm from ${near.j.boundary ? "the edge of the nearest open boundary" : "the nearest meeting wall's face"}`;
-    const clause = (p: Placed): string => `\`${placeClause(ctx, p.leaf, p.at, p.s)}\``;
+    let printable = true;
+    const clause = (p: Placed): string => {
+      if (!p.leaf.el._jamb) return `\`${placeClause(ctx, p.leaf, p.at, p.s)}\``;
+      const text = movedJamb(ctx, p.leaf.el, p.at);
+      if (!text) printable = false;
+      return `\`at ${text}\``;
+    };
     const edit =
-      o.el._instance !== undefined
+      o.el._instance !== undefined && (!o.el._jamb || pair)
         ? ""
         : pair
           ? ` — ${m.placed.map((p) => `${clause(p)} for "${p.leaf.el.id}"`).join(" and ")}`
           : ` — ${clause(m.placed[0]!)}`;
     out.push(
-      `Move ${subject} ${mm(m.shift)} mm along the wall ${towards(o.seg, dir)}, to ${runSpan(o.seg, m.lo, m.hi)}${leaves}; that position was checked clear of every junction and opening on the run, and ${pair ? "the pair" : "it"} ${result}${edit}.`,
+      `Move ${subject} ${mm(m.shift)} mm along the wall ${towards(o.seg, dir)}, to ${runSpan(o.seg, m.lo, m.hi)}${leaves}; that position was checked clear of every junction and opening on the run, and ${pair ? "the pair" : "it"} ${result}${printable ? edit : ""}.`,
     );
   }
   if (out.length === 0) {
@@ -1048,18 +1075,34 @@ function onOneRun(ctx: LintContext, p: WallSegment, q: WallSegment): boolean {
 const PAIR_SLACK_MM = 2;
 
 /**
- * The pairs of openings that may overlap, or leave a pier under `min`, on one run, as `[later,
- * earlier]` indices into `all` in the order the pair loop visits them (later ascending, then
- * earlier). Openings are grouped by their straight run ({@link inLineRunOf}) and swept along it in
- * order of position, so only neighbours within reach are compared; collinear stretches of one
- * wall that no run joins (a gap between them) are compared pairwise, as before. Charged to
- * `ctx.work.inLineRunTests` before the work: one test per opening for its group, the sort, and
- * one per pair compared.
+ * Bounded work for the opening-overlap check. Return candidates in diagnostic order
+ * as `[later, earlier]` indices into `all`.
  */
-function overlapCandidates(ctx: LintContext, all: readonly OnRun[], min: number): Array<[number, number]> {
+function overlapCandidates(
+  ctx: LintContext,
+  all: readonly OnRun[],
+  min: number,
+  nameOf: (o: OnRun) => string,
+  storey: StoreyAllowance,
+): Array<[number, number]> {
+  const plan = pairAllowance(ctx.building.planSteps, FREE_PAIR_STEPS * 4 * DIAGNOSTIC_STEPS);
+  const take = (n: number) => storey.take(n) && plan.take(n);
+  const pairs: Array<[number, number]> = [];
+  const ordered = () => {
+    const stop = storey.stop ?? plan.stop;
+    if (stop) ctx.skip(stop === "budget" ? "opening-budget" : stop);
+    return pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  };
+  const words = (o: OnRun) => o.el.id.length + o.seg.wallId.length + nameOf(o).length;
+  const add = (p: number, q: number) => {
+    if (!take(2 * DIAGNOSTIC_STEPS) || !take(words(all[p]!) + words(all[q]!))) return false;
+    pairs.push(p > q ? [p, q] : [q, p]);
+    return true;
+  };
   const charge = (n: number) => {
     ctx.work.inLineRunTests = (ctx.work.inLineRunTests ?? 0) + n;
   };
+  if (!take(4 * all.length)) return ordered();
   charge(all.length);
   const groups = new Map<string, Array<{ i: number; lo: number; hi: number }>>();
   const groupOf: string[] = [];
@@ -1081,17 +1124,18 @@ function overlapCandidates(ctx: LintContext, all: readonly OnRun[], min: number)
     if (g) g.push({ i, lo, hi });
     else groups.set(view.group, [{ i, lo, hi }]);
   }
-  const pairs: Array<[number, number]> = [];
-  const add = (p: number, q: number) => pairs.push(p > q ? [p, q] : [q, p]);
   for (const g of groups.values()) {
     if (g.length < 2) continue;
-    charge(g.length * Math.ceil(Math.log2(g.length + 1)));
+    const sort = g.length * Math.ceil(Math.log2(g.length + 1));
+    if (!take(sort)) return ordered();
+    charge(sort);
     g.sort((p, q) => p.lo - q.lo || p.i - q.i);
     let active: typeof g = [];
     for (const x of g) {
+      if (!take(active.length + 1)) return ordered();
       active = active.filter((y) => y.hi + PAIR_SLACK_MM > x.lo);
       charge(active.length + 1);
-      for (const y of active) add(x.i, y.i);
+      for (const y of active) if (!add(x.i, y.i)) return ordered();
       active.push(x);
     }
   }
@@ -1105,14 +1149,21 @@ function overlapCandidates(ctx: LintContext, all: readonly OnRun[], min: number)
   for (const ids of byWall.values()) {
     if (new Set(ids.map((i) => groupOf[i])).size < 2) continue;
     for (let b = 1; b < ids.length; b++) {
+      if (!take(b)) return ordered();
       charge(b);
       for (let a = 0; a < b; a++) {
-        const [p, q] = [ids[a]!, ids[b]!];
-        if (groupOf[p] !== groupOf[q] && sameRun(all[p]!.seg, all[q]!.seg)) add(p, q);
+        const p = ids[a]!;
+        const q = ids[b]!;
+        const later = all[q]!;
+        if (groupOf[p] === groupOf[q] || !sameRun(all[p]!.seg, later.seg)) continue;
+        if (!take(1)) return ordered();
+        const earlier = alongOf(later, all[p]!);
+        if (Math.max(later.lo, earlier.lo) - Math.min(later.hi, earlier.hi) > min + PAIR_SLACK_MM) continue;
+        if (!add(p, q)) return ordered();
       }
     }
   }
-  return pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  return ordered();
 }
 
 /** Convert a centreline angle expressed in mm to the narrow face. */
@@ -1141,14 +1192,14 @@ function doubleDoor(p: Hosted, q: Hosted): boolean {
  * pier thinner than a mullion (`minMullionMm`) between them. One warning per pair, on the
  * later-declared opening, naming both by the rooms they serve.
  */
-export const openingOverlap: LintRule = {
+export const openingOverlap = {
   name: "opening-overlap",
   family: "openings",
   layer: "validity",
   category: "suspicious",
   stage: "openings",
   codes: ["W_OPENING_OVERLAP"],
-  check(ctx: LintContext): Diagnostic[] {
+  check(ctx: LintContext, storey = storeyAllowance(undefined)): Diagnostic[] {
     const out: Diagnostic[] = [];
     const all = openingsOnRuns(ctx);
     const work = moveWork(ctx);
@@ -1225,7 +1276,7 @@ export const openingOverlap: LintRule = {
       }
       return name;
     };
-    for (const [j, i] of overlapCandidates(ctx, all, min)) {
+    for (const [j, i] of overlapCandidates(ctx, all, min, nameOf, storey)) {
       const later = all[j]!;
       {
         const earlier = all[i]!;
@@ -1277,7 +1328,7 @@ export const openingOverlap: LintRule = {
     }
     return out;
   },
-};
+} satisfies LintRule;
 
 // ─── PS2.3 ─────────────────────────────────────────────────────────────────────────────
 
@@ -1313,7 +1364,9 @@ function straddlesRooms(
     const side = i === 0 ? "minus" : "plus";
     const rooms = faces[i].cover.filter((x) => {
       const box = ctx.roomRects.get(x.id);
-      const body = box ? bodies.reduce((a, b) => a + faceLengthInRoom(o.seg, o.el.at, b.lo, b.hi, side, box), 0) : 0;
+      const body = box
+        ? bodies.reduce((a, b) => a + faceLengthInRoom(o.seg, o.el.at, b.lo, b.hi, side, box, ctx.rules.tolMm), 0)
+        : 0;
       return x.mm - body >= need - EPS;
     });
     return rooms.length >= 2;
@@ -1361,7 +1414,7 @@ export const connectorAmbiguous: LintRule = {
       const e = edges.get(c.id);
       if (!e) return;
       if (!e.ambiguous && !e.straddles) return;
-      const faces = connectorFaces(c, ctx.roomRects);
+      const faces = connectorFaces(c, ctx.roomRects, undefined, ctx.rules.tolMm);
       if (!faces || !c.host) return;
       const o = all.find((x) => x.el === c);
       const js = o ? jsOf(o) : [];

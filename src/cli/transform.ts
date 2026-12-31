@@ -26,7 +26,7 @@
  * it was on it, else a whole millimetre, else its decimals. The `size` of a statement that makes one
  * room is rounded by where the compiler put the room: each edge is rounded where it lands, so rooms
  * that met at one coordinate still meet, however the room was placed (by coordinates, by `right-of`, in
- * a `strip`).
+ * a `strip`). A number that lands back on its original value keeps its spelling.
  *
  * **A clear size.** A room written `clear <W>x<D>` is measured between its walls, which stay, so the clear
  * numbers are not `k` times the old ones. The room's centreline size is scaled and rounded as a written
@@ -47,9 +47,11 @@
 import type { ComponentDef, PlanNode, Statement } from "../ast.js";
 import { exprChildren } from "../cursor.js";
 import { statementBodies, statementExprs } from "../cursor-walk.js";
+import { measuredRingAreaMm2 } from "../geometry/room-ring.js";
 import { DOOR_LIFTS } from "../grammar/tokens.js";
 import { lex, type Token } from "../lexer.js";
 import { pushAll } from "../many.js";
+import { plainDigits } from "../num-format.js";
 import { parse, resolvePlan } from "../index.js";
 import type { ResolvedElement } from "../ir/types.js";
 
@@ -115,6 +117,8 @@ export interface TransformDraft {
     fixed: string[];
     /** Names nothing that scales or stays reads (a label, a condition): left as written. */
     unread: string[];
+    /** Names that follow scaling without a numeric edit in their declaration, including derived areas. */
+    follows: string[];
   };
   changes: ScaledNumber[];
   /**
@@ -249,7 +253,7 @@ const KINDS: Readonly<Record<string, Readonly<Record<string, Cls>>>> = {
   door: { default: "-", at: "P", lift: "F" },
   window: { default: "-", at: "P" },
   opening: { default: "-", at: "P" },
-  furniture: { default: "-", size: "F" },
+  furniture: { default: "-", size: "F", allow: "-", within: "F" },
   dim: { default: "S", offset: "F", radius: "-", diameter: "-" },
   column: { default: "-", size: "F" },
   stair: { default: "-", size: "F" },
@@ -355,9 +359,19 @@ const widen = (value: Dec, e: number): bigint => value.n * 10n ** BigInt(e - val
  * What a scaled number is rounded to: the fineness it was written with. A number on the plan's `grid`
  * stays on it, a whole millimetre off the grid stays whole, a decimal keeps its decimals.
  */
-function fineness(written: Dec, grid: bigint): Dec {
-  if (written.e > 0) return { n: 1n, e: written.e };
-  return { n: written.n % grid === 0n ? grid : 1n, e: 0 };
+function fineness(written: Dec, grid: Dec | undefined): Dec {
+  // Literals and resolved coordinates have no trailing fractional zeros. A finer
+  // spelling therefore cannot be an exact multiple of the coarser grid.
+  if (grid && written.e <= grid.e && widen(written, grid.e) % grid.n === 0n) return grid;
+  return { n: 1n, e: written.e };
+}
+
+/** Compare the steps in the same units: a 2.5 mm grid is coarser than whole mm. */
+function finer(a: Dec, b: Dec): Dec {
+  const e = Math.max(a.e, b.e);
+  const x = widen(a, e);
+  const y = widen(b, e);
+  return { n: x < y ? x : y, e };
 }
 
 /** `value` (never negative) rounded half up to a multiple of `unit`, at the unit's decimals. */
@@ -426,6 +440,8 @@ interface Literal {
   end: number;
   text: string;
   v: number;
+  /** The top-level declaration this literal belongs to, independent of which names read it. */
+  topLet?: string;
   /** For a `size` of one room: the coordinate the compiler put its near edge at. */
   base?: Signed;
   /** For a `clear` size of one room: that side of the room between the wall centrelines, as the compiler made it. */
@@ -693,6 +709,7 @@ class Reader {
   /** The names of the component being read, and over them the parameters of the function being read. */
   private scope: Scope | undefined;
   private fnScope: Map<string, number> | undefined;
+  private topLet: string | undefined;
   private readonly owners: Owner[];
   private i = 0;
   private end = 0;
@@ -734,6 +751,21 @@ class Reader {
 
   claimStatements(body: readonly Statement[], scope?: Scope): void {
     for (const s of body) {
+      if (s.kind === "door" || s.kind === "window" || s.kind === "opening") {
+        const pos = (s.attach ?? ("between" in s ? s.between : undefined))?.pos;
+        if (pos?.kind === "from" && pos.jamb)
+          throw new Refuse(
+            "unsupported",
+            `line ${s.line}: scaling the gap to a jamb while the opening width and wall thickness stay fixed would misplace the opening. Write the equivalent centre position before scaling.`,
+            s.line,
+          );
+      }
+      if (s.kind === "wall" && s.face)
+        throw new Refuse(
+          "unsupported",
+          `line ${s.line}: scaling a measured \`face\` would misplace the centreline because wall thickness stays fixed. Write the wall by its centreline before scaling.`,
+          s.line,
+        );
       const bodies = statementBodies(s);
       const owner: Owner = { kind: s.kind };
       if (scope) owner.scope = scope;
@@ -842,7 +874,7 @@ class Reader {
       );
     const v = this.degrees.fresh();
     this.degrees.bare.add(v);
-    this.literals.push({ lit: { token, start, end, text, v }, v });
+    this.literals.push({ lit: { token, start, end, text, v, topLet: this.topLet }, v });
     return v;
   }
 
@@ -1337,7 +1369,9 @@ class Reader {
       return;
     }
     this.expect("equals");
+    if (isLet && !this.scope) this.topLet = name.value;
     this.degrees.union(this.nameVar(name.value), this.expr(), line);
+    this.topLet = undefined;
   }
 
   private readSet(): void {
@@ -1401,7 +1435,7 @@ class Reader {
 
 function collect(
   body: readonly Statement[],
-  lets: Map<string, number>,
+  lets: Map<string, boolean>,
   functions: Map<string, readonly string[]>,
   bound: Set<string>,
   top: boolean,
@@ -1412,27 +1446,17 @@ function collect(
       if (s.value.t === "fnlit") {
         functions.set(s.name, s.value.params);
         for (const p of s.value.params) bound.add(p);
-      } else if (top) lets.set(s.name, (lets.get(s.name) ?? 0) + 1);
+      } else if (top) lets.set(s.name, false);
     } else if (s.kind === "for") bound.add(s.varName);
     for (const inner of statementBodies(s)) collect(inner, lets, functions, bound, false);
   }
-}
-
-/** The area of a ring of points. */
-function ringArea(points: ReadonlyArray<{ x: number; y: number }>): number {
-  let twice = 0;
-  points.forEach((p, i) => {
-    const q = points[(i + 1) % points.length]!;
-    twice += p.x * q.y - q.x * p.y;
-  });
-  return Math.abs(twice) / 2;
 }
 
 /** A void's or a stair's floor area. */
 export function footprint(el: ResolvedElement): number {
   if (el.kind === "void")
     return el.poly
-      ? ringArea(el.poly)
+      ? measuredRingAreaMm2(el.poly)
       : el.parts
         ? el.parts.reduce((sum, p) => sum + p.size.w * p.size.h, 0)
         : el.size.w * el.size.h;
@@ -1552,7 +1576,8 @@ export function scaleSource(source: string, scale: string): TransformDraft | Tra
     };
   const { tokens } = lex(source);
 
-  const topLets = new Map<string, number>();
+  // A name's degree says how it is used. Only an edit in its own declaration counts as a rewrite.
+  const topLets = new Map<string, boolean>();
   const functions = new Map<string, readonly string[]>();
   const bound = new Set<string>();
   collect(plan.body, topLets, functions, bound, true);
@@ -1569,16 +1594,12 @@ export function scaleSource(source: string, scale: string): TransformDraft | Tra
     reader.readAll();
     reader.degrees.solve();
 
-    const grid = BigInt(Number.isInteger(plan.grid) && plan.grid > 0 ? plan.grid : 1);
-    const finer = (a: Dec, b: Dec): Dec => (b.e > a.e || (b.e === a.e && b.n < a.n) ? b : a);
+    const grid = plan.grid > 0 ? dec(plainDigits(plan.grid)) : undefined;
     const changes: Array<ScaledNumber & { start: number; end: number }> = [];
     let fixed = 0;
     let rounded = 0;
     const change = (lit: Literal, to: string): void => {
-      if (to === lit.text) {
-        fixed++;
-        return;
-      }
+      if (lit.topLet !== undefined && topLets.has(lit.topLet)) topLets.set(lit.topLet, true);
       const { line, col, start } = lit.token;
       changes.push({ line, col: col + lit.start - start, from: lit.text, to, start: lit.start, end: lit.end });
     };
@@ -1589,7 +1610,12 @@ export function scaleSource(source: string, scale: string): TransformDraft | Tra
         const fine = finer(fineness(own.value, grid), fineness(ref.value, grid));
         const e = Math.max(own.value.e, ref.value.e, fine.e);
         const signed = (c: Signed): bigint => (c.negative ? -1n : 1n) * widen(c.value, e);
-        const to = signed(own) + widen({ n: moved(ref, k, fine), e: fine.e }, e) - signed(ref);
+        const delta = widen({ n: moved(ref, k, fine), e: fine.e }, e) - signed(ref);
+        if (delta === 0n) {
+          fixed++;
+          continue;
+        }
+        const to = signed(own) + delta;
         // The written sign is a token of its own: a point may go below zero, never back above it.
         if (to > 0n && own.negative)
           throw new Refuse(
@@ -1627,6 +1653,12 @@ export function scaleSource(source: string, scale: string): TransformDraft | Tra
         snapped = far - near;
         if (snapped <= 0n)
           throw new Refuse("out-of-range", `line ${lit.token.line}: \`${lit.text}\` scales to nothing`, lit.token.line);
+      }
+      // Compare exact values before formatting strips zeros. A clear side has the same
+      // wall allowance before and after, so its centreline delta is its written delta.
+      if (snapped === widen(side, fine.e)) {
+        fixed++;
+        continue;
       }
       const top = Math.max(exact.e, fine.e);
       if (widen({ n: snapped, e: fine.e }, top) !== widen(exact, top)) rounded++;
@@ -1680,10 +1712,14 @@ export function scaleSource(source: string, scale: string): TransformDraft | Tra
     const scaled: string[] = [];
     const stays: string[] = [];
     const unread: string[] = [];
+    const follows: string[] = [];
     for (const name of [...topLets.keys()].sort()) {
       const v = reader.names.get(name);
       const degree = v === undefined ? undefined : reader.degrees.get(v);
-      (degree === undefined ? unread : degree === 0 ? stays : scaled).push(name);
+      if (topLets.get(name)) scaled.push(name);
+      else if (degree === undefined) unread.push(name);
+      else if (degree === 0) stays.push(name);
+      else follows.push(name);
     }
     return {
       ok: true,
@@ -1695,7 +1731,7 @@ export function scaleSource(source: string, scale: string): TransformDraft | Tra
         rounded,
         grid_mm: plan.grid > 0 ? plan.grid : 0,
       },
-      lets: { scaled, fixed: stays, unread },
+      lets: { scaled, fixed: stays, unread, follows },
       changes: changes.map(({ line, col, from, to }) => ({ line, col, from, to })),
       unchecked: changes
         .filter((c) => dead.some(([from, to]) => c.start >= from && c.start < to))

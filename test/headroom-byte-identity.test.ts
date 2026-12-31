@@ -61,13 +61,13 @@ const BASELINE: [string, string][] = [
   ["06b8cc4b24d367722a51528b193c1fead76f41394cb83c73bff766900748269c", "examples/gallery-l.arch"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 22949af1)
 
   // RM9.667: round deducted stamps once (was 1173c14c).
-  ["26711f130c961642a38c71e15187854bad561f9f4ea08f22c262d9b84b8b79f8", "examples/garden-house.arch"], // RM9.299: dryer, fridge redrawn (was 065a05ff). RM9.299: the bicycle redrawn (was 95168deb)
+  ["425d440b7e4860d69501a16340cb1291811401415b7b72c1c62c5db8c2cebf84", "examples/garden-house.arch"], // RM9.735: pool fence over lawn (was 26711f13). RM9.299: dryer, fridge redrawn (was 065a05ff). RM9.299: the bicycle redrawn (was 95168deb)
 
   // RM9.299: fridge redrawn (was e31bd732)
   ["39a09c0d56f1bbc0a9b90f661a04f90352bc339ccbe5b278e1455e50c48dfa75", "examples/garden-loft.arch"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 059c664d). RM9.438: example source edited (was 14b30258)
 
   // RM9.630: parallel jambs on curved doorways (was 5a455658).
-  ["41d5546cec434c4706b75742338b60b235dc68ad2467068a34b6bb0702b5c946", "examples/hexagon-pavilion.arch"], // RM9.609: hexagon-pavilion's east and west partitions run into the drum (was 9d45efcd). RM9.510: a free wall end stops on its last point (was 07ab7d29). RM9.367: remove duplicate φ6000 (was 9c421fb0)
+  ["cd0be840f9767425e07556164e766239728645aff60b4e30ddc7a8e040eff985", "examples/hexagon-pavilion.arch"], // RM9.789: `clearances` measures a curved door at the door, or says it cannot (was 41d5546c). RM9.609: hexagon-pavilion's east and west partitions run into the drum (was 9d45efcd). RM9.510: a free wall end stops on its last point (was 07ab7d29). RM9.367: remove duplicate φ6000 (was 9c421fb0)
 
   // RM9.299: dishwasher, dryer, fridge redrawn (was 11d02fc0)
   ["c55b0d974c29dedcc141ff3882f9d0f2e361b2cd0991a7a5a400bf1f6b187e77", "examples/hillside-villa.arch"],
@@ -83,7 +83,7 @@ const BASELINE: [string, string][] = [
 
   // RM9.299: fridge redrawn (was 90d1377d)
   // RM9.630: parallel jambs on curved doorways (was 98bf2104).
-  ["98bb83e7370e52034a04bf43e81f01620cdbc8b0a55bf51772fe1165a6d7503c", "examples/library.arch"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 515142ca). RM9.367: remove duplicate R8000 and φ16000 (was 220417b4)
+  ["f6bdb0ac9f170bdec7b5b3052d3b2d141b18b9b0e8ab2e51e59dc322111552c6", "examples/library.arch"], // RM9.789: `clearances` measures a curved door at the door, or says it cannot (was 98bb83e7). RM9.621: the wall-thickness figures leave the floor for one line of words (was 515142ca). RM9.367: remove duplicate R8000 and φ16000 (was 220417b4)
 
   ["bc93190442809c514d8c72a462f8da88e5c25353cb4f6b9ef02ad1d83d23048f", "examples/materials.arch"], // RM9.424: the corner of two walls is mitred (was c2398a6f); RM9.460: bbox_outer follows the drawn corner; owner agreed 2026-12-25 (was 90ec665d)
 
@@ -159,7 +159,8 @@ const BASELINE: [string, string][] = [
 
   ["ca33ce7e59d584233983c63a44ccb4b26d0b1254a767c0cf51d08b0859025073", "inline:refused-collar"], // RM9.464 (was ded4bab0): only the refusal's sentence moved, "must lie above `ceiling`" to "must lie no lower than `ceiling`"; swapping it back gives ded4bab0
 
-  ["394f29eaa0da069799c5d794e06791023cc9a5303fc7f7dc219be7b373512bd2", "inline:slope-as-names"],
+  // RM9.718 (was 394f29ea). W_HABITABLE_NO_WINDOW hint only.
+  ["dd99f02af27e34858183b2ce0f138d2154782e7ae81215b20a92e6ff971b94c3", "inline:slope-as-names"],
 
   ["60317dad26be4a8ba124ca4be0259574625f2bffc61b173ebd2b71b5d4b54194", "inline:slope-reassigned-after-roof"],
 
@@ -173,7 +174,8 @@ const BASELINE: [string, string][] = [
 
   ["1401e3c0535298b1f9de9dc73ac616b3cb44bb9e6ced488bcd19a450cc97484f", "inline:placed-gable-turned"],
 
-  ["5132b815de854d02e960ea2fb43dc7a72b2b0bfec6a3cc0c40dfd3f95b983007", "inline:collar-edge-snap"],
+  // RM9.718 (was 5132b815). W_HABITABLE_NO_WINDOW hint only.
+  ["aa97adb67fbc7a3d0c73d156f9c19faef6fb65c58c77a32988d006f93d427fc0", "inline:collar-edge-snap"],
 
   ["a59352f5d0e9f71960c0cc0ca42b906d55c94fdced588d04343961f1efb5a6ef", "inline:attic-before"],
 

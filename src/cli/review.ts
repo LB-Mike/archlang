@@ -11,6 +11,9 @@
  * `preview`. It lives in the CLI layer and is pure apart from that (no I/O, no time, no
  * randomness), so the same source always yields the same SVG bytes.
  *
+ * The playground loads this sheet for Checks. Its 3D inspector reads measurements from
+ * `src/inspect-path.ts` independently of this entry's lint pass.
+ *
  * One mark per diagnostic, never merged: two warnings from one statement (a `for` body, a
  * component placed twice) are two marks. When several elements share the span, the mark is laid at the
  * one recorded as the diagnostic was raised, else the one its instance or a quoted id tells
@@ -23,6 +26,7 @@ import { resolvePlan } from "../resolve-full.js";
 import { compile, describe, describeLevel, diagnosticToJson } from "../index.js";
 import { lintAfterCompile } from "../lint.js";
 import type { Diagnostic, DiagnosticJson, Scene, SceneNode, World } from "../index.js";
+import { hasClosingSegment } from "../geometry.js";
 import { arcExtremes, arcPieces } from "../geometry/arc.js";
 import { edgeConnector } from "../analyze/door-pair-spans.js";
 import { roomLabelAnchor } from "../elements/room.js";
@@ -242,7 +246,7 @@ function ringOf(e: ResolvedElement, drawn: ReadonlyMap<string, Point[]>, padMm: 
       t: "outline",
       pts: w.points,
       arcs: w.arcs,
-      closed: w.closed,
+      closed: hasClosingSegment(w),
       widthMm: w.thickness + 2 * padMm,
       ext: grow(ext, w.thickness / 2 + padMm),
     };
@@ -427,17 +431,30 @@ export function reviewSheetAndWarnings(
   const resolved = resolvePlan(source, world ? { world } : {});
   const ir = pageIndex >= 0 ? resolved.levels[pageIndex]!.ir : resolved.ir!;
   const elements = ir.elements;
-  const rooms = elements.filter((e): e is RRoom => e.kind === "room");
+  // As for dimension bands, rank files by first expansion. Comparing placements across
+  // files but offsets within them can cycle when a component is placed more than once.
+  const files = new Map<string | undefined, number>();
+  const fileRank = (file: string | undefined) => {
+    const rank = files.get(file) ?? files.size;
+    files.set(file, rank);
+    return rank;
+  };
+  const rooms: RRoom[] = [];
+  for (const e of elements) {
+    fileRank(e._file);
+    if (e.kind === "room") rooms.push(e);
+  }
 
-  // The warnings: compile's and the default ruleset's, this storey's, ONE MARK EACH, in
-  // source order of the span (none last), then code, then the order they were raised in.
+  // One mark per warning. Files with no element on this storey follow in first warning
+  // order. Keep written order within each file, then code and emission order. Spanless marks go last.
   const onStorey = (d: Diagnostic): boolean => level === undefined || d.level === undefined || d.level === level;
   const raw: Array<{ d: Diagnostic; channel: ReviewMark["channel"] }> = [];
   for (const d of plain.diagnostics) if (d.severity === "warning" && onStorey(d)) raw.push({ d, channel: "compile" });
   for (const d of lintAfterCompile(source, { world, includeExpectationReason: true }))
     if (d.severity === "warning" && onStorey(d)) raw.push({ d, channel: "lint" });
-  const order = raw.map((x, i) => ({ ...x, i }));
+  const order = raw.map((x, i) => ({ ...x, i, rank: x.d.span ? fileRank(x.d.file) : Number.MAX_SAFE_INTEGER }));
   order.sort((a, b) => {
+    if (a.rank !== b.rank) return a.rank - b.rank;
     const sa = a.d.span?.start ?? Number.MAX_SAFE_INTEGER;
     const sb = b.d.span?.start ?? Number.MAX_SAFE_INTEGER;
     if (sa !== sb) return sa - sb;
@@ -504,9 +521,12 @@ export function reviewSheetAndWarnings(
       }
       // Two long names alike as far as they are quoted are told apart by place, in words: the other room
       // is then the one the warning's note points at.
-      const near = d.relatedSpans?.[0]?.span;
+      const near = d.relatedSpans?.[0];
       if (!m && near && "element" in a && isCut(a.element as RRoom)) {
-        const noted = rooms.filter((r) => r.span?.start === near.start && r.span.end === near.end && r.id !== held);
+        const noted = rooms.filter(
+          (r) =>
+            r._file === near.file && r.span?.start === near.span.start && r.span.end === near.span.end && r.id !== held,
+        );
         if (noted.length === 1) ringFor(noted[0]!, mark);
       }
       if (mark.ringed.length > 1) delete mark.unringed;

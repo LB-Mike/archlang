@@ -14,6 +14,7 @@
  * drawing and the pipeline's `lineWeight` check.
  */
 
+import { midpointOf, pointAt, translated } from "./algebra/coordinates.js";
 import { yieldedWalls } from "./ir/side-tables.js";
 import type { CompileOptions } from "./types.js";
 import type { CompileWork } from "./compile-work.js";
@@ -26,7 +27,6 @@ import {
   type RDim,
   type RDoor,
   type RFurniture,
-  type RVoid,
 } from "./ir.js";
 import type { RenderCtx, Registry, Runtime } from "./registry.js";
 import { BUILTIN_RUNTIME } from "./registry.js";
@@ -42,9 +42,10 @@ import {
 import type { Bounds, Vec, WallSegment } from "./geometry.js";
 import { add, mul, normal, segmentsOfWall, sub, tangentDoorLeaves, unit } from "./geometry.js";
 import type { Point } from "./ast.js";
-import { labelField } from "./elements/drawing-facets.js";
-import { boardsFieldsUsed, boardsLegendFields, floorMaterialsUsed, hatchedWalls, hatchesUsed } from "./hatches.js";
+import type { SCENE_RENDERERS } from "./sheet-table-nodes.js";
+import { boardsFieldsUsed, floorMaterialsUsed, hatchedWalls, hatchesUsed } from "./hatches.js";
 import { attachSceneWalls, lowerWallSet } from "./wall-lowering.js";
+import { arcExtremes } from "./geometry/arc.js";
 import { type KeptJoin, keepFor } from "./geometry/joinery-keep.js";
 import { coreBandNodes } from "./elements/wall-core-band.js";
 import { soilBandNodes } from "./elements/wall-soil-band.js";
@@ -52,6 +53,7 @@ import { openBoundaryIds } from "./opening-junctions.js";
 import type { FacadeOpening, Side, SideGeom } from "./facade.js";
 import {
   SIDES,
+  TICK_TOL,
   cleanTicks,
   facadeAt,
   facadeOpenings,
@@ -77,7 +79,7 @@ import { PROPERTY_LAYER, siteBoundaryNodes } from "./site-boundary.js";
 import { drawnLotLine } from "./lot-line.js";
 import { groundMaterialsUsed, outdoorLabelAnchor, outdoorRing } from "./elements/outdoor.js";
 import { roomLabelAnchor } from "./elements/room.js";
-import { isUnderlay } from "./fixtures-catalog.js";
+import { isUnderlay } from "./elements/fixtures-glyphs.js";
 import { isVertical } from "./vertical.js";
 import { clippedArea, rectRing } from "./geometry/polygon.js";
 import { roomAreaMm2, roomCorners, roomRing } from "./geometry/room-ring.js";
@@ -111,20 +113,14 @@ import {
 } from "./label-placement.js";
 import { GridIndex } from "./geometry/grid-index.js";
 import type { BBox } from "./geometry/rect.js";
-import {
-  drawnLegend,
-  legendEntries,
-  measureRoomAreas,
-  outdoorSchedule,
-  roomScheduleFromAreas,
-  sheetTableNodes,
-} from "./sheet-tables.js";
-import { openingRows, openingTagNodes } from "./opening-schedule.js";
+import { measureRoomAreas, outdoorSchedule, roomScheduleFromAreas } from "./sheet-tables.js";
+import { floorBoxes, floorSidesAt } from "./opening-schedule.js";
 import type { StoreyArrivals } from "./analyze/building-arrivals.js";
 import type { CirculationWalks } from "./overlays/circulation.js";
 import type { Captions } from "./describe/caption.js";
 import type { RoomBox } from "./analyze.js";
 import { pointInRoomBox, roomBox } from "./analyze.js";
+import { onFace } from "./analyze/connectors.js";
 import { type StampContext, stampNeedsBasis } from "./room-stamp.js";
 import { storeyStampAreas } from "./analyze/stamp-areas.js";
 import { withNetAreaBudget } from "./analyze/net-area-memo.js";
@@ -132,7 +128,7 @@ import { DEFAULT_THEME, THEMES, mergeTheme, sanitizeTheme, derivePoche } from ".
 import type { Theme } from "./theme.js";
 
 /** Deterministic mm formatter for computed label text (round 2dp, strip zeros, no -0). */
-import { fmt2 as fmtMm, roundArea } from "./num-format.js";
+import { fmtMm, roundArea } from "./num-format.js";
 import { PLAIN_SHEET_TEXT, sheetText } from "./sheet-text.js";
 import { maxOf, pushAll, spliceAll } from "./many.js";
 
@@ -317,13 +313,13 @@ export function autoDimCount(ir: ResolvedPlan): number {
 }
 
 /** A point on a side's chain baseline, at along-axis coordinate `v`. */
-const sidePt = (s: SideGeom, v: number): Point => (s.axis === "h" ? { x: v, y: s.outer } : { x: s.outer, y: v });
+const sidePt = (s: SideGeom, v: number): Point => (s.axis === "h" ? pointAt(v, s.outer) : pointAt(s.outer, v));
 
 /** Where the extension (witness) line for a tick at `v` STARTS: on the facade itself,
  *  not on the chain's straight baseline (which is where {@link sidePt} measures). */
 const witnessPt = (s: SideGeom, v: number): Point => {
   const cross = facadeAt(s.profile, s.out, v) ?? s.outer;
-  return s.axis === "h" ? { x: v, y: cross } : { x: cross, y: v };
+  return s.axis === "h" ? pointAt(v, cross) : pointAt(cross, v);
 };
 
 /** Chain slots, in multiples of `dimFont` outward from the wall face. Fixed per
@@ -409,6 +405,39 @@ function emitChain(side: SideGeom, ticks: readonly number[], offset: number, dim
 }
 
 /**
+ * With no straight walls, check whether each end of an overall span reaches
+ * the curved wall band. A straight room edge reaching the end takes priority,
+ * even at the tip of a half-annulus.
+ * An unrelated arc outside the measured span supplies neither end.
+ */
+function arcBoundsSpan(g: SideGeom, across: SideGeom, rooms: readonly RRoom[]): boolean {
+  if (!rooms.length) return true;
+  const along = g.axis === "h" ? "x" : "y";
+  const cross = along === "x" ? "y" : "x";
+  const onArc = (at: number) => {
+    // Reconstructing the far end as origin + size can round a translated corner.
+    const atEnd = (v: number) => Math.abs(v - at) <= 1e-9;
+    for (const r of rooms) {
+      if (r.circle) continue;
+      if (r.edges) {
+        if (
+          r.edges.some(
+            (e) => e.t === "line" && (atEnd(e.a[along]) || atEnd(e.b[along])) && (e.a.x !== e.b.x || e.a.y !== e.b.y),
+          )
+        )
+          return false;
+      } else if (atEnd(r.at[along]) || atEnd(r.at[along] + (along === "x" ? r.size.w : r.size.h))) return false;
+    }
+    return g.profile.curves.some(({ arc, half }) =>
+      arcExtremes(arc).some(
+        (p) => Math.abs(p[along] - at) <= half + TICK_TOL && p[cross] >= across.lo && p[cross] <= across.hi,
+      ),
+    );
+  };
+  return onArc(g.lo) || onArc(g.hi);
+}
+
+/**
  * `dims auto` — GB/T 50104 exterior dimensioning: up to three parallel chains per
  * facade, ALL outside the building and all measured from the outer wall faces,
  * stepping outward from the wall.
@@ -451,9 +480,13 @@ function synthGbChains(ir: ResolvedPlan, sizes: RenderSizes, dims: RDim[]): Set<
   const mode = ir.autoDims;
   const wantOpenings = mode === "all";
   const wantAxis = mode === "rooms" || mode === "rooms clear" || mode === "all";
-  const wantOverall = mode === "overall" || mode === "all";
 
   const geoms = sideGeoms(ir, ext);
+  // A straight run can appear in just one profile. Mixed outlines keep their chains.
+  const h = geoms.bottom.profile;
+  const v = geoms.left.profile;
+  const arcsOnly = h.curves.length > 0 && h.segs.length === 0 && v.segs.length === 0;
+  const wantOverall = mode === "overall" || mode === "all";
   const onSide = openingsBySide(facadeOpenings(ir), geoms);
   const rooms = ir.elements.filter((el): el is RRoom => el.kind === "room");
 
@@ -479,16 +512,15 @@ function synthGbChains(ir: ResolvedPlan, sizes: RenderSizes, dims: RDim[]): Set<
         declared.length > 0
           ? declared
           : rooms.flatMap((r) =>
-              // A room contributes every vertex coordinate on this axis — the
-              // room boundaries it actually has. `cleanTicks` dedupes and clips, so the
-              // interior ones simply fall out; only those on the facade survive.
-              // An arc-edged ring (card ARC2) contributes its authored vertices only: a point of
-              // its tessellation is no room boundary.
-              (r.edges ? roomCorners(r) : roomRing(r)).map((p) => (g.axis === "h" ? p.x : p.y)),
+              // Only authored corners are partition ticks. A circle has none, and
+              // samples along a curved edge only describe the shape for drawing.
+              roomCorners(r).map((p) => (g.axis === "h" ? p.x : p.y)),
             );
       emitChain(g, cleanTicks(ticks, g.lo, g.hi), slotAt(1), sizes.dimFont, dims);
     }
-    if (wantOverall) emitChain(g, [g.lo, g.hi], slotAt(2), sizes.dimFont, dims);
+    if (wantOverall && !(arcsOnly && arcBoundsSpan(g, g.axis === "h" ? geoms.left : geoms.bottom, rooms))) {
+      emitChain(g, [g.lo, g.hi], slotAt(2), sizes.dimFont, dims);
+    }
     if (dims.length > before) sides.add(side);
   }
   return sides;
@@ -569,46 +601,33 @@ function synthWallChains(
  * **Otherwise the side that has floor under it**: a partition between two rooms, or a skin
  * whose outside a chain holds. The side is derived from the SHAPE, not from a bounding box
  * or a winding order (a plan is free to wind its shell either way, and a partition's `n` is
- * whatever its two written points imply). Probe one wall thickness clear of each face at
- * three fixed stations along the segment and count the rooms found: more floor wins, a tie
- * keeps the historical order. Closed form — three samples, no search — and it reads the
- * room's own ring through {@link pointInRoomBox}, never the wall boolean union.
+ * whatever its two written points imply). At each quarter station, count floor
+ * one thickness past each face or, on thick walls, also 1 mm past it.
+ * More floor wins, a tie keeps
+ * the historical order.
  *
  * Returns `true` when the number belongs on the `+n` side.
  */
-function thicknessSide(
-  a: Point,
-  b: Point,
-  n: Vec,
-  t: number,
-  rooms: readonly RoomBox[],
-  chained: ReadonlySet<Side>,
-): boolean {
+function thicknessSide(run: ThicknessRun, rooms: readonly RoomBox[], chained: ReadonlySet<Side>): boolean {
   if (rooms.length === 0) return false;
-  const { plus, minus } = floorBeside(a, b, n, t, rooms);
+  const { a, b, n } = run;
+  let plus = 0;
+  let minus = 0;
+  for (const f of [0.25, 0.5, 0.75]) {
+    const p = translated(a, sub(b, a), f);
+    const floor = floorBeside(run, p, rooms);
+    if (floor.plus) plus++;
+    if (floor.minus) minus++;
+  }
   const out = plus === 0 && minus > 0 ? n : minus === 0 && plus > 0 ? mul(n, -1) : null;
   const facing = out && sideOfNormal(out);
   if (facing && !chained.has(facing)) return out === n;
   return plus > minus;
 }
 
-/** {@link thicknessSide}'s probe: at how many of three stations each side of the run has floor. */
-function floorBeside(
-  a: Point,
-  b: Point,
-  n: Vec,
-  t: number,
-  rooms: readonly RoomBox[],
-): { plus: number; minus: number } {
-  const reach = mul(n, t * 1.5); // half the wall, then one whole thickness clear of the face
-  let plus = 0;
-  let minus = 0;
-  for (const f of [0.25, 0.5, 0.75]) {
-    const p = { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
-    if (rooms.some((r) => pointInRoomBox(add(p, reach), r))) plus++;
-    if (rooms.some((r) => pointInRoomBox(sub(p, reach), r))) minus++;
-  }
-  return { plus, minus };
+// Moving a figure to another station must use the same floor test.
+function floorBeside(run: ThicknessRun, at: Point, rooms: readonly RoomBox[]) {
+  return floorSidesAt(run.seg, at, rooms, run.t * 1.5);
 }
 
 /** An axis-aligned wall segment reduced to its drawn BAND: the rectangle the poché fills. */
@@ -714,7 +733,7 @@ function stationRuns(
   const lo = horiz ? Math.min(rep.a.x, rep.b.x) : Math.min(rep.a.y, rep.b.y);
   const hi = horiz ? Math.max(rep.a.x, rep.b.x) : Math.max(rep.a.y, rep.b.y);
   const c = horiz ? rep.a.y : rep.a.x;
-  const mid = { x: (rep.a.x + rep.b.x) / 2, y: (rep.a.y + rep.b.y) / 2 };
+  const mid = midpointOf(rep.a, rep.b);
 
   /** Take the run from `aLo` to `aHi`, widened by `pad` and clipped to the segment. */
   const block = (taken: { lo: number; hi: number }[], aLo: number, aHi: number): void => {
@@ -773,7 +792,7 @@ function stationRuns(
     if (Object.values(box).every(Number.isFinite)) stand(box);
   }
 
-  const at = (v: number): Point => (horiz ? { x: v, y: c } : { x: c, y: v });
+  const at = (v: number): Point => (horiz ? pointAt(v, c) : pointAt(c, v));
   return { lo, hi, mid, blocked, extra, stand, at };
 }
 
@@ -830,28 +849,8 @@ function synthWallDims(
   chained: ReadonlySet<Side>,
   stated: ReadonlySet<number>,
 ): void {
-  const repByThickness = new Map<number, ThicknessRun>();
-  for (const w of dimensionedWalls(ir)) {
-    for (const s of segmentsOfWall(w)) {
-      if (s.arc) continue; // a curve's thickness call-out would sit on its chord, not on it
-      const d = sub(s.b, s.a);
-      if (d.x !== 0 && d.y !== 0) continue; // orthogonal segments only
-      const len = Math.hypot(d.x, d.y);
-      if (len <= 0) continue;
-      const prev = repByThickness.get(s.thickness);
-      if (prev && prev.len >= len) continue;
-      const dir = unit(d);
-      repByThickness.set(s.thickness, {
-        a: s.a,
-        b: s.b,
-        n: normal(dir),
-        t: s.thickness,
-        len,
-        seg: s,
-      });
-    }
-  }
-  const rooms = ir.elements.filter((el): el is RRoom => el.kind === "room").map(roomBox);
+  const repByThickness = thicknessRuns(ir);
+  const rooms = floorBoxes(ir.elements, false);
   const openings = repByThickness.size > 0 ? facadeOpenings(ir) : [];
   const { mm } = sheetText(ir.sheetText?.entries);
   for (const t of [...repByThickness.keys()].sort((a, c) => a - c)) {
@@ -867,7 +866,7 @@ function synthWallDims(
     // direction); the SIDE the number is written on is `calloutFrom`, so a flip moves the
     // text and nothing else. It is decided first because the station avoids what stands on
     // that side.
-    const onPlusSide = thicknessSide(rep.a, rep.b, rep.n, rep.t, rooms, chained);
+    const onPlusSide = thicknessSide(rep, rooms, chained);
     const at = thicknessStation(
       rep,
       ir,
@@ -886,7 +885,7 @@ function synthWallDims(
 function figureAt(r: { n: Point; t: number }, at: Point, plus: boolean, text: string): RDim {
   const half = mul(r.n, r.t / 2);
   return {
-    ...mkDim(add(at, half), add(at, mul(half, -1)), 0, text),
+    ...mkDim(add(at, half), translated(at, half, -1), 0, text),
     ...(plus ? { calloutFrom: true } : {}),
   };
 }
@@ -942,7 +941,7 @@ function thicknessBand(
       const w = maxOf(rows.map(wide));
       const prim: Extract<ScenePrim, { t: "text" }> = {
         t: "text",
-        at: { x: x + w / 2, y: y + ((rows.length - 1) * pitch) / 2 },
+        at: pointAt(x + w / 2, y + ((rows.length - 1) * pitch) / 2),
         value: rows.join(" "),
         size: f,
         anchor: "middle", // what the label passes box every text by
@@ -1001,7 +1000,7 @@ interface Ink {
  *
  *  1. the same wall and side, the station tiers re-run with everything below as blockers
  *     ({@link thicknessStation});
- *  2. the next-longest straight run of that thickness ({@link nextLongestRun}), on the side
+ *  2. the next-longest straight run of that thickness ({@link thicknessRuns}), on the side
  *     {@link thicknessSide} picks for it;
  *  3. the other side of each, only where floor stands under the station (probed as
  *     {@link thicknessSide} probes), so never the band a chain holds outside an exterior wall.
@@ -1108,7 +1107,7 @@ function restationThickness(
       if (!spend(all.length + vertices)) break;
       inks = new GridIndex<Ink>(meanExtent(all.map((ink) => bboxOf(ink.box))));
       for (const ink of all) inks.insert(ink.box, ink);
-      rooms = ir.elements.filter((el): el is RRoom => el.kind === "room").map(roomBox);
+      rooms = floorBoxes(ir.elements, false);
       openings = facadeOpenings(ir);
       let segments = 0;
       for (const w of drawnView(ir).walls) segments += Math.max(0, w.points.length - 1) + (w.closed ? 1 : 0);
@@ -1141,9 +1140,9 @@ function restationThickness(
 
     const rep = f.fig.rep;
     if (!spend(stationCost)) break;
-    const second = nextLongestRun(ir, rep.seg);
+    const second = thicknessRuns(ir, rep.seg).get(rep.t);
     const runs = second ? [rep, second] : [rep];
-    const sides = runs.map((r) => thicknessSide(r.a, r.b, r.n, r.t, rooms, f.fig.chained));
+    const sides = runs.map((r) => thicknessSide(r, rooms, f.fig.chained));
     const tries = [
       ...runs.map((r, i) => ({ r, plus: sides[i]!, picked: true })),
       ...runs.map((r, i) => ({ r, plus: !sides[i]!, picked: false })),
@@ -1169,7 +1168,7 @@ function restationThickness(
       const station = thicknessStation(r, ir, f.fig.reach, sizes.dimFont, side, openings, registry, boxes);
       if (station === null) continue;
       // The other side only where it has floor, probed as `thicknessSide` probes it.
-      if (!picked && !rooms.some((room) => pointInRoomBox(add(station, mul(side, r.t * 1.5)), room))) continue;
+      if (!picked && !floorBeside(r, station, rooms)[plus ? "plus" : "minus"]) continue;
       const cand = figureAt(r, station, plus, f.fig.text);
       const clear = clearAt(boxOfFigure(cand));
       if (clear === null) {
@@ -1205,78 +1204,34 @@ function extentOfRing(ring: readonly Point[]): Box {
   return b;
 }
 
-/**
- * The next-longest straight, axis-aligned run of `rep`'s thickness after `rep` itself (card AL5),
- * on the same terms {@link synthWallDims} picks `rep` by: max length, then source order. `undefined`
- * when the thickness has no other such run.
- */
-function nextLongestRun(ir: ResolvedPlan, rep: WallSegment): ThicknessRun | undefined {
-  let best: ThicknessRun | undefined;
+/** Choose the longest orthogonal run per thickness, ties in source order.
+ * For a second station, repeat the same choice for that thickness alone,
+ * omitting the first run. Both stations then read floor in the same frame. */
+function thicknessRuns(ir: ResolvedPlan, except?: WallSegment): Map<number, ThicknessRun> {
+  const repByThickness = new Map<number, ThicknessRun>();
   for (const w of dimensionedWalls(ir)) {
     for (const s of segmentsOfWall(w)) {
-      if (s.arc || s.thickness !== rep.thickness) continue;
-      if (s.wallId === rep.wallId && s.index === rep.index) continue;
+      if (except && (s.thickness !== except.thickness || (s.wallId === except.wallId && s.index === except.index)))
+        continue;
+      if (s.arc) continue; // a curve's thickness call-out would sit on its chord, not on it
       const d = sub(s.b, s.a);
-      if (d.x !== 0 && d.y !== 0) continue;
+      if (d.x !== 0 && d.y !== 0) continue; // orthogonal segments only
       const len = Math.hypot(d.x, d.y);
-      if (len <= 0 || (best && best.len >= len)) continue;
-      best = { a: s.a, b: s.b, n: normal(unit(d)), t: s.thickness, len, seg: s };
+      if (len <= 0) continue;
+      const prev = repByThickness.get(s.thickness);
+      if (prev && prev.len >= len) continue;
+      const dir = unit(d);
+      repByThickness.set(s.thickness, {
+        a: s.a,
+        b: s.b,
+        n: normal(dir),
+        t: s.thickness,
+        len,
+        seg: s,
+      });
     }
   }
-  return best;
-}
-
-/** Shared empty map for the non-annotate path — no allocation on the default compile. */
-const EMPTY_LABELS: ReadonlyMap<string, string> = new Map();
-
-/** Room id → its authored label, for the rooms that have one. Annotate mode only. */
-function roomLabelIndex(ir: ResolvedPlan): ReadonlyMap<string, string> {
-  const m = new Map<string, string>();
-  for (const el of ir.elements) {
-    if (el.kind !== "room") continue;
-    const label = (el as RRoom).label;
-    if (label !== undefined && label !== "") m.set(el.id, label);
-  }
-  return m;
-}
-
-/**
- * The element's human NAME for {@link SceneNode.elementLabel} — what a consumer should
- * call this thing when it cannot show the drawing.
- *
- * The authored `label` always wins, because it is the exact string the drawing itself
- * prints. Furniture and ground surfaces fall back to their `category` / `surface`: an
- * uncatalogued `furniture hammock …` draws no text at all (iron law — a catalogued
- * fixture symbol ignores its `label`), so the catalogue word is the only name the
- * compiler knows, and it is a truer answer than none. `data-arch-label` carries it
- * **verbatim**, the snake_case of the catalogue included, because that attribute answers
- * "what does the plan call this" and the catalogue spelling IS the answer.
- *
- * `derived` records which of the two it was, and exists for exactly one reader: the
- * composed `aria-label`, which is a SENTENCE read aloud and so capitalises a catalogue
- * word ("Furniture Bed") while leaving an authored one exactly as the author cased it. A
- * consumer that wants the raw word still has `data-arch-label`.
- *
- * A door, window or cased opening is named NOTHING. The language gives them no label,
- * so this returns `undefined` and the attribute is simply absent rather than invented.
- */
-function elementLabelOf(el: ResolvedPlan["elements"][number]): { label: string; derived: boolean } | undefined {
-  const authored = (el as { label?: unknown }).label;
-  if (typeof authored === "string" && authored !== "") return { label: authored, derived: false };
-  // Which field names an unlabelled element is a per-kind row of `KIND_FACETS.label`.
-  const field = labelField(el.kind);
-  switch (field) {
-    case "category":
-      return { label: (el as RFurniture).category, derived: true };
-    case "surface":
-      return { label: (el as ROutdoor).surface, derived: true };
-    case null:
-      return undefined;
-    default: {
-      const unhandled: never = field;
-      return unhandled;
-    }
-  }
+  return repByThickness;
 }
 
 /**
@@ -1304,6 +1259,7 @@ export function drawScene(
   opts: CompileOptions,
   runtime: Runtime,
   work: CompileWork | undefined,
+  { sheetTableNodes, openingRows, openingTagNodes, sceneLegend, annotateScene }: typeof SCENE_RENDERERS,
   /** How this storey is reached, for the circulation overlay alone (`compile()` reads it off the
    *  whole building when that overlay is asked for; M.4). Nothing else reads it. */
   arrivals: StoreyArrivals | undefined = undefined,
@@ -1376,13 +1332,11 @@ export function drawScene(
   // so the floor runs continuously through each passage and only the capped jambs are
   // drawn. `RenderCtx.openingsVoided` stays, and stays true, because the interface is
   // append-only and a hand-built `RenderCtx` must keep its safe opaque default.
-  // `floorAt` reads each room's own ring (`pointInRoomBox`), as `thicknessSide` does.
+  // A near probe can lie between the chords and the true curved floor.
   // A `void` (a stair well, a double-height space) counts too: it has no floor on THIS
   // storey, but it is inside the building, so a window onto one does not look outside.
-  const floorBoxes = ir.elements
-    .filter((el): el is RRoom | RVoid => el.kind === "room" || el.kind === "void")
-    .map(roomBox);
-  const floorAt = (p: Point): boolean => floorBoxes.some((r) => pointInRoomBox(p, r));
+  const floorAreas = floorBoxes(ir.elements);
+  const floorAt = (p: Point, exact = false): boolean => floorAreas.some((r) => onFace(p, r, exact));
   const drawnRooms = ir.elements.filter((e): e is RRoom => e.kind === "room");
   // Scheduled stamps reuse the table figures. Only additional stamp work uses the building-wide total.
   const rooms = plan.elements.filter((e): e is RRoom => e.kind === "room");
@@ -1432,14 +1386,7 @@ export function drawScene(
   // The `dims auto` chains, kept apart: `drawnElements` is what the label fit reads, and a chain is
   // no element of the plan. Read only by `attachSceneParts`.
   const autoDims: ElementNodes[] = [];
-  // Annotate-only lookups, built once. `roomLabels` answers "which room is this piece of
-  // furniture in, and what is that room called" without a second scan per element;
-  // `primaried` enforces the ONE-primary-per-id law across the whole scene rather than
-  // per render group, so two groups that somehow share an id still yield one primary.
-  const roomLabels = opts.annotate ? roomLabelIndex(ir) : EMPTY_LABELS;
-  const primaried = new Set<string>();
-  /** How many unnamed rooms have been seen, so the next one can be told from them. */
-  let unnamedRooms = 0;
+  const annotate = opts.annotate ? annotateScene(ir, captions) : undefined;
   for (const item of renderOrder(ir.elements)) {
     const el = item.kind === "dim" ? curveOnSheet(item, wording) : item;
     if (el.kind === "wall") continue;
@@ -1453,43 +1400,7 @@ export function drawScene(
     // unioned across statements, so their per-node span is ambiguous → left unset.
     const rendered = def.render(el, ctxFor(el.kind));
     if (isUnderlayPiece(el)) for (const n of rendered) underlaid.add(n.prim);
-    if (opts.annotate) {
-      const span = (el as { span?: SceneNode["span"] }).span;
-      const named = elementLabelOf(el);
-      const label = named?.label;
-      // A room the plan never named gets a POSITION instead, so several of them are still
-      // told apart by ear ("Room 1", "Room 2"). Dense and in element order, which is the
-      // order the floor polygons reach the document. It is deliberately NOT written to
-      // `data-arch-label`: that attribute is what the PLAN calls the element, and the plan
-      // calls this one nothing — the ordinal is a naming device for the accessibility
-      // tree, and `aria-label` is where naming devices belong.
-      const ordinal = el.kind === "room" && label === undefined ? ++unnamedRooms : undefined;
-      // The owning room's NAME, not its id — and only for furniture, which is the one
-      // element a reader cannot place from its own name ("Bed" — which bed?).
-      const roomLabel = el.kind === "furniture" ? roomLabels.get((el as RFurniture).room ?? "") : undefined;
-      // The ONE interactive shape: the first primitive that is not TEXT. A room's floor
-      // polygon comes first in its own render, a fixture's symbol outline likewise — and
-      // a drawn name must never be the focusable node, because a label DESCRIBES a
-      // control rather than being one.
-      const primary = primaried.has(el.id) ? -1 : rendered.findIndex((n) => n.prim.t !== "text");
-      if (primary >= 0) primaried.add(el.id);
-      pushAll(
-        nodes,
-        rendered.map((n, i) => ({
-          ...n,
-          elementId: el.id,
-          elementKind: el.kind,
-          span: n.span !== undefined ? n.span : span,
-          ...(label !== undefined ? { elementLabel: label } : {}),
-          ...(named?.derived ? { elementLabelDerived: true as const } : {}),
-          ...(ordinal !== undefined ? { elementOrdinal: ordinal } : {}),
-          ...(roomLabel !== undefined ? { elementRoomLabel: roomLabel } : {}),
-          ...(i === primary ? { elementPrimary: true as const } : {}),
-        })),
-      );
-    } else {
-      pushAll(nodes, rendered);
-    }
+    pushAll(nodes, annotate ? annotate(el, rendered) : rendered);
     const cover = nodes[groupStart];
     if ((el.kind === "door" || el.kind === "opening") && el.jambs === "parallel" && cover?.prim.t === "path")
       curvedCovers.set(el.id, cover);
@@ -1614,34 +1525,18 @@ export function drawScene(
   // content box a plan without `paper` gets; absent, every expression below is what it was.
   const furnished = opts.drawingOnly !== true;
   const areaNote = furnished && stampNeedsNote;
-  // The `demolished` and `new` swatches are walls as drawn: in a `style wall { stroke }` pen, in
-  // that pen (`ctxFor("wall")`). With no such style no entry carries a pen, so its bytes are unchanged.
-  const wallPen = styledByKind.get("wall")?.wallStroke;
-  // A plain `legend` lists what the drawing needs explained and no fixture symbol; `legend all`
-  // lists the fixtures too (SR7.34). `drawnLegend` drops a plain legend with nothing to list.
-  const legendAll = ir.legendAll === true;
   const legendData =
     furnished && ir.legend
-      ? drawnLegend(
-          legendEntries(
-            hatches,
-            ir.elements.filter((e): e is RFurniture => e.kind === "furniture"),
-            demolished.length > 0,
-            ir.elements,
-            wording,
-            fresh,
-            legendAll,
-            boardsLegendFields(drawnRooms),
-            coreBands.length > 0,
-            ir._zoneFills?.rows,
-          ).map((e) =>
-            (e.kind === "demolished" || e.kind === "new" || e.kind === "load_bearing") &&
-            wallPen !== undefined &&
-            wallPen !== theme.wallStroke
-              ? { ...e, pen: wallPen }
-              : e,
-          ),
-          legendAll,
+      ? sceneLegend(
+          ir,
+          hatches,
+          drawnRooms,
+          wording,
+          demolished.length > 0,
+          fresh,
+          coreBands.length > 0,
+          theme,
+          wallTheme?.wallStroke,
         )
       : null;
 
@@ -1779,7 +1674,7 @@ export function drawScene(
         sizes,
         nodes,
         (e) => yieldedWalls(runtime.registry.byKind.get(e.kind), e),
-        pinnedLabelNodes(nodes, labelGroups),
+        labelGroups,
         ir.openingScheduleSizes ? wording : undefined,
         ir.sheet && ir.openingScheduleSizes ? (openingTagsOf(plan) ?? { bounds: b }) : undefined,
       ),
@@ -2048,14 +1943,4 @@ function attachSceneParts(
       return parts;
     },
   });
-}
-
-/** The text nodes of every room label pinned with `label "…" at (x,y)` — the names the label pass never moves. */
-function pinnedLabelNodes(nodes: readonly SceneNode[], groups: readonly LabelGroup[]): Set<SceneNode> {
-  const out = new Set<SceneNode>();
-  for (const g of groups) {
-    if (!g.fixed) continue;
-    for (let i = g.from; i < g.to; i++) if (nodes[i]!.layer === "labels") out.add(nodes[i]!);
-  }
-  return out;
 }

@@ -17,12 +17,46 @@ this package adds the element and nothing else.
 
 Full usage (attributes, inline source, errors, styling): <https://archlang.uk/embed>.
 
+The drawing doesn't check your minimum window width. To try that check in a new folder,
+create a local `package.json` first so npm installs the core here even if a parent folder
+has its own `package.json`.
+
+```sh
+npm init -y
+npm install @chanmeng666/archlang
+```
+
+Follow **Check a window** in
+`node_modules/@chanmeng666/archlang/examples/write-an-extension.md` (core 1.86.0 and earlier: in its
+`README.md`). In the example's `window.mjs`, change
+`width 1200` to `width 1400` and rerun `node window.mjs`. Both minimums now pass.
+
 **The default build depends on the core at run time.** `dist/arch-plan.js` and the site's
 `/arch-plan.js` import `@chanmeng666/archlang` on the first render: through your bundler, or from
 the pinned jsDelivr `+esm` URL. When that import fails (jsDelivr unreachable, a CSP without
 `cdn.jsdelivr.net`, a version not yet on npm), every element shows
 `arch-plan: could not load the ArchLang compiler (…)`. The standalone build has no such
 dependency.
+
+The optional `credit` link uses the surrounding text colour on a transparent background.
+Choose a text colour with enough contrast against the page, or style `arch-plan::part(credit)`.
+
+## Inline source
+
+Without `src`, the element reads its text as the plan. For a readable fallback when
+JavaScript is off or the element module fails to load, put the source in a `<pre>`.
+Write `&` as `&amp;` and `<` as `&lt;` in the HTML. The browser decodes them before
+the element reads the plan.
+
+```html
+<arch-plan><pre>plan "A &amp; &lt;B>" {
+  room id=r at (0,0) size 3000x2000
+}</pre></arch-plan>
+```
+
+A child script with `type="text/plain"` also works as input and keeps `<` and `&` literal.
+The browser hides its contents, so it provides no visible fallback. An empty element
+with only a `src` attribute also stays blank without the module.
 
 ## Builds
 

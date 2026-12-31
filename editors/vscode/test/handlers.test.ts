@@ -152,8 +152,8 @@ describe("formatting", () => {
         "",
         "  # middle",
         "  column at (800, 800) size 200x200",
-        "  # last",
         "}",
+        "# last",
         "",
       ].join(eol),
     );
@@ -195,7 +195,7 @@ describe("formatting", () => {
     const edits = h.formatting(text);
     expect(edits).toHaveLength(1);
     const formatted = edits[0]!.newText;
-    expect(formatted).toContain("north up\r\ngrid 50\r\n  rotate(90)");
+    expect(formatted).toContain("north up\r\n  grid 50\r\n  rotate(90)");
     expect(formatted.replaceAll("\r\n", "")).not.toMatch(/[\r\n]/);
     expect(h.formatting(formatted)).toEqual([]);
     const svg = archlang.compile(text).svg;
@@ -225,6 +225,14 @@ describe("formatting", () => {
 // ---------------------------------------------------------------------- hover
 
 describe("hover", () => {
+  it("returns the UTF-16 range of the measured jamb past a non-ASCII title", () => {
+    const text = 'plan "北🏠" { window on w at 600 from face end to jamb width 1200 }';
+    const start = text.indexOf("jamb");
+    const hov = h.hover(text, atText(text, "jamb"))!;
+    expect(hov.contents).toMatchObject({ value: expect.stringContaining("near jamb") });
+    expect(hov.range).toEqual({ start: { line: 0, character: start }, end: { line: 0, character: start + 4 } });
+  });
+
   it("returns markdown contents and the range of the token under the cursor", () => {
     const hov = h.hover(SRC, atText(SRC, "room id=main"));
     expect(hov).not.toBeNull();
@@ -331,6 +339,18 @@ describe("rename", () => {
   it("returns null (no edit) when the cursor is not on a renameable symbol", () => {
     expect(h.rename(SRC, uri, pos(SRC, 0), "X")).toBeNull(); // the `plan` keyword
     expect(h.rename(SRC, uri, pos(SRC, 0), "if")).toBeNull();
+  });
+
+  it("explains why an unfinished component call blocks a shared rename", () => {
+    const text = `plan "P" {
+  component c() { room at (0,0) size n x 3000 }
+  level 1 { let n=4000 c() }
+  level 2 { let n=5000 c( }
+}`;
+    for (const offset of [text.indexOf("n=4000"), text.indexOf("n=5000")])
+      expect(() => h.rename(text, uri, pos(text, offset), "v")).toThrow(
+        'Not renamed: an incomplete component call may also read "n".',
+      );
   });
 
   it.each(["if", "my width"])("a new name that cannot be one (%j) is refused with the reason (RM9.560)", (name) => {
@@ -501,6 +521,38 @@ describe("completion", () => {
     },
   );
 
+  it.each(["furniture bed against", "door on"])("preserves the edge after a comment following %s", (lead) => {
+    for (const eol of ["\n", "\r\n", "\r"]) {
+      const text = [
+        'plan "P" {',
+        "room id=a at (0,0) size 3000x3000",
+        "wall id=n exterior thickness 200 { (0,0) (3000,0) }",
+        lead + " # west side",
+        "  # another comment",
+        "  a.top" + (lead === "door on" ? " at center width 800" : ""),
+        "}",
+      ].join(eol);
+      const doc = TextDocument.create("file:///edge.arch", "arch", 1, text);
+      for (const delta of [0, 2, 5]) expect(accept(doc, text.indexOf("a.top") + delta, "a").fixed).toBe(text);
+    }
+  });
+
+  it("distinguishes a hash in a quoted label from an edge selector written in a comment", () => {
+    const head = [
+      'plan "P" {',
+      "room id=a at (0,0) size 3000x3000",
+      'room id=b right-of a size 3000x3000 label "#1"',
+      "walls from rooms exterior 200 partition 100",
+    ].join("\n");
+    const pair = head + "\ndoor between a and # on\n  b.top at center width 900\n}";
+    const doc = TextDocument.create("file:///pair.arch", "arch", 1, pair);
+    expect(accept(doc, pair.indexOf("b.top"), "b").fixed).toBe(pair.replace("b.top", "b"));
+    const fixture =
+      head + '\nfurniture bed at (0,0) label "# bed" furniture chair against # west\n a.top size 400x400\n}';
+    const second = TextDocument.create("file:///quoted.arch", "arch", 1, fixture);
+    expect(accept(second, fixture.indexOf("a.top"), "a").fixed).toBe(fixture);
+  });
+
   it.each(["furniture chair against", "door on"])("drops a stale non-edge after %s", (lead) => {
     const tail = lead === "door on" ? "at center width 800" : "size 400x400";
     const plan = (ref: string) =>
@@ -549,6 +601,13 @@ describe("completion", () => {
     const head = ['plan "P" {', "room id=bay at (0,0) size 3000x3000"];
     const partial = [...head, "furniture chair against", "  "].join(eol);
     expect(h.completion(partial, { line: 3, character: 2 }).some((item) => item.label === "bay")).toBe(false);
+    const wrapped = partial + "bax.top size 400x400" + eol + "}";
+    const doc = TextDocument.create("file:///wrapped.arch", "arch", 1, wrapped);
+    for (const delta of [0, 3, 4, 7]) {
+      const { fixed } = accept(doc, partial.length + delta, "bay");
+      expect(fixed).toBe(wrapped.replace("bax.top", "bay.top"));
+      expect(archlang.compile(fixed).errors).toEqual([]);
+    }
     const text = [...head, "if false { furniture chair against bay.top size 400x400 }", "}"].join(eol);
     expect(() => h.rename(text, "file:///edges.arch", pos(text, text.indexOf("bay")), "alcove")).toThrow(
       '"bay" is written on line 3',

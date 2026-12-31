@@ -21,7 +21,7 @@ Every module, not only the entry, is in the sibling [`module-map.md`](module-map
 The total counts every name the checker sees as exported, including those pulled in by
 `export type * from "./ast.js"`; a count of the names written in `index.ts`' export statements is lower.
 
-Totals: 816 exports (267 values, 549 types), 485 flagged (64 values).
+Totals: 820 exports (270 values, 550 types), 484 flagged (63 values).
 
 ## `src/algebra/d4.ts`
 
@@ -197,7 +197,7 @@ Totals: 816 exports (267 values, 549 types), 485 flagged (64 values).
 | --- | --- | --- |
 | `ARC_DIRS` | value | none |
 | `AUTO_DIMS_MODES` | value | none |
-| `AXIS_ALIGNS` | value | none |
+| `AXIS_ALIGNS` | value | `playground` |
 | `ArcDirWord` | type | none |
 | `AssignNode` | type | none |
 | `AstElement` | type | none |
@@ -206,7 +206,7 @@ Totals: 816 exports (267 values, 549 types), 485 flagged (64 values).
 | `AutoDimsMode` | type | none |
 | `AxesNode` | type | none |
 | `CLEAR_ZONES` | value | none |
-| `COMPASS_DIRECTIONS` | value | `editors` |
+| `COMPASS_DIRECTIONS` | value | `editors`, `playground` |
 | `ChromeHide` | type | none |
 | `ClearZone` | type | none |
 | `ColumnNode` | type | none |
@@ -231,6 +231,7 @@ Totals: 816 exports (267 values, 549 types), 485 flagged (64 values).
 | `ForNode` | type | none |
 | `FurnitureAgainst` | type | none |
 | `FurnitureAgainstEdge` | type | none |
+| `FurnitureAllow` | type | none |
 | `FurnitureAnchor` | type | none |
 | `FurnitureClear` | type | none |
 | `FurnitureNode` | type | none |
@@ -264,14 +265,14 @@ Totals: 816 exports (267 values, 549 types), 485 flagged (64 values).
 | `PlaceNode` | type | none |
 | `PlaceRotate` | type | none |
 | `PlanNode` | type | `packages/archlang-3d`, `playground`, `test` |
-| `Point` | type | `packages/archlang-3d`, `test`, `tools` |
+| `Point` | type | `packages/archlang-3d`, `playground`, `test`, `tools` |
 | `RAIL_EDGES` | value | none |
 | `RAIL_SIDES` | value | none |
 | `REL_ALIGNS` | value | none |
 | `REL_ALIGN_CENTERS` | value | none |
 | `REL_DIRS` | value | `docs-site`, `playground`, `test` |
 | `REL_DIR_AXIS` | value | none |
-| `ROOM_EDGES` | value | `editors` |
+| `ROOM_EDGES` | value | `editors`, `playground` |
 | `ROOM_FACE_CLASSES` | value | none |
 | `ROUTE_KINDS` | value | `test` |
 | `RailEdge` | type | none |
@@ -605,6 +606,12 @@ Totals: 816 exports (267 values, 549 types), 485 flagged (64 values).
 | `PdfOptions` | type | none |
 | `toPdf` | value | `src/cli`, `test` |
 
+## `src/expr.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `spelling` | value | `packages/mcp` |
+
 ## `src/finish.ts`
 
 | Export | Kind | In-repo consumers |
@@ -635,6 +642,12 @@ Totals: 816 exports (267 values, 549 types), 485 flagged (64 values).
 | --- | --- | --- |
 | `UnfixedWarning` | type | none |
 | `explainUnfixed` | value | `packages/mcp`, `src/cli`, `test` |
+
+## `src/fix-pass.ts`
+
+| Export | Kind | In-repo consumers |
+| --- | --- | --- |
+| `fixPassRejection` | value | `packages/mcp`, `src/cli`, `test` |
 
 ## `src/fixture-orientation.ts`
 
@@ -671,13 +684,13 @@ Totals: 816 exports (267 values, 549 types), 485 flagged (64 values).
 | `DoorLike` | type | none |
 | `DoorSwing` | type | `test` |
 | `doorLeaves` | value | `packages/archlang-3d`, `test`, `tools` |
-| `doorSwing` | value | `packages/archlang-3d`, `test` |
+| `doorSwing` | value | `packages/archlang-3d`, `test`, `tools` |
 
 ## `src/geometry/arc.ts`
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `Arc` | type | `packages/archlang-3d` |
+| `Arc` | type | `packages/archlang-3d`, `playground` |
 
 ## `src/geometry/backend.ts`
 
@@ -693,7 +706,7 @@ Totals: 816 exports (267 values, 549 types), 485 flagged (64 values).
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
 | `Edge` | type | none |
-| `EdgeLoop` | type | `packages/archlang-3d` |
+| `EdgeLoop` | type | `packages/archlang-3d`, `playground` |
 
 ## `src/geometry/clipper.ts`
 
@@ -742,8 +755,8 @@ Totals: 816 exports (267 values, 549 types), 485 flagged (64 values).
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
 | `HatchSpec` | type | none |
-| `hatchKey` | value | `packages/archlang-3d`, `test` |
-| `hatchOf` | value | `packages/archlang-3d`, `test` |
+| `hatchKey` | value | `packages/archlang-3d`, `playground`, `test` |
+| `hatchOf` | value | `packages/archlang-3d`, `playground`, `test` |
 
 ## `src/id-deltas.ts`
 
@@ -805,7 +818,7 @@ Totals: 816 exports (267 values, 549 types), 485 flagged (64 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `clearCache` | value | `playground`, `test`, `tools` |
+| `clearCache` | value | `packages/mcp`, `playground`, `scripts`, `test`, `tools` |
 | `parse` | value | `docs-site`, `packages/archlang-3d`, `packages/mcp`, `playground`, `src/cli`, `test`, `tools` |
 
 ## `src/input-limit.ts`
@@ -917,6 +930,7 @@ Totals: 816 exports (267 values, 549 types), 485 flagged (64 values).
 | `LINT_CODE_LAYERS` | value | `test` |
 | `LINT_CODE_STAGES` | value | `test` |
 | `lint` | value | `dataset`, `docs-site`, `editors`, `eval`, `packages/archlang-3d`, `packages/mcp`, `packages/web-component`, `playground`, `scripts`, `src/cli`, `test`, `tools` |
+| `lintAfterCompile` | value | `dataset`, `eval`, `scripts`, `test` |
 | `lintCoverage` | value | `test` |
 | `lintWithCoverage` | value | `test`, `tools` |
 
@@ -1032,7 +1046,7 @@ Totals: 816 exports (267 values, 549 types), 485 flagged (64 values).
 | --- | --- | --- |
 | `COMPLETION_KINDS` | value | `playground` |
 | `CodeAction` | type | none |
-| `CompletionItem` | type | none |
+| `CompletionItem` | type | `playground` |
 | `CompletionKind` | type | `editors`, `playground` |
 | `HoverResult` | type | none |
 | `RefactorAction` | type | none |
@@ -1220,7 +1234,7 @@ Totals: 816 exports (267 values, 549 types), 485 flagged (64 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `RepairChange` | type | `dataset` |
+| `RepairChange` | type | `dataset`, `test` |
 | `RepairNote` | type | `dataset` |
 | `RepairResult` | type | `playground` |
 | `repair` | value | `dataset`, `docs-site`, `eval`, `packages/mcp`, `playground`, `src/cli`, `test` |
@@ -1539,7 +1553,7 @@ Totals: 816 exports (267 values, 549 types), 485 flagged (64 values).
 
 | Export | Kind | In-repo consumers |
 | --- | --- | --- |
-| `joinWallSet` | value | `packages/archlang-3d`, `test` |
+| `joinWallSet` | value | `packages/archlang-3d`, `playground`, `test` |
 
 ## `src/wall-lowering.ts`
 

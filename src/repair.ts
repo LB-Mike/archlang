@@ -69,14 +69,16 @@
  * that component's own frame, so every number is pulled back through it first ({@link ownFramesOf}).
  *
  * Pure: parse → resolve (wall/door/room geometry) → mutate a private clone of the
- * parsed AST → re-emit via the formatter. No I/O, deterministic.
+ * parsed AST → splice the edits into the source. No I/O, deterministic.
  *
  * This is the geometric corrector; `fix-apply.ts` is the separate `arch fix` path, which skips a fix
  * carrying `file`.
  */
 
 import { resolvePlan } from "./resolve-full.js";
+import { NULL_WORLD, type World } from "./world.js";
 import { isServiceCounter } from "./lint/clearance-measure.js";
+import { inApproach } from "./lint/fixture-paste.js";
 import { inReachIn, landingFor, reachInRooms, storedBehind } from "./lint/reach-in-closet.js";
 import { wallPhraseOf, wallRef } from "./wall-ref.js";
 import { CLI_NAME } from "./command-name.js";
@@ -106,7 +108,7 @@ import { backedEdgeList, wallBackedEdges } from "./fixture-backing.js";
 import { rectInRoomBox } from "./analyze/room-kind-checks.js";
 import { isAgainstWall } from "./analyze/fixture-clearance.js";
 import { computeCirculation, type CirculationModel, walkedFromShafts } from "./analyze/circulation.js";
-import { type ColumnPart, columnParts, ownAllowance, walkSolids } from "./analyze/column-parts.js";
+import { type ColumnPart, columnParts, ownAllowance, type TakeSteps, walkSolids } from "./analyze/column-parts.js";
 import { intoColumn, wholeColumns } from "./analyze/column-inside.js";
 import { arrivalAccess, entranceInputs } from "./analyze/entrance.js";
 import { verticalsOf } from "./vertical.js";
@@ -123,6 +125,8 @@ import {
   type WallSegment,
 } from "./geometry.js";
 import { sectorIntersectsRect } from "./geometry/swing-overlap.js";
+import { vecInCone } from "./geometry/swing-pair.js";
+import { costedOverlapIndex } from "./geometry/grid-index.js";
 import { pointInPolygon } from "./geometry/polygon.js";
 import { DEFAULT_RULESET, LINT_RULES, lint } from "./lint.js";
 import { type BuildingContext, buildLintContext, type LintContext } from "./lint/context.js";
@@ -158,7 +162,7 @@ import { edgesOf, sideCover } from "./geometry/slab-area.js";
 import { dot2, parallel, sub2, unit2 } from "./geometry/intersect.js";
 import { openRunsOf } from "./analyze/access-graph.js";
 import { voidPieces } from "./elements/void.js";
-import { maxOf, pushAll } from "./many.js";
+import { pushAll } from "./many.js";
 import { echoName, nameOrId } from "./element-name.js";
 
 /** Intrusion (mm) past which a piece counts as colliding with a wall — mirrors lint. */
@@ -197,7 +201,7 @@ export interface RepairChange {
    * happened, this says *where in the source* it happened.
    */
   via?: "at" | "inset" | "placement" | "rotate";
-  /** Byte span of the furniture statement in the ORIGINAL source. */
+  /** UTF-16 span of the furniture statement in the ORIGINAL source. */
   span?: Span;
   /** Human summary of every fix applied to this piece, in order. */
   reason: string;
@@ -210,15 +214,15 @@ export interface RepairChange {
 export interface RepairNote {
   id: string;
   reason: string;
-  /** Byte span of the furniture statement the note is about, when there is one. */
+  /** UTF-16 span of the furniture statement the note is about, when there is one. */
   span?: Span;
   /** The storey the note is about (multi-storey plans only) — see {@link RepairChange.level}. */
   level?: number;
 }
 
 export interface RepairResult {
-  /** The corrected `.arch` source (canonical formatting). Equal to the input when
-   *  there was nothing to fix or the plan could not be parsed. */
+  /** The corrected `.arch` source. Only the edited furniture tokens change.
+   *  The original formatting, comments and line endings are retained. */
   source: string;
   changes: RepairChange[];
   /** Problems repair declined to (fully) fix — ambiguous, conflicting, scripted,
@@ -240,11 +244,9 @@ function litNum(e: Expr | undefined): number | null {
 const numExpr = (value: number): Expr => ({ t: "num", value });
 
 /**
- * A number as the SOURCE will carry it. `formatPlan` prints every number through
- * `fmt3`, so a coordinate repair computed but never rounded is not the coordinate the
- * caller gets back: `1117.9999999999982` is written as `1118` and resolves as `1118`.
- * Reading the printer's own output back is what keeps the two one number — there is
- * deliberately no second rounding rule here to drift from `fmt3`.
+ * Round only coordinates and insets repair computes. Store that value both in
+ * the change log and in the tree used to edit the source, so
+ * `1117.9999999999982` is reported, written and resolved as `1118`.
  *
  * Pinned by `test/fuzz.test.ts`'s round-trip property and `test/repair.test.ts` →
  * "records a moved position as the printer will write it".
@@ -599,24 +601,90 @@ function computeFloatingSnap(
   return { dx: pick.dx, dy: pick.dy, tie: { edges, words } };
 }
 
-/** Move `fr` out of every door-swing quarter-disc it sits in. The swing is a 90°
- *  sector (not an AABB), so the minimal clearing distance along each axis is found by
- *  grid-stepping against the *same* predicate the lint uses (`sectorIntersectsRect`) —
- *  so repair clears exactly what `W_SWING_OBSTRUCTED` flags. The smallest clearing
- *  shift wins, preferring one that doesn't drive the piece into a wall; an exact tie is
- *  "ambiguous". Bounded: the disc has radius = door width, so a shift past it always
- *  clears. */
+/** Distance from the trailing edge to the last point of this sector in the strip
+ * swept by the piece. The extreme of the clipped disc is at the strip coordinate
+ * nearest the hinge. If outside the wedge, the extreme lies on a clipped radius. */
+function swingExit(s: DoorSwing, fr: BBox, ux: number, uy: number): number {
+  const x = fr.x - s.hinge.x;
+  const y = fr.y - s.hinge.y;
+  const lo = ux ? y : x;
+  const hi = lo + (ux ? fr.h : fr.w);
+  const trailing = ux ? ux * (x + (ux < 0 ? fr.w : 0)) : uy * (y + (uy < 0 ? fr.h : 0));
+  const a = sub2(s.farJamb, s.hinge);
+  const b = sub2(s.leafEnd, s.hinge);
+  const near = Math.max(lo, Math.min(0, hi));
+  const far = Math.sqrt(Math.max(0, s.radius * s.radius - near * near));
+  const point = ux ? { x: ux * far, y: near } : { x: near, y: uy * far };
+  if (vecInCone(point, a, b)) return far - trailing;
+  const extent = (d: Point): number => {
+    const cross = ux ? d.y : d.x;
+    const along = ux * d.x + uy * d.y;
+    if (!cross) return lo <= 0 && hi >= 0 ? Math.max(0, along) : -Infinity;
+    const start = Math.max(0, (cross > 0 ? lo : hi) / cross);
+    const end = Math.min(1, (cross > 0 ? hi : lo) / cross);
+    return start <= end ? along * (along > 0 ? end : start) : -Infinity;
+  };
+  return Math.max(extent(a), extent(b)) - trailing;
+}
+
+/** Index the leaves once per storey, in plan coordinates. Only nearby leaves
+ * need the piece's origin correction and exact sector test. The extra mm
+ * covers rounding in the two frames, as in the swing lint rule. */
+export function swingQuery(swings: DoorSwing[], take: TakeSteps): (at: BBox, view: OriginView) => DoorSwing[] | null {
+  if (!swings.length) return () => [];
+  const short = new Error("swing allowance exhausted");
+  const pay = (reads: number) => {
+    if (!take(pairReads(reads))) throw short;
+  };
+  function metered<T>(work: () => T): T | null {
+    try {
+      return work();
+    } catch (e) {
+      if (e !== short) throw e;
+      return null;
+    }
+  }
+  const clr = DEFAULT_RULESET.swingClearanceMm;
+  const near = metered(() => {
+    if (!take(swings.length)) throw short;
+    const boxes = swings.map(({ hinge: { x, y }, radius }) => {
+      const r = radius + clr + 1;
+      return { minX: x - r, minY: y - r, maxX: x + r, maxY: y + r };
+    });
+    return costedOverlapIndex(boxes, pay, { columns: true });
+  });
+  return (at: BBox, view: OriginView) =>
+    metered(() => {
+      if (!near) return null;
+      const candidates = near({ minX: at.x, minY: at.y, maxX: at.x + at.w, maxY: at.y + at.h });
+      if (!take(candidates.length)) return null;
+      const fr = view.rect(at);
+      const hit: DoorSwing[] = [];
+      for (const i of candidates) {
+        const leaf = view.swing(swings[i]!);
+        if (sectorIntersectsRect(leaf, fr, clr)) hit.push(leaf);
+      }
+      return hit;
+    });
+}
+
+/** Move clear of all obstructed leaves. Prefer a wall-free exit, then the
+ * shortest shift. Only an empty set of hits means there is nothing to do. */
 function computeSwingPush(
   fr: BBox,
-  swings: DoorSwing[],
+  hit: DoorSwing[] | null,
   walls: RWall[],
   grid: number,
-): { dx: number; dy: number } | "ambiguous" | null {
+  take: (steps: number) => boolean,
+): { dx: number; dy: number } | "ambiguous" | "unchecked" | "fine-grid" | null {
   const clr = DEFAULT_RULESET.swingClearanceMm;
-  const hit = swings.filter((s) => sectorIntersectsRect(s, fr, clr));
-  if (hit.length === 0 || grid <= 0) return null;
-  const maxR = maxOf(hit.map((s) => s.radius));
-  const bound = 2 * maxR + Math.max(fr.w, fr.h) + 4 * grid;
+  if (!hit) return "unchecked";
+  if (hit.length === 0) return null;
+  // Four directions, each with one extent and at most three contact checks per hit.
+  if (!take(4 * 4 * hit.length)) return "unchecked";
+  // A reprint must not turn a fine grid into a different one (or no grid).
+  if (grid > 0 && printed(grid) !== grid) return "fine-grid";
+  const step = grid > 0 ? grid : 1;
   let best: { shift: number; clean: boolean; dx: number; dy: number } | null = null;
   let tie = false;
   for (const [ux, uy] of [
@@ -625,7 +693,14 @@ function computeSwingPush(
     [0, 1],
     [0, -1],
   ] as const) {
-    for (let k = grid; k <= bound; k += grid) {
+    let exit = 0;
+    for (const s of hit) exit = Math.max(exit, swingExit(s, fr, ux, uy));
+    // Test the ticks adjoining contact (including a boundary rounded just
+    // above a tick). Lint counts a graze on the open leaf as an obstruction.
+    const tick = Math.floor(exit / step);
+    for (let i = 0; i <= 2; i++) {
+      const k = (tick + i) * step;
+      if (!(k > 0 && Number.isFinite(k))) continue;
       const cand: BBox = { x: fr.x + ux * k, y: fr.y + uy * k, w: fr.w, h: fr.h };
       if (hit.some((s) => sectorIntersectsRect(s, cand, clr))) continue;
       const c = { shift: k, clean: !hitsWall(cand, walls), dx: ux * k, dy: uy * k };
@@ -640,8 +715,7 @@ function computeSwingPush(
       break; // first clearing step in this direction is its minimal shift
     }
   }
-  if (!best) return null;
-  if (tie) return "ambiguous";
+  if (!best || tie) return "ambiguous";
   return { dx: best.dx, dy: best.dy };
 }
 
@@ -760,7 +834,8 @@ interface FixCtx {
   earlier: Array<{ id: string; rect: BBox }>;
   walls: RWall[];
   landings: BBox[];
-  swings: DoorSwing[];
+  swingHits: () => DoorSwing[] | null;
+  takeSwing: TakeSteps;
   grid: number;
   /** The storey's stair floor ({@link onStairZones}); absent on a storey with no stair. */
   stairs?: readonly StairZone[];
@@ -843,13 +918,18 @@ function nextFix(fr: BBox, ctx: FixCtx): NextFix {
       problem: "blocks the clear approach through a door",
     };
 
-  const swing = computeSwingPush(fr, ctx.swings, ctx.walls, ctx.grid);
+  const swing = computeSwingPush(fr, ctx.swingHits(), ctx.walls, ctx.grid, ctx.takeSwing);
+  if (swing === "fine-grid")
+    return {
+      ambiguous: "sits in a door's swing — the grid is too fine to write back exactly. Move the piece manually.",
+      problem: "sits in a door's swing on a grid too fine to write back exactly",
+    };
   if (swing === "ambiguous")
     return {
       ambiguous: "sits in a door's swing with no clear way out — move it manually",
       problem: "sits in a door's swing",
     };
-  if (swing)
+  if (swing && swing !== "unchecked")
     return { dx: swing.dx, dy: swing.dy, reason: "moved out of a door's swing", problem: "sits in a door's swing" };
 
   // Off a stair's flight or the landings it owes, as `W_FURNITURE_ON_STAIR` reads them (the
@@ -898,6 +978,12 @@ function nextFix(fr: BBox, ctx: FixCtx): NextFix {
         problem: "is not against a wall",
       };
   }
+  // An exhausted swing allowance must not prevent a stair move or wall snap.
+  if (!stairStuck && swing === "unchecked")
+    return {
+      ambiguous: "the door swing check reached its work limit — check the placement manually",
+      problem: "could not be checked against door swings within the work limit",
+    };
   return stairStuck;
 }
 
@@ -1106,7 +1192,7 @@ function collectSites(plan: PlanNode): Site[] {
 
 const spanKey = (s: Span | undefined): string => (s ? `${s.start}:${s.end}` : "");
 
-/** Key linking a furniture statement to its resolved instances. The byte span alone
+/** Key linking a furniture statement to its resolved instances. The UTF-16 span alone
  *  could collide with a node linked in from another module (whose offsets are that
  *  file's), so the category joins it. */
 const instKey = (span: Span | undefined, category: string): string => `${spanKey(span)}|${category}`;
@@ -1373,8 +1459,18 @@ function firstNewPinch(
   return null;
 }
 
-/** Pieces held where the input has them, keyed `${level}|${resolved id}` → the note. */
-type Pins = Map<string, string>;
+/** A refusal describes one proposal. Keep its kind until the final draft is known. */
+interface Refusal {
+  reason: string;
+  refused: RepairChange["kind"];
+  /** The remaining disagreement when just one part of a shared edit stands. */
+  afterTurn?: string;
+}
+type NoteReason = string | Refusal;
+const heldPosition = (reason: string): Refusal => ({ reason, refused: "moved" });
+
+/** Pieces held where a run found them, keyed `${level}|${resolved id}`. */
+type Pins = Map<string, Refusal>;
 
 /** One hard conflict: the resolved ids it involves, and how to say a move would cause it. */
 export interface HardConflict {
@@ -1622,8 +1718,8 @@ interface Homes {
 }
 
 /** Exported for its test. */
-export function homesOf(source: string): Homes {
-  const { ir, levels } = resolvePlan(source);
+export function homesOf(source: string, world = NULL_WORLD): Homes {
+  const { ir, levels } = resolvePlan(source, { world });
   const out: Homes = { pieces: new Map(), storeys: new Map() };
   const storeys: Array<{ level?: number; ir: ResolvedPlan }> =
     levels.length > 0 ? levels.map((l) => ({ level: l.level, ir: l.ir })) : ir ? [{ ir }] : [];
@@ -1843,12 +1939,12 @@ export function leftHomeOf(before: Homes, after: Homes): Map<string, string> {
  * The cap only bounds a pathological plan, and reaching it is reported rather than hidden.
  */
 const MAX_ROUNDS = 24;
-/** Full parse/resolve checks for the proposal, bare reprint and all subset trials combined. For P pinnable pieces
+/** Full parse/resolve checks for the proposal and all subset trials combined. For P pinnable pieces
  * the two bounded orbits and growing pin set cost at most MAX_ROUNDS² (P+1) times this per repair. */
 const MAX_REPAIR_CHECKS_PER_PASS = 16;
 
 /**
- * Byte spans of the **original** source's furniture statements, keyed `${level}|${id}`.
+ * UTF-16 spans of the **original** source's furniture statements, keyed `${level}|${id}`.
  *
  * The first round fills it and every later round reads it: a later round parses a
  * re-*printed* source, so its own offsets index that intermediate text, not the source
@@ -1857,6 +1953,14 @@ const MAX_REPAIR_CHECKS_PER_PASS = 16;
  * they are what ties a later round's statement back to the one the caller wrote.
  */
 type SpanBook = Map<string, Span>;
+
+/** Every trial and cycle check reads the same modules and reports entry-file spans. */
+interface RepairContext {
+  world: World;
+  book: SpanBook;
+  /** Keep refusals apart from other notes on the same piece without changing the public report. */
+  refusals: WeakMap<RepairNote, Refusal>;
+}
 
 /**
  * Correct a plan and return new source + a change log.
@@ -1892,14 +1996,19 @@ type SpanBook = Map<string, Span>;
  *
  * The pieces that keep moving inside the cycle are named in `unresolved` — repair never
  * pretends a plan it could not settle is clean. Anything else left unfixable goes there
- * too, including a piece repair may not rewrite at all.
+ * too, including a piece repair may not rewrite at all. Pass the same `world`
+ * used to compile a plan with imports. Only the entry source can be edited.
  */
-export function repair(source: string): RepairResult {
-  return inDoubles(() => repaired(source));
+export function repair(source: string): RepairResult;
+/** Resolve imports against the same world used to compile the entry plan. */
+export function repair(source: string, world?: World): RepairResult;
+export function repair(source: string, worldOrIndex: World | number = NULL_WORLD): RepairResult {
+  // Array.map supplies the index as the second argument to a unary callback.
+  const world = typeof worldOrIndex === "number" ? NULL_WORLD : worldOrIndex;
+  return inDoubles(() => repaired(source, { world, book: new Map(), refusals: new WeakMap() }));
 }
 
-function repaired(source: string): RepairResult {
-  const book: SpanBook = new Map();
+function repaired(source: string, ctx: RepairContext): RepairResult {
   // Each step is a CHECKED run (see {@link checkedRun}), and the steps are iterated to
   // their own cycle for the same reason the passes are: pinning a piece where the author
   // put it while its neighbours move on leaves an arrangement in which a second call can
@@ -1908,36 +2017,107 @@ function repaired(source: string): RepairResult {
   // so only a plan the no-worse check actually touched takes a second step.
   const result = settleOrbit(
     source,
-    book,
-    (src, first) => checkedRun(src, book, first),
+    ctx,
+    (src, first) => checkedRun(src, ctx, first),
     "repair's no-worse runs did not settle",
   );
-  noteDependentPlacements(result, book);
+  noteDependentPlacements(result, ctx);
   return result;
 }
 
 /** How the note of a piece that stands in a column begins. */
 const COLUMN_NOTE = 'overlaps column "';
 
-/** Report a fixed wall/edge placement when lint still flags that statement (including
- * clearance rules outside the mover), and a facing piece left behind by a moved target. */
-function noteDependentPlacements(result: RepairResult, book: SpanBook): void {
-  const { ir, levels } = resolvePlan(result.source);
+// A warning can concern something the furniture passes never visit, such
+// as a column blocking a leaf or two doors swinging into each other.
+const PLACEMENT_WARNINGS = new Set([
+  "W_FURNITURE_WALL_COLLISION",
+  "W_FURNITURE_OVERLAP",
+  "W_DOORWAY_BLOCKED",
+  "W_SWING_OBSTRUCTED",
+  "W_FURNITURE_ON_STAIR",
+  "W_FIXTURE_WRONG_ROOM",
+  "W_FIXTURE_FLOATING",
+  "W_FIXTURE_BACK_TO_ROOM",
+  "W_SEAT_FACING_WALL",
+]);
+
+/** Reconcile refusals with the final edits before checking for missing notes
+ * on fixed wall/edge placements and facing pieces left behind by a moved target. */
+function noteDependentPlacements(result: RepairResult, { book, world, refusals }: RepairContext): void {
+  const { ir, levels } = resolvePlan(result.source, { world });
   if (!ir) return;
   const key = (level?: number, span?: Span) => `${level ?? ""}|${span?.start}|${span?.end}`;
-  const moved = new Set(result.changes.filter((c) => c.kind === "moved").map((c) => key(c.level, c.span)));
+  const moved = new Set<string>();
+  const turned = new Set<string>();
+  for (const c of result.changes) {
+    const at = key(c.level, c.span);
+    if (c.kind === "moved") moved.add(at);
+    else turned.add(at);
+  }
   // A note of a column says nothing of the piece's other faults.
   const onColumn = new Set<string>();
-  const noted = new Set<string>();
-  for (const u of result.unresolved) (u.reason.startsWith(COLUMN_NOTE) ? onColumn : noted).add(key(u.level, u.span));
+  const noted = new Map<string, Set<string>>();
+  const remember = (at: string, reason: string): void => {
+    const reasons = noted.get(at);
+    if (reasons) reasons.add(reason);
+    else noted.set(at, new Set([reason]));
+  };
+  const recheck = new Map<string, RepairNote>();
+  // A pin describes just one run. Only the net change across both orbits tells us
+  // whether the caller's position or turn really stayed as written.
+  result.unresolved = result.unresolved.filter((u) => {
+    const at = key(u.level, u.span);
+    const pin = refusals.get(u);
+    if (pin) {
+      const turn = turned.has(at);
+      if (moved.has(at) || (turn && pin.refused === "rotated")) {
+        // This note may have been the only reason the postcondition skipped the piece.
+        recheck.set(at, u);
+        return false;
+      }
+      if (turn && pin.afterTurn) u.reason = pin.afterTurn;
+    }
+    if (u.reason.startsWith(COLUMN_NOTE)) onColumn.add(at);
+    else remember(at, u.reason);
+    return true;
+  });
+  let diagnostics: Diagnostic[] | undefined;
+  const findings = () => (diagnostics ??= lint(result.source, { world }));
   let warnings: Map<string, ReturnType<typeof lint>> | undefined;
+  let floors: ReturnType<typeof stairFloorsOf> | undefined;
   for (const st of levels.length ? levels : [{ level: undefined, ir }]) {
     const pieces = st.ir.elements.filter((e): e is RFurniture => e.kind === "furniture");
     const original = (f: RFurniture) => book.get(`${st.level ?? ""}|${f.id}`);
     const movedIds = new Set(pieces.filter((f) => moved.has(key(st.level, original(f)))).map((f) => f.id));
-    for (const f of pieces) {
+    let checks: ReturnType<typeof placementChecks> | undefined;
+    const take = ownAllowance();
+    for (const [ord, f] of pieces.entries()) {
       const span = original(f);
-      if (!span || movedIds.has(f.id)) continue;
+      if (!span) continue;
+      const at = key(st.level, span);
+      const removed = recheck.get(at);
+      if (removed) {
+        // Only affected storeys need a second reading. Populate all the occupants
+        // once, with their actual positions and turns, never the discarded trial's.
+        floors ??= stairFloorsOf(ir, levels);
+        const stairs = floors.get(st.level) ?? [];
+        let reason: string | null;
+        // Reserve the storey's occupant list once and the obstacle lists per check.
+        if (take((checks ? 0 : pieces.length) + st.ir.elements.length + stairs.length)) {
+          if (!checks) {
+            checks = placementChecks(st.ir, pieces, stairs);
+            for (const [i, piece] of pieces.entries()) checks.occupants.push(checks.occupantOf(piece, i));
+          }
+          reason = checks.problem(checks.occupants[ord]!);
+        } else reason = "the final placement check reached its work limit — check the placement manually";
+        if (reason !== null && !noted.get(at)?.has(reason)) {
+          result.unresolved.push({ ...removed, reason });
+          remember(at, reason);
+        }
+        recheck.delete(at);
+      }
+      if (movedIds.has(f.id)) continue;
       const note = (reason: string) =>
         result.unresolved.push({ id: f.id, span, reason, ...(st.level !== undefined ? { level: st.level } : {}) });
       if (f._facing && movedIds.has(f._facing))
@@ -1945,11 +2125,11 @@ function noteDependentPlacements(result: RepairResult, book: SpanBook): void {
           `its target "${f._facing}" moved; its position was left in place and its \`facing\` direction was recompiled`,
         );
       const anchor = f._againstWall ? `against wall ${f._againstWall}` : f._relation;
-      if (!anchor || noted.has(key(st.level, span))) continue;
+      if (!anchor || noted.has(at)) continue;
       if (!warnings) {
         warnings = new Map();
-        for (const d of lint(result.source)) {
-          if (d.file || !d.span) continue;
+        for (const d of findings()) {
+          if (d.file || !d.span || d.expectation) continue;
           const at = key(d.level, d.span);
           const list = warnings.get(at);
           if (list) list.push(d);
@@ -1959,14 +2139,22 @@ function noteDependentPlacements(result: RepairResult, book: SpanBook): void {
       for (const d of warnings.get(key(st.level, f.span)) ?? [])
         if (
           (!d.instance || d.instance === f._instance) &&
-          !(
-            d.code === "W_FURNITURE_OVERLAP" &&
-            onColumn.has(key(st.level, span)) &&
-            / overlaps a column by /.test(d.message)
-          )
+          !(d.code === "W_FURNITURE_OVERLAP" && onColumn.has(at) && / overlaps a column by /.test(d.message))
         )
           note(`${d.code}: ${d.message} — anchored with \`${anchor}\`; adjust the placement manually`);
     }
+  }
+  // Check the all-clear against lint itself. Point to the first remaining
+  // fault without duplicating a potentially long list of obstructions.
+  if (!result.unresolved.length) {
+    const d = findings().find((d) => !d.expectation && PLACEMENT_WARNINGS.has(d.code ?? ""));
+    if (d)
+      result.unresolved.push({
+        id: "plan",
+        reason: `${d.code} remains — run \`${CLI_NAME} lint\` and adjust the plan manually`,
+        ...(!result.changed && !d.file && d.span ? { span: d.span } : {}),
+        ...(d.level !== undefined ? { level: d.level } : {}),
+      });
   }
 }
 
@@ -1989,9 +2177,10 @@ function noteDependentPlacements(result: RepairResult, book: SpanBook): void {
  * would decline repairs that end clean. Pins only grow, and a run with every moved piece
  * pinned returns the input's positions, so this terminates.
  */
-function checkedRun(source: string, book: SpanBook, record: boolean): { r: RepairResult; settled: boolean } {
-  const before = sourceConflicts(source, {}, true);
-  const homes = homesOf(source);
+function checkedRun(source: string, ctx: RepairContext, record: boolean): { r: RepairResult; settled: boolean } {
+  const { world } = ctx;
+  const before = sourceConflicts(source, { world }, true);
+  const homes = homesOf(source, world);
   const pins: Pins = new Map();
   for (;;) {
     // A piece a pass moved off a stair that ended on it again (a later push put it back) is
@@ -2000,18 +2189,19 @@ function checkedRun(source: string, book: SpanBook, record: boolean): { r: Repai
     const stairFails: Pins = new Map();
     const r = settleOrbit(
       source,
-      book,
-      (src, first) => ({ r: repairPass(src, book, record && first, pins, stairFails), settled: false }),
+      ctx,
+      (src, first) => ({ r: repairPass(src, ctx, record && first, pins, stairFails), settled: false }),
       "repair's passes did not settle",
     );
     let grew = false;
     for (const [k, why] of [
       ...stairFails,
-      ...culpritsOf(before, sourceConflicts(r.source, {}, true)),
-      ...leftHomeOf(homes, homesOf(r.source)),
+      ...culpritsOf(before, sourceConflicts(r.source, { world }, true)),
+      ...leftHomeOf(homes, homesOf(r.source, world)),
     ])
       if (!pins.has(k)) {
-        pins.set(k, why);
+        // Conflict and floor checks reject positions. Preserve their text API.
+        pins.set(k, typeof why === "string" ? heldPosition(why) : why);
         grew = true;
       }
     if (!grew) return { r, settled: pins.size === 0 };
@@ -2026,7 +2216,7 @@ function checkedRun(source: string, book: SpanBook, record: boolean): { r: Repai
  */
 function settleOrbit(
   source: string,
-  book: SpanBook,
+  ctx: RepairContext,
   step: (src: string, first: boolean) => { r: RepairResult; settled: boolean },
   unsettled: string,
 ): RepairResult {
@@ -2074,7 +2264,7 @@ function settleOrbit(
   if (end > start)
     for (const n of cycleNotes(
       rounds.slice(start, end + 1).map((r) => r.source),
-      book,
+      ctx,
     ))
       push(n);
   if (bounded)
@@ -2134,7 +2324,7 @@ function composeChanges(rounds: RepairResult[]): RepairChange[] {
  * absolute `at`), and a piece that is standing still is standing still however its
  * position is spelled.
  */
-function cycleNotes(members: string[], book: SpanBook): RepairNote[] {
+function cycleNotes(members: string[], { book, world }: RepairContext): RepairNote[] {
   interface Seen {
     level?: number;
     id: string;
@@ -2142,7 +2332,7 @@ function cycleNotes(members: string[], book: SpanBook): RepairNote[] {
   }
   const byPiece = new Map<string, Seen>();
   for (const src of members) {
-    const { ir, levels } = resolvePlan(src);
+    const { ir, levels } = resolvePlan(src, { world });
     const add = (lvl: number | undefined, p: ResolvedPlan | null): void => {
       for (const e of p?.elements ?? []) {
         if (e.kind !== "furniture") continue;
@@ -2189,7 +2379,7 @@ function cycleNotes(members: string[], book: SpanBook): RepairNote[] {
  */
 function repairPass(
   source: string,
-  book: SpanBook,
+  { book, world, refusals }: RepairContext,
   record: boolean,
   pins: Pins,
   /** Filled with the pieces whose move did not stand: off a stair, or one that not every storey
@@ -2203,12 +2393,15 @@ function repairPass(
    * within a LEVEL, so on a multi-storey plan the same `wc` id exists on every floor and a
    * globally-keyed dedup would silence the upper storeys' notes.
    */
-  const note = (id: string, reason: string, span?: Span, level?: number, seenIds?: Set<string>): void => {
+  const note = (id: string, why: NoteReason, span?: Span, level?: number, seenIds?: Set<string>): void => {
+    const reason = typeof why === "string" ? why : why.reason;
     const key = `${level ?? ""}|${id}|${reason}`;
     seenIds?.add(id);
     if (!noted.has(key)) {
       noted.add(key);
-      unresolved.push({ id, reason, ...(span ? { span } : {}), ...(level !== undefined ? { level } : {}) });
+      const entry = { id, reason, ...(span ? { span } : {}), ...(level !== undefined ? { level } : {}) };
+      if (typeof why !== "string") refusals.set(entry, why);
+      unresolved.push(entry);
     }
   };
 
@@ -2223,7 +2416,7 @@ function repairPass(
   // second repair() of the same source read the already-moved cached AST and reported
   // zero changes (same input, history-dependent output: an ADR 0006 violation).
   const plan = structuredClone(parsed.plan);
-  const input = resolvePlan(source);
+  const input = resolvePlan(source, { world });
   const { ir, levels } = input;
   if (!ir) {
     // No resolved geometry ⇒ no positions to reason about. Say so: a plan that does not
@@ -2242,8 +2435,9 @@ function repairPass(
   // with no front door is guarded on the walks its circulation facts report.
   const inputs = levels.map((l) => ({ level: l.level, ir: l.ir }));
   const ground = levels.length > 0 ? buildingGround(inputs, DEFAULT_TOL) : undefined;
+  const incomplete = new Set<number>();
   const arrivals = ground
-    ? arrivalRuns(inputs, ground.grounded, ground.roomReach)
+    ? arrivalRuns(inputs, ground.grounded, ground.roomReach, incomplete)
     : new Map<number, readonly ArrivingRun[]>();
   // The stair floor a piece is moved off is the one `W_FURNITURE_ON_STAIR` reads: on a
   // multi-storey plan that includes the head of a flight arriving from below. A plan without a
@@ -2252,6 +2446,17 @@ function repairPass(
   const drawnBy = drawnByStatement(storeys);
   const asked: FurnitureEdit[] = [];
   for (const st of storeys) {
+    // Preserve every placement on a storey whose access routes cannot be guarded.
+    // drawnBy still includes it, so a shared statement cannot be moved elsewhere either.
+    if (st.level !== undefined && incomplete.has(st.level)) {
+      note(
+        "plan",
+        "furniture left in place because the transfer search could not check every route",
+        undefined,
+        st.level,
+      );
+      continue;
+    }
     const stairs = floors.get(st.level) ?? [];
     const seenIds = new Set<string>();
     pushAll(
@@ -2276,66 +2481,59 @@ function repairPass(
 
   const edits = agreeStoreys(asked, drawnBy, note, stairFails);
   if (!edits.length) return { source, changes: [], unresolved, changed: false };
+  // A call becoming a clause can still compile. Treat a failed read-back
+  // like an unattributed failure so the same bounded replay isolates it.
+  type Failure = { errors: Diagnostic[] | undefined; plan?: PlanNode };
   let checks = 0;
-  function check(candidate: string) {
+  let existing: Diagnostic[] | undefined;
+  function check(): string | Failure {
     checks++;
-    return repairErrors(candidate);
+    const candidate = checkedPlan(plan, source, "repair");
+    if (candidate === undefined) return { errors: undefined };
+    const trial = repairErrors(candidate, world);
+    if (!trial.errors.length) return candidate;
+    // The input resolved above. Only its drawing estimate can mask trial errors.
+    existing ??= resolvedRepairErrors(source, input);
+    const errors = newRepairErrors(existing, trial);
+    return errors.length ? { errors, plan: trial.plan } : candidate;
   }
-  // A successful compile alone cannot detect that a call became a clause.
-  // Compare against the edited clone, including on the baseline and replays.
-  const unsafe = (): RepairResult => {
-    note("plan", "no repairs applied because reprinting would change how the plan is read");
-    return { source, changes: [], unresolved, changed: false };
-  };
-  const out = checkedPlan(plan, source, "repair");
-  if (out === undefined) return unsafe();
-  const proposed = check(out);
-  // The input resolved above, so its only possible errors are the drawing estimate's
-  // (`newRepairErrors` says which trial errors they mask).
-  const existing = proposed.errors.length ? resolvedRepairErrors(source, input) : [];
-  const newErrors = (trial: ReturnType<typeof check>) => newRepairErrors(existing, trial);
-  const failures = newErrors(proposed);
-  if (!failures.length) return { source: out, changes: edits.flatMap((e) => e.changes), unresolved, changed: true };
+  const proposed = check();
+  if (typeof proposed === "string")
+    return { source: proposed, changes: edits.flatMap((e) => e.changes), unresolved, changed: true };
 
   for (let i = edits.length - 1; i >= 0; i--) Object.assign(edits[i]!.node, edits[i]!.before);
-  const bare = checkedPlan(plan, source, "repair");
-  if (bare === undefined) return unsafe();
-  const formattingErrors = bare === source ? [] : newErrors(check(bare));
-  if (formattingErrors.length) {
-    for (const d of formattingErrors)
-      note("plan", `reprinting the plan before any move produces ${d.code} — ${d.message}`);
-    return { source, changes: [], unresolved, changed: false };
-  }
-
   const attribute = editAttribution(plan, storeys, edits);
   let accepted = source;
   const changes: RepairChange[] = [];
   const trialNoteCount = unresolved.length;
   const refused = new Set<string>();
-  function refuse(edit: FurnitureEdit, errors: Diagnostic[], budget = false): void {
+  function refuse(edit: FurnitureEdit, errors: Diagnostic[] | undefined, budget = false): void {
     for (const c of edit.changes)
-      note(c.id, `proposed ${c.kind === "moved" ? "move" : "turn"}: ${c.reason}`, c.span, c.level);
-    // One piece, or one on each storey the statement is drawn on.
+      note(
+        c.id,
+        { reason: `proposed ${c.kind === "moved" ? "move" : "turn"}: ${c.reason}`, refused: c.kind },
+        c.span,
+        c.level,
+      );
+    // A combined edit lists its move first. The proposed turn above is independent.
     const pieces = edit.changes.filter((c, i) => i === 0 || c.level !== edit.changes[i - 1]!.level);
-    for (const { id, span, level } of pieces) {
+    for (const { id, span, level, kind } of pieces) {
       refused.add(`${level ?? ""}|${id}`);
-      if (budget)
-        note(
-          id,
+      const decline = (reason: string) => note(id, { reason, refused: kind }, span, level);
+      if (!errors) {
+        const limit = budget ? ` within the ${MAX_REPAIR_CHECKS_PER_PASS}-check limit` : "";
+        decline(`left ${id} in place: its edit could not be written back safely${limit}`);
+      } else if (budget)
+        decline(
           `left in place: the batch produced ${errors[0]!.code} and reached the ${MAX_REPAIR_CHECKS_PER_PASS}-check limit`,
-          span,
-          level,
         );
-      else
-        for (const d of errors)
-          note(id, `left in place: moving ${id} would produce ${d.code} — ${d.message}`, span, level);
+      else for (const d of errors) decline(`left in place: moving ${id} would produce ${d.code} — ${d.message}`);
     }
   }
 
   // The AST starts and ends each trial with exactly the accepted edits applied.
-  // A known failure belongs to this exact candidate; its spans address its own reprint.
-  type Failure = { errors: Diagnostic[]; plan?: PlanNode };
-  function replay(batch: FurnitureEdit[], parentErrors: Diagnostic[], known?: Failure): boolean {
+  // A known failure belongs to this exact candidate, including its spans.
+  function replay(batch: FurnitureEdit[], parentErrors: Diagnostic[] | undefined, known?: Failure): boolean {
     let failure = known;
     if (!failure) {
       if (checks >= MAX_REPAIR_CHECKS_PER_PASS) {
@@ -2347,35 +2545,22 @@ function repairPass(
         Object.assign(edit.node, edit.after);
         return placement;
       });
-      const candidate = checkedPlan(plan, source, "repair");
-      if (candidate === undefined) {
-        checks++;
-        for (let i = batch.length - 1; i >= 0; i--) Object.assign(batch[i]!.node, prior[i]);
-        for (const edit of batch) {
-          for (const { id, level, span } of edit.changes) {
-            refused.add(`${level ?? ""}|${id}`);
-            note(id, "left in place because reprinting would change how the plan is read", span, level);
-          }
-        }
-        return false;
-      }
-      const trial = check(candidate);
-      const errors = newErrors(trial);
-      if (!errors.length) {
-        accepted = candidate;
+      const trial = check();
+      if (typeof trial === "string") {
+        accepted = trial;
         for (const edit of batch) pushAll(changes, edit.changes);
         return true;
       }
       for (let i = batch.length - 1; i >= 0; i--) Object.assign(batch[i]!.node, prior[i]);
-      failure = { errors, plan: trial.plan };
+      failure = trial;
     }
     const { errors } = failure;
     if (batch.length === 1) {
       refuse(batch[0]!, errors);
       return false;
     }
-    const attributed = attribute(failure.plan, errors, new Set(batch));
-    if (attributed.size) {
+    const attributed = errors && attribute(failure.plan, errors, new Set(batch));
+    if (attributed?.size) {
       const remaining = [];
       for (const edit of batch) {
         const causes = attributed.get(edit);
@@ -2396,7 +2581,7 @@ function repairPass(
     replay(batch.slice(mid), errors, leftAccepted ? failure : undefined);
     return false;
   }
-  replay(edits, failures, { errors: failures, plan: proposed.plan });
+  replay(edits, proposed.errors, proposed);
   // A cycle note can describe where the trial parked a piece. Keep its original
   // fault, but make clear that position belonged to the discarded arrangement.
   for (const u of unresolved.slice(0, trialNoteCount))
@@ -2423,6 +2608,7 @@ function drawnByStatement(storeys: readonly { level?: number; ir: ResolvedPlan }
     for (const e of ir.elements) {
       if (e.kind !== "furniture") continue;
       const f = e as RFurniture;
+      if (f._file) continue;
       const k = instKey(f.span, f.category);
       const drawn = out.get(k);
       if (!drawn) out.set(k, { pieces: 1, levels: [level], repeated: false });
@@ -2436,18 +2622,19 @@ function drawnByStatement(storeys: readonly { level?: number; ir: ResolvedPlan }
 }
 
 /** An edit's new clauses as the source will carry them, for a note: `at (150, 1000)`, `rotate 90`. */
-function editWords(e: FurnitureEdit): string {
+function editWords(e: FurnitureEdit, positionOnly = false): string {
   const words: string[] = [];
   const { at, place, rotate } = e.after;
   if (at && at !== e.before.at) words.push(`\`at (${numStr(litNum(at.x)!)}, ${numStr(litNum(at.y)!)})\``);
   if (place && place !== e.before.place && place.mode === "anchor")
     words.push(`\`inset ${numStr(litNum(place.inset)!)}\``);
-  if (rotate && rotate !== e.before.rotate) words.push(`\`rotate ${numStr(litNum(rotate)!)}\``);
+  if (!positionOnly && rotate && rotate !== e.before.rotate) words.push(`\`rotate ${numStr(litNum(rotate)!)}\``);
   return words.join(" and ");
 }
 
 /** How many storeys a note on a refused shared edit spells out. */
 const STOREYS_NAMED = 4;
+const SHARED_ADVICE = "give each storey its own statement, or edit it by hand";
 
 /**
  * Settle the statements several storeys draw. Each storey worked out its own edit from the text as
@@ -2461,7 +2648,7 @@ const STOREYS_NAMED = 4;
 function agreeStoreys(
   edits: readonly FurnitureEdit[],
   drawnBy: DrawnBy,
-  note: (id: string, reason: string, span?: Span, level?: number) => void,
+  note: (id: string, reason: NoteReason, span?: Span, level?: number) => void,
   held: Pins,
 ): FurnitureEdit[] {
   const byNode = new Map<FurnitureNode, FurnitureEdit[]>();
@@ -2484,17 +2671,50 @@ function agreeStoreys(
       out.push({ ...first, changes: asked.flatMap((e) => e.changes) });
       continue;
     }
-    const wants = new Map(asked.map((e) => [e.changes[0]!.level, editWords(e)]));
-    const named = levels.slice(0, STOREYS_NAMED).map((l) => `level ${l}: ${wants.get(l) ?? "no edit"}`);
-    if (levels.length > STOREYS_NAMED) named.push(`and ${levels.length - STOREYS_NAMED} more`);
-    const why = `one statement draws it on ${levels.length} storeys, which need different edits (${named.join(", ")}); give each storey its own statement, or edit it by hand`;
+    const wants = new Map(asked.map((e) => [e.changes[0]!.level, e]));
+    // A turn accepted at the original position says nothing about the turn
+    // each storey would need at the proposed position. Compare all storeys
+    // before shortening the list, and keep an example of the disagreement.
+    const position = editWords(first, true);
+    const differentPosition = levels.findIndex((l) => {
+      const edit = wants.get(l);
+      return (edit ? editWords(edit, true) : "") !== position;
+    });
+    const differentAngle =
+      position && differentPosition < 0 ? levels.findIndex((l) => wants.get(l)!.angle !== first.angle) : -1;
+    const shown = levels.slice(0, STOREYS_NAMED);
+    const other = Math.max(differentPosition, differentAngle);
+    if (other >= STOREYS_NAMED) shown[STOREYS_NAMED - 1] = levels[other];
+    const disagreement = (positionOnly: boolean): string => {
+      const named = shown.map((l) => {
+        const edit = wants.get(l);
+        const words =
+          edit && (differentAngle >= 0 ? `\`rotate ${numStr(edit.angle)}\`` : editWords(edit, positionOnly));
+        return `level ${l}: ${words || "no edit"}`;
+      });
+      if (levels.length > STOREYS_NAMED) named.push(`and ${levels.length - STOREYS_NAMED} more`);
+      const why = differentAngle >= 0 ? `agree on ${position} but need different turns there` : "need different edits";
+      return `one statement draws it on ${levels.length} storeys, which ${why} (${named.join(", ")}); ${SHARED_ADVICE}`;
+    };
+    const why = disagreement(false);
+    let positions = differentAngle >= 0 ? why : undefined;
     for (const e of asked) {
-      const { id, span, level } = e.changes[0]!;
+      // A move pins only the position. A turn still needed at that position
+      // gets its own verdict when checkedRun repeats with the pin in place.
+      const refused = e.changes.find((c) => c.kind === "moved") ?? e.changes[0]!;
+      const { id, span, level } = refused;
       const said = e.changes.map((c) => `proposed ${c.kind === "moved" ? "move" : "turn"}: ${c.reason}`);
-      const reason = `${said.join("; ")} — ${why}`;
-      note(id, `${reason} — left as written`, span, level);
-      if (e.changes.some((c) => c.kind === "moved"))
-        held.set(`${level ?? ""}|${e.ref}`, `${reason} — its position is left as written`);
+      const proposal = `${said.join("; ")} — ${why}`;
+      if (refused.kind === "moved") {
+        positions ??= disagreement(true);
+        const suffix = " — its position is left as written";
+        const pin = heldPosition(proposal + suffix);
+        pin.afterTurn = `proposed move: ${refused.reason} — ${positions}${suffix}`;
+        note(id, pin, span, level);
+        held.set(`${level ?? ""}|${e.ref}`, pin);
+      } else {
+        note(id, { reason: `${proposal} — left as written`, refused: "rotated" }, span, level);
+      }
     }
   }
   return out;
@@ -2509,6 +2729,8 @@ interface FurnitureEdit {
   node: FurnitureNode;
   /** The resolved id of the piece the edit was worked out for. */
   ref: string;
+  /** Proposed direction in the statement's frame, even if no rotate clause changed. */
+  angle: number;
   before: ReturnType<typeof placementOf>;
   after: ReturnType<typeof placementOf>;
   changes: RepairChange[];
@@ -2568,6 +2790,156 @@ function editAttribution(plan: PlanNode, storeys: { level?: number; ir: Resolved
   };
 }
 
+/** The mover and both postcondition checks use the same obstacles, priority
+ * order and instance frames. A final check reads only the resolved draft. */
+function placementChecks(ir: ResolvedPlan, standing: RFurniture[], stairs: readonly StairZone[]) {
+  const grid = ir.grid;
+  const walls = ir.walls;
+  const doors = ir.elements.filter((e): e is RDoor => e.kind === "door");
+  // A door on a stair landing stands above the pieces on the floor, as lint reads it: none is moved for it.
+  const floorDoors = doors.filter((d) => !d.on);
+  const lintCtx = buildLintContext(ir, DEFAULT_RULESET, LINT_RULES);
+  type Landing = { c: RDoor | ROpening; at: BBox };
+  // An unmeasured approach can veto a proposed position, but supplies neither
+  // a measured conflict nor a rectangle to push an existing piece out of.
+  let curveReads = MAX_CURVE_READS;
+  const unmeasured: (RDoor | ROpening)[] = [];
+  const landingOf = (c: RDoor | ROpening): Landing[] => {
+    const at = doorLandingRect(c, DEFAULT_RULESET.doorwayLandingMm);
+    if (!at && c.host?.arc) {
+      // One entry per passage at most, bounded by the storey's element count.
+      curveReads--;
+      unmeasured.push(c);
+    }
+    return at ? [{ c, at }] : [];
+  };
+  const doorLandings = floorDoors.filter((d) => !isGarageDoor(d)).flatMap(landingOf);
+  // A cased opening keeps the same clear approach as a door (`W_DOORWAY_BLOCKED`, PS2.11e), for
+  // every piece but a service counter, which stands across one as its servery hatch. One wider
+  // than a doorway is cleared only when it is blocked as the input stands (`openingBlock`): a
+  // table beside an open-plan join that leaves a doorway's width of it clear is not moved.
+  const viewOf = viewsOf(ir);
+  const openingLandings = ir.elements
+    .filter((e): e is ROpening => e.kind === "opening")
+    .filter(
+      (o) => o.width <= DOORWAY_WIDTH_MM || !opensClear(o, standing, (r) => storedBehind(lintCtx, o, r), viewOf(o)),
+    )
+    .flatMap(landingOf);
+  // What a reach-in closet holds, where it stands at `r`, is kept out of the approach on the other side of the wall
+  // alone, as lint reads it.
+  const landingsFor = (category: string, r: BBox): BBox[] =>
+    (isServiceCounter(category) ? doorLandings : [...doorLandings, ...openingLandings]).map((l) =>
+      landingFor(lintCtx, l.c, l.at, r),
+    );
+  const swings: DoorSwing[] = floorDoors.flatMap((d) => doorLeaves(d));
+  const takeSwing = ownAllowance();
+  const swingHits = swingQuery(swings, takeSwing);
+  const roomEls = ir.elements.filter((e): e is RRoom => e.kind === "room");
+  const polyRoomEls = roomEls.filter((r) => r.poly !== undefined);
+  const roomRects = new Map<string, BBox>(
+    roomEls.map((r) => [r.id, { x: r.at.x, y: r.at.y, w: r.size.w, h: r.size.h }]),
+  );
+  const frames = ownFramesOf(ir);
+  /** The view a piece's comparisons are made in. */
+  const viewFor = (own: OwnFrame | undefined): OriginView => viewOf(own ? { _instance: own.path } : {});
+  const occupants: Occupant[] = [];
+  const occupantOf = (rf: RFurniture, ord: number): Occupant => {
+    const room = rf.room ? roomRects.get(rf.room) : undefined;
+    return {
+      ord,
+      id: rf.id,
+      ref: rf.id,
+      category: rf.category,
+      ...(rf.span && !rf._file ? { span: rf.span } : {}),
+      rect: { x: rf.at.x, y: rf.at.y, w: rf.size.w, h: rf.size.h },
+      rotate: rf.rotate ?? 0,
+      ...(room ? { room } : {}),
+    };
+  };
+  /** Everything placed before `ord` that a piece of `category` can collide with
+   *  ({@link collidesInPlan}, the predicate `W_FURNITURE_OVERLAP` reads), at its live position —
+   *  what the piece yields to. A sofa does not yield to the rug under it, nor a wall-hung TV to
+   *  the sideboard under it: lint reads neither pair as an overlap, so the mover must not either. */
+  const earlierThan = (ord: number, category: string, view: OriginView): Array<{ id: string; rect: BBox }> =>
+    occupants
+      .filter((o) => o.ord < ord && collidesInPlan(category, o.category))
+      .map((o) => ({ id: o.ref, rect: view.rect(rectOfOccupant(o)) }));
+  /** What {@link nextFix} reads round a piece of `category` standing at `at` on the plan, in the view
+   *  of the instance that draws it. */
+  const around = (
+    own: OwnFrame | undefined,
+    at: BBox,
+    ord: number,
+    category: string,
+    room: BBox | undefined,
+  ): Omit<FixCtx, "category" | "rotate" | "pay" | "isFreeAt"> => {
+    const view = viewFor(own);
+    return {
+      ...(room ? { room: view.rect(room) } : {}),
+      ...(own ? { own } : {}),
+      earlier: earlierThan(ord, category, view),
+      walls: view.walls(walls),
+      landings: landingsFor(category, at).map(view.rect),
+      swingHits: () => swingHits(at, view),
+      takeSwing,
+      grid,
+      stairs: own ? stairs.map((z) => ({ ...z, rect: view.rect(z.rect) })) : stairs,
+    };
+  };
+
+  // Shared by every pass: past it, a piece among many curves is left where it stands.
+  const payCurves = (reads: number): boolean => {
+    if (reads > curveReads) return false;
+    curveReads -= reads;
+    return true;
+  };
+  const problem = (o: Occupant): string | null => {
+    const fr = rectOfOccupant(o);
+    const rf = standing[o.ord]!;
+    const own = rf._instance !== undefined ? frames.get(rf._instance) : undefined;
+    // A piece repair may not rewrite is reported as "<fault> — <why it was left alone>".
+    // A movable one that simply ran out of fixpoint passes keeps the pass's own advice.
+    const why = o.blocked;
+    const say = (v: { problem: string; ambiguous?: string }): string =>
+      why === undefined
+        ? (v.ambiguous ?? `${v.problem} — repair's fixpoint ended before it could be placed; adjust manually`)
+        : `${v.problem} — ${why}`;
+    const view = viewFor(own);
+    const fix = nextFix(view.rect(fr), {
+      ...around(own, fr, o.ord, o.category, o.room),
+      category: o.category,
+      rotate: o.rotate,
+      pay: payCurves,
+    });
+    if (fix !== null) return say(fix);
+    const verdict = orientationVerdict(
+      view.rect(fr),
+      o.category,
+      o.rotate,
+      view.walls(walls),
+      polyRoomEls.map(view.room),
+      rf._facing !== undefined ? (deg) => ownDeg(own, deg) : undefined,
+    );
+    return verdict === null ? null : say(verdict);
+  };
+  return {
+    walls,
+    doors,
+    lintCtx,
+    roomRects,
+    frames,
+    viewFor,
+    roomEls,
+    polyRoomEls,
+    occupants,
+    occupantOf,
+    around,
+    payCurves,
+    unmeasured,
+    problem,
+  };
+}
+
 /**
  * Repair ONE resolved plan — a single-storey plan, or one `level` of a multi-storey one.
  *
@@ -2576,7 +2948,7 @@ function editAttribution(plan: PlanNode, storeys: { level?: number; ir: Resolved
  * (statements belonging to another level resolve to nothing here and are left untouched).
  * `note` is already bound to this storey, and `notedIds` tracks the ids it reported so the
  * postcondition sweep below does not double-report them. `book`/`record` carry the
- * caller's own byte spans across rounds — see {@link SpanBook}.
+ * caller's own UTF-16 spans across rounds — see {@link SpanBook}.
  */
 function repairStorey(
   ir: ResolvedPlan,
@@ -2584,7 +2956,7 @@ function repairStorey(
   /** What each statement draws, over every storey ({@link drawnByStatement}). */
   drawnBy: DrawnBy,
   level: number | undefined,
-  note: (id: string, reason: string, span?: Span) => void,
+  note: (id: string, reason: NoteReason, span?: Span) => void,
   notedIds: Set<string>,
   book: SpanBook,
   record: boolean,
@@ -2605,67 +2977,44 @@ function repairStorey(
    *  than its own offsets ({@link SpanBook}). */
   const spanOf = (id: string, own: Span | undefined): Span | undefined =>
     record ? own : (book.get(spanKeyFor(id)) ?? own);
-  const walls = ir.walls;
-  const doors = ir.elements.filter((e): e is RDoor => e.kind === "door");
-  // A door on a stair landing stands above the pieces on the floor, as lint reads it: none is moved for it.
-  const floorDoors = doors.filter((d) => !d.on);
-  const lintCtx = buildLintContext(ir, DEFAULT_RULESET, LINT_RULES);
-  type Landing = { c: RDoor | ROpening; at: BBox };
-  const landingOf = (c: RDoor | ROpening): Landing[] => {
-    const at = doorLandingRect(c, DEFAULT_RULESET.doorwayLandingMm);
-    return at ? [{ c, at }] : [];
-  };
-  const doorLandings = floorDoors.filter((d) => !isGarageDoor(d)).flatMap(landingOf);
-  // A cased opening keeps the same clear approach as a door (`W_DOORWAY_BLOCKED`, PS2.11e), for
-  // every piece but a service counter, which stands across one as its servery hatch. One wider
-  // than a doorway is cleared only when it is blocked as the input stands (`openingBlock`): a
-  // table beside an open-plan join that leaves a doorway's width of it clear is not moved.
-  const viewOf = viewsOf(ir);
-  const standing = ir.elements.filter((e): e is RFurniture => e.kind === "furniture");
-  const openingLandings = ir.elements
-    .filter((e): e is ROpening => e.kind === "opening")
-    .filter(
-      (o) => o.width <= DOORWAY_WIDTH_MM || !opensClear(o, standing, (r) => storedBehind(lintCtx, o, r), viewOf(o)),
-    )
-    .flatMap(landingOf);
-  // What a reach-in closet holds, where it stands at `r`, is kept out of the approach on the other side of the wall
-  // alone, as lint reads it.
-  const landingsFor = (category: string, r: BBox): BBox[] =>
-    (isServiceCounter(category) ? doorLandings : [...doorLandings, ...openingLandings]).map((l) =>
-      landingFor(lintCtx, l.c, l.at, r),
-    );
-  const swings: DoorSwing[] = floorDoors.flatMap((d) => doorLeaves(d));
-  const roomRects = new Map<string, BBox>(
-    ir.elements
-      .filter((e): e is RRoom => e.kind === "room")
-      .map((r) => [r.id, { x: r.at.x, y: r.at.y, w: r.size.w, h: r.size.h }]),
-  );
-  // Rooms whose floor is a POLYGON, not the rectangle above. Every containment push
-  // repair knows ("move it back inside its declared room") is rectangle arithmetic, so
-  // a piece belonging to one of these is DECLINED and reported in `unresolved` — never
-  // pushed towards a bounding box that includes floor the room does not have.
-  const polyRoomIds = new Set(
-    ir.elements.filter((e): e is RRoom => e.kind === "room" && e.poly !== undefined).map((r) => r.id),
-  );
   const grid = plan.grid;
 
   // ---- statements ⇄ resolved instances ----
   // One furniture statement can resolve to zero pieces (an untaken `if` branch), one, or
   // many (a `for` body, a twice-instantiated component). Only the one-instance case has a
   // single position to rewrite; the rest are reported, never guessed at.
-  const irFurniture = standing;
+  const irFurniture = ir.elements.filter((e): e is RFurniture => e.kind === "furniture");
+  const {
+    walls,
+    doors,
+    lintCtx,
+    roomRects,
+    frames,
+    viewFor,
+    roomEls,
+    polyRoomEls,
+    occupants,
+    occupantOf,
+    around,
+    payCurves,
+    unmeasured,
+    problem,
+  } = placementChecks(ir, irFurniture, stairs);
+  // Rooms whose floor is a POLYGON, not the rectangle above. Every containment push
+  // repair knows ("move it back inside its declared room") is rectangle arithmetic, so
+  // a piece belonging to one of these is DECLINED and reported in `unresolved` — never
+  // pushed towards a bounding box that includes floor the room does not have.
+  const polyRoomIds = new Set(polyRoomEls.map((r) => r.id));
   const byStatement = new Map<string, RFurniture[]>();
   for (const rf of irFurniture) {
+    if (rf._file) continue;
     const k = instKey(rf.span, rf.category);
     const list = byStatement.get(k);
     if (list) list.push(rf);
     else byStatement.set(k, [rf]);
   }
-  const frames = ownFramesOf(ir);
   let ownWalls: Map<string, RWall[]> | undefined;
   /** Built when the first `flush` piece of a component asks: nothing else reads the walls. */
-  /** The view a piece's comparisons are made in. */
-  const viewFor = (own: OwnFrame | undefined): OriginView => viewOf(own ? { _instance: own.path } : {});
   const wallsSeenBy = (own: OwnFrame): RWall[] => {
     ownWalls ??= ownWallsOf(walls, frames);
     return ownWalls.get(own.path) ?? [];
@@ -2680,33 +3029,26 @@ function repairStorey(
   }
 
   const pieces: Piece[] = [];
-  const occupants: Occupant[] = [];
   irFurniture.forEach((rf, ord) => {
+    // Imported pieces remain obstacles. Their source offsets belong to a
+    // different file, even when they coincide with an editable statement.
     const k = instKey(rf.span, rf.category);
-    const site = siteOfKey.get(k);
+    const site = rf._file ? undefined : siteOfKey.get(k);
     const own = rf._instance !== undefined ? frames.get(rf._instance) : undefined;
     // Two components may each name a piece `b`: only the resolved id tells them apart.
     const pieceId = own ? rf.id : site?.id;
     const instances = byStatement.get(k) ?? [];
     const drawn = drawnBy.get(k);
-    const room = rf.room ? roomRects.get(rf.room) : undefined;
-    const base: Occupant = {
-      ord,
-      id: rf.id,
-      ref: rf.id,
-      category: rf.category,
-      ...(rf.span ? { span: rf.span } : {}),
-      rect: { x: rf.at.x, y: rf.at.y, w: rf.size.w, h: rf.size.h },
-      rotate: rf.rotate ?? 0,
-      ...(room ? { room } : {}),
-    };
+    const base = occupantOf(rf, ord);
+    const room = base.room;
     // Every statement's ORIGINAL span, under both names a report can use for it: the
     // resolved id (a piece repair may not rewrite) and the statement id (one it can).
-    if (record && rf.span) {
+    if (record && rf.span && !rf._file) {
       book.set(spanKeyFor(rf.id), rf.span);
       if (pieceId !== undefined) book.set(spanKeyFor(pieceId), rf.span);
     }
     const blocked = ((): Blocked => {
+      if (rf._file) return "it is imported — adjust the placement in its own file";
       if (rf.room !== undefined && polyRoomIds.has(rf.room))
         return `its declared room "${rf.room}" is a polygon (\`room polygon …\`), whose floor is not a rectangle — repair has no containing push for that shape; move the piece by hand`;
       if (!site || ambiguousKeys.has(k))
@@ -2798,8 +3140,6 @@ function repairStorey(
   // compute. The guard is active only when there is an entrance to measure a walk from —
   // a front door, or on a storey without one, a shaft arriving from a reachable storey.
   const minPathClear = DEFAULT_RULESET.minPathClearWidthMm;
-  const roomEls = ir.elements.filter((e): e is RRoom => e.kind === "room");
-  const polyRoomEls = roomEls.filter((r) => r.poly !== undefined);
   const openingEls = ir.elements.filter((e): e is ROpening => e.kind === "opening");
   // Walked from the ways a person arrives by, as `describe().circulation` is (U.1).
   const openRuns = openRunsOf(ir, DEFAULT_TOL);
@@ -2872,36 +3212,6 @@ function repairStorey(
   // each candidate check is a single compute (the accepted `after` becomes the next `before`).
   let beforeCirc = guardActive ? circWith(-1, { x: 0, y: 0 }) : null;
 
-  /** Everything placed before `ord` that a piece of `category` can collide with
-   *  ({@link collidesInPlan}, the predicate `W_FURNITURE_OVERLAP` reads), at its live position —
-   *  what the piece yields to. A sofa does not yield to the rug under it, nor a wall-hung TV to
-   *  the sideboard under it: lint reads neither pair as an overlap, so the mover must not either. */
-  const earlierThan = (ord: number, category: string, view: OriginView): Array<{ id: string; rect: BBox }> =>
-    occupants
-      .filter((o) => o.ord < ord && collidesInPlan(category, o.category))
-      .map((o) => ({ id: o.ref, rect: view.rect(rectOfOccupant(o)) }));
-  /** What {@link nextFix} reads round a piece of `category` standing at `at` on the plan, in the view
-   *  of the instance that draws it. */
-  const around = (
-    own: OwnFrame | undefined,
-    at: BBox,
-    ord: number,
-    category: string,
-    room: BBox | undefined,
-  ): Omit<FixCtx, "category" | "rotate" | "pay" | "isFreeAt"> => {
-    const view = viewFor(own);
-    return {
-      ...(room ? { room: view.rect(room) } : {}),
-      ...(own ? { own } : {}),
-      earlier: earlierThan(ord, category, view),
-      walls: view.walls(walls),
-      landings: landingsFor(category, at).map(view.rect),
-      swings: swings.map(view.swing),
-      grid,
-      stairs: own ? stairs.map((z) => ({ ...z, rect: view.rect(z.rect) })) : stairs,
-    };
-  };
-
   /** The room a piece belongs to: the one it declares, else the one whose floor holds its centre
    *  where the input has it (first in element order). Read to break a snap tie toward a free side. */
   const homeOf = (p: Piece): RRoom | undefined => {
@@ -2937,13 +3247,6 @@ function repairStorey(
     return stairs.some((z) => zoneReads(z, p.f.category) && rectsOverlap(view.rect(rectOfPiece(p)), view.rect(z.rect)));
   };
 
-  // Shared by every pass: past it, a piece among many curves is left where it stands.
-  let curveReads = MAX_CURVE_READS;
-  const payCurves = (reads: number): boolean => {
-    if (reads > curveReads) return false;
-    curveReads -= reads;
-    return true;
-  };
   const MAX_PASSES = Math.min(64, pieces.length * 6 + 8);
   for (let pass = 0; pass < MAX_PASSES; pass++) {
     let moved = false;
@@ -2986,13 +3289,29 @@ function repairStorey(
           p.cur = canon;
           moved = true;
         }
-        const cycleNote = `can't be placed without conflict — it cycles between ${cycle.length} positions (${cycle
+        const cycleNote = `repair cycles between ${cycle.length} positions (${cycle
           .map((c) => `(${c.x},${c.y})`)
-          .join(" ↔ ")}); parked on the lowest of them, adjust manually`;
+          .join(" ↔ ")}). These moves do not resolve the conflict. Move the piece manually.`;
         if (p.reasons.includes(STAIR_REASON)) p.heldNote = cycleNote;
         else note(p.id, cycleNote, spanOf(p.id, p.f.span));
         p.stuck = true;
         continue;
+      }
+      if (unmeasured.length) {
+        const candidate = { ...at, ...next };
+        const unsafe = (c: RDoor | ROpening) =>
+          !(c.kind === "opening" && isServiceCounter(p.f.category)) &&
+          inApproach(c, candidate, DEFAULT_RULESET.doorwayLandingMm) &&
+          !storedBehind(lintCtx, c, candidate);
+        if (!payCurves(unmeasured.length) || unmeasured.some(unsafe)) {
+          note(
+            p.id,
+            heldPosition("cannot rule out blocking an unmeasured approach on a curved wall"),
+            spanOf(p.id, p.f.span),
+          );
+          p.stuck = true;
+          continue;
+        }
       }
       // Circulation guard: reject a move that would newly pinch a walk below the
       // threshold, terminating this piece like an "ambiguous" fix (report, don't guess).
@@ -3003,7 +3322,9 @@ function repairStorey(
           const label = labelOf.get(pinched) ?? pinched;
           note(
             p.id,
-            `would pinch the walk to "${label}" below ${minPathClear} mm — left in place; adjust manually`,
+            heldPosition(
+              `would pinch the walk to "${label}" below ${minPathClear} mm — left in place; adjust manually`,
+            ),
             spanOf(p.id, p.f.span),
           );
           p.stuck = true;
@@ -3031,10 +3352,11 @@ function repairStorey(
       if (p.heldNote !== undefined) note(p.id, p.heldNote, spanOf(p.id, p.f.span));
       continue;
     }
-    stairFails.set(spanKeyFor(irFurniture[p.ord]!.id), STAIR_UNDONE);
+    const pin = heldPosition(STAIR_UNDONE);
+    stairFails.set(spanKeyFor(irFurniture[p.ord]!.id), pin);
     p.cur = { ...p.orig };
     p.reasons = [];
-    note(p.id, STAIR_UNDONE, spanOf(p.id, p.f.span));
+    note(p.id, pin, spanOf(p.id, p.f.span));
   }
 
   // ---- realise every move -----------------------------------------------------
@@ -3186,7 +3508,14 @@ function repairStorey(
     const after = placementOf(p.f);
     // Every storey reads a shared statement as written; `agreeStoreys` applies what they agree on.
     if ((drawnBy.get(instKey(p.f.span, p.f.category))?.levels.length ?? 0) > 1) Object.assign(p.f, before);
-    edits.push({ node: p.f, ref: irFurniture[p.ord]!.id, before, after, changes });
+    edits.push({
+      node: p.f,
+      ref: irFurniture[p.ord]!.id,
+      angle: ownDeg(p.own, p.turn?.to ?? p.rotate),
+      before,
+      after,
+      changes,
+    });
   }
 
   // ---- the postcondition: nothing flagged is left silent ----------------------
@@ -3197,37 +3526,8 @@ function repairStorey(
   for (const o of occupants) {
     if (o.piece && changedIds.has(o.id)) continue;
     if (notedIds.has(o.id)) continue;
-    const fr = rectOfOccupant(o);
-    const rf = irFurniture[o.ord]!;
-    const own = rf._instance !== undefined ? frames.get(rf._instance) : undefined;
-    // A piece repair may not rewrite is reported as "<fault> — <why it was left alone>".
-    // A movable one that simply ran out of fixpoint passes keeps the pass's own advice.
-    const why = o.blocked;
-    const say = (v: { problem: string; ambiguous?: string }): string =>
-      why === undefined
-        ? (v.ambiguous ?? `${v.problem} — repair's fixpoint ended before it could be placed; adjust manually`)
-        : `${v.problem} — ${why}`;
-    const view = viewFor(own);
-    const fix = nextFix(view.rect(fr), {
-      ...around(own, fr, o.ord, o.category, o.room),
-      category: o.category,
-      rotate: o.rotate,
-      pay: payCurves,
-    });
-    if (fix !== null) {
-      note(o.id, say(fix), spanOf(o.id, o.span));
-      continue;
-    }
-    const verdict = orientationVerdict(
-      view.rect(fr),
-      o.category,
-      o.rotate,
-      view.walls(walls),
-      polyRoomEls.map(view.room),
-      rf._facing !== undefined ? (deg) => ownDeg(own, deg) : undefined,
-    );
-    if (verdict === null) continue;
-    note(o.id, say(verdict), spanOf(o.id, o.span));
+    const reason = problem(o);
+    if (reason !== null) note(o.id, reason, spanOf(o.id, o.span));
   }
   // No pass moves a piece off a column, so each one drawn into a column is reported, moved or not.
   const columnsStanding =
@@ -3264,8 +3564,8 @@ interface PlannedWrite {
    * difference is what the change log has to report: `to` is a promise about the output.
    */
   target: { x: number; y: number };
-  /** The corner an absolute `at` writes: `target` in the frame the statement is written in. */
-  at: { x: number; y: number };
+  /** The expressions to write for an absolute `at`, in the statement’s own frame. */
+  at?: FurnitureNode["at"];
   via: NonNullable<RepairChange["via"]>;
   extra: string[];
   /** The `inset` value, when the placement can express the move as one. */
@@ -3319,7 +3619,6 @@ function planWrite(p: Piece, snap: (v: number) => number, view: OriginView): Pla
       const at = { x: axis(p.place.x), y: axis(p.place.y) };
       return {
         target: onPlan(at),
-        at,
         via: "inset",
         inset: ri,
         extra: [
@@ -3328,9 +3627,18 @@ function planWrite(p: Piece, snap: (v: number) => number, view: OriginView): Pla
       };
     }
   }
-  const at = { x: printed(snap(cur.at.x)), y: printed(snap(cur.at.y)) };
-  const target = onPlan(at);
-  const framed = own && (at.x !== target.x || at.y !== target.y) ? [inOwnFrame(own)] : [];
+  // Only round a coordinate the move changes. An untouched literal can
+  // carry extra digits or a sign, or resolve to another value on the grid.
+  function axis(key: "x" | "y"): Expr {
+    const value = snap(cur.at[key]);
+    const old = p.f.at?.[key];
+    if (old && Math.abs(snap(litNum(old)!) - value) <= (own ? SAME_MM : 0)) return old;
+    return numExpr(printed(value));
+  }
+  const at = { x: axis("x"), y: axis("y") };
+  const resolved = { x: snap(litNum(at.x)!), y: snap(litNum(at.y)!) };
+  const target = onPlan(resolved);
+  const framed = own && (resolved.x !== target.x || resolved.y !== target.y) ? [inOwnFrame(own)] : [];
   if (!p.place || !p.f.place) return { target, at, via: "at", extra: framed };
   const place = p.f.place;
   const clause = place.mode === "centered" ? "centered" : `anchor ${place.anchor}`;
@@ -3365,5 +3673,5 @@ function applyWrite(p: Piece, w: PlannedWrite): void {
       w.extra.push(`the anchor-derived \`rotate ${rotate}\` is now written out`);
     }
   }
-  p.f.at = { x: numExpr(w.at.x), y: numExpr(w.at.y) };
+  p.f.at = w.at;
 }

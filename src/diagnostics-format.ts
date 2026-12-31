@@ -37,12 +37,16 @@ export function diagnosticsForDisplay(
   return { shown, hidden };
 }
 
+/** Strip authored bidi controls before applying the display context's own direction. */
+export const BIDI_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
 /** Keep word boundaries, script joiners and emoji tags. Drop non-whitespace
  * controls and invisible direction/spacing controls before folding whitespace.
  * JSON keeps the decoded excerpt. An empty result still means Expected. */
 export function displayExpectationReason(reason = ""): string {
   return echoName(reason)
-    .replace(/[^\P{Cc}\s\x85]|[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff]/gu, "")
+    .replaceAll(BIDI_CONTROLS, "")
+    .replaceAll(/[^\P{Cc}\s\x85]|[\u200b\u2060-\u2065\u206a-\u206f\ufeff]/gu, "")
     .replace(/[\s\x85]+/gu, " ")
     .trim();
 }
@@ -123,12 +127,11 @@ export function strictDiagnostics(diags: Diagnostic[], strict?: boolean): Diagno
  * Render a diagnostic as a framed source snippet:
  *
  * ```text
- * error[E_ROOM_SIZE]: room "bed" must have a positive size
- *   --> 4:30
- *    |
- *  4 | room id=bed at (0,0) size 0x4000
- *    |                           ^^^^^^ width is 0
- *    = help: did you mean 3000x4000?
+ * error[E_ROOM_SIZE]: Room "a" must have a positive size
+ *   --> 2:1
+ *   |
+ * 2 | room id=a at (0,0) size 0x4000
+ *   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
  * ```
  *
  * With no `span`, only the header line is produced.
@@ -136,7 +139,7 @@ export function strictDiagnostics(diags: Diagnostic[], strict?: boolean): Diagno
  * A diagnostic carrying `file` is measured in ANOTHER module's source (an imported
  * component's body — see {@link Diagnostic.file}), so `source` — the string this
  * function was handed — cannot be indexed for line/col or a source excerpt without
- * confidently pointing at the wrong bytes. That case prints `--> <file> [start..end]`
+ * confidently pointing at the wrong text. That case prints `--> <file> [start..end]`
  * instead, no excerpt, matching the JSON projection's rule
  * ({@link import("./diagnostic-json.js").diagnosticToJson}: `file` present means no
  * `line`/`col`).

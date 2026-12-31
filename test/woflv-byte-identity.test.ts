@@ -64,13 +64,13 @@ const BASELINE: [string, string][] = [
   ["bef9a07f684c808b20d58b88f91da28b290fe50fd9b9b4492dab93e056368ad7", "examples/gallery-l.arch"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 7acc826a)
 
   // RM9.667: round deducted stamps once (was c11b3475).
-  ["43b016144b6fdc6ca2d0583840b92d1543e79384d4b9a96043efb5c252733be9", "examples/garden-house.arch"], // RM9.299: dryer, fridge redrawn (was 55ed73fe). RM9.299: the bicycle redrawn (was 8b57eed1)
+  ["2433ac89df181a402b9ba315bbcb6655264bbd789825acfb978ca46c3164afb1", "examples/garden-house.arch"], // RM9.735: pool fence over lawn (was 43b01614). RM9.299: dryer, fridge redrawn (was 55ed73fe). RM9.299: the bicycle redrawn (was 8b57eed1)
 
   // RM9.299: fridge redrawn (was 8ba6c517)
   ["467126bce8a4336298c1895859429fa643adee8f3a30e2374e8daa70b9e51d1f", "examples/garden-loft.arch"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 2da983ea). RM9.438: example source edited (was d7d7c74e)
 
   // RM9.630: parallel jambs on curved doorways (was 297c1589).
-  ["9a61f22be8fadebb45d904748d4aa855d83e6c74fc0e0db224cf430748477b9b", "examples/hexagon-pavilion.arch"], // RM9.609: hexagon-pavilion's east and west partitions run into the drum (was 9f21d313). RM9.510: a free wall end stops on its last point (was fa96dd17). RM9.367: remove duplicate φ6000 (was 9eddcbdd)
+  ["7c20bcb2c91ab27d020da78c86fb5bd1fe7eb3047184ab572c282d07acd1eeb2", "examples/hexagon-pavilion.arch"], // RM9.789: `clearances` measures a curved door at the door, or says it cannot (was 9a61f22b). RM9.609: hexagon-pavilion's east and west partitions run into the drum (was 9f21d313). RM9.510: a free wall end stops on its last point (was fa96dd17). RM9.367: remove duplicate φ6000 (was 9eddcbdd)
 
   // RM9.299: dishwasher, dryer, fridge redrawn (was aa47d59c)
   ["e2262f92c7b30f3ecd8884d15ad9fafa3f79d0125694f96e0674c9f66827843f", "examples/hillside-villa.arch"],
@@ -86,7 +86,7 @@ const BASELINE: [string, string][] = [
 
   // RM9.299: fridge redrawn (was 32ab5139)
   // RM9.630: parallel jambs on curved doorways (was a05841c2).
-  ["ef5b42b8e6d16652f5fd22d0eefc0eb17ca98a655f4136b3481f92442a06a243", "examples/library.arch"], // RM9.621: the wall-thickness figures leave the floor for one line of words (was 696f1722). RM9.367: remove duplicate R8000 and φ16000 (was 8e87a154)
+  ["f7840552edc7bb96c542adb2cf04746bc42d0e7ea6b17be63a7b75865f15867e", "examples/library.arch"], // RM9.789: `clearances` measures a curved door at the door, or says it cannot (was ef5b42b8). RM9.621: the wall-thickness figures leave the floor for one line of words (was 696f1722). RM9.367: remove duplicate R8000 and φ16000 (was 8e87a154)
 
   ["f0b09446e17092133e352fc5539820d41a59d9a625507c53ef2e46b74cdb0044", "examples/materials.arch"], // RM9.424: the corner of two walls is mitred (was 6683dfe6); RM9.460: bbox_outer follows the drawn corner; owner agreed 2026-12-25 (was 8b0d689b)
 
@@ -162,7 +162,8 @@ const BASELINE: [string, string][] = [
 
   ["ca33ce7e59d584233983c63a44ccb4b26d0b1254a767c0cf51d08b0859025073", "inline:refused-collar"], // RM9.464 (was ded4bab0): only the refusal's sentence moved, "must lie above `ceiling`" to "must lie no lower than `ceiling`"; swapping it back gives ded4bab0
 
-  ["cac0f4a3b7272be9b93362b5d009c455f039ba8f1dbd3e877a09dcb795f66677", "inline:slope-as-names"],
+  // RM9.718 (was cac0f4a3). W_HABITABLE_NO_WINDOW hint only.
+  ["a187b32dddef1a0bd2943071ef2a19e61164d7057ecb99c5a199bb4f8c95b462", "inline:slope-as-names"],
 
   ["eb5e8761d353dadf3350eb1b5a3ef74102b13ada30de299268e6fde6d94a3755", "inline:slope-reassigned-after-roof"],
 
@@ -176,7 +177,8 @@ const BASELINE: [string, string][] = [
 
   ["4f031d0397c70f2fe5f40cb2ca573932cc67b9833ceb0744fb7f643126dd5e36", "inline:placed-gable-turned"],
 
-  ["fa868998760fd058ce4a6c8219f0b945218b440a497563aeec0b59412a45919a", "inline:collar-edge-snap"],
+  // RM9.718 (was fa868998). W_HABITABLE_NO_WINDOW hint only.
+  ["628dbef24754aff93460bcf00e3c315eecceb728769d9ffbebd9e28618393ed4", "inline:collar-edge-snap"],
 
   ["1bdb9ebccc1074f7e43d39888c21ca81c886a3801731621cd920b58d35e64f2c", "inline:attic-before"],
 
@@ -204,7 +206,8 @@ const BASELINE: [string, string][] = [
 
   ["90ccad8b6f8cc595eb3248f875fd0a0bc9c9fbf694fa865317724fa25289a34e", "inline:woflv-attic-after"],
 
-  ["08a9d5d04d7724d6a14437bbebfb8ef4ce9f6a7c2d120d21ba407d2447676a13", "inline:woflv-partition"],
+  // RM9.718 (was 08a9d5d0). W_HABITABLE_NO_WINDOW hint only.
+  ["c5dc729e59c7caa668dc47f2ba02167a2c53ac1182528ce4ac7d8a2db9d6c211", "inline:woflv-partition"],
 
   ["2728dbbf5dce66a3d20cccdffccfaf52deee117023470477b431be969d53c3ac", "inline:woflv-partly-covered"], // RM1.5b: a printed negative half rounds away from zero (was 400dc8d3)
 
@@ -222,13 +225,17 @@ const BASELINE: [string, string][] = [
   // RM9.667: round deducted stamps once (was e2c1e2d9).
   ["b362317c4eabe0d79fbfc73bcbaf35779131901d37e5461a1b7634b7c70c110c", "inline:woflv-l-stair"],
 
-  ["aea26a2d99286251696c6143240ce53f26a0cf66c3dc90b250e3a15293ba1632", "inline:woflv-column-in-wall"],
+  // RM9.718 (was aea26a2d). W_HABITABLE_NO_WINDOW hint only.
+  ["8069f2ac25d72428a8582811b52d674e8d5fb1eb63b9273e0812f488a5b7b118", "inline:woflv-column-in-wall"],
 
-  ["0496ebacaa92ae85fa3a4181b2ab0aa14d1b881fc4f4393569103d53514841e0", "inline:woflv-column-in-partition"],
+  // RM9.718 (was 0496ebac). W_HABITABLE_NO_WINDOW hint only.
+  ["dfdfd5379750eba51170aecf45293dde5423fd1b95db30b5444332707b683088", "inline:woflv-column-in-partition"],
 
-  ["4be1d68c2ff7abd247fbfff10040ac1165571ff2d4983e57fb05912e13f342a1", "inline:woflv-stair-in-partition"],
+  // RM9.718 (was 4be1d68c). W_HABITABLE_NO_WINDOW hint only.
+  ["fb53a8d06b96d1d596664120dd7d755fc8d784a2b5d1066bd9089d94db69b4f7", "inline:woflv-stair-in-partition"],
 
-  ["7b76ee9b45708bcf466647d4c96ab628a336a9bfc2e344b6635f125f3633dc6f", "inline:woflv-column-on-floor"],
+  // RM9.718 (was 7b76ee9b). W_HABITABLE_NO_WINDOW hint only.
+  ["b2d457d58c22d13e835d3e2285b0d27efc50ff827b52ebe1894b0d2dda0a3eff", "inline:woflv-column-on-floor"],
 
   // RM9.651: the 9.15 and 9.45 m² outlines print as 9.2 and 9.5 (was 57890688).
   ["81afb61d5069b076ea4228b0c00b4a91470d41411446e6f663f34b92ef6fd473", "inline:woflv-pile-400"],

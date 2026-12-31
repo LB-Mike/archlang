@@ -50,7 +50,8 @@ import type {
 } from "./ir.js";
 import type { PlanNode, Point } from "./ast.js";
 import type { CeilingFacts } from "./datum.js";
-import { polygonArea, polygonBounds } from "./geometry/polygon.js";
+import { polygonBounds } from "./geometry/polygon.js";
+import { measuredRingAreaMm2 } from "./geometry/room-ring.js";
 import {
   buildCaption,
   buildingFloorArea,
@@ -69,7 +70,7 @@ import { accessGraphOf, buildDoorAccessGraph } from "./analyze/access-graph.js";
 import { storeyGroundOf } from "./analyze/ground-walk.js";
 import { rectOf } from "./analyze/size-rect.js";
 import { resolvePlanWith } from "./resolve-plan.js";
-import { roomHoldingMost } from "./analyze/room-holding-most.js";
+import { gapOwners } from "./analyze/room-holding-most.js";
 import { buildingGround, storeyWalkEdges } from "./analyze/storey-walk.js";
 import { outerFaceBounds, segmentsOfWall, type WallSegment } from "./geometry.js";
 import { computeCirculation, walkedFromShafts } from "./analyze/circulation.js";
@@ -126,8 +127,8 @@ import { doorSummaries, openingSummaries, windowSummaries } from "./describe/ope
 import { copyFurnitureRows, furnitureSummaries } from "./describe/furniture.js";
 import { MAX_LINT_PLAN_STEPS, type PlanSteps, type StepStop } from "./lint/plan-steps.js";
 import { storeyAllowance } from "./lint/storey-allowance.js";
-import { roundArea } from "./num-format.js";
-import { r2 } from "./describe/shared.js";
+import { roundArea, roundHundredths } from "./num-format.js";
+import { outdoorAreaTotal, r2 } from "./describe/shared.js";
 import { r3 } from "./describe/shared-rows.js";
 import { barriersOf } from "./wall-band.js";
 import { blockStairFacts, buildVerticalReport, shaftArrivalSeeds } from "./describe/verticals.js";
@@ -481,7 +482,7 @@ function lotFacts(ring: readonly Point[] | undefined): Pick<SiteFacts, "lot_area
   if (!ring || ring.length < 3) return {};
   const b = polygonBounds(ring);
   return {
-    lot_area_m2: roundArea(polygonArea(ring)),
+    lot_area_m2: roundArea(measuredRingAreaMm2(ring)),
     lot_bbox: { x: b.x, y: b.y, w: b.w, h: b.h },
   };
 }
@@ -611,7 +612,7 @@ function summarizeStorey(
    *  reuses its lists and its steps are counted once. */
   adjacencies?: { byStorey: Map<ResolvedPlan, Adjacency>; plan?: { left: number } },
   /** Each storey's furniture rows once measured, for the same reason: their `clear` zones draw on a total. */
-  pieces?: { byStorey: Map<ResolvedPlan, FurnitureSummary[]>; plan?: PlanSteps },
+  pieces?: { byStorey: Map<ResolvedPlan, FurnitureSummary[]>; plan?: PlanSteps; lists?: PlanSteps },
   /** Each storey's walk obstacles once read, for the same reason: the columns draw on a total of their own. */
   walks?: { byStorey: Map<ResolvedPlan, WalkSolids & { omitted?: StepStop }>; plan?: PlanSteps },
   /** On a storey with a door from the ground, the rooms only a shaft reaches (`VerticalReach.landedRooms`). */
@@ -620,6 +621,8 @@ function summarizeStorey(
   clear = clearDepthRun(),
   /** What is above the open panels of those doors, read for every storey at once: a roof may be a lower storey's. */
   headroom: ReadonlyMap<RDoor, LiftHeadroom> = new Map(),
+  gapPlan?: PlanSteps,
+  previousVoids?: VoidSummary[],
 ): Omit<SceneSummary, "ok" | "diagnostics"> {
   const roomEls = ir.elements.filter((e): e is RRoom => e.kind === "room");
   const doorEls = ir.elements.filter((e): e is RDoor => e.kind === "door");
@@ -662,11 +665,8 @@ function summarizeStorey(
 
   // Which rooms' perimeters does this opening sit on? (≤2 for a door, 1 for a window.)
   // Shared with the lint connectivity rules — see analyze.ts.
-  // The vertical datum's gate. ONE boolean decides whether any height key appears
-  // anywhere in this summary — every `...(heights ? …)` below reads this and nothing else,
-  // so there is no second rule to disagree with the first. It is whole-PLAN (see
-  // `ResolvedPlan._heightsAuthored`), which is why a building whose upper floor alone
-  // declares a height reports heights on every page.
+  // Opening heights are enabled across the plan, even if only an upper floor declares one.
+  // The summary block has additional triggers below.
   const heights = ir._heightsAuthored;
   // The storey's `slab` and clear height (MF-D1, RM-D17) open the `heights` block too, and nothing
   // else: the openings' `head`/`sill`, lint, Plan JSON and the quantities keep reading
@@ -734,7 +734,7 @@ function summarizeStorey(
   const measured = pieces?.byStorey.get(ir);
   const furniture: FurnitureSummary[] = measured
     ? copyFurnitureRows(measured)
-    : furnitureSummaries(furnEls, ir.walls, doorEls, columnEls, pieces?.plan);
+    : furnitureSummaries(furnEls, ir.walls, doorEls, columnEls, pieces?.plan, pieces?.lists);
   pieces?.byStorey.set(ir, furniture);
 
   const around = barriersOf(ir);
@@ -748,32 +748,24 @@ function summarizeStorey(
     ...(isBlockStair(v) ? blockStairFacts(v) : {}),
   }));
 
-  // A void's owning room is the room whose FLOOR holds the opening's CENTRE — through the
-  // poly-aware `pointInRoomBox`, never the bounding box. The box is the wrong datum for a
-  // concave room (its notch is inside the box and outside the floor).
-  // A `polygon` void belongs to the room that holds most of it: each grid cell of its ring
-  // votes its area for the room whose floor holds the cell's centre, and the largest total wins.
-  // The cells are a set the frame carries onto itself, so the answer is the same however the void
-  // is placed, which a single probe point chosen in page order (`polygonLabelPoint`'s scan, or
-  // "the largest piece") is not. Nothing in the count reads an order (`roomHoldingMost`, CRF2).
-  const ownerOfRing = (v: RVoid): RRoom | undefined =>
-    roomHoldingMost(
-      voidPieces(v).map((p) => ({ x: p.at.x, y: p.at.y, w: p.size.w, h: p.size.h })),
-      roomEls,
-      (r) => roomRects.get(r.id),
-    );
-  const voids: VoidSummary[] = voidEls.map((v) => {
-    // A rectangle is its own one piece, so its centre casts the one vote.
-    const owner = ownerOfRing(v);
-    return {
-      id: v.id,
-      at: { ...v.at },
-      size: { ...v.size },
-      room: owner ? owner.id : null,
-      ...(v.poly ? { polygon: v.poly.map((p) => ({ ...p })), area_m2: roundArea(polygonArea(v.poly)) } : {}),
-      ...(v.rail ? { rail: [...v.rail] } : v.railEdges ? { rail: [...v.railEdges] } : {}),
-    };
-  });
+  // Read each gap once, reusing the lowest storey's figures in the top-level copy.
+  const ownerOf = gapOwners(roomEls, roomRects, gapPlan);
+  const voids: VoidSummary[] = previousVoids
+    ? structuredClone(previousVoids)
+    : voidEls.map((v) => {
+        const { room: owner, stop } = ownerOf(v);
+        return {
+          id: v.id,
+          at: { ...v.at },
+          size: { ...v.size },
+          room: owner ? owner.id : null,
+          ...(stop ? { room_omitted: stop } : {}),
+          ...(v.poly
+            ? { polygon: v.poly.map((p) => ({ ...p })), area_m2: roundArea(measuredRingAreaMm2(v.poly)) }
+            : {}),
+          ...(v.rail ? { rail: [...v.rail] } : v.railEdges ? { rail: [...v.railEdges] } : {}),
+        };
+      });
 
   // Ground surfaces. The area is the EXACT shoelace for a ring and w x h for a
   // rectangle — never the bounding box, which for a garden edge would be wildly wrong and
@@ -997,8 +989,11 @@ function summarizeStorey(
     // Never a sum over a subset: one omitted room omits the total.
     ...(netFloor !== undefined ? { net_floor_area_m2: netFloor } : {}),
     // Outdoor area keeps the sum of the rounded surface rows. Spread, so a plan with no ground has no key at all.
-    ...(outdoor.length > 0 ? { outdoor_area_m2: r2(outdoor.reduce((s, o) => s + o.area_m2, 0)) } : {}),
+    ...(outdoor.length > 0 ? { outdoor_area_m2: outdoorAreaTotal(outdoor) } : {}),
   };
+
+  // Reuse the sheet's grouping and row rounding. The all-surfaces total above includes unlisted ground.
+  const table = ir.outdoorSchedule ? outdoorSchedule(ir.elements, ir.zones) : undefined;
 
   // Declared zones. Membership ROLLS UP through nesting (`west` contains everything in
   // `west.galleries`). Each zone measures the union on the same basis as the storey.
@@ -1124,9 +1119,12 @@ function summarizeStorey(
     ...(ir.schedule === "rooms"
       ? { schedule: roomScheduleFromAreas(roomEls, ir.zones, measureRoomAreas(roomEls, ir.walls), union).rows }
       : {}),
-    // `schedule outdoor`: the OUTDOOR SCHEDULE's rows as drawn, from the same derivation, zone order
-    // included. Opt-in only, and never in `schedule`, which stays the room schedule's.
-    ...(ir.outdoorSchedule ? { schedule_outdoor: outdoorSchedule(ir.elements, ir.zones).rows } : {}),
+    ...(table
+      ? {
+          schedule_outdoor: table.rows,
+          schedule_outdoor_totals: { groups: table.groups, total_m2: table.total_m2 },
+        }
+      : {}),
     ...(ir.fixtureTable ? { schedule_fixtures: ir.fixtureTable.rows.map((r) => ({ ...r })) } : {}),
     ...(zones ? { zones } : {}),
   };
@@ -1237,11 +1235,13 @@ export function summarizeResolved(
   const pieces = {
     byStorey: new Map<ResolvedPlan, FurnitureSummary[]>(),
     plan: levels.length > 1 ? { left: MAX_LINT_PLAN_STEPS } : undefined,
+    lists: levels.length > 1 ? { left: MAX_LINT_PLAN_STEPS } : undefined,
   };
   const walks = {
     byStorey: new Map<ResolvedPlan, WalkSolids & { omitted?: StepStop }>(),
     plan: levels.length > 1 ? { left: MAX_LINT_PLAN_STEPS } : undefined,
   };
+  const gapPlan = levels.length > 1 ? { left: MAX_LINT_PLAN_STEPS } : undefined;
   const clear = clearDepthRun();
   // Spend once per storey, in level order, independently for each requested fact.
   // Keep the top copy in its original property position even when the CLI will
@@ -1270,6 +1270,7 @@ export function summarizeResolved(
             building?.landedRooms.get(l.level),
             clear,
             headroom,
+            gapPlan,
           );
           if (l.level === onlyLevel) onlyIndex = i;
           const extra =
@@ -1294,6 +1295,8 @@ export function summarizeResolved(
     levels.length > 0 ? building?.landedRooms.get(levels[0]!.level) : undefined,
     clear,
     headroom,
+    gapPlan,
+    perLevel?.[0]?.voids,
   );
   // The summary and levels[0] expose independent values even though the readers ran just once.
   Object.assign(top, perLevel ? structuredClone(topFacts) : optIn?.storey(ir, top.access));
@@ -1347,7 +1350,9 @@ function withAllLevelsGrossArea(
         },
       }
     : {
-        gross_internal_area_all_levels_m2: r2(storeys.reduce((n, s) => n + (s.t.gross_internal_area_m2 ?? 0), 0)),
+        gross_internal_area_all_levels_m2: roundHundredths(
+          storeys.reduce((n, s) => n + (s.t.gross_internal_area_m2 ?? 0), 0),
+        ),
         ...(left.length > 0 ? { gross_internal_area_all_levels_leaves_out: left } : {}),
       };
   // RM9.2: the building's floor area, after its gross internal area, on two or more storeys only.

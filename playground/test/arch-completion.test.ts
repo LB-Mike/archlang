@@ -1,7 +1,10 @@
-import type { CompletionContext } from "@codemirror/autocomplete";
-import { COMPLETION_KINDS, compile, completion } from "archlang";
+import { CompletionContext, insertCompletionText } from "@codemirror/autocomplete";
+import { EditorState, type TransactionSpec } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
+import { COMPASS_DIRECTIONS, COMPLETION_KINDS, compile, completion, ROOM_EDGES } from "archlang";
 import { describe, expect, it } from "vitest";
-import { archCompletion, archCompletionSource, KIND_TO_CM } from "../src/arch-completion.js";
+import { completionCases } from "../../editors/vscode/test/completion-cases.js";
+import { archCompletion, archCompletionSource, KIND_TO_CM, ROOM_SIDES } from "../src/arch-completion.js";
 
 const DOC = `plan "X" {\n  units mm\n  let width = 4000\n  room at (0,0) size 4000x3000 label "R"\n  ro\n}`;
 const AFTER_RO = DOC.indexOf("\n  ro\n") + 5; // caret just past the "ro" prefix
@@ -9,8 +12,7 @@ const AFTER_RO = DOC.indexOf("\n  ro\n") + 5; // caret just past the "ro" prefix
 /**
  * The smallest honest CompletionContext double.
  *
- * `archCompletionSource` reads exactly four things off the context — `matchBefore`,
- * `explicit`, `state.doc` and `pos` — so this stubs those and nothing else.
+ * The stub has a single caret. The selection tests use CodeMirror's real state and insertion.
  * `matchBefore` reproduces CodeMirror's contract: match `re` against the current
  * line's text ending AT `pos`, and return `{from,to,text}` or null.
  */
@@ -27,6 +29,7 @@ function stubContext(opts: {
     pos,
     explicit: opts.explicit ?? false,
     state: {
+      selection: { main: { empty: true } },
       doc: {
         toString: () => {
           if (opts.docThrows) throw new Error("doc unavailable");
@@ -163,16 +166,129 @@ describe("archCompletionSource", () => {
       const stair = "stair id=s1 at (0,0) size 1000x3000 dir up\n  landing at (0,0) size 1000x1000";
       const text = `plan "X" {\n  ${stair}\n  door id=d at (0,0) width 900 on ${typed}\n}`;
       const doc = text.replaceAll("|", "");
-      const result = archCompletionSource(stubContext({ doc, pos: text.indexOf("|") }))!;
-      expect(doc.slice(result.from, result.to)).toBe(typed.replaceAll("|", ""));
+      const state = EditorState.create({ doc, selection: { anchor: text.indexOf("|") } });
+      expect(accept(state, "s1.landing", false)).toBe(doc.replace(typed.replaceAll("|", ""), "s1.landing"));
     },
   );
 
-  it("a plain name ends at the caret, as it did", () => {
-    const text = `plan "X" {\n  let width = 3\n  room at (0,0) size wi|dth x 3000\n}`;
-    const result = archCompletionSource(stubContext({ doc: text.replaceAll("|", ""), pos: text.indexOf("|") }))!;
-    expect(result.from).toBe(text.indexOf("wi|"));
-    expect(result.to).toBeUndefined();
+  it.each([
+    ['plan "A" {\n  ro|om id=a at (0,0) size 3000x2000\n}', "room"],
+    ['plan "X" {\n  let width = 3000\n  room at (0,0) size wi|dth x 3000\n}', "width"],
+    ['plan "家" { let gap = 50 room at (0,0) size 3000-ga|p x 2000 label "" }', "gap"],
+  ])("replaces the whole word at the caret in %s", (text, word) => {
+    const doc = text.replaceAll("|", "");
+    const pos = text.indexOf("|");
+    const result = archCompletionSource(stubContext({ doc, pos, explicit: true }))!;
+    const item = result.options.find((o) => o.label === word)!;
+    expect(result.from).toBe(doc.lastIndexOf(word, pos));
+    expect(result.to).toBe(result.from + word.length);
+    const accepted = doc.slice(0, result.from) + (item.apply ?? item.label) + doc.slice(result.to ?? pos);
+    expect(accepted).toBe(doc);
+    expect(compile(accepted).diagnostics).toEqual([]);
+  });
+
+  // CodeMirror requests completions at selection.from, even for a backwards selection.
+  function accept(state: EditorState, label: string, explicit = true) {
+    const pos = state.selection.main.from;
+    const result = archCompletionSource(new CompletionContext(state, pos, explicit))!;
+    const item = result.options.find((o) => o.label === label)!;
+    const to = result.to ?? pos;
+    if (typeof item.apply === "function") {
+      const view = {
+        state,
+        dispatch(spec: TransactionSpec) {
+          this.state = this.state.update(spec).state;
+        },
+      };
+      item.apply(view as EditorView, item, result.from, to);
+      return view.state.doc.toString();
+    }
+    return state.update(insertCompletionText(state, item.apply ?? item.label, result.from, to)).state.doc.toString();
+  }
+
+  const cases = completionCases([...ROOM_EDGES, ...COMPASS_DIRECTIONS]);
+  it.each(cases)(
+    "applies the CodeMirror $kind edit for $label at offset $offset (case %#)",
+    ({ kind, doc, pos, offset, label, expected }) => {
+      const state = EditorState.create({ doc, selection: { anchor: pos } });
+      const fixed = accept(state, label);
+      expect(fixed).toBe(expected);
+      if (kind === "against" || kind === "on") {
+        const result = archCompletionSource(new CompletionContext(state, pos, true))!;
+        expect(doc.slice(result.from, result.to)).toBe(offset <= 3 ? "bax" : "bax.top");
+        expect(result.validFor).toBeUndefined();
+      }
+      if (kind === "unfinished") {
+        expect(archCompletionSource(new CompletionContext(state, pos, false))).toBeNull();
+      }
+      // Replacing a stale suffix leaves the side for the author to choose.
+      const complete = kind === "stale" ? fixed.replace("against bay ", "against bay.top ") : fixed;
+      expect(compile(complete).diagnostics).toEqual([]);
+    },
+  );
+
+  it.each(["furniture bed against bay.top", "door on bay.top", "furniture bed against bay."])(
+    "leaves Enter alone after the dot in %s",
+    (line) => {
+      const doc = `plan "P" { room id=bay at (0,0) size 3000x3000 ${line}
+}`;
+      const pos = doc.indexOf("\n");
+      expect(archCompletionSource(stubContext({ doc, pos, explicit: false }))).toBeNull();
+      expect(archCompletionSource(stubContext({ doc, pos, explicit: true }))?.options.map((o) => o.label)).toContain(
+        "bay",
+      );
+    },
+  );
+
+  it("derives exactly the core room edges from the outer axis alignments", () => {
+    // The axes are listed vertically first, the core edges horizontally first.
+    expect([...ROOM_SIDES].sort()).toEqual([...ROOM_EDGES].sort());
+  });
+
+  it("filters an open list through a dot without treating a range as one word", () => {
+    const result = archCompletionSource(stubContext({ explicit: true }))!;
+    const pattern = result.validFor as RegExp;
+    expect(pattern.test("ba.")).toBe(true);
+    expect(pattern.test("ba.top")).toBe(true);
+    expect(pattern.test("ba..top")).toBe(false);
+  });
+
+  it("inserts after a range without consuming its lower bound", () => {
+    const doc = 'plan "P" { let n = 1 for i in n.. { room at (0,0) size 3000x3000 } }';
+    const state = EditorState.create({ doc, selection: { anchor: doc.indexOf("..") + 2 } });
+    const fixed = accept(state, "n");
+    expect(fixed).toBe(doc.replace("n..", "n..n"));
+    expect(compile(fixed).errors).toEqual([]);
+  });
+
+  it.each([
+    ['plan "A" {\n  |room id=a at (0,0) size 3000x2000\n}', "let"],
+    ['plan "A" { let width = 3000 room at (0,0) size |width x 3000 }', "round"],
+    ['plan "A" { let width = 3000 room at (0,0) size 3000x2000 label "{|width}" }', "round"],
+  ])("inserts before an untouched word in %s", (text, label) => {
+    const state = EditorState.create({ doc: text.replaceAll("|", ""), selection: { anchor: text.indexOf("|") } });
+    expect(accept(state, label)).toBe(text.replaceAll("|", label));
+  });
+
+  it.each([
+    [
+      'plan "A" { stair id=s1 at (0,0) size 1000x3000 dir up landing at (0,0) size 1000x1000 door id=d at (0,0) width 900 on |s1.landing }',
+      "s1.landing",
+    ],
+    ['plan "A" { zone west "西" |fill "#ABC123" { outdoor lawn at (0,0) size 1000x1000 } }', "fill"],
+  ])("keeps whole-token completion at the start of %s", (text, label) => {
+    const doc = text.replaceAll("|", "");
+    const state = EditorState.create({ doc, selection: { anchor: text.indexOf("|") } });
+    expect(accept(state, label)).toBe(doc);
+  });
+
+  it.each([0, 2])("replaces the full selection starting %i characters into width", (offset) => {
+    const doc = 'plan "A" { let width = 3000 let wide = 4000 room at (0,0) size width x 3000 }';
+    const start = doc.indexOf("width x 3000");
+    const end = start + "width x 3000".length;
+    const selection = offset ? { anchor: end, head: start + offset } : { anchor: start, head: end };
+    const state = EditorState.create({ doc, selection });
+    expect(accept(state, "wide")).toBe(doc.replace("width x 3000", "wide"));
   });
 
   it("a range's end is a word of its own (`0..wi`)", () => {

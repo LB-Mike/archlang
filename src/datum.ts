@@ -31,19 +31,9 @@
  *    constant at all but *the host wall's own height*, and the constant here is only the
  *    value that falls out when the wall is the default one.
  *
- * **There is no slab thickness in v1.** A storey height is floor-to-floor and a wall runs
- * the full storey; separating structural depth from clear height needs a second number and
- * a rule for which one every consumer means, and inventing that without a consumer is how a
- * datum becomes a feature. Deferred by name.
- *
- * ## The gating rule
- *
- * `describe()` emits its height keys **only when the plan authored at least one height
- * clause** — anywhere: a wall, a level, an opening, an imported module. {@link
- * plansAuthorHeights} is the single predicate that decides, and it is the reason the
- * byte-identity law holds for every plan written before this layer existed. It is the
- * `describe().doors[].kind` precedent (present only when not the default) applied to a
- * whole block rather than one field.
+ * {@link plansAuthorHeights} controls opening heights in `describe()` and vertical height
+ * fields in Plan JSON. A slab, clear height, datum, ground level or terrain can also
+ * make `describe()` report the storey's `heights` block with default heights.
  */
 
 import type { DoorNode, LevelNode, OpeningNode, PlanNode, Statement, WallNode, WindowNode } from "./ast.js";
@@ -52,7 +42,7 @@ import type { Diagnostic, FixSuggestion, Span } from "./diagnostics.js";
 import type { Expr } from "./expr.js";
 import type { WallSegment } from "./geometry.js";
 import type { RWall } from "./ir.js";
-import { fmt3, fmtMessage } from "./num-format.js";
+import { fmt3, fmtMessage, plainDigits } from "./num-format.js";
 import { evaluateIn } from "./evaluator.js";
 import { ownStatement } from "./fix-producers.js";
 import type { ParseCtx, ResolveCtx } from "./registry.js";
@@ -296,6 +286,13 @@ function sillHint({ sill, head, written }: Raised, wallHeight: number, exchange:
   return `${written === undefined ? "For a high window, write its `head` too" : "Raise the `head`"}: above the \`sill\` of ${fmtMessage(sill)} mm and no higher than ${wall}. Or lower the \`sill\` below ${fmtMessage(head)} mm${exchange ? ", or, if the two are the wrong way round, exchange them, as the fix does" : ""}.`;
 }
 
+/** A failed position has no segment. Keep the unique wall, if known, and tell
+ * the deferred position fix whether the original vertical opening fits it. */
+export interface UnplacedOpening {
+  wall?: RWall;
+  fits?: boolean;
+}
+
 /**
  * Resolve one opening's `sill`/`head` against its defaults and refuse anything impossible.
  *
@@ -318,12 +315,14 @@ export function resolveOpeningHeights(
   host: WallSegment | null,
   stmtSpan?: Span,
   onLanding = false,
+  unplaced?: UnplacedOpening,
 ): { sill: number; head: number; _head?: number } {
-  const wallHeight = hostWallHeight(host, ctx.walls, ctx.storeyHeight);
+  const wallHeight = unplaced?.wall?.height ?? hostWallHeight(host, ctx.walls, ctx.storeyHeight);
+  const known = !unplaced || !!unplaced.wall;
 
   // Dropping the only height clause can restore the defaults. With a written
   // pair, never repair one by comparing a rejected value's fallback with the other.
-  const defaultsFit = onLanding || defaults.head <= wallHeight;
+  const defaultsFit = onLanding || (known && defaults.head <= wallHeight);
   let sill = defaults.sill;
   let sillValid = true;
   if (clauses.sill !== undefined) {
@@ -348,11 +347,12 @@ export function resolveOpeningHeights(
   }
 
   const headValid = clauses.head === undefined || written !== undefined;
+  if (unplaced) unplaced.fits = known && !onLanding && sillValid && headValid && sill < head && head <= wallHeight;
   if (sillValid && headValid && sill >= head) {
     const span = clauses.sillSpan ?? clauses.headSpan ?? stmtSpan;
     const raised = { sill, head, written };
     const own = ownStatement(ctx, [clauses.sill, clauses.head]);
-    const fix = own ? sillFix(clauses, raised, defaults, wallHeight) : [];
+    const fix = known && own ? sillFix(clauses, raised, defaults, wallHeight) : [];
     ctx.diag({
       severity: "error",
       code: "E_SILL_ABOVE_HEAD",
@@ -360,16 +360,20 @@ export function resolveOpeningHeights(
         `${subject} has a \`sill\` of ${fmtMessage(sill)} mm at or above its \`head\` of ${fmtMessage(head)} mm — ` +
         `there is no opening between them`,
       ...(span ? { span } : {}),
-      hints: [sillHint(raised, wallHeight, fix[0]?.applicability === "machine-applicable")],
+      hints: [
+        known
+          ? sillHint(raised, wallHeight, fix[0]?.applicability === "machine-applicable")
+          : "Set the `sill` below the `head`.",
+      ],
       ...(fix.length > 0 ? { fixes: fix } : {}),
     });
   }
 
   // Diagnose both constraints before recovering either height. A default substituted
   // for a refused head must never be reported as the head the author wrote.
-  if (!onLanding && headValid && head > wallHeight) {
+  if (known && !onLanding && headValid && head > wallHeight) {
     const span = clauses.headSpan ?? stmtSpan;
-    const authoredHere = hostHeightAuthored(host, ctx.walls);
+    const authoredHere = unplaced?.wall?._heightAuthored ?? hostHeightAuthored(host, ctx.walls);
     const fits = sillValid && sill < wallHeight;
     const inheritedNote = authoredHere
       ? "Raise the host wall's own `height`, or lower this `head`."
@@ -390,13 +394,13 @@ export function resolveOpeningHeights(
             (authoredHere ? "" : ` ${inheritedNote}`),
       ],
       ...(span ? { span } : {}),
-      ...(fits && written !== undefined && clauses.headSpan && ownStatement(ctx)
+      ...(fits && isDrawableHeight(wallHeight) && written !== undefined && clauses.headSpan && ownStatement(ctx)
         ? {
             fixes: [
               {
                 title: `lower the head to the wall's own height (${fmtMessage(wallHeight)} mm)`,
                 applicability: "machine-applicable" as const,
-                edits: [{ span: clauses.headSpan, newText: `head ${wallHeight}` }],
+                edits: [{ span: clauses.headSpan, newText: `head ${plainDigits(wallHeight)}` }],
               },
             ],
           }

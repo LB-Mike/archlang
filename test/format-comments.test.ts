@@ -3,7 +3,9 @@
  *
  * An `if … else` printed each block's comments in both, so every `fmt` doubled them; the comments of
  * a `title` and an `axes` block vanished; those of a `strip` and of a wall's points left their block.
- * A comment inside `site`, `theme`, `style`, `fence` or `walls from rooms` still moves out of it.
+ * A comment inside a setting such as `site`, `theme` or `style` stays inside that setting. A standalone
+ * note immediately above a setting moves with it. A blank separates a file note from the setting.
+ * This suite checks block membership for the constructs tracked by placedComments below.
  * The laws: a formatted file holds the comments it held, the same text in the same block, and
  * formatting it again changes no byte. They hold over every `.arch` file of the repository, over
  * every example of the error catalogue, and over the examples with a comment put after every token.
@@ -187,7 +189,7 @@ describe("a comment stays in the block it was written in", () => {
     expect(format(src)).toBe(plan("axes {", "  # west wall", "  x at 0, 6000  # east wall", "  y at 0", "}"));
   });
 
-  it("`repair`, the formatter's other caller, keeps them too", () => {
+  it("`repair` keeps the comments when editing a placement", () => {
     const src = plan(
       "wall id=w exterior thickness 200 { (0, 0) (5000, 0) (5000, 4000) (0, 4000) close }",
       "room id=r at (0, 0) size 5000x4000 uses bedroom",
@@ -381,9 +383,8 @@ describe("blank lines beside standalone comments (RM9.632 B1)", () => {
         "",
         'plan "P" {',
         "  units mm",
-        "  north up",
-        "",
         "  # group",
+        "  north up",
         "",
         "  # room",
         "",
@@ -400,10 +401,10 @@ describe("blank lines beside standalone comments (RM9.632 B1)", () => {
   it("keeps the gap across a setting hoisted away from the following statement", () => {
     check(['plan "P" {', "# before", "", "north up", room, "}"].join("\n"), [
       'plan "P" {',
+      "  # before",
+      "",
       "  units mm",
       "  north up",
-      "",
-      "  # before",
       "",
       `  ${printed}`,
       "}",

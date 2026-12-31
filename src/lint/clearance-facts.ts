@@ -140,12 +140,14 @@ export interface DoorwayFact {
   kind: "door" | "opening";
   door_kind?: string;
   width_mm: number;
-  /** The connector's estimated clearance, per leaf for a separately drawn pair. A pedestrian
-   *  door in an axis-aligned straight wall is also limited by the longest gap past columns
+  /** The connector's estimated clearance, per leaf for a separately drawn pair. A cased opening or
+   *  pedestrian door in an axis-aligned straight wall is also limited by the longest gap past columns
    *  in the reveal or within 1 mm of either face. Absent for a connector with no edge. */
   clear_width_mm?: number;
   /** `null` when the approach is not measured: a vehicle door (`"garage"`), a door on a stair landing,
-   *  above the furniture and with no column in it (`"landing"`), or no straight orthogonal host (`"host"`). */
+   *  above the furniture and with no column in it (`"landing"`), or no usable wall axis (`"host"`).
+   *  A straight wall must be horizontal or vertical. An arc's tangent may drift up to 30 mm
+   *  from either axis over the half-width and the approach from the centreline. */
   approach: ApproachFact | null;
   unmeasured?: "garage" | "landing" | "host";
   /** A cased opening wider than a doorway ({@link DOORWAY_WIDTH_MM}): the longest stretch of its
@@ -192,7 +194,8 @@ export interface StairFact {
 /** A piece of furniture and the front clearance the catalogue lists for its category, read through
  *  the `frontClearanceMm` that `W_FURN_CLEARANCE` reads. It is what the catalogue lists: not a
  *  building standard, and not a finding that the piece fits. A declared `clear front` at least as
- *  deep takes its place (`W_FURN_CLEAR_FRONT` judges that piece); it is in `describe().furniture[].clear`. */
+ *  deep, with no `allow`, takes its place (`W_FURN_CLEAR_FRONT` judges that piece); it is in
+ *  `describe().furniture[].clear`. */
 export interface FurnitureFact {
   id: string;
   category: string;
@@ -348,7 +351,7 @@ function doorwayFacts(ctx: LintContext): DoorwayFact[] {
   const unread = () => (approachColumns(ctx).unread() ? { columns_unread: true as const } : {});
   const one = (c: RDoor | ROpening): DoorwayFact => {
     let cw = clear.get(c.id);
-    if (cw !== undefined && c.kind === "door" && c.host && !c.host.arc && c.doorKind !== "garage")
+    if (cw !== undefined && c.host && !c.host.arc && (c.kind === "opening" || c.doorKind !== "garage"))
       cw = Math.min(cw, approachColumns(ctx).gap(c) ?? cw);
     const base = {
       id: c.id,

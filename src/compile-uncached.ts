@@ -8,6 +8,7 @@
  * reaches neither; esbuild splits shared code by the files each entry reaches, not by the
  * functions it calls.
  */
+import { SHEET_RENDERERS } from "./sheet-renderers.js";
 import { renderCompileErrorSvg } from "./backends/error-svg.js";
 import { circulationWalks } from "./overlays/circulation.js";
 import { headroomLayer } from "./overlays/headroom.js";
@@ -16,6 +17,7 @@ import type { CompileWork } from "./compile-work.js";
 import { compileUncachedWithoutErrorCard, type StoreyLayer } from "./pipeline.js";
 import type { CompileOptions, CompileResult } from "./types.js";
 import { siteKeepReader } from "./keep-site.js";
+import { EDIT_ADVICE } from "./publish-fixes.js";
 import { KEEP_MEASURES } from "./keep-measure.js";
 import { PLUGIN_CHECKS } from "./plugin-shape-check.js";
 import { toIso } from "./view/iso.js";
@@ -36,7 +38,12 @@ const IN_WORDS = captionsIn(SPOKEN);
  * the `circulation` overlay's and the captions of an accessible drawing, in words (card RM7.1,
  * `src/describe/spoken.ts`), and the reader of the site keeps (ADR 0038), so the compiler chunk carries none of them.
  */
-export function compileUncached(source: string, opts: CompileOptions, work?: CompileWork): CompileResult {
+export function compileUncached(
+  source: string,
+  opts: CompileOptions,
+  work?: CompileWork,
+  read?: (resolved: import("./ir.js").PlanResolution, plan: import("./ast.js").PlanNode) => void,
+): CompileResult {
   const layers = opts.view
     ? []
     : [
@@ -48,12 +55,19 @@ export function compileUncached(source: string, opts: CompileOptions, work?: Com
   const result = compileUncachedWithoutErrorCard(
     source,
     opts,
+    SHEET_RENDERERS,
     work,
-    layer,
+    read
+      ? (storeys, span, resolved, plan) => {
+          read(resolved, plan);
+          return layer?.(storeys, span);
+        }
+      : layer,
     toIso,
     circulationWalks,
     IN_WORDS,
     siteKeepReader,
+    EDIT_ADVICE,
     KEEP_MEASURES,
     PLUGIN_CHECKS,
   );

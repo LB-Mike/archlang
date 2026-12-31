@@ -92,6 +92,7 @@ export { inputTooLarge, rateLimited, utf8ByteLength } from "./input-limit.js";
 // skipped. Fix PRODUCERS attach these; `applyFixes` consumes them.
 export type { Applicability, FixEdit, FixSuggestion } from "./diagnostics.js";
 export { applyFixes, rankFixes } from "./fix-apply.js";
+export { fixPassRejection } from "./fix-pass.js";
 export type { ApplyReport, ApplyFixesOptions } from "./fix-apply.js";
 // Why a `fix` run that applied nothing left each warning (the CLI's and MCP's `unfixedWarnings`).
 export { explainUnfixed, type UnfixedWarning } from "./fix-explain.js";
@@ -526,7 +527,7 @@ export type {
 // Architectural lint: habitability rules as `W_*` diagnostics — every room
 // enterable, bedrooms have a window, doors wide enough, the building has an entrance.
 // Pure; the ruleset is data. Surfaced as `arch lint`.
-export { lint, DEFAULT_RULESET, LINT_PROFILES, LINT_PROFILE_NAMES } from "./lint.js";
+export { lint, lintAfterCompile, DEFAULT_RULESET, LINT_PROFILES, LINT_PROFILE_NAMES } from "./lint.js";
 export type { LintOptions, LintRuleset } from "./lint.js";
 // The lint coverage report (PS2.13): which rule families ran or skipped, and why. Beside
 // `lint()`'s diagnostics, never inside them, so `lint()`'s output is unchanged.
@@ -628,6 +629,8 @@ export type {
   FinishStage,
   FinishStatement,
 } from "./finish.js";
+export { spelling } from "./expr.js";
+
 // CLI capability manifest: the whole `arch` API surface as structured data,
 // for agent discovery (`arch manifest --json`). Pure; assembles existing exports.
 export { buildManifest, MANIFEST_COMMAND_NAMES, EXPORT_FORMATS } from "./manifest.js";

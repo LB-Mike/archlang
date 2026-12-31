@@ -69,6 +69,7 @@
 import { resolveAll } from "../src/resolve-full.js";
 import { af7StrippedApi } from "./helpers/af7-notes.js";
 import { describe as suite, expect, it } from "vitest";
+import { type ByteRow, expectByteRows } from "./helpers/byte-rows.js";
 import { compile, describe, lint } from "../src/index.js";
 import { makeNodeWorld } from "../src/cli/io.js";
 import { clearResolveCache } from "../src/ir.js";
@@ -146,13 +147,15 @@ const WALLS = digestTable("rectilinear rooms", [
   ["762b02a4e40c35b039d89747bb5f902b3839854608fa71755ebc07c9e7113333", "test/walls-from-rooms/two-bed.arch"],
 
   // RM1.5b: a printed negative half rounds away from zero (was a5c93b69). net room stamps and basis note (was e34ebf0b)
+  // RM9.718 (was 0b785d38). W_HABITABLE_NO_WINDOW hint only.
   [
-    "0b785d385c94ea9cdb4c03e56a197dbf3d1fd6367e1bbd1a81ca149f3a73f13b",
+    "4c9171e99684df2e1c3687ccd5a2878b8b5de325e2d6a94fa373c5880b75ebf0",
     "test/walls-from-rooms/widen-after-authored.arch",
   ],
 
   // net room stamps and basis note (was 926ffff7)
-  ["69713b0bd12062487ac618fe974b2567d98d34f4ccc593dcf89f34f943a684c5", "test/walls-from-rooms/widen.arch"],
+  // RM9.718 (was 69713b0b). W_HABITABLE_NO_WINDOW hint only.
+  ["57c2bc2983720fd74d7965da9d6caa4a888fb0682a573eda48d2dc9ed7e30374", "test/walls-from-rooms/widen.arch"],
   ...WALLS_FROM_ROOMS_ALIASES,
 ]);
 
@@ -202,7 +205,8 @@ const BASELINE: [string, string][] = SCENE_AND_STEPS.digestFirst([
   ["test/fixtures/chain30.arch", "ff98b8c5af05b29859f0f115caf5f2a4b262832c679d70403edd133d8f84482a"],
 
   // RM1.5b: a printed negative half rounds away from zero (was e5ebd069). net room stamps and basis note (was cbfb99f4)
-  ["test/fixtures/dense-bays.arch", "2a30b39fe333267e06248061ab0c0e6645062a1bb512157eca6c9b372c116f6a"],
+  // RM9.718 (was 2a30b39f). W_HABITABLE_NO_WINDOW hint only.
+  ["test/fixtures/dense-bays.arch", "c49f07437366a4a7e3882f3ae253db9a8fb069a9433aae302f01cf9ad1e10f46"],
 
   // RM9.621: the wall-thickness figures leave the floor for one line of words (was 0d35966b). RM9.299: fridge redrawn (was ef58fa5c). Net stamp precision (was dac04810). single rounding of room stamps (was ef58fa5c); net room stamps and basis note (was 7f7f4f6d); SR.15 (was 7042ab31); AL6: a new row; E.18 (was 56a59d22), see ./byte-identity-baseline.ts
   // RM9.667: round deducted stamps once (was ff5c291a).
@@ -255,16 +259,20 @@ const BASELINE: [string, string][] = SCENE_AND_STEPS.digestFirst([
   ...WALLS.rows(WALLS.names),
 
   // RM1.5b: a printed negative half rounds away from zero (was 89162247). net room stamps and basis note (was c2df8198)
-  ["plans:widen-4500", "fa9c2460121fa4439d7031e8bf7a290ec412666075233a666dec2b889edd2c6f"],
+  // RM9.718 (was fa9c2460). W_HABITABLE_NO_WINDOW hint only.
+  ["plans:widen-4500", "f64fc41777ef96e18506ccf1c3e98617fc2c17414819b77834b47e669284cbf5"],
 
   // net room stamps and basis note (was edfac66f); H10: +6 ring scan, +0 overlap; CV-F1 (was 4c78ce0c): only lint()'s W_ROOM_NO_FIXTURE / W_ROOM_MISSING_DEFINING hint text moved (the CV-F1 quote); with that quote turned off the old digest returns
-  ["plans:courtyard", "1fbfb7a428dde09d0c4bb6357d9435ba8f1c6550ddfc28ba41c0bfd42f877f3c"], // RM9.613: a door onto a walled-in court is no entrance (was e3b1677e)
+  // RM9.718 (was 1fbfb7a4). W_HABITABLE_NO_WINDOW hint only.
+  ["plans:courtyard", "9dd5154711f1f109d6fc0e911bb14a0cf1b13c04cfd6c345bfd096814d434ef9"], // RM9.613: a door onto a walled-in court is no entrance (was e3b1677e)
 
   // RM1.5b: a printed negative half rounds away from zero (was 7ace2991). net room stamps and basis note (was c4953137); CV-F1 (was 0a0cde0f): only lint()'s W_ROOM_NO_FIXTURE / W_ROOM_MISSING_DEFINING hint text moved (the CV-F1 quote); with that quote turned off the old digest returns
-  ["plans:void-hole", "e230a329c796ca0d3d924a413cf8e33255f03cb813a7f3c6d788f16fb44b1abc"], // RM9.510: a free wall end stops on its last point (was 02685fd4).
+  // RM9.718 (was e230a329). W_HABITABLE_NO_WINDOW hint only.
+  ["plans:void-hole", "ad8ac12ebcea3fbcda1475ebc4435369cdf9fff33fe9348d4e7dc36c17bb77b8"], // RM9.510: a free wall end stops on its last point (was 02685fd4).
 
   // net room stamps and basis note (was e5860f56)
-  ["plans:instances", "535d81097635a01d63ab1f1689244ce7417ab2ce7c5f38255bb4130298d36647"],
+  // RM9.718 (was 535d8109). W_HABITABLE_NO_WINDOW hint only.
+  ["plans:instances", "34f634f3c37ddf1eaa3173dfca8af21551887af309d81e13cc211a5496a5b4fd"],
 
   // net room stamps and basis note (was 36fca535)
   ["plans:coexist", "fef098b138bcb6c8f3d7ff6ba26546eb42a7ce04296b9b46744012c16a9e72cb"],
@@ -279,7 +287,8 @@ const BASELINE: [string, string][] = SCENE_AND_STEPS.digestFirst([
   ["plans:open-width", "cea458b097df19b27ba8623f3f98deb9a1d70592825aecd253dca7720b884696"],
 
   // net room stamps and basis note (was 95a9316d); CV-F1 (was f69a63ac): only lint()'s W_ROOM_NO_FIXTURE / W_ROOM_MISSING_DEFINING hint text moved (the CV-F1 quote); with that quote turned off the old digest returns
-  ["plans:open-instances", "39d2ac4c647164d32130f7d270ee4629d3a172c83b9d99dd2b25b7fe5ade67d8"],
+  // RM9.718 (was 39d2ac4c). W_HABITABLE_NO_WINDOW hint only.
+  ["plans:open-instances", "0611b07ad0135d2bc05cba47a0a3be90dac74cea5aed5a9daa25179bf0a1f12b"],
 
   ["plans:clauses-refused", "6d2f8ec2e8511dd5497f752dabee9f37fbf42905e5d1774dd9de64762eb131c3"],
 
@@ -287,19 +296,23 @@ const BASELINE: [string, string][] = SCENE_AND_STEPS.digestFirst([
   ["inline:issue-hybrid", "2b5432886c801d633fdcaaceceb996c43bd269e8ded208bb75a25787ea1c72da"],
 
   // net room stamps and basis note (was dd1a8626); H10: +15 ring scan, +8 overlap
-  ["inline:typed-walls", "23c3ec5cafe3679ddf3a3a60b1ba222259df3e635894e2a3685e1bd2eb8029b7"],
+  // RM9.718 (was 23c3ec5c). W_HABITABLE_NO_WINDOW hint only.
+  ["inline:typed-walls", "668a7e26b8517c34601889147cdc45db11391dfd9dac960f1822c6f4e2b7a00f"],
 
   // net room stamps and basis note (was 80a6ed51)
-  ["inline:except-slanted", "ca803fcb949563f4faed910a7852fb74b77bf60618f90a8a40e564713568ce4b"],
+  // RM9.718 (was ca803fcb). W_HABITABLE_NO_WINDOW hint only.
+  ["inline:except-slanted", "c458634260610d18fc0fe97c10558686ce5e7ad6668131b3a21cc689b42ec37e"],
 
   // net room stamps and basis note (was 2347b4de); CV-F1 (was 874344a8): only lint()'s W_ROOM_NO_FIXTURE / W_ROOM_MISSING_DEFINING hint text moved (the CV-F1 quote); with that quote turned off the old digest returns
   ["inline:clauses", "c8c0fe6b9889cd5a33c3296bae9168218ed114cf56df05f351802ec4cf188fff"],
 
   // net room stamps and basis note (was 38cc9a40); H10: +15 ring scan, +8 overlap; `centreline_at`, see ./byte-identity-baseline.ts
-  ["inline:door-beside-excepted-L", "3b1c60af3782d2f6950c344c3d2e53aed286cf7b23a5e8bc7f7ddb5714af616e"],
+  // RM9.718 (was 3b1c60af). W_HABITABLE_NO_WINDOW hint only.
+  ["inline:door-beside-excepted-L", "7664d9f97d5d3aa5e85b20061ce9b0fcb188822bc684ecb64fca7c0ffd105e7b"],
 
   // RM9.552: door hints offer only what fits (was 04f14e3b). net room stamps and basis note (was 03cb65e6); `centreline_at`, see ./byte-identity-baseline.ts; `W_SWING_OBSTRUCTED`'s hints name no `<wall>` on a derived wall (#401 residue): lint text only
-  ["inline:door-positions", "b5594f66734a38c712347657a369d0941d6ef0f8642bd5a958691732a25a4613"],
+  // RM9.718 (was b5594f66). W_HABITABLE_NO_WINDOW hint only.
+  ["inline:door-positions", "753dacfefdf3688c5c961ec8f6854f445b5dcfdee1dd94abdbc7d99dddc48970"],
 
   // refused as it was, in the same steps: `E_UNKNOWN_REF` and `E_DATUM_UNPLACED` now name the room the line wrote, not `.top` (#401 residue); AF2 (was 28e9a779): `E_LAYOUT_REF` on room e is spanned on its unknown id `nowhere`, not the statement, and the search for a near room id charges 8 steps (1027 -> 1035); SVG, lint() and every other diagnostic are unchanged, and main's span and steps put back give 28e9a779; AF9 (was afbed95c): `E_OPENING_DATUM` on d4 (no position) and d5 (`at 800`, no datum) gains a has-placeholders fix and `E_OPENING_NIB` on d7 a maybe-incorrect move to `at 600 from start`, in `compile().diagnostics` and `describe().diagnostics`, and the refusal paths' search charges 49 steps (1035 -> 1084); SVG, lint(), every message and hint are unchanged, and with those fixes taken out and main's steps put back the old digest returns
   // RM9.657 (was 6cdcfa1f): d5's bare offset gets two checked ends in compile and describe.
@@ -346,10 +359,12 @@ suite("rectilinear rooms: the byte-identity law", () => {
   });
 
   it("AF7: each re-measured row moved by its added related notes alone (strip==old)", () => {
+    const rows: ByteRow[] = [];
     for (const [name, digest] of AF7_MAIN) {
       const row = ROWS.find((r) => r.name === name)!;
-      expect(lawDigest(af7StrippedApi(API), row.src, worldOf(row.dir)), name).toBe(digest);
+      rows.push([name, digest, lawDigest(af7StrippedApi(API), row.src, worldOf(row.dir))]);
     }
+    expectByteRows(rows);
   });
 
   it.each(BASELINE)(

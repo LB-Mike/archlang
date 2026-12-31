@@ -59,9 +59,9 @@ export interface Token {
   raw?: string;
   line: number;
   col: number;
-  /** Byte offset of the token's first character into the source. */
+  /** UTF-16 offset of the token's first character into the source. */
   start: number;
-  /** Byte offset just past the token's last character. */
+  /** UTF-16 offset just past the token's last character. */
   end: number;
 }
 
@@ -74,7 +74,7 @@ export function describeToken(t: Token): string {
 
 /** A piece of trivia: a line comment, kept so the formatter is non-destructive. */
 export interface Comment {
-  /** Byte span covering the comment including its leading `#` (excludes the newline). */
+  /** UTF-16 span covering the comment including its leading `#` (excludes the newline). */
   span: { start: number; end: number };
   /** The comment text including the leading `#`. */
   text: string;
@@ -423,14 +423,21 @@ export function lexImpl(src: string, fragment = false): LexResult {
         imperial &&
         slash?.type === "slash" &&
         slash.end === startIdx &&
-        numer?.type === "number" &&
+        numer?.num !== undefined &&
         numer.end === slash.start &&
-        /^[0-9.]+$/.test(numer.value)
+        /(?:^|x)[0-9.]+$/.test(numer.value)
       ) {
-        swallowWord();
         errors.length = errorsBefore; // the fraction is ONE refusal, whatever its tail did
-        report({ message: IMPERIAL_MESSAGE, span: { start: numer.start, end: i }, code: "E_IMPERIAL_FORM" });
+        // In 1mx1/2in the numerator is already the height of a single WxH token.
+        refuseImperial(numer.start + numer.value.lastIndexOf("x") + 1);
         tokens.length -= 2;
+        if (numer.type === "dimension") {
+          push("dimension", src.slice(numer.start, i), numer.line, numer.col, numer.start, {
+            num: numer.num!,
+            num2: 0,
+          });
+          continue;
+        }
         first = 0;
         from = numer.start;
         fromLine = numer.line;
@@ -458,11 +465,7 @@ export function lexImpl(src: string, fragment = false): LexResult {
           let k = i + 1;
           while (k < src.length && isIdentPart(src[k]!)) k++;
           const tail = src.slice(i + 1, k);
-          if (relational ? tail === "of" : tail === "left" || tail === "right") {
-            while (i < k) advance();
-            push("ident", `${value}-${tail}`, startLine, startCol, startIdx);
-            continue;
-          }
+          if (relational ? tail === "of" : tail === "left" || tail === "right") while (i < k) value += advance();
         }
       }
       // A DOTTED tail (`west.perimeter`) lexes as one ident — the namespaced name of

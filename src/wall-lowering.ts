@@ -26,6 +26,7 @@
  * `emitRegion` produced.
  */
 
+import { difference, distanceBetween, innerProduct, pointAt } from "./algebra/coordinates.js";
 import { chargeDraw } from "./draw-meter.js";
 import type { Point } from "./ast.js";
 import type { CompileWork } from "./compile-work.js";
@@ -37,7 +38,7 @@ import { AREA_BASIS_NOTE, MITER_LIMIT } from "./scene.js";
 import type { HatchSpec } from "./hatches.js";
 import { hatchKey, hatchOf, isNewWork, NEW_WORK_FILL, patternId } from "./hatches.js";
 import { PointInterner, SNAP_MM, blockCut, loopBBox, loopWinding, openingCut, wallBand } from "./geometry/band.js";
-import { costedOverlapIndex, overlapIndex } from "./geometry/grid-index.js";
+import { boxesMeet, costedOverlapIndex, overlapIndex } from "./geometry/grid-index.js";
 import type { CutLoop, EdgeLoop, WallEndFace, WallEnds } from "./geometry/band.js";
 import { firstOfEach, endsAsWritten, wallEndFaces } from "./geometry/free-ends.js";
 import { wallEndCuts } from "./geometry/wall-ends.js";
@@ -200,12 +201,12 @@ function freeCrossingCuts(
     if (!w._derived || w.closed || w.points.length !== 2) return;
     const [a, b] = w.points as [Point, Point];
     const opening = w._derived.open && w.openings.length === 1 ? w.openings[0]! : null;
-    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    const length = distanceBetween(b, a);
     for (const [end, far] of [
       [a, b],
       [b, a],
     ] as const) {
-      const away = { x: (far.x - end.x) / length, y: (far.y - end.y) / length };
+      const away = pointAt((far.x - end.x) / length, (far.y - end.y) / length);
       const jamb = opening
         ? (opening.at.x - end.x) * away.x + (opening.at.y - end.y) * away.y - opening.width / 2
         : null;
@@ -218,7 +219,7 @@ function freeCrossingCuts(
   for (const [at, arms] of armsAt) {
     // The thickest run across each arm's end: the face its jamb stops at.
     const face = (a: CrossingArm): number =>
-      Math.max(0, maxOf(arms.filter((b) => Math.abs(b.away.x * a.away.x + b.away.y * a.away.y) < 0.5).map(half)));
+      Math.max(0, maxOf(arms.filter((b) => Math.abs(innerProduct(b.away, a.away)) < 0.5).map(half)));
     const open = arms.filter((a) => a.jamb !== null && a.jamb <= face(a) + SNAP_MM);
     const standing = arms.filter((a) => !open.includes(a));
     if (standing.length > 1 || (open.length < 2 && (standing.length || !walls[open[0]!.wall]!._derived!.open!.freed)))
@@ -237,7 +238,7 @@ function freeCrossingCuts(
     // `along` runs with the standing wall and `across` over it, in its frame from the crossing.
     const piece = (along: number, across: number, length: number, breadth: number): EdgeLoop | null => {
       const { x: ux, y: uy } = stood.away;
-      const centre = { x: at.x + ux * along - uy * across, y: at.y + uy * along + ux * across };
+      const centre = pointAt(at.x + ux * along - uy * across, at.y + uy * along + ux * across);
       return blockCut({ ...host, thickness: breadth }, { at: centre, width: length }, intern);
     };
     const own = half(stood);
@@ -253,16 +254,13 @@ function freeCrossingCuts(
   return out;
 }
 
-const boxesOverlap = (a: GridBox, b: GridBox): boolean =>
-  a.minX <= b.maxX && b.minX <= a.maxX && a.minY <= b.maxY && b.minY <= a.maxY;
-
 /** Does a wall's band cover `p`, or have an edge whose box overlaps `box`, which holds `p`? */
 function bandTouches(w: JoineryWall, box: GridBox, p: Point): boolean {
-  if (!boxesOverlap(w.bbox, box)) return false;
+  if (!boxesMeet(w.bbox, box)) return false;
   // Summed over the loops: a ring's band is an outer loop and a hole, and only together do they
   // leave the floor they enclose out of the wall.
   if (w.loops.reduce((n, l) => n + loopWinding(l, p), 0) !== 0) return true;
-  return w.loops.some((l) => l.some((e) => boxesOverlap(loopBBox([e]), box)));
+  return w.loops.some((l) => l.some((e) => boxesMeet(loopBBox([e]), box)));
 }
 
 /**
@@ -345,10 +343,10 @@ export function remodelJoints<W extends JoinableWall & { status?: string }>(
       if (w.arcs?.[segIndex]) continue;
       const e = w.points[end]!;
       const from = w.points[end === 0 ? 1 : last - 1]!;
-      const len = Math.hypot(e.x - from.x, e.y - from.y);
+      const len = distanceBetween(e, from);
       if (!(len > 0)) continue;
       // `d`: the unit direction of the run arriving at the end.
-      const d = { x: (e.x - from.x) / len, y: (e.y - from.y) / len };
+      const d = pointAt((e.x - from.x) / len, (e.y - from.y) / len);
       const hits = near({ minX: e.x - SNAP_MM, minY: e.y - SNAP_MM, maxX: e.x + SNAP_MM, maxY: e.y + SNAP_MM });
       // At both newly visited ends pay for filtering, testing and sorting the runs.
       if (w.closed) chargeDraw(0, hits.length * (6 + Math.ceil(Math.log2(hits.length + 1))));
@@ -364,7 +362,7 @@ export function remodelJoints<W extends JoinableWall & { status?: string }>(
       // An opening within the cut (its centre and half its width, measured back from the end) keeps the end.
       if (w.openings.some((o) => (e.x - o.at.x) * d.x + (e.y - o.at.y) * d.y - o.width / 2 < cut + SNAP_MM)) continue;
       pts ??= [...w.points];
-      pts[end] = { x: e.x - d.x * cut, y: e.y - d.y * cut };
+      pts[end] = pointAt(e.x - d.x * cut, e.y - d.y * cut);
     }
     if (!pts) return;
     // An end cut here meets a run going through it, never a two-end corner, so the other end's
@@ -385,14 +383,14 @@ function throughAt(e: Point, d: Point, h: number, others: readonly { a: Point; b
   // millimetres from `e` along that direction.
   const lines = new Map<string, Array<[number, number]>>();
   for (const s of others) {
-    const len = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
-    let u = { x: (s.b.x - s.a.x) / len, y: (s.b.y - s.a.y) / len };
+    const len = distanceBetween(s.b, s.a);
+    let u = pointAt((s.b.x - s.a.x) / len, (s.b.y - s.a.y) / len);
     // A SQUARE T only: the cut (2h back from the centreline) lies inside the through wall's band
     // only when the two are perpendicular. At any other angle the cut would leave the band and
     // notch the outline, so such a joint keeps the joinery's tie-break (review round 2, M1).
-    if (Math.abs(u.x * d.x + u.y * d.y) > PERPENDICULAR_COS) continue;
+    if (Math.abs(innerProduct(u, d)) > PERPENDICULAR_COS) continue;
     if (Math.abs((e.x - s.a.x) * u.y - (e.y - s.a.y) * u.x) > SNAP_MM) continue; // `e` is off its centreline
-    if (u.x < 0 || (u.x === 0 && u.y < 0)) u = { x: -u.x, y: -u.y };
+    if (u.x < 0 || (u.x === 0 && u.y < 0)) u = pointAt(-u.x, -u.y);
     const ta = (s.a.x - e.x) * u.x + (s.a.y - e.y) * u.y;
     const tb = (s.b.x - e.x) * u.x + (s.b.y - e.y) * u.y;
     const key = `${u.x.toFixed(9)},${u.y.toFixed(9)}`;
@@ -565,7 +563,7 @@ export function joinCounted<W extends JoinableWall>(
           const [a, b, c] = w.points as [Point, Point, Point?];
           const dx = b.x - a.x;
           const dy = b.y - a.y;
-          heading ??= { x: dx, y: dy };
+          heading ??= pointAt(dx, dy);
           turns =
             w.points.length > 3 ||
             (dx === 0 && dy === 0) ||
@@ -614,7 +612,7 @@ export function joinCounted<W extends JoinableWall>(
       const k = thickness / w.thickness;
       const drawIn =
         (p: Point) =>
-        (q: Point): Point => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k });
+        (q: Point): Point => pointAt(p.x + (q.x - p.x) * k, p.y + (q.y - p.y) * k);
       const toward = (p: Point, f: WallEndFace | undefined): WallEndFace | undefined => {
         const at = drawIn(p);
         return f && { plus: at(f.plus), minus: at(f.minus), ...(f.via ? { via: f.via.map(at) } : {}) };

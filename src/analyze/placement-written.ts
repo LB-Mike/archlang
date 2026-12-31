@@ -3,7 +3,7 @@
  * written. Opt-in; a summary that does not ask for it is unchanged by a byte.
  *
  * `depends` says what a statement READS, over all of its expressions. This fact reads only what
- * POSITIONS the element (never its size, thickness, label or height) and names the form:
+ * POSITIONS the element (including thickness when a measured face sets the axis) and names the form:
  *
  * - `literal`: every coordinate is one written number (`at (0,0)`, a wall's points).
  * - `computed`: a coordinate is an expression. `params` are the bound names it reads (a `let`, a
@@ -68,7 +68,7 @@ import { isPluginElement } from "../ir/side-tables.js";
 import { instancePlacesOf } from "../ir/side-table-reads.js";
 import { lex, type Token } from "../lexer.js";
 import { splitDatum } from "../room-datums.js";
-import { listSteps, reserveRoofHosts, type StatementIndex } from "./depends.js";
+import { jambReads, listSteps, reserveRoofHosts, type StatementIndex, walkComponents } from "./depends.js";
 import { walkExprs } from "./statement-names.js";
 
 /** How a position was written (the module header says what each means). */
@@ -195,7 +195,7 @@ export interface ProvenanceIndex {
   /** The written position of `site`: read once, every expression node charged to the step meter
    *  before it is visited, and not read at all once the meter refuses ({@link Written.spent}). */
   written(site: Site): Written;
-  /** The source's tokens by start byte, lexed on first use; `undefined` with no source. */
+  /** The source's tokens by UTF-16 start offset, lexed on first use; `undefined` with no source. */
   tokens(): { list: Token[]; at: ReadonlyMap<number, number> } | undefined;
   source: string | undefined;
   /** What building the index cost: one step per statement visited (a file imported under N
@@ -277,7 +277,7 @@ function partsOf(s: Statement): Parts | undefined {
           ...(s.rel.align !== undefined ? { align: s.rel.align } : {}),
         };
       }
-      pts(exprs, s.at);
+      pts(exprs, s.seed?.point ?? s.at);
       ptList(exprs, s.polygon ?? []);
       arcList(exprs, s.arcs);
       pts(exprs, s.circle?.c);
@@ -286,6 +286,7 @@ function partsOf(s: Statement): Parts | undefined {
       if (s.relation?.kind === "between") return { exprs, relation: "between", to: [s.relation.a.id, s.relation.b.id] };
       if (s.relation) return { exprs, relation: "around", to: s.relation.rooms.map((r) => r.id) };
       ptList(exprs, s.points);
+      if (s.face) exprs.push(s.thickness);
       arcList(exprs, s.arcs);
       return { exprs };
     case "door":
@@ -301,6 +302,7 @@ function partsOf(s: Statement): Parts | undefined {
       const axes: string[] = [];
       if (pos.kind === "from") {
         exprs.push(pos.value);
+        if (pos.jamb) exprs.push(s.width);
         if ("datum" in pos.from) datums.push(pos.from.datum);
       } else if (pos.kind === "axis") axes.push(pos.label);
       else if (pos.kind === "corner") datums.push(pos.edge);
@@ -494,22 +496,19 @@ export function indexProvenance(plan: PlanNode, statements: StatementIndex, sour
   };
   /** The names each component is bound by, the plan's own first. */
   const namesOf = new Map<ComponentDef, Set<string>>();
-  const comps = (m: ReadonlyMap<string, ComponentDef> | undefined): void => {
-    for (const [name, c] of m ?? []) {
-      const held = namesOf.get(c);
-      if (held) {
-        held.add(name);
-        continue;
-      }
-      const names = new Set([name]);
-      namesOf.set(c, names);
-      if (cost > MAX_EVAL_STEPS) return;
-      go(c.body, c.file, NO_LOOPS, names, false, 0);
-      comps(c.scope);
-    }
-  };
   go(plan.body, undefined, NO_LOOPS, NO_NAMES, true, 0);
-  comps(plan.components);
+  walkComponents(plan.components, (c, name) => {
+    const held = namesOf.get(c);
+    if (held) {
+      held.add(name);
+      return false;
+    }
+    const names = new Set([name]);
+    namesOf.set(c, names);
+    if (cost > MAX_EVAL_STEPS) return "leave";
+    go(c.body, c.file, NO_LOOPS, names, false, 0);
+    return true;
+  });
   const over = cost > MAX_EVAL_STEPS;
 
   const memo = new Map<Site, Written>();
@@ -587,6 +586,7 @@ function readProvenance(ir: ResolvedPlan, index: ProvenanceIndex): ProvenanceFac
   /** The room each strip line made: a strip's rooms resolve in its own order. */
   const roomOfLine = new Map<StripNode, string[]>();
   reserveRoofHosts(ir, statements);
+  const measured = jambReads(ir, statements, fits);
   for (const e of ir.elements as ResolvedElement[]) {
     if (e.kind === "walls") continue;
     const prefix = (id: string): string => (e._instance ? `${e._instance}.${id}` : id);
@@ -681,11 +681,23 @@ function readProvenance(ir: ResolvedPlan, index: ProvenanceIndex): ProvenanceFac
       row(how, { ...(w.relation !== undefined ? { relation: w.relation } : {}), omitted: "budget" });
       continue;
     }
+    const tape = measured(e);
+    if (tape === null) {
+      row(how, { omitted: "budget" });
+      continue;
+    }
+    const reads = lists(w, prefix);
+    if (tape) {
+      const names = sorted([...(reads.params ?? []), ...tape.params]);
+      const ids = sorted([...(reads.on ?? []), ...tape.on].filter((id) => !to.includes(id)));
+      if (names.length) reads.params = names;
+      if (ids.length) reads.on = ids;
+    }
     row(how, {
       ...(w.relation !== undefined ? { relation: w.relation, ...(to.length > 0 ? { to } : {}) } : {}),
       ...(w.align !== undefined ? { align: w.align } : {}),
       ...(w.along !== undefined ? { along: w.along } : {}),
-      ...lists(w, prefix),
+      ...reads,
     });
   }
   const byId = (a: { id: string; kind: string }, b: { id: string; kind: string }): number =>
@@ -858,7 +870,7 @@ function hintsOf(ir: ResolvedPlan, index: ProvenanceIndex, fits: (steps: number)
   for (const r of rooms) {
     if (!rectangle(r) || r._idAuthored !== true || !SPELLABLE.test(r.id) || r._file !== undefined) continue;
     const at = index.site(r.span, undefined);
-    if (!at?.plain || at.stmt.kind !== "room") continue;
+    if (!at?.plain || at.stmt.kind !== "room" || at.stmt.seed) continue;
     const far = reachOf(r);
     for (const dir of REL_DIRS)
       for (let a = 0; a < 3; a++) {

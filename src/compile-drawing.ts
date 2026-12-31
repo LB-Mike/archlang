@@ -9,6 +9,8 @@ import { compileUncachedWithoutErrorCard } from "./pipeline.js";
 import { idToken } from "./identity.js";
 import type { Captions } from "./describe/caption.js";
 import { memoisedBySiteKeeps, type SiteKeepReader } from "./keep.js";
+import type { SheetRenderers } from "./sheet-renderers.js";
+import type { EditAdvice } from "./publish-fixes.js";
 import type { KeepMeasures } from "./keep-measure.js";
 import type { CompileOptions, CompileResult } from "./types.js";
 
@@ -16,13 +18,32 @@ import type { CompileOptions, CompileResult } from "./types.js";
 const cache = new Map<string, CompileResult>();
 const CACHE_MAX = 64;
 
+// Only an unannotated indoor drawing without a table can omit the renderers. A missing
+// dependency must not turn a partial drawing into a result or a memo hit.
+function unavailable(): never {
+  throw new Error("compileDrawing requires the sheet renderers for this plan");
+}
+const indoor: SheetRenderers = {
+  sheetTableNodes: unavailable,
+  startGroundOrder: unavailable,
+  annotateScene: unavailable,
+  annotateSvg: unavailable,
+  accessibleSvg: unavailable,
+  openingTagNodes: unavailable,
+  openingRows: unavailable,
+  sceneLegend: unavailable,
+};
+
 /**
  * `compileWithoutErrorCard` (`src/compile-memo.ts`, which says what each argument does), but for `keeps`
  * (`KEEP_MEASURES`, `src/keep-measure.ts`): with none, the plan's keeps are not measured. The drawing is the
  * same, a keep moves nothing; but each `hard` keep is reported as not checked, and an error only the
  * measure finds (a keep naming no element, `E_KEEP_TARGET`; one that cannot be measured, `E_KEEP_MEASURE`) is
  * not raised. So a page compiles a source that writes a keep with `compileWithoutErrorCard`, once it has it.
- * A result with no measures has a memo key of its own.
+ * A result with no measures has a memo key of its own. Pass the sheet renderers for
+ * any annotated or accessible drawing or plan that may draw a table or an outdoor layer.
+ * The embed displays only messages, and omits `advice`. Every caller showing
+ * edits supplies EDIT_ADVICE. These choices are part of the memo key.
  *
  * @internal
  */
@@ -32,12 +53,27 @@ export function compileDrawing(
   site?: SiteKeepReader,
   captions?: Captions,
   keeps?: KeepMeasures,
-): CompileResult {
+  renderers: SheetRenderers = indoor,
+  advice?: EditAdvice,
+): CompileResult & { windowsUnchecked?: boolean } {
   return memoised(
     source,
     chunkOptions(opts, ["circulation", "headroom", "woflv"]),
-    (s, o) => compileUncachedWithoutErrorCard(s, o, undefined, undefined, undefined, undefined, captions, site, keeps),
-    keeps ? unspoken(opts, captions) : `unmeasured ${unspoken(opts, captions)}`,
+    (s, o) =>
+      compileUncachedWithoutErrorCard(
+        s,
+        o,
+        renderers,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        captions,
+        site,
+        advice,
+        keeps,
+      ),
+    (advice ? "" : "preview ") + (keeps ? "" : "unmeasured ") + unspoken(opts, captions),
     site,
   );
 }

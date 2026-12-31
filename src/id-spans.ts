@@ -1,5 +1,5 @@
 /**
- * The byte span of an element statement's `id=<name>` name, and of the one word a did-you-mean
+ * The UTF-16 span of an element statement's `id=<name>` name, and of the one word a did-you-mean
  * fix rewrites (AF2), kept beside the AST. A leaf: the parser records spans here and the resolver
  * reads them, so reading one never loads the parser. Kept here for the same reason: the clause a call on a
  * roof's line may have been meant as ({@link roofClauseOf}).
@@ -11,25 +11,10 @@
  * charged, and no `compile()` collects.
  */
 
-import type { FixEdit, Span } from "./diagnostics.js";
-
-// Parentheses and unary signs can touch the keyword. Replacing the expression
-// with digits then needs a separator, even though its span excludes the word.
-const ADJACENT_NUMBERS = new WeakSet<Span>();
-
-/** Remember the token boundary without putting parser metadata in the AST. */
-export function numericSpan(keyword: Span, value: Span): Span {
-  if (keyword.end === value.start) ADJACENT_NUMBERS.add(value);
-  return value;
-}
-
-/** Replace a number or dimension, keeping the keyword a separate token. */
-export function numericEdit(span: Span, text: string): FixEdit {
-  return { span, newText: ADJACENT_NUMBERS.has(span) ? ` ${text}` : text };
-}
+import type { Span } from "./diagnostics.js";
 
 /**
- * The byte span of each element statement's `id=<name>` NAME, kept beside the AST rather than
+ * The UTF-16 span of each element statement's `id=<name>` NAME, kept beside the AST rather than
  * in it, so the AST (and every projection of it, `arch ast --json` included) is unchanged. Read
  * by a diagnostic that is about the id itself (`E_WALL_ID_RESERVED`).
  */
@@ -82,7 +67,7 @@ export function recordRoofClause(call: object, clause: string): void {
 // ---- the reference index of room and wall ids (RM9.53) --------------------------------
 
 /**
- * The byte span of a reference a statement holds as a bare string (`swing into <room>`,
+ * The UTF-16 span of a reference a statement holds as a bare string (`swing into <room>`,
  * `in <room>`, the `wall <id>` clause, `dim radius <wall>`), keyed by the object that holds it
  * and the field's name. Beside the AST, as the other spans here are.
  */
@@ -104,8 +89,14 @@ export function takeRefSpans(): Record<string, Span> | undefined {
   return outer;
 }
 
+// An opening's offsets belong to the module that declared it, even when
+// the diagnostic is raised through an import. Keep that string off the AST.
+const openingSources = new WeakMap<object, string>();
+export const openingSource = (node: object): string | undefined => openingSources.get(node);
+
 /** The statement parsed to `node`: it holds the spans read since {@link takeRefSpans}. */
-export function commitRefSpans(node: object, outer: Record<string, Span> | undefined): void {
+export function commitRefSpans(node: object, outer: Record<string, Span> | undefined, source: string): void {
+  if (pending?.atClause) openingSources.set(node, source);
   if (pending) REF_SPANS.set(node, pending);
   pending = outer;
 }
@@ -127,7 +118,7 @@ export interface IdDecl {
   local: string;
 }
 
-/** One successful lookup of an element by id: the name looked up, and the bytes that wrote it. */
+/** One successful lookup of an element by id: the name looked up, and its source range. */
 export interface IdUse {
   /** The kind the lookup reads (`swing into` a room, `on` a wall); `""` when it reads any element. */
   kind: "room" | "wall" | "";

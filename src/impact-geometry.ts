@@ -1,12 +1,14 @@
 /** Movement phrases and geometry comparisons shared by impact and its lock.
  *  The step meter pays for the segments and jambs before the comparison walks them. */
 import { followsWalls } from "./roof-support.js";
+import { CLEAR_ZONES } from "./ast.js";
 import type { Point } from "./ast.js";
 import type { WallChange } from "./diff.js";
 import { chargeSteps } from "./expr.js";
-import { type WallSegment, segmentLength, segmentsOfWall } from "./geometry.js";
+import { type WallSegment, hasClosingSegment, segmentLength, segmentsOfWall } from "./geometry.js";
 import { roomCurveCount, roomEdges } from "./geometry/room-ring.js";
-import type { RDoor, ResolvedElement, RFurniture, ROpening, RRoom, RWall, RWindow } from "./ir.js";
+import type { RClearAllow, RDoor, ResolvedElement, RFurniture, ROpening, RRoom, RWall, RWindow } from "./ir.js";
+import { allowKey, keyOf, sameCoordinate, sameFingerprint } from "./id-deltas.js";
 import { mmNumber } from "./keep-mm.js";
 import { keepHalfOf } from "./keep-summary.js";
 import type { LockViolation } from "./lock.js";
@@ -41,7 +43,7 @@ type Segment = Pick<WallSegment, "a" | "b" | "arc">;
 
 // Like impact's contact lines, put each coordinate on the sign-symmetric 0.001 mm
 // lattice independently. Compare integer translations, never raw floating-point deltas.
-const delta = (a: number, b: number) => keepHalfOf(b) - keepHalfOf(a);
+const delta = (a: number, b: number) => (sameCoordinate(a, b) ? 0 : keepHalfOf(b) - keepHalfOf(a));
 const measure = (v: number) => `${fmtHalfLattice(keepHalfOf(v))} mm`;
 const offset = (a: Point, b: Point) => ({ dx: delta(a.x, b.x), dy: delta(a.y, b.y) });
 
@@ -95,16 +97,19 @@ function shapeDetail(a: Segment[], b: Segment[]): string {
 const mirrorDetail = (a: { _mirror?: true }, b: { _mirror?: true }): string[] =>
   a._mirror === b._mirror ? [] : [b._mirror ? "mirrored" : "no longer mirrored"];
 
-/** A piece's written `clear front|sides`, where it changed. Compared as it is printed, on the 0.001 mm
+/** A piece's written `clear` zones, where it changed. Compared as it is printed, on the 0.001 mm
  *  lattice: `0.3` and `0.1 + 0.2` are one clearance. */
 function clearDetail(a: RFurniture, b: RFurniture): string {
   const said = (v: number | undefined): string => (v === undefined ? "none" : `${fmt3(v)} mm`);
-  return (["front", "sides"] as const)
-    .flatMap((side) => {
-      const [was, is] = [said(a._clear?.[side]), said(b._clear?.[side])];
-      return was === is ? [] : [`clear ${side} ${was} → ${is}`];
-    })
-    .join(", ");
+  const allowed = (list: readonly RClearAllow[] | undefined): string =>
+    (list ?? []).map((x) => ` allow ${x.kind}${x.within === undefined ? "" : ` within ${fmt3(x.within)} mm`}`).join("");
+  return CLEAR_ZONES.flatMap((side) => {
+    const [was, is] = [said(a._clear?.[side]), said(b._clear?.[side])];
+    const [had, has] = [a._clear?.[`${side}Allow`], b._clear?.[`${side}Allow`]];
+    return was === is && allowKey(had) === allowKey(has)
+      ? []
+      : [`clear ${side} ${was}${allowed(had)} → ${is}${allowed(has)}`];
+  }).join(", ");
 }
 
 /** A piece's written `clear` and `facing`, where they changed. */
@@ -148,7 +153,7 @@ export function asideDetail(a: ResolvedElement, b: ResolvedElement): string {
       const sill = (w: typeof a): number | undefined => (w._sillAuthored ? w.sill : undefined);
       return [
         ...(p && q
-          ? nowDetail(false, p.x !== q.x || p.y !== q.y, "runs to another corner", "")
+          ? nowDetail(false, !sameCoordinate(p.x, q.x) || !sameCoordinate(p.y, q.y), "runs to another corner", "")
           : nowDetail(!!p, !!q, "runs to a corner", "no longer runs to a corner")),
         ...writtenDetail("sill", sill(a), sill(b)),
         ...writtenDetail("head", a._head, b._head),
@@ -202,7 +207,13 @@ function boundaryChange(a: RWall | RRoom, b: RWall | RRoom): Change | undefined 
       ? { thicknessBeforeMm: a.thickness, thicknessAfterMm: b.thickness }
       : undefined;
     const change =
-      !shift || a.closed !== b.closed ? "resized" : shift.dx || shift.dy ? "moved" : thick ? "rethickened" : undefined;
+      !shift || hasClosingSegment(a) !== hasClosingSegment(b)
+        ? "resized"
+        : shift.dx || shift.dy
+          ? "moved"
+          : thick
+            ? "rethickened"
+            : undefined;
     if (!change) return beside ? { kind, change: height ? "resized" : "changed", detail: beside } : undefined;
     const length = (edges: Segment[]) => edges.reduce((sum, edge) => sum + segmentLength(edge), 0);
     const lengths = change === "resized" ? { lengthBeforeMm: length(before), lengthAfterMm: length(after) } : undefined;
@@ -214,7 +225,8 @@ function boundaryChange(a: RWall | RRoom, b: RWall | RRoom): Change | undefined 
   // The same ring written another way (PS0.22) has other segments in order and is the same room.
   if (!shift && a.kind === "room" && b.kind === "room") {
     const [p, q] = [roomAsRewritten(a), roomAsRewritten(b)];
-    if (p !== a && q !== b && JSON.stringify([p.poly, p.edges]) === JSON.stringify([q.poly, q.edges])) return undefined;
+    if (p !== a && q !== b && sameFingerprint(keyOf({ kind, poly: p.poly }), keyOf({ kind, poly: q.poly })))
+      return undefined;
   }
   if (!shift) return { kind, change: "resized", detail: shapeDetail(before, after) };
   if (shift.dx || shift.dy) return { kind, change: "moved", detail: `moved ${offsetPhrase(shift)}` };

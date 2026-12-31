@@ -32,7 +32,7 @@ import {
   WINDOW_KINDS,
 } from "../grammar/tokens.js";
 import { MAX_HEIGHT } from "../datum.js";
-import { SEGMENT_SELECT_RE } from "./segment-select-text.js";
+import { SEGMENT_SELECT_PATTERNS } from "./segment-select-text.js";
 import { PAPER_ORIENTATIONS, PAPER_SIZES } from "../sheet.js";
 import { VERTICAL_KINDS } from "../vertical.js";
 import { ROOM_TYPES } from "./room-type-uses.js";
@@ -74,6 +74,24 @@ const WALL_POINT_SCHEMA = /* @__PURE__ */ pure(() => ({
     },
   },
 }));
+
+/** What may stand in a clear zone along a side. */
+const SIDE_ALLOW = {
+  type: "array",
+  items: {
+    type: "object",
+    additionalProperties: false,
+    required: ["kind"],
+    properties: {
+      kind: { type: "string", description: "A furniture kind, matched by family." },
+      within: {
+        type: "number",
+        exclusiveMinimum: 0,
+        description: "How far (mm) from the piece's back edge it may reach.",
+      },
+    },
+  },
+} as const;
 
 /** {@link InstanceMark}: the `instance` key every row schema accepts. */
 const INSTANCE_MARKER = {
@@ -407,7 +425,8 @@ export const PLAN_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
               wall: { type: "string", description: "Host wall id or category to walk." },
               at: {
                 type: "string",
-                description: 'Position along the wall: a percentage ("40%"), millimetres ("1200"), or "center".',
+                description:
+                  'Position along the wall: a percentage ("40%"), millimetres ("1200"), "center" or an offset such as "600 from face end to jamb".',
               },
             },
           },
@@ -415,7 +434,7 @@ export const PLAN_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
             type: "object",
             additionalProperties: false,
             description:
-              "Relational placement (ADR 0028 §5), alternative to x/y on input: `between` two rooms (the wall on their shared edge) or `edge` (`<room>.top|bottom|left|right`, the exterior wall on it), at `at` (`center`, `<mm> from start|end|<room>.<edge>`, `axis <label>`; a window on an edge may leave it out).",
+              "Relational placement (ADR 0028 §5), alternative to x/y on input: `between` two rooms (the wall on their shared edge) or `edge` (`<room>.top|bottom|left|right`, the exterior wall on it), at `at` (`center`, `<mm> from start|end|<room>.<edge>`, `<mm> from [face] start|end|<room>.<edge> to jamb`, `axis <label>`; a window on an edge may leave it out).",
             properties: {
               between: {
                 type: "array",
@@ -550,7 +569,10 @@ export const PLAN_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
           segment: { type: "number", description: "Which segment of a multi-segment wall (for against_wall)." },
           segment_select: {
             type: "string",
-            pattern: SEGMENT_SELECT_RE.source,
+            // The exported v1 object promises a string-valued pattern. The two complete
+            // alternatives now enforce the constraint, retaining the published one verbatim.
+            pattern: "" as string,
+            anyOf: SEGMENT_SELECT_PATTERNS.map((re) => ({ pattern: re.source })),
             description:
               "A segment selector as written (for against_wall): `north|south|east|west` or `containing <room>.<edge>`; re-emitted in place of `segment`.",
           },
@@ -569,6 +591,35 @@ export const PLAN_JSON_SCHEMA = /* @__PURE__ */ pure(() => ({
           },
           clear_front: { type: "number", exclusiveMinimum: 0, description: "Declared clear depth (mm) in front." },
           clear_sides: { type: "number", exclusiveMinimum: 0, description: "Declared clear depth (mm) at each side." },
+          clear_left: {
+            type: "number",
+            exclusiveMinimum: 0,
+            description: "Declared clear depth (mm) on the piece's own left; not beside clear_sides.",
+          },
+          clear_right: {
+            type: "number",
+            exclusiveMinimum: 0,
+            description: "Declared clear depth (mm) on the piece's own right; not beside clear_sides.",
+          },
+          clear_allow: {
+            type: "object",
+            additionalProperties: false,
+            description: "Kinds of piece that may stand in a declared clear zone; a zone listed here needs its depth.",
+            properties: {
+              front: {
+                type: "array",
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["kind"],
+                  properties: { kind: { type: "string", description: "A furniture kind, matched by family." } },
+                },
+              },
+              sides: SIDE_ALLOW,
+              left: SIDE_ALLOW,
+              right: SIDE_ALLOW,
+            },
+          },
           label: { type: "string", description: "Label for the generic rectangle fallback." },
         },
       },

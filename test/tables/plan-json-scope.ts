@@ -143,6 +143,11 @@ export const PLAN_JSON_SCOPE: readonly ScopeRow[] = [
     note: "the clause, in `walls_from_rooms.open`, and where it stands among the openings (`after_openings`, RM9.595); beside a `place` the way back writes the statement before the openings, so one written before it comes back after the opening it derives",
   },
   {
+    form: "wall … face left|right",
+    status: "by-result",
+    note: "RM9.700 exports the resolved centreline and imports an ordinary point wall",
+  },
+  {
     form: "wall … between|around (a relational wall)",
     status: "by-result",
     note: "ADR 0028 §4: written as a wall with its resolved points",
@@ -192,9 +197,9 @@ export const PLAN_JSON_SCOPE: readonly ScopeRow[] = [
     note: "`against_wall` (`segment`, `segment_select`, `offset`, `side`) or `against_edge`; `rotate` un-turns the size",
   },
   {
-    form: "furniture … facing <id> | clear front|sides",
+    form: "furniture … facing <id> | clear front|sides|left|right [allow <kind> [within <mm>]]",
     status: "round-trips",
-    note: "`facing` on a piece of the plan itself (inside a `place`, its resolved `rotate`), `clear_front`, `clear_sides`",
+    note: "`facing` on a piece of the plan itself (inside a `place`, its resolved `rotate`), `clear_front`, `clear_sides`, `clear_left`, `clear_right`, `clear_allow`",
   },
   { form: "dim (x,y)->(x,y)", status: "round-trips", note: "`dims[]`" },
   { form: "dim faces|clear", status: "by-result", note: "its resolved two ends; the law fixtures hold the bytes" },

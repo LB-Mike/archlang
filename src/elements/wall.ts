@@ -1,8 +1,9 @@
 /** `wall <category> thickness N { (x,y)… [close] }` — poché fill + crisp faces. */
 
 import type { ArcDirWord, ExprPoint, Point, WallArcNode, WallNode, WallRelationNode, WallsPairRoom } from "../ast.js";
-import type { Span } from "../diagnostics.js";
-import { numericEdit, numericSpan, recordWordSpan, wordSpanOf } from "../id-spans.js";
+import { refusedArcs } from "../attach.js";
+import type { Diagnostic, Span } from "../diagnostics.js";
+import { recordWordSpan, wordSpanOf } from "../id-spans.js";
 import { heightRangeDiagnostic, isDrawableHeight } from "../datum.js";
 import { ARC_DIRS } from "../ast.js";
 import { evaluateIn } from "../evaluator.js";
@@ -13,7 +14,7 @@ import type { SceneNode } from "../scene.js";
 import type { RWall } from "../ir.js";
 import { segmentFaceExtremes, segmentsOfWall } from "../geometry.js";
 import type { Arc } from "../geometry/arc.js";
-import { arcExtremes, arcFromChord, minArcRadius, smallestSpanningRadius } from "../geometry/arc.js";
+import { arcExtremes, arcFromChord, jambsFit, minArcRadius, smallestSpanningRadius } from "../geometry/arc.js";
 import { PointInterner, wallBand } from "../geometry/band.js";
 import { DEFAULT_MATERIAL, hatchedWalls, hatchesUsed, isKnownMaterial, KNOWN_MATERIALS } from "../hatches.js";
 import { lowerWallSet } from "../wall-lowering.js";
@@ -70,10 +71,7 @@ export const wall: ElementDef = {
         } else break;
       }
     }
-    // `height <expr>` — how tall the wall stands (the vertical datum layer). It is
-    // the LAST head clause, immediately before the body, so the wall line reads
-    // thickness → material → height → points, and it draws nothing at all: a floor plan is
-    // a horizontal cut. Absent, the wall inherits its storey's height.
+    // A wall without a height clause inherits its storey's height.
     mark.read();
     let height: ReturnType<ParseCtx["parseExpr"]> | undefined;
     let heightSpan: Span | undefined;
@@ -83,14 +81,54 @@ export const wall: ElementDef = {
       heightSpan = { start: hk.start, end: ctx.peek(-1).end };
     }
     mark.read();
-    // `status existing|demolish|new` (preview-and-remodel B3a), after `height` and before the
-    // body: a fact about the wall; `toScene` draws a `demolish` wall dashed (B3b).
-    const status = parseWallStatus(ctx);
-    mark.read();
-    // `retaining left|right` (BW15.4), after `status`: an annotation of where earth lies.
-    const retaining = parseRetaining(ctx);
-    mark.read();
+    // Only these two annotations can trade places. The earlier material and
+    // height clauses keep their order, and the body cannot begin with either word.
+    let status: WallStatus | undefined;
+    let retaining: ReturnType<typeof parseRetaining>;
+    let statusSpan: Span | undefined;
+    let retainingSpan: Span | undefined;
+    while (ctx.isKeyword("status") || ctx.isKeyword("retaining")) {
+      const { start } = ctx.peek();
+      if (ctx.isKeyword("status")) {
+        const value = parseWallStatus(ctx);
+        const span = ctx.spanFrom(start);
+        if (statusSpan) duplicateWallClause(ctx, "status", span, statusSpan);
+        else {
+          status = value;
+          statusSpan = span;
+        }
+      } else {
+        const value = parseRetaining(ctx);
+        const span = ctx.spanFrom(start);
+        if (retainingSpan) duplicateWallClause(ctx, "retaining", span, retainingSpan);
+        else {
+          retaining = value;
+          retainingSpan = span;
+        }
+      }
+      mark.read();
+    }
     const loadBearing = mark.written();
+    let face: WallNode["face"];
+    const invalidFace = (): never => {
+      const message =
+        "Write `face left` or `face right` once, just before two points on one horizontal or vertical run";
+      return ctx.failCode ? ctx.failCode("E_WALL_FACE", message) : ctx.fail(message);
+    };
+    const word = ctx.peek();
+    if (
+      word.type === "ident" &&
+      word.value === "face" &&
+      ctx.peek(-1).line === word.line &&
+      ctx.peek(1).line === word.line &&
+      ctx.peek(1).type !== "equals" &&
+      ctx.peek(1).type !== "lparen"
+    ) {
+      ctx.next();
+      if (!ctx.isKeyword("left") && !ctx.isKeyword("right")) invalidFace();
+      face = { side: ctx.next().value as RetainingSide, span: ctx.spanFrom(word.start) };
+      if (!ctx.isType("lcurly")) invalidFace();
+    }
     // The pairwise forms (ADR 0028 §4) stand where the point list would: the wall's points
     // are derived from the rooms at resolve.
     if (ctx.isKeyword("between") || ctx.isKeyword("around")) {
@@ -132,6 +170,7 @@ export const wall: ElementDef = {
     const arcs: Array<WallArcNode | undefined> = [];
     let closed = false;
     while (!ctx.isType("rcurly") && !ctx.isType("eof")) {
+      if (face && (points.length === 2 || !ctx.isType("lparen"))) invalidFace();
       if (ctx.isKeyword("close")) {
         ctx.next();
         closed = true;
@@ -147,7 +186,10 @@ export const wall: ElementDef = {
         continue;
       }
       if (ctx.isType("lparen")) {
-        points.push(ctx.parsePoint());
+        const start = ctx.peek().start;
+        const point = ctx.parsePoint();
+        recordWordSpan(point, ctx.spanFrom(start));
+        points.push(point);
         continue;
       }
       failExpected(
@@ -156,6 +198,7 @@ export const wall: ElementDef = {
         POLYLINE_BODY,
       );
     }
+    if (face && points.length !== 2) invalidFace();
     ctx.eat("rcurly");
     if (points.length < 2) ctx.fail("A wall needs at least two points", kw);
     return {
@@ -172,6 +215,7 @@ export const wall: ElementDef = {
       ...(status !== undefined ? { status } : {}),
       ...(loadBearing ? { loadBearing } : {}),
       ...(retaining !== undefined ? { retaining } : {}),
+      ...(face ? { face } : {}),
       points,
       ...(arcs.some((a) => a !== undefined) ? { arcs } : {}),
       closed,
@@ -259,7 +303,7 @@ export const wall: ElementDef = {
     // run shorter than the wall is thick is refused). Refused, the wall has no points.
     const related = n.relation ? resolveWallRelation(n.relation, id, thickness, ctx) : undefined;
     if (n.relation) points = related?.points ?? [];
-    const arcs = n.arcs ? resolveArcs(n, id, points, ctx) : undefined;
+    const arcs = n.arcs ? resolveArcs(n, id, points, thickness, ctx) : undefined;
     return {
       kind: "wall",
       id,
@@ -382,6 +426,8 @@ export const wall: ElementDef = {
       // being silently dropped the way these four would have been.
       openings: el.openings.map((o) => ({ ...o, at: t.point(o.at) })),
     };
+    const refused = refusedArcs.get(el.points);
+    if (refused) refusedArcs.set(w.points, refused);
     // A reflection reverses the drawn direction's sense, so the earth, on the same face of the same
     // wall, lies on the other side of it (BW15.4).
     if (el.retaining && t.reflected) w.retaining = el.retaining === "left" ? "right" : "left";
@@ -405,12 +451,18 @@ export const wall: ElementDef = {
  * curve. Segment-indexed, matching `WallSegment.index`.
  *
  * A radius smaller than half the chord describes no circle through the two endpoints:
- * that is `E_ARC_RADIUS`, returned (never thrown) with a machine-applicable fix that
- * substitutes the minimum workable radius. The offending edge then stays STRAIGHT, so
+ * that is `E_ARC_RADIUS`. Offer the minimum workable radius only after the openings
+ * are known: a longer run can also move a percentage position onto the curve. The offending edge then stays STRAIGHT, so
  * the rest of the plan still draws and the author sees exactly one crisp error rather
  * than a cascade.
  */
-function resolveArcs(n: WallNode, id: string, points: Point[], ctx: ResolveCtx): Array<Arc | undefined> | undefined {
+function resolveArcs(
+  n: WallNode,
+  id: string,
+  points: Point[],
+  thickness: number,
+  ctx: ResolveCtx,
+): Array<Arc | undefined> | undefined {
   const out: Array<Arc | undefined> = [];
   let any = false;
   for (let k = 0; k < (n.arcs?.length ?? 0); k++) {
@@ -424,27 +476,37 @@ function resolveArcs(n: WallNode, id: string, points: Point[], ctx: ResolveCtx):
     const arc = arcFromChord(a, b, r, spec.dir ?? "ccw", spec.major === true);
     if (!arc) {
       const { problem, hint, min, span } = arcRadiusAdvice(a, b, r, spec, ctx);
+      const candidate = { r: min ? ctx.snap(Number(min)) || Number(min) : 0 };
+      const guard = refusedArcs.get(points) ?? { r: Infinity, widest: 0 };
+      guard.r = Math.min(guard.r, candidate.r);
+      refusedArcs.set(points, guard);
       const from = n.points[k]!;
       const to = n.points[k + 1]!;
-      ctx.diag({
+      const d: Diagnostic = {
         severity: "error",
         message: `Wall "${id}" has an arc edge ${problem}`,
         code: "E_ARC_RADIUS",
         span: spec.span ?? n.span,
         hints: [hint],
-        ...(span && min && ownStatement(ctx, [spec.radius, from.x, from.y, to.x, to.y])
-          ? {
-              fixes: [
-                {
-                  title: `use the minimum radius ${min}`,
-                  applicability: "machine-applicable" as const,
-                  fixId: "arc-radius-min",
-                  edits: [numericEdit(span, min)],
-                },
-              ],
-            }
-          : {}),
-      });
+      };
+      if (!ctx.diagAfterHosting || !span || !min || !ownStatement(ctx, [spec.radius, from.x, from.y, to.x, to.y]))
+        ctx.diag(d);
+      else {
+        ctx.diagAfterHosting(d, () => {
+          if (guard.widest !== 0 && !jambsFit(candidate, guard.widest, thickness, "parallel")) return undefined;
+          return {
+            code: "E_ARC_RADIUS",
+            fixes: [
+              {
+                title: `use the minimum radius ${min}`,
+                applicability: "machine-applicable",
+                fixId: "arc-radius-min",
+                edits: [{ span, newText: min }],
+              },
+            ],
+          };
+        });
+      }
       continue;
     }
     out[k] = arc;
@@ -491,10 +553,10 @@ export function readArcClause(ctx: ParseCtx, first: boolean): { to: ExprPoint; a
   const start = ctx.peek().start;
   const to = ctx.parsePoint();
   recordWordSpan(to, ctx.spanFrom(start));
-  const keyword = ctx.eatKeyword("radius");
+  ctx.eatKeyword("radius");
   const radiusStart = ctx.peek().start;
   const radius = ctx.parseExpr();
-  recordWordSpan(radius, numericSpan(keyword, ctx.spanFrom(radiusStart)));
+  recordWordSpan(radius, ctx.spanFrom(radiusStart));
   let dir: ArcDirWord | undefined;
   let major: boolean | undefined;
   // `cw|ccw` then `major`, each at most once, in the canonical order the
@@ -549,7 +611,9 @@ function parseRetaining(ctx: ParseCtx): { side: RetainingSide; span: Span } | un
     return { side: t.value as RetainingSide, span: { start: kw.start, end: t.end } };
   }
   const wrong =
-    t.type === "ident" && t.line === kw.line && t.value !== "between" && t.value !== "around" ? ctx.next() : undefined;
+    t.type === "ident" && t.line === kw.line && !["between", "around", "status", LOAD_BEARING].includes(t.value)
+      ? ctx.next()
+      : undefined;
   ctx.diag({
     severity: "error",
     code: "E_RETAINING_SIDE",
@@ -557,6 +621,17 @@ function parseRetaining(ctx: ParseCtx): { side: RetainingSide; span: Span } | un
     span: { start: kw.start, end: (wrong ?? kw).end },
   });
   return undefined;
+}
+
+function duplicateWallClause(ctx: ParseCtx, word: string, span: Span, first: Span): void {
+  ctx.diag({
+    severity: "error",
+    code: "E_DUP_CLAUSE",
+    message: `\`${word}\` is written twice on this wall`,
+    span,
+    relatedSpans: [{ span: first, message: "first written here" }],
+    hints: ["delete one of the two"],
+  });
 }
 
 /**
@@ -573,15 +648,7 @@ function loadBearingReader(ctx: ParseCtx): { read(): void; written(): true | und
         const t = ctx.next();
         const span = { start: t.start, end: t.end };
         if (!first) first = span;
-        else
-          ctx.diag({
-            severity: "error",
-            code: "E_DUP_CLAUSE",
-            message: `\`${LOAD_BEARING}\` is written twice on this wall`,
-            span,
-            relatedSpans: [{ span: first, message: "first written here" }],
-            hints: ["delete one of the two"],
-          });
+        else duplicateWallClause(ctx, LOAD_BEARING, span, first);
       }
     },
     written: () => (first ? true : undefined),
