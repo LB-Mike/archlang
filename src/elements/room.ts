@@ -1361,8 +1361,17 @@ function validationEdges(edges: EdgeLoop): EdgeLoop {
   return boundary;
 }
 
+/** How far two edges may part between their joint and where they meet again, and still count as one
+ * contact, in mm. An arc written to rounded points stands a hair off its tangent at the joint, so it
+ * crosses that tangent again a few millimetres on, never more than the rounding away from it. */
+const JOINT_PART_MM = 0.01;
+
+/** An edge's curvature, for how far it leaves a chord: a chord `c` long parts from it by c² / 8r. */
+const curvature = (e: EdgeLoop[number]): number => (e.t === "arc" ? 1 / e.arc.r : 0);
+
 /** A repeated vertex or any interior contact (including a tangency) makes
- * the ring non-simple. Adjacent edges may meet again away from their joint.
+ * the ring non-simple. Adjacent edges may meet again away from their joint:
+ * a crossing, unless they part by no more than {@link JOINT_PART_MM} before it.
  * Two edges already share both ends, so only a retrace could cross, ruled
  * out by the zero-area check. */
 function curvedSelfIntersects(edges: EdgeLoop): boolean {
@@ -1410,10 +1419,15 @@ function curvedSelfIntersects(edges: EdgeLoop): boolean {
     chargeSteps(work - planning);
   }
   let joint: Point | undefined;
+  let bend = 0;
   let hit = false;
   const cut = (p: Point) => {
     chargeSteps(1);
-    if (!joint || Math.hypot(p.x - joint.x, p.y - joint.y) > ON_MM) hit = true;
+    if (!joint) hit = true;
+    else {
+      const from = Math.hypot(p.x - joint.x, p.y - joint.y);
+      if (from > ON_MM && !(bend > 0 && (from * from * bend) / 8 <= JOINT_PART_MM)) hit = true;
+    }
   };
   for (let k = 0; k < n; k++) {
     const first = order ? order[k]!.i : k;
@@ -1429,6 +1443,7 @@ function curvedSelfIntersects(edges: EdgeLoop): boolean {
       // curveCrossings only records interior cuts, not endpoint-to-endpoint hits.
       if (a.x === b.x && a.y === b.y) return true;
       joint = j === i + 1 ? b : i === 0 && j === n - 1 ? a : undefined;
+      bend = curvature(edges[i]!) + curvature(edges[j]!);
       curveCrossings(curves[i]!, curves[j]!, cut, cut, ON_MM, true);
       if (hit) return true;
     }
