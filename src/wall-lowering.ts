@@ -612,7 +612,8 @@ export function joinCounted<W extends JoinableWall>(
       const k = thickness / w.thickness;
       const drawIn =
         (p: Point) =>
-        (q: Point): Point => pointAt(p.x + (q.x - p.x) * k, p.y + (q.y - p.y) * k);
+        (q: Point): Point =>
+          pointAt(p.x + (q.x - p.x) * k, p.y + (q.y - p.y) * k);
       const toward = (p: Point, f: WallEndFace | undefined): WallEndFace | undefined => {
         const at = drawIn(p);
         return f && { plus: at(f.plus), minus: at(f.minus), ...(f.via ? { via: f.via.map(at) } : {}) };
