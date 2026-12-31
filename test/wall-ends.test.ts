@@ -175,6 +175,32 @@ describe("wall ends at a junction", () => {
     expect(cuts[2]).toBeUndefined();
   });
 
+  it("shapes a corner under a wall drawn over one of its two, as if that wall stopped there", () => {
+    // A thick wall and a thin one at a corner, and a thin wall in line with the thick one that runs in over it.
+    const thick = wall(600, { x: 0, y: 0 }, { x: 5000, y: 0 });
+    const down = wall(100, { x: 0, y: 4000 }, { x: 0, y: 0 });
+    const over = (to: number) => wall(100, { x: -700, y: 0 }, { x: to, y: 0 });
+    const sorted = (walls: JoinableWall[]) =>
+      outline(walls)
+        .map((p) => `${p.x},${p.y}`)
+        .sort();
+    const stops = sorted([thick, down, over(0)]);
+    for (const to of [200, 3000, 5000]) {
+      for (const walls of [
+        [thick, down, over(to)],
+        [over(to), down, thick],
+      ]) {
+        const pts = outline(walls);
+        // Not half its own thickness past the corner.
+        expect(has(pts, { x: -300, y: -300 })).toBe(false);
+        expect(sorted(walls)).toEqual(stops);
+      }
+    }
+    // Two thick ones there, one shorter: the same corner as one.
+    const short = wall(600, { x: 0, y: 0 }, { x: 1000, y: 0 });
+    expect(sorted([short, thick, down])).toEqual(sorted([thick, down]));
+  });
+
   it("does not depend on the order the walls are given in", () => {
     const ws = [
       wall(100, { x: 0, y: 0 }, { x: 3000, y: 0 }),

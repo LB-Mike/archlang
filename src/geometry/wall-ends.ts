@@ -60,9 +60,13 @@
  *
  * An end on another curve's wall but off its centreline, or at its face, keeps its square cap: a flat
  * end does not close against a round face.
- * So does a junction where two rays leave in the same direction (walls drawn on top of each
- * other): there is no sector between them to cut. Unless they all do, as a curve that leaves a wall's
- * end along it: they stop flush at `V`, as a free end.
+ * So does a junction where a curve and another wall leave in the same direction: they part further on.
+ * Unless every ray does, as a curve that leaves a wall's end along it: they stop flush at `V`, as a free end.
+ *
+ * ## Walls drawn on top of each other
+ *
+ * Straight walls that leave `V` in the same direction are one ray there, the widest: the sectors either side
+ * are its own. The others that end at `V` stop flush on it, inside the widest.
  *
  * Pure and deterministic: no Map-order dependence (walls are visited in index order, rays by
  * angle then wall index), no clock, no randomness.
@@ -275,11 +279,11 @@ export function wallEndCuts(walls: readonly JunctionWall[]): Array<WallEndCuts |
     );
     if (under.some((o) => distPointToArc(V, o.seg.arc!) > JUNCTION_TOL_MM)) continue;
 
-    const rays: Ray[] = [];
+    const all: Ray[] = [];
     for (const x of here) {
       const arc = x.seg.arc && (x.which === "start" ? x.seg.arc : reverseArc(x.seg.arc));
       const d = arc ? arcTangentAt(arc, x.v) : unit2(sub2(x.other, x.v));
-      rays.push({
+      all.push({
         d,
         ...(arc ? { arc } : {}),
         h: walls[x.wall]!.thickness / 2,
@@ -305,15 +309,15 @@ export function wallEndCuts(walls: readonly JunctionWall[]): Array<WallEndCuts |
       if (atA || atB) {
         // An interior polyline vertex (or a ring's vertex): one ray along this segment.
         const out = atA ? d : { x: -d.x, y: -d.y };
-        rays.push({ d: out, h, base: atA ? seg.a : seg.b, len: L, wall, on: seg, angle: Math.atan2(out.y, out.x) });
+        all.push({ d: out, h, base: atA ? seg.a : seg.b, len: L, wall, on: seg, angle: Math.atan2(out.y, out.x) });
         continue;
       }
       const t = dot2(sub2(V, seg.a), d);
       if (t <= JUNCTION_TOL_MM || t >= L - JUNCTION_TOL_MM) continue;
       if (Math.abs(cross2(d, sub2(V, seg.a))) > JUNCTION_TOL_MM) continue;
       const back = { x: -d.x, y: -d.y };
-      rays.push({ d, h, base: seg.a, len: L - t, wall, on: seg, angle: Math.atan2(d.y, d.x) });
-      rays.push({ d: back, h, base: seg.a, len: t, wall, on: seg, angle: Math.atan2(back.y, back.x) });
+      all.push({ d, h, base: seg.a, len: L - t, wall, on: seg, angle: Math.atan2(d.y, d.x) });
+      all.push({ d: back, h, base: seg.a, len: t, wall, on: seg, angle: Math.atan2(back.y, back.x) });
     }
     for (const { wall, seg } of under) {
       const arc = seg.arc!;
@@ -326,26 +330,35 @@ export function wallEndCuts(walls: readonly JunctionWall[]): Array<WallEndCuts |
         const d = arcTangentAt(part, part.a);
         const len = Math.hypot(part.b.x - part.a.x, part.b.y - part.a.y);
         const h = walls[wall]!.thickness / 2;
-        rays.push({ d, arc: part, through, h, base: part.a, len, wall, angle: Math.atan2(d.y, d.x) });
+        all.push({ d, arc: part, through, h, base: part.a, len, wall, angle: Math.atan2(d.y, d.x) });
       }
     }
     // An end nothing meets here is `./free-ends.ts`'s to settle.
-    if (rays.length < 2 || !rays.some((r) => r.cut)) continue;
-    rays.sort((a, b) => a.angle - b.angle || a.wall - b.wall);
-    // Two walls leaving in the same direction overlap: no sector to cut.
-    let overlap = false;
-    for (let k = 0; k < rays.length; k++) {
-      const a = rays[k]!,
-        b = rays[(k + 1) % rays.length]!;
-      if (isAlong(a.d, b.d)) overlap = true;
-    }
-    if (overlap) {
-      // All of them the one way: nothing on the other side of V to reach, so each stops flush, as a free end does.
-      if (rays.every((r) => r.cut && isAlong(r.d, rays[0]!.d)))
-        for (const r of rays)
-          out[r.cut!.wall] = { ...out[r.cut!.wall], [r.cut!.which]: [squareAt(r, V, 1), squareAt(r, V, -1)] };
+    if (all.length < 2 || !all.some((r) => r.cut)) continue;
+    all.sort((a, b) => a.angle - b.angle || a.wall - b.wall);
+    // All of them the one way: nothing on the other side of V to reach, so each stops flush, as a free end does.
+    const stopFlush = (r: Ray): void => {
+      if (r.cut) out[r.cut.wall] = { ...out[r.cut.wall], [r.cut.which]: [squareAt(r, V, 1), squareAt(r, V, -1)] };
+    };
+    if (all.every((r) => isAlong(r.d, all[0]!.d))) {
+      if (all.every((r) => r.cut)) all.forEach(stopFlush);
       continue;
     }
+    // Walls on top of each other leave as one, the widest (then one that goes on, then the longest).
+    const rays: Ray[] = [];
+    let parts = false;
+    for (const r of all) {
+      const k = rays.findIndex((o) => isAlong(o.d, r.d));
+      if (k < 0) {
+        rays.push(r);
+        continue;
+      }
+      const o = rays[k]!;
+      if (o.arc || r.arc) parts = true;
+      if ((r.h - o.h || Number(!r.cut) - Number(!o.cut) || r.len - o.len) > 0) rays[k] = r;
+    }
+    if (parts) continue; // a curve parts from the other wall further on
+    for (const r of all) if (!rays.includes(r)) stopFlush(r);
 
     // Each sector: the + face of ray k meets the − face of ray k+1.
     const n = rays.length;

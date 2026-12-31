@@ -364,6 +364,8 @@ ${windows ? "  window id=wa on a at 1600 width 800 sill 900 head 2100\n  window 
     if (bx === 3000 && Math.abs(dy) < SNAP_MM) return 3100 * 200 - (windows ? 800 * 200 : 0);
     const overlap = 3100 - (bx - 100);
     const deep = Math.abs(dy) < SNAP_MM ? 200 : 200 - Math.abs(dy);
+    // Each end inside the other wall stops on its point, not half a thickness on.
+    if (bx === 2000) return 3100 * 200 - 1000 * deep;
     return 3200 * 200 - overlap * deep - (windows ? 800 * 200 : 0);
   };
   const isClosed = (l: EdgeLoop): boolean =>
