@@ -116,13 +116,17 @@ wall exterior thickness 200 face left { (0,4000) (0,0) }`;
   expect(compile(room("(5000,600)")).diagnostics.map((d) => d.code)).toEqual(["E_ROOM_SEED_WALL"]);
 });
 
-it("keeps square caps for centreline, mixed, offset and compensated stations", () => {
+// Our build draws every end on the point it is written to, so no square cap passes the station.
+it("stops on the station for centreline, mixed, offset and compensated stations too", () => {
   const axis = step.replace("face left { (0,0) (5000,0)", "{ (0,360) (5000,360)");
   const both = axis.replace("face left { (5000,0) (9000,0)", "{ (5000,225) (9000,225)");
-  for (const body of [axis, both, step.replace("(5000,0) (9000,0)", "(5001,0) (9000,0)")]) {
-    expect(drawing(body)).toContain("L 5360,450 L 5360,720");
-  }
-  expect(drawing(step.replace("(5000,0)", "(4640,0)"))).toContain(outline);
+  for (const body of [axis, both]) expect(drawing(body)).toContain(outline);
+  // A millimetre between the two shows as a gap.
+  const apart = drawing(step.replace("(5000,0) (9000,0)", "(5001,0) (9000,0)"));
+  expect(apart).toContain("M 0,0 L 5000,0 L 5000,720 L 0,720 Z M 5001,0 L 9000,0 L 9000,450 L 5001,450 Z");
+  expect(drawing(step.replace("(5000,0)", "(4640,0)"))).toContain(
+    "M 0,0 L 4640,0 L 4640,720 L 0,720 Z M 5000,0 L 9000,0 L 9000,450 L 5000,450 Z",
+  );
 });
 
 it("uses a shared 4640 mm station literally and changes the wall area with it", () => {
@@ -186,7 +190,7 @@ it("keeps transverse junctions at the same station", () => {
   for (const [run, edge, diagnostics] of [
     ["(5000,360) (5000,3000)", "L 5050,450 L 5050,3000 L 4950,3000 L 4950,720", []],
     ["(5000,-3000) (5000,225)", "L 5360,450 L 5360,720 L 0,720", [overrun310]],
-    ["(5000,-3000) (5000,3000)", "L 5360,450 L 5360,720 L 5050,720", [overrun310]],
+    ["(5000,-3000) (5000,3000)", "L 9000,450 L 5050,450 L 5050,3000 L 4950,3000 L 4950,720 L 0,720", [overrun310]],
     ["(5000,360) (6000,3000)", "L 5087.56,450 L 6046.76,2982.29 L 5953.24,3017.71 L 5082.9,720", []],
   ] as const) {
     const r = compile(plan(step + across(run)));
