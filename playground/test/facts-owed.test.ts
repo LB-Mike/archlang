@@ -4,12 +4,13 @@
  */
 import { JSDOM } from "jsdom";
 import { describe } from "archlang";
+import * as cuts from "archlang/text-cuts";
 import { afterEach, beforeEach, describe as suite, expect, it, vi } from "vitest";
 import { FACTS_LINE, servedFacts } from "../scripts/check-facts.mjs";
 import { prerenderFacts } from "../scripts/facts-html.mjs";
 import { escapeHtml } from "../src/escape.js";
-import { factsLine } from "../src/facts-line.js";
 import { renderFacts, renderFactsOwed } from "../src/facts-strip.js";
+import { factsLine } from "../src/room-facts.js";
 import { mountRoomIndex } from "../src/room-index.js";
 
 const SRC = `plan "P" {\n  units mm\n  wall exterior thickness 150 { (0,0) (6000,0) (6000,4000) (0,4000) close }\n  room id=main at (0,0) size 6000x4000 label "Main"\n}`;
@@ -53,11 +54,11 @@ suite("the facts line while describe() is owed", () => {
 suite("the served and live facts line", () => {
   const split = `plan "Flat" { units mm
     room at (0,0) size 2000x3000 uses kitchen
-    room at (2000,0) size 1000x3000 uses hall
+    room at (2000,0) size 1000x3000 label "Entry & \\"hall\\"" uses hall
   }`;
-  const plain = "5 lines of ArchLang → 1 room · 22.52 m² (net)";
+  const plain = "5 lines of ArchLang → 1 room · total floor area 22.52 m² inside the walls";
   const withHall =
-    "4 lines of ArchLang → 1 room · 1 other space (hall) · floor area 9 m² (net, all spaces) · floor area 9 m² (to wall centre lines, all spaces)";
+    '4 lines of ArchLang → 1 room · 1 other space (Entry & "hall") · total floor area 9 m² inside the walls · Entry & "hall" is a hall, so it is not counted as a room';
   const row = (html: string) => `<div id="facts" class="facts">${html}</div>`;
 
   for (const [source, expected] of [
@@ -67,8 +68,8 @@ suite("the served and live facts line", () => {
     it(`serves the same nodes, attributes and words as renderFacts for ${expected}`, () => {
       const summary = describe(source);
       expect(summary.ok).toBe(true);
-      const html = prerenderFacts(source, summary, null, escapeHtml);
-      expect(servedFacts(row(html))).toBe(expected);
+      const html = prerenderFacts(source, summary, null, escapeHtml, cuts);
+      expect(servedFacts(row(html))).toBe(escapeHtml(expected));
       expect(expected).toMatch(FACTS_LINE);
 
       const built = doc.createElement("div");
@@ -79,49 +80,49 @@ suite("the served and live facts line", () => {
       renderFacts(live, summary, true, source, null);
       expect(live.isEqualNode(built)).toBe(true);
       expect(line.textContent).toBe(expected);
-      if (source === SRC) {
-        expect(html).toBe(`<span class="facts-line" data-prerendered>${plain}</span>`);
-        expect(line.childNodes).toHaveLength(1);
-        expect(line.firstChild?.nodeType).toBe(line.TEXT_NODE);
-      } else {
-        expect(line.tabIndex).toBe(0);
-        expect(line.getAttribute("role")).toBe("note");
-        expect(line.getAttribute("aria-label")).toBe(expected);
-        expect(line.dataset.areas).toBe("all spaces · 9 m² net, 9 m² centreline");
-        expect(line.childNodes[1]?.textContent).toBe("1 room · 1 other space");
-      }
+      expect(line.tabIndex).toBe(0);
+      expect(line.getAttribute("role")).toBe("note");
+      expect(line.getAttribute("aria-label")).toBe(expected);
+      expect(line.dataset.area).toBe(source === SRC ? "22.52 m² inside the walls" : "9 m² inside the walls");
+      expect(line.childNodes[1]?.textContent).toBe(source === SRC ? "1 room" : "1 room · 1 other space");
     });
   }
 
-  it("accepts spaces alone and leaves out a missing net total on a named storey", () => {
+  it("accepts spaces alone, and says so when the area is to the wall centre lines", () => {
     const source = split.replace("uses kitchen", "uses entry");
     const summary = describe(source);
     expect(summary.ok).toBe(true);
     const floor = { ...summary, totals: { ...summary.totals } };
     delete floor.totals.net_floor_area_m2;
-    const html = prerenderFacts(source, floor, 2, escapeHtml);
-    expect(html).toContain('data-areas="all spaces · 9 m² centreline"');
+    const html = prerenderFacts(source, floor, 2, escapeHtml, cuts);
+    expect(html).toContain('data-area="level 2: 9 m² to wall centre lines"');
     const text = servedFacts(row(html));
     expect(text).toBe(
-      "4 lines of ArchLang → 2 spaces (hall, entry) · floor area 9 m² (to wall centre lines, all spaces) · level 2",
+      "4 lines of ArchLang → 2 spaces (entry, Entry &amp; &quot;hall&quot;) · total floor area 9 m² to wall centre lines · level 2 · Entry &amp; &quot;hall&quot; is a hall; entries and halls are not counted as rooms",
     );
-    expect(text).toMatch(FACTS_LINE);
+    expect(factsLine(source, floor, 2)).toMatch(FACTS_LINE);
   });
 
   it("rejects partial, mislabelled or malformed facts in the smoke and boot checks", () => {
-    const html = row(prerenderFacts(split, describe(split), null, escapeHtml));
+    const html = row(prerenderFacts(split, describe(split), null, escapeHtml, cuts));
     for (const bad of [
       html.replace(' role="note"', ""),
       html.replace("1 other space", "2 other spaces"), // plausible label, wrong count
       html.replaceAll("1 other space", "0 other spaces"),
-      html.replaceAll("(hall)", "(bedroom)"),
-      html.replaceAll("9 m² (net, all spaces)", "9 m² (net)"),
+      html.replace("<span> (Entry", "<span> (Hall"), // the name on screen is not the name read out
+      html.replace('data-area="9 m²', 'data-area="8 m²'),
+      html.replaceAll(" inside the walls", ""),
+      html.replaceAll("(Entry &amp; &quot;hall&quot;)", "()"),
       html.replace("</span><span>", ""),
+      html.replace(/<span> · Entry[^<]*<\/span>/, "<span></span>"), // read out, but not on screen
+      html.replaceAll(/ · Entry &amp; &quot;hall&quot; is a[^<"]*/g, ""), // no reason at all
     ]) {
       expect(() => servedFacts(bad)).toThrow(/malformed/);
     }
     expect(plain.replace("1 room", "0 rooms")).not.toMatch(FACTS_LINE);
-    expect(withHall.split(" · floor area")[0]).not.toMatch(FACTS_LINE);
+    expect(withHall.split(" · total floor area")[0]).not.toMatch(FACTS_LINE);
+    expect(withHall.split(" · Entry &")[0]).not.toMatch(FACTS_LINE);
+    expect(`${plain} · Entry is a hall, so it is not counted as a room`).not.toMatch(FACTS_LINE);
     expect(withHall.replace("9 m²", "unknown")).not.toMatch(FACTS_LINE);
   });
 });

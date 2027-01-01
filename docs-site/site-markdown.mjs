@@ -423,13 +423,15 @@ export function siteMarkdown(src, deps) {
     });
     return `## ${heading}\n\n${out.join("\n\n")}\n\n`;
   });
-  // The five jobs (JobCards.vue): jobs.json's fields in the component's order, the community projects
-  // with their author and licence, the first job's fold, community.json's note for them all, and `notFor`.
-  text = text.replace(/^<JobCards \/>\n*/m, () => {
+  // The five jobs (JobCards.vue), in the component's order. The home page's band has each job's title,
+  // picture, what the reader gets and a link to it on /use-cases, then `notFor` and a link to the projects.
+  // `full`, on /use-cases, has every field of jobs.json, the community projects with their author, licence
+  // and marking, the first job's fold, community.json's note for them all, and `notFor`.
+  text = text.replace(/^<JobCards( full)? \/>\n*/m, (_, full) => {
     const vue = read(theme, "JobCards.vue");
-    const heading = plain(pull(vue, /<h2 id="jobs-title"[^>]*>([\s\S]*?)<\/h2>/, "JobCards' heading")[1]);
+    const heading = plain(pull(vue, /<h2 v-if="!full" id="jobs-title"[^>]*>([\s\S]*?)<\/h2>/, "JobCards' heading")[1]);
     const labels = [...vue.matchAll(/<p class="job__label">([^<]+)<\/p>/g)].map((m) => m[1]);
-    if (labels.length !== 2) throw new Error("site-markdown: JobCards' two list labels changed shape");
+    if (labels.length !== 3) throw new Error("site-markdown: JobCards' three list labels changed shape");
     const foldTitle = pull(
       vue,
       /<details v-if="job\.id === 'app'"[^>]*>\s*<summary>([^<]+)<\/summary>/,
@@ -446,30 +448,61 @@ export function siteMarkdown(src, deps) {
       "$1",
     );
     const { jobs, notFor } = jobsFile ?? JSON.parse(read("site-shared", "jobs.json"));
+    if (!full) {
+      const [, moreHref, moreLabel] = pull(
+        vue,
+        /<p v-if="!full" class="job__more">\s*<a :href="`([^`$]+)\$\{job\.id\}`"\s*>([^<{]+)<span/,
+        "JobCards' link to /use-cases",
+      );
+      const [, builtHref, builtLabel] = pull(
+        vue,
+        /<p v-if="!full" class="jobs__built"><a href="([^"]+)">([^<]+)<\/a><\/p>/,
+        "JobCards' link to the projects",
+      );
+      const cards = jobs.map((job) =>
+        [
+          `### ${job.title}`,
+          `![${job.picture.alt}](${job.picture.src})`,
+          [job.gets, job.homeLimit].filter(Boolean).join(" "),
+          `[${plain(moreLabel)}: ${job.title} →](${moreHref}${job.id})`,
+        ].join("\n\n"),
+      );
+      return `${[`## ${heading}`, ...cards, notFor, `[${plain(builtLabel)}](${builtHref})`].join("\n\n")}\n\n`;
+    }
     const c = JSON.parse(read("site-shared", "community.json"));
     const list = (links) =>
       links.map((l) => {
         const author = linkAuthor(l, c.community);
         return `- [${l.text}](${l.url})${author ? ` by ${literal(author)}` : ""}`;
       });
+    // A step's text to type goes in a fence under it, indented into its list item.
+    const step = ({ text: words, code, link }, i) => {
+      const parts = [words];
+      if (code) parts.push(textFence(code));
+      if (link) parts.push(`[${link.text}](${link.url})`);
+      const [head, ...rest] = (code ? parts.join("\n\n") : parts.join(" ")).split("\n");
+      return [`${i + 1}. ${head}`, ...rest.map((l) => (l ? `   ${l}` : l))].join("\n");
+    };
     const cards = jobs.map((job) => {
       const projects = job.community.map((name) => {
         const e = c.community.find((x) => x.name === name);
         if (!e) throw new Error(`site-markdown: community.json has no ${name}, which jobs.json names`);
-        return `[${literal(e.name)}](${e.page}) by ${literal(e.author)} (${e.licence})`;
+        return `[${literal(e.name)}](${e.page}) by ${literal(e.author)} (${e.licence}, independent ${e.tier}, not reviewed)`;
       });
       const community = projects.length > 0 ? [`- ${projects.join(", ")}. ${job.communityUse}`] : [];
       return [
-        `### ${job.title}`,
+        `## ${job.title}`,
+        job.who,
         `![${job.picture.alt}](${job.picture.src})`,
         job.gets,
         `${labels[0]}:\n\n${[...list(job.examples), ...community].join("\n")}`,
-        `${labels[1]}:\n\n${list(job.start).join("\n")}`,
+        `${labels[1]}:\n\n${job.steps.map(step).join("\n")}`,
+        `${labels[2]}:\n\n${list(job.start).join("\n")}`,
         `**Limit.** ${job.limit}`,
-        ...(job.id === "app" ? [`#### ${foldTitle}`, detail, textFence(term)] : []),
+        ...(job.id === "app" ? [`### ${foldTitle}`, detail, textFence(term)] : []),
       ].join("\n\n");
     });
-    return `${[`## ${heading}`, ...cards, c.communityNote, notFor].join("\n\n")}\n\n`;
+    return `${[...cards, c.communityNote, notFor].join("\n\n")}\n\n`;
   });
   // The home page's sections, each read out of its own component (the hero last, because it
   // goes on top of everything else).
@@ -567,6 +600,11 @@ export function siteMarkdown(src, deps) {
       return `[${row.label}](${url})${note}`;
     });
     if (listed.length === 0) throw new Error("site-markdown: parsed no BuiltWith listings");
+    const [, startHref, startLabel] = pull(
+      vue,
+      /\{\{ communityNote \}\} <a href="([^"]+)">([^<]+)<\/a>/,
+      "BuiltWith's link to /extend",
+    );
     const add = plain(pull(vue, /<a :href="criteria">([^<]+)<\/a>/, "BuiltWith's criteria link")[1]);
     const also = plain(
       pull(vue, /<span class="built-with__listed-label">([^<]+)<\/span>/, "BuiltWith's listed label")[1],
@@ -580,7 +618,7 @@ export function siteMarkdown(src, deps) {
               `- [${literal(e.name)}](${e.page}) by ${literal(e.author)}: ${e.what}\n  ${e.picture ? `[![${e.picture.alt}](${e.picture.src})](${picHref})` : c.noPicture}\n  ${caption(e)}`,
           )
           .join("\n"),
-        `${c.communityNote} [${add}](${c.criteria})`,
+        `${c.communityNote} [${startLabel}](${startHref}) · [${add}](${c.criteria})`,
         `${also}: ${listed.join(" · ")}`,
       ].join("\n\n") + "\n\n"
     );
@@ -707,6 +745,10 @@ export function siteMarkdown(src, deps) {
     if (!/<p class="tagline">\{\{ canonicalLine \}\}<\/p>/.test(vue)) {
       throw new Error("site-markdown: CompileSeam's lede is no longer doors.json's canonicalLine");
     }
+    if (!/<p class="who"><a href="\/use-cases">\{\{ whoFor \}\}<\/a><\/p>/.test(vue)) {
+      throw new Error("site-markdown: CompileSeam's audience line is no longer jobs.json's whoFor as a link");
+    }
+    const { whoFor } = jobsFile ?? JSON.parse(read("site-shared", "jobs.json"));
     const free = plain(pull(vue, /<p class="free">([\s\S]*?)<\/p>/, "CompileSeam's free line")[1]);
     const primaries = [...vue.matchAll(/<span class="primary__title">([^<]+)<\/span>/g)].map((m) => plain(m[1]));
     if (primaries.length !== 2)
@@ -731,9 +773,10 @@ export function siteMarkdown(src, deps) {
       `# ${doorsFile.headline}`,
       category,
       doorsFile.canonicalLine,
+      `[${whoFor}](/use-cases)`,
       actions.map(([, href, label]) => `[${label}](${href})`).join(" · "),
       free,
-      `ArchLang drew the plan on this page from this text. Change the width of the ${room.toLowerCase()} room, ${width}, and the drawing and its area change with it:`,
+      `ArchLang drew the plan on this page from this text. Change the width of the ${room.toLowerCase()} room, ${width} mm, and the drawing and its area change with it:`,
       fence(heroPlan.trimEnd()),
       `Take out the bedroom door and ArchLang says:\n\n> ${finding}`,
       `[Open this plan in the Playground](${hero.link})`,

@@ -28,19 +28,23 @@ const CORE_FILES = coreFiles(
   (rel) => existsSync(CORE_DIST + rel),
 );
 const isCompiler = (id) => id === CORE_DOOR || (id.startsWith(CORE_DIST) && CORE_FILES.has(id.slice(CORE_DIST.length)));
-// Only the playground defers the two opening functions. All consumers of the built core
-// (including describe, lint and both workers) must see the same synchronous forwarding
-// functions. The private build entry alone imports their implementations. Follow its named
-// import, never a content hash. Fail the build if esbuild stops isolating the pair.
+// Only the playground defers measured jambs and dormers. All consumers of the
+// built core (including describe, lint and both workers) see the same synchronous
+// forwarders. Only the private entry reaches their implementations.
 const OPENING_ENTRY = "opening-measure.js";
-function openingChunk() {
-  if (!existsSync(CORE_DIST + "index.js")) return;
+function openingChunks() {
+  if (!existsSync(CORE_DIST + "index.js")) return new Set();
   const entry = readFileSync(CORE_DIST + OPENING_ENTRY, "utf8");
-  const chunk = /^import \{\s*jambText,\s*measureOpening\s*\} from "\.\/([\w-]+\.js)";/m.exec(entry)?.[1];
-  if (!chunk) throw new Error("Expected one opening measurement chunk. Rebuild the core and check its imports.");
-  return chunk;
+  const jamb = /^import \{\s*jambText,\s*measureOpening,\s*near\s*\} from "\.\/([\w-]+\.js)";/m.exec(entry)?.[1];
+  const dormer = /^import \{\s*readDormers,\s*resolveDormers,\s*transformDormer\s*\} from "\.\/([\w-]+\.js)";/m.exec(
+    entry,
+  )?.[1];
+  if (!jamb || !dormer)
+    throw new Error("Expected separate jamb and dormer chunks. Rebuild the core and check its imports.");
+  return new Set([jamb, dormer]);
 }
-const OPENING_CHUNK = openingChunk();
+const OPENING_CHUNKS = openingChunks();
+for (const file of OPENING_CHUNKS) CORE_FILES.delete(file);
 const OPENING_READER = resolve(__dirname, "src/opening-reader.ts").replaceAll("\\", "/");
 const OPENING_DOOR = resolve(__dirname, "src/opening-core.ts").replaceAll("\\", "/");
 const openingImports = {
@@ -49,8 +53,8 @@ const openingImports = {
   resolveId(id, importer) {
     const from = importer?.replaceAll("\\", "/");
     if (
-      OPENING_CHUNK &&
-      id === "./" + OPENING_CHUNK &&
+      id.startsWith("./") &&
+      OPENING_CHUNKS.has(id.slice(2)) &&
       from?.startsWith(CORE_DIST) &&
       from !== CORE_DIST + OPENING_ENTRY
     )
@@ -59,7 +63,7 @@ const openingImports = {
 };
 // What measures a plan's keeps but the site's (src/keep-measures-path.ts, card RM9.627) and the
 // playground's door to it (src/keep-measures-core.ts), in one `keep-measures` chunk: the compiler
-// takes it as an argument, so the embed page loads it only for a source that writes a keep.
+// takes it as an argument, so both pages load it only for a source that needs it.
 const KEEP_MEASURES_FILES = keepMeasuresFiles(
   (rel) => readFileSync(CORE_DIST + rel, "utf8"),
   (rel) => existsSync(CORE_DIST + rel),
@@ -255,14 +259,22 @@ export default defineConfig({
       // The site keeps' reader (src/site-keeps-path.ts): a lazy chunk of its own, loaded with the
       // first source that writes `keep site` (src/site-keeps-core.ts), likewise before the bare name.
       "archlang/site-keeps-path": resolve(__dirname, "../dist/site-keeps-path.js"),
+      // The lint door's build entry (src/lint-path.ts), for what checks an edit's place (card RM9.704), likewise.
+      "archlang/lint-path": resolve(__dirname, "../dist/lint-path.js"),
       // What measures the other keeps (src/keep-measures-path.ts, card RM9.627), likewise.
       "archlang/keep-measures-path": resolve(__dirname, "../dist/keep-measures-path.js"),
       "archlang/opening-measure": resolve(__dirname, "../dist/opening-measure.js"),
+      // The annotations every drawing of the page carries (src/scene-annotations.ts, card RM9.926): a built
+      // file of its own, so the first use loads them without the tables and measures beside them.
+      "archlang/scene-annotations": resolve(__dirname, "../dist/scene-annotations.js"),
       // The describe door's build entry (src/describe-path.ts, card RM9.285), likewise.
       "archlang/describe-path": resolve(__dirname, "../dist/describe-path.js"),
       // The PDF door's build entry (src/pdf-path.ts, backlog U.18), likewise: the exporter in a
       // chunk of its own, loaded with pdfkit on the first PDF download.
       "archlang/pdf-path": resolve(__dirname, "../dist/pdf-path.js"),
+      // Where a name may be cut (src/text-cuts.ts, card RM9.900), likewise: the facts line is on every
+      // visit's path, which loads no compiler.
+      "archlang/text-cuts": resolve(__dirname, "../dist/text-cuts.js"),
       archlang: resolve(__dirname, "../dist/index.js"),
       // archlang-3d is read from its source, as it always was: its published `exports` name a
       // dist/ this build has no reason to need. The longer key goes first (prefix match).
@@ -288,12 +300,17 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     modulePreload: {
-      // Both pages already have the compiler and its runtime when they request the site reader.
+      // No polyfill: it only fetches the preloads early on a browser that has none of its own
+      // (Safari before 17, Firefox before 115), which loads the same modules by its imports. Every
+      // page would carry it, and embed.html's budget is the tightest.
+      polyfill: false,
+      // Both pages already have the compiler and its runtime, or have asked for them, when they request the
+      // site reader or the keeps' measures.
       // Keep the parallel preload of the shared geometry, without listing the compiler twice.
       resolveDependencies: (file, deps) =>
         file.startsWith("assets/opening-core-")
           ? []
-          : file.startsWith("assets/site-keeps-core-")
+          : /^assets\/(site-keeps-core|keep-measures)-/.test(file)
             ? deps.filter((dep) => !/^assets\/(compiler|rolldown-runtime)-/.test(dep))
             : deps,
     },
@@ -337,21 +354,26 @@ export default defineConfig({
           groups: [
             { name: "preload-helper", test: (id) => id.includes("vite/preload-helper") },
             { name: "pdfkit", test: (id) => PDF_MODULES.test(id) },
-            { name: "compiler", test: (id) => isCompiler(id.replace(/\\/g, "/")) },
+            {
+              name: "compiler",
+              test: (id) => id.replaceAll("\\", "/") === OPENING_READER || isCompiler(id.replaceAll("\\", "/")),
+            },
             {
               name: "opening-core",
-              // The synchronous reader belongs with keep-measures, outside this lazy group.
+              // The synchronous reader and shared roof tools belong to the compiler.
               includeDependenciesRecursively: false,
               test: (id) => {
                 const path = id.replaceAll("\\", "/");
                 return (
-                  path === OPENING_DOOR || path === CORE_DIST + OPENING_ENTRY || path === CORE_DIST + OPENING_CHUNK
+                  path === OPENING_DOOR ||
+                  path === CORE_DIST + OPENING_ENTRY ||
+                  (path.startsWith(CORE_DIST) && OPENING_CHUNKS.has(path.slice(CORE_DIST.length)))
                 );
               },
             },
             {
               name: "keep-measures",
-              test: (id) => id.replaceAll("\\", "/") === OPENING_READER || isKeepMeasures(id.replaceAll("\\", "/")),
+              test: (id) => isKeepMeasures(id.replaceAll("\\", "/")),
             },
             // Neither lazy entry should fetch the other just to use their common helpers.
             {

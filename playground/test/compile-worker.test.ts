@@ -6,7 +6,7 @@
  * (the worker and the page draw byte-identical plans; typing into a big plan is never a long task).
  */
 import { readFileSync } from "node:fs";
-import { compile, describe, lint, THEMES } from "archlang";
+import { compile, describe, diagnosticToJson, lint, THEMES } from "archlang";
 import { afterEach, beforeAll, describe as suite, expect, it } from "vitest";
 import {
   type CompileRequest,
@@ -22,7 +22,11 @@ import {
 } from "../src/compile-worker.js";
 import { xmlText } from "../../src/text-safe.js";
 import { spokenCaption } from "../../test/helpers/spoken-caption.js";
+import { buildLlmPrompt } from "../src/llm-prompt-text.js";
 import { extractKnobs } from "../src/knobs.js";
+// What a direct `runCompileJob` needs loaded for a plan with a table or a ground layer. The same jobs without it
+// are tools-on-demand.test.ts's.
+import "../src/keep-measures-core.js";
 
 /**
  * lint-core.ts's own URL (its `LINT_URL`), spelled here rather than imported: importing it would run
@@ -212,6 +216,48 @@ suite("the first drawing does not wait for describe()", () => {
   };
   const facts = { whole: { rooms: [] } } as unknown as PlanFacts;
 
+  it("replays a worker miss once with the reader even if preflight missed it", async () => {
+    (globalThis as { Worker?: unknown }).Worker = HandWorker;
+    const attempts: boolean[] = [];
+    const client = createCompileClient(undefined, {
+      openingsReady: (_text, _files, force = false) => {
+        attempts.push(force);
+        return force ? "reader.js" : undefined;
+      },
+    });
+    const drawing = client.run(req(src));
+    const worker = HandWorker.last;
+    worker.reply({ seq: 1, openingFailed: true });
+    await Promise.resolve();
+    worker.reply({ seq: 1, ok: true, result: bare });
+    await expect(drawing).resolves.toEqual(bare);
+    expect(worker.posted).toHaveLength(2);
+    expect(worker.posted[1]).toMatchObject({ seq: 1, openingUrl: "reader.js" });
+    expect(attempts).toEqual([false, true]);
+    expect(client.where()).toBe("worker");
+  });
+
+  it("never dispatches a stale replay after the forced load", async () => {
+    (globalThis as { Worker?: unknown }).Worker = HandWorker;
+    let release!: (url: string) => void;
+    const loading = new Promise<string>((resolve) => {
+      release = resolve;
+    });
+    const client = createCompileClient(undefined, {
+      openingsReady: (_text, _files, force) => (force ? loading : undefined),
+    });
+    const older = client.run(req(src));
+    const worker = HandWorker.last;
+    worker.reply({ seq: 1, openingFailed: true });
+    await Promise.resolve();
+    const newer = client.run(req(src, { seq: 2 }));
+    release("reader.js");
+    worker.reply({ seq: 2, ok: true, result: bare });
+    expect(await newer).toEqual(bare);
+    expect(await older).toBeNull();
+    expect(worker.posted.map((job) => job.seq)).toEqual([1, 2]);
+  });
+
   it("from the worker: the facts of the drawing on screen arrive once, a stale drawing's never", async () => {
     (globalThis as { Worker?: unknown }).Worker = HandWorker;
     const got: [number, PlanFacts | null][] = [];
@@ -287,7 +333,9 @@ suite("runCompileJob", () => {
         expect(got.gutter).toEqual(r.lintProfile === null ? undefined : compile(source, { noCache: true }).diagnostics);
         // A DXF/TXT download's Scene, compiled on demand, is the render's.
         const level = c.pages?.[c.pages.length - 1]?.level ?? null;
-        expect(sceneFor(r, level)).toEqual(level === null ? c.scene : c.pages!.find((p) => p.level === level)!.scene);
+        expect(sceneFor(r, level).read()).toEqual(
+          level === null ? c.scene : c.pages!.find((p) => p.level === level)!.scene,
+        );
       }
     }, 120_000);
   }
@@ -491,5 +539,36 @@ suite("createCompileClient", () => {
     const client = createCompileClient();
     expect(client.where()).toBe("page");
     expect(plain(await client.run(req(src)))).toBe(plain(runCompileJob(req(src))));
+  });
+});
+
+suite("the advice a request's edits are checked by (RM9.704)", () => {
+  const src = `plan "P" {\n  wall id=n exterior thickness 200 { (0,0) (6000,0) }\n  door on n at 7000 width 900\n}`;
+  const found = (lintProfile: string | null) =>
+    runCompileJob(req(src, { lintProfile, lintUrl: LINT_URL })).diagnostics.find(
+      (d) => d.code === "E_ATTACH_POS_RANGE",
+    )!;
+
+  it("is the editor's own for a request that asks for lint, and leaves every place to review otherwise", async () => {
+    await loadLint(LINT_URL);
+    for (const round of [1, 2]) {
+      expect(
+        found("").fixes!.map((f) => f.applicability),
+        `${round}`,
+      ).toEqual(["machine-applicable"]);
+      expect(
+        found(null).fixes!.map((f) => f.applicability),
+        `${round}`,
+      ).toEqual(["maybe-incorrect"]);
+    }
+  });
+
+  it("a prompt for an assistant carries the catalogue's advice, and neither edit", () => {
+    const d = found(null);
+    const facts = describe(src);
+    const text = buildLlmPrompt({ source: src, facts, diagnostics: [diagnosticToJson(src, d)] });
+    expect(text).toContain("E_ATTACH_POS_RANGE");
+    expect(text).not.toContain(d.fixes![0]!.edits[0]!.newText);
+    expect(text).not.toContain("move it to");
   });
 });

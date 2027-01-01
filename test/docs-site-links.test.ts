@@ -701,8 +701,9 @@ function componentsOn(route: string): Set<string> {
 
 /**
  * The ids the Vue components a page renders (`<WhyCards />` on `/`, `<StartDoors />` on
- * `/start`; `componentsOn`), which the page's markdown does not hold: each static `id="..."`, and
- * StartDoors' `door-${id}` for every door in doors.json's `order.start` (its `v-for` over START_ORDER).
+ * `/start`; `componentsOn`), which the page's markdown does not hold: each static `id="..."`,
+ * StartDoors' `door-${id}` for every door in doors.json's `order.start` (its `v-for` over START_ORDER),
+ * and JobCards' `job-${job.id}` for every job of jobs.json (its `v-for` over them).
  */
 function componentIdsOf(route: string): Set<string> {
   const out = new Set<string>();
@@ -713,6 +714,9 @@ function componentIdsOf(route: string): Set<string> {
     for (const m of vue.matchAll(/\sid="([^"]+)"/g)) out.add(m[1]!);
     const tmpl = /:id="`([a-z-]*)\$\{id\}`"/.exec(vue);
     if (tmpl && /v-for="\(id, i\) in START_ORDER"/.test(vue)) for (const d of START_DOORS) out.add(`${tmpl[1]}${d}`);
+    const job = /:id="`([a-z-]*)\$\{job\.id\}`"/.exec(vue);
+    if (job && /v-for="\(job, n\) in jobs"/.test(vue))
+      for (const { id } of JSON.parse(readFileSync("site-shared/jobs.json", "utf8")).jobs) out.add(`${job[1]}${id}`);
   }
   return out;
 }
@@ -757,7 +761,16 @@ describe("absolute archlang.uk fragments in READMEs", () => {
     const text = readFileSync("site-shared/jobs.json", "utf8");
     const links = [...text.matchAll(/"url": "https:\/\/archlang\.uk([^"#]*)(?:#[^"]*)?"/g)].map((m) => m[1]!);
     expect(links.length).toBeGreaterThan(10);
-    for (const route of links) expect(ROUTES.has(route), route).toBe(true);
+    // A step may link an example's own text, which the site serves from examples/, all but a few.
+    const left = readFileSync("docs-site/sync-docs.mjs", "utf8")
+      .split("const EXCLUDED_EXAMPLES = [")[1]!
+      .split("\n];")[0]!;
+    expect(left).toContain('["imports.arch"');
+    const example = (route: string) =>
+      /^\/examples\/[a-z0-9-]+\.arch$/.test(route) &&
+      !left.includes(`["${route.slice(10)}"`) &&
+      existsSync(route.slice(1));
+    for (const route of links) expect(ROUTES.has(route) || example(route), route).toBe(true);
     expect(siteFragmentProblems(text)).toEqual([]);
   });
 
@@ -782,6 +795,10 @@ describe("absolute archlang.uk fragments in READMEs", () => {
     ]);
     expect(siteFragmentProblems("[a](https://archlang.uk/reference#door-claudeai)")).toEqual([
       "https://archlang.uk/reference#door-claudeai (no heading with that VitePress id)",
+    ]);
+    expect(siteFragmentProblems("[a](https://archlang.uk/use-cases#job-renovation)")).toEqual([]);
+    expect(siteFragmentProblems("[a](https://archlang.uk/use-cases#job-nope)")).toEqual([
+      "https://archlang.uk/use-cases#job-nope (no heading with that VitePress id)",
     ]);
     // The playground's `#z=` share fragment is another host, not a heading.
     expect(siteFragmentProblems("[a](https://playground.archlang.uk/#z=abc&3d)")).toEqual([]);

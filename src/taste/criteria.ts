@@ -19,6 +19,7 @@
  * messages by label; ids go only in `evidence[].ids`.
  */
 
+import { an } from "../article.js";
 import { outsideConnectors } from "../../site-shared/outside-connectors.js";
 import { type AccessEdge, EXTERIOR_NODE } from "../analyze.js";
 import { accessDigraph } from "../analyze/access-graph.js";
@@ -29,7 +30,8 @@ import { entranceCandidates, entranceInputs } from "../analyze/entrance.js";
 import { roomsByConnector } from "../analyze/room-index.js";
 import type { StoreyLight } from "../analyze/storey-light.js";
 import { DEFAULT_TOL, roomBox, type RoomBox } from "../analyze/rooms.js";
-import { isCirculation, isOpenAirForHeadroom } from "../analyze/room-kind-checks.js";
+import { isCirculation, isOpenAirForDaylight } from "../analyze/room-kind-checks.js";
+import { pieceMid } from "../outline-reads.js";
 import { DOOR_HEAD, WINDOW_HEAD, WINDOW_SILL } from "../datum.js";
 import type { Point, UseKind } from "../ast.js";
 import type { LevelSummary, SceneSummary } from "../describe.js";
@@ -358,9 +360,12 @@ interface Glazing {
   defaults: boolean | null;
 }
 
+/** Did reading which rooms some storey's windows light stop at its step count? Nothing is then judged on them. */
+const lightUnread = (storeys: readonly TasteStorey[]): boolean => storeys.some((s) => s.light.stop !== undefined);
+
 /** The glazed doors and roof windows a storey's rooms list: what R7 and R12 walk of them at most. */
-const lightEntries = (s: TasteStorey): number =>
-  [...s.light.other.values()].reduce((n, l) => n + l.doors.length + l.roof.length, 0);
+const lightEntries = (s: TasteStorey, doorVisits = 1): number =>
+  [...s.light.other.values()].reduce((n, l) => n + doorVisits * l.doors.length + l.roof.length, 0);
 
 /** The window walk's size: the windows, or each one's rooms where some light two. */
 const windowEntries = (s: TasteStorey): number => s.light.windows.reduce((n, w) => n + Math.max(1, w.rooms.length), 0);
@@ -423,6 +428,7 @@ const R7: TasteCriterionDef = {
       1,
     ),
   judge(storeys, profile, work) {
+    if (lightUnread(storeys)) return skipped("R7", "taste-budget", [], profile);
     const target = profile.daylightTarget;
     const pct = `${fmtRatio(target.num * 100n, target.den, 2)} %`;
     const items: number[] = [];
@@ -809,17 +815,24 @@ const R6: TasteCriterionDef = {
   id: "R6",
   weight: 1,
   // the dwelling reading (V) + names (V) + uses (V) + the elements (E) + the rings (Σ ring
-  // vertices) + per piece: one unit, plus a containment test over every ring when the piece names
-  // no room.
+  // vertices) + per piece: one unit, plus its outline's points and a containment test over every ring
+  // when the piece names no room.
   cost: (storeys) =>
     storeys.reduce((n, s) => {
       const rooms = irRoomsOf(s);
       const verts = rooms.reduce((k, r) => k + ringSize(r), 0);
       const pieces = s.ir.elements.filter((e): e is RFurniture => e.kind === "furniture");
       // Only a judged piece that names no room is looked up in the rings.
-      const lookups = pieces.filter((f) => f.room === undefined && r6Judges(f.category)).length;
+      const looked = pieces.filter((f) => f.room === undefined && r6Judges(f.category));
+      const points = looked.reduce((k, f) => k + (f.poly?.length ?? 0), 0);
       return (
-        n + 3 * s.summary.rooms.length + s.ir.elements.length + verts + pieces.length + lookups * (rooms.length + verts)
+        n +
+        3 * s.summary.rooms.length +
+        s.ir.elements.length +
+        verts +
+        pieces.length +
+        points +
+        looked.length * (rooms.length + verts)
       );
     }, 1),
   judge(storeys, _profile, work) {
@@ -844,8 +857,13 @@ const R6: TasteCriterionDef = {
         const zones = r6Zones(f.category);
         let room = f.room;
         if (room === undefined) {
-          // The footprint's centre, doubled so it stays on the lattice; the rings are doubled too.
-          const c = { x: 2n * lattice(f.at.x) + lattice(f.size.w), y: 2n * lattice(f.at.y) + lattice(f.size.h) };
+          // The footprint's centre, doubled so it stays on the lattice; the rings are doubled too. An outline's
+          // middle is a point inside it, which its box's centre need not be.
+          if (f.poly) work.n += f.poly.length;
+          const mid = pieceMid(f);
+          const c = f.poly
+            ? { x: 2n * lattice(mid.x), y: 2n * lattice(mid.y) }
+            : { x: 2n * lattice(f.at.x) + lattice(f.size.w), y: 2n * lattice(f.at.y) + lattice(f.size.h) };
           for (const r of rings) {
             work.n += 1 + r.ring.length;
             if (
@@ -880,7 +898,7 @@ const R6: TasteCriterionDef = {
     const good = pieces - mismatches;
     const p = ramp({ num: BigInt(good), den: BigInt(pieces) }, { num: 0n, den: 1n }, { num: 1n, den: 1n });
     const message = first
-      ? `A ${first.category} stands in ${first.names.get(first.room)}, whose uses do not fit it: ` +
+      ? `${an(first.category, "A")} stands in ${first.names.get(first.room)}, whose uses do not fit it: ` +
         `${mismatches} of ${plural(pieces, "judged piece")} ${mismatches === 1 ? "is" : "are"} in a room of the wrong use.`
       : `Every judged piece (${plural(pieces, "piece")}: plumbing, kitchen fittings, beds) stands in a room of its use.`;
     return {
@@ -1208,7 +1226,7 @@ function aspectRooms(s: TasteStorey, work: Work) {
   for (const r of s.ir.elements) {
     if (r.kind !== "room") continue;
     rects.set(r.id, roomBox(r));
-    if (!isOpenAirForHeadroom(r)) indoor.add(r.id);
+    if (!isOpenAirForDaylight(r)) indoor.add(r.id);
   }
   return { near: roomsByConnector(rects, DEFAULT_TOL), indoor };
 }
@@ -1244,7 +1262,7 @@ function indoorPane(
 /**
  * R12 · dwelling aspect. Pool the windows and glazed doors that look outside
  * from habitable rooms across storeys. A court can be an empty space or a
- * room recognised as open air by isOpenAirForHeadroom (no explicit uses).
+ * room recognised as open air by isOpenAirForDaylight (no explicit uses).
  * Exclude a window only when both ends are known to be indoors. Count a
  * shared pane once, taking the first habitable facing in compass order.
  * A roof window looks out on no side. 0 → 0; 1 → 0.5, or 0 when the plan declares `site` and that
@@ -1264,9 +1282,10 @@ const R12: TasteCriterionDef = {
   // Dwelling reading + room scan + at most one evidence row per habitable room (3V),
   // plus the window associations, possible connections and other light.
   cost: (storeys) =>
-    storeys.reduce((n, s) => n + 3 * s.summary.rooms.length + aspectWindowCost(s) + lightEntries(s), 1),
+    storeys.reduce((n, s) => n + 3 * s.summary.rooms.length + aspectWindowCost(s) + lightEntries(s, 2), 1),
   judge(storeys, _profile, work) {
     if (nonDwelling(storeys, work)) return skipped("R12", "non-dwelling");
+    if (lightUnread(storeys)) return skipped("R12", "taste-budget");
     const evidence = new EvidenceList();
     const all = new Set<CompassLetter>();
     let first: TasteStorey | undefined;
@@ -1309,15 +1328,23 @@ const R12: TasteCriterionDef = {
         all.add(outlook);
         if (ids.length < MAX_EVIDENCE) ids.push(el.id);
       }
+      // A glazed door can serve neighbours on the same side of a court.
+      // Choose one habitable outlook per pane in the same order as for windows.
+      const doorFacings = new Map<RDoor, CompassLetter>();
       for (const [room, { doors, roof }] of s.light.other) {
         work.n += doors.length + roof.length;
         if (!habitable.has(room)) continue;
         if (roof.length > 0) roofLit ??= s;
         for (const { el, facing } of doors) {
-          if (ids.length < MAX_EVIDENCE) ids.push(el.id);
-          facings.add(facing);
-          all.add(facing);
+          const prior = doorFacings.get(el);
+          if (!prior || FACINGS.indexOf(facing) < FACINGS.indexOf(prior)) doorFacings.set(el, facing);
         }
+      }
+      for (const [el, facing] of doorFacings) {
+        work.n++;
+        if (ids.length < MAX_EVIDENCE) ids.push(el.id);
+        facings.add(facing);
+        all.add(facing);
       }
       if (facings.size) {
         const sides = FACINGS.filter((f) => facings.has(f));

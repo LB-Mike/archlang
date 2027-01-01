@@ -577,7 +577,7 @@ const BASELINE: [string, string][] = [
 
   ["test/fixtures/zones-levels.arch", "5965da4d4b0477608a3ef88a7d445f67d336038f520c240da90181046a7a5c97"],
 
-  ["test/fixtures/zones-wings.arch", "e4c1fdaf43adac40909cc5c42dc654542d4f48ac591ff4f035165457c2549330"],
+  ["test/fixtures/zones-wings.arch", "22711bdee4b8e4247700207b6bf061d209a341261604553dc4a7c52c3bebabba"],
 
   ["test/stair-facts-fixtures/haus_winders.arch", "8b3de981aa37dd87414f3518269020a291a238d6cd50ff519d22e6ee648b95be"], // RM9.516: a default sill is marked `sill_default` (was 71eaf509)
 

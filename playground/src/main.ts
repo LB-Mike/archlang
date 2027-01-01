@@ -53,10 +53,9 @@ import { mountKnobsPanel } from "./knobs-panel.js";
 import { isNarrow, mountMobileViews, VIEW_TAB } from "./mobile-views.js";
 import { LINK_TOO_LARGE_NOTICE, readHash, unreadableLink } from "./share.js";
 import { has3dFlag, hasEditFlag, set3dFlag, setEditFlag, updateHash } from "./share-write.js";
-import { SHARED_PLAN_NOTICE, shouldShowSharedNotice } from "./share-attribution.js";
 import { createSharedNotice } from "./shared-notice.js";
 import { lazyOnce } from "./lazy-once.js";
-import { openingUrlFor, openingsReady, siteKeepsUrlFor } from "./site-keeps-page.js";
+import { openingUrlFor } from "./site-keeps-page.js";
 import { mountGallery } from "./gallery.js";
 import { mountNudge } from "./nudge.js";
 import type { KnobsTip } from "./knobs-tip.js";
@@ -65,6 +64,7 @@ import { compileErrorStatus } from "./error-status.js";
 import { mountShell } from "./shell.js";
 import { fillGlbNote } from "./glb-note.js";
 import { sparesData } from "./save-data.js";
+import { whenIdle } from "./when-idle.js";
 import type { PlanHit } from "./interact.js";
 import type { MarkCtx, Marks } from "./mark-live.js";
 import { KEYS, readStr, writeStr } from "./storage.js";
@@ -391,6 +391,7 @@ let shownOnStage:
       hasImports: boolean;
       localSpans?: Map<string, string>;
       wallRanges?: Uint32Array;
+      openingUrl?: string;
     }
   | undefined;
 /** The level whose facts the panels are currently reporting (`null` = whole plan). */
@@ -1303,6 +1304,9 @@ function renderFailed(req: CompileRequest, err: unknown) {
     );
     checks?.unchecked("compiler");
     edit?.compileFailed();
+    // The 3D tab cannot mark a plan as the last good one, as the drawing can: it says what is missing (RM9.898).
+    if (missingOpening !== undefined && in3d())
+      void preview3d?.then((p) => p?.failed(missingOpening, previewLevel(), jobs!.OPENING_FAILED.message));
   }
   // The drawing that stays may still have been owed its facts, which a newer request ends.
   if (analysis && !analysis.whole && req.seq === renderSeq) {
@@ -1463,6 +1467,7 @@ function show(req: CompileRequest, result: CompileResult, knobMoving: boolean, k
     hasImports: result.hasImports,
     localSpans: result.localSpans?.get(activeLevel),
     wallRanges: result.wallRanges,
+    openingUrl: req.openingUrl,
   };
   previewCtl.show(displaySvg, refit, fade, storey);
   // The 3D inspector's "Plan" asked for this storey fitted (`plan`): the sheet now on the stage.
@@ -1543,7 +1548,7 @@ function loadChecks(): Promise<ChecksPanel | undefined> {
       checksOn = false;
       checksBtn.setAttribute("aria-pressed", "false");
       checksBtn.classList.remove("active");
-      flash(`Checks did not load: ${(err as { message?: string })?.message ?? err}`);
+      flash(`The check for problems did not load: ${(err as { message?: string })?.message ?? err}`);
       return undefined;
     },
   );
@@ -1619,13 +1624,16 @@ document.getElementById("tab-preview3d")?.addEventListener("click", () => {
       const point = entry;
       entry = undefined;
       try {
-        await (await loadActions()).preparePlan(source);
+        await (await loadActions()).withPlan(source, () => {
+          if (source === currentSource() && in3d()) p?.show(source, previewLevel(), drawnFor(source));
+        });
       } catch (err) {
-        flash((err as Error).message);
+        const { message } = err as Error;
+        flash(message);
+        if (source === currentSource()) p?.failed(source, previewLevel(), message);
         return;
       }
       if (source !== currentSource() || !in3d()) return;
-      p?.show(source, previewLevel(), drawnFor(source));
       if (request && p && in3d() && !p.inspectSource(request.text, request.offset))
         flash("Place the cursor on an element drawn in 3D.");
       if (point && p && in3d() && !p.enterAt(point)) {
@@ -1973,9 +1981,11 @@ function up(): Promise<void> {
 async function start({ sharedSrc, savedSrc, built }: Choice): Promise<void> {
   const compilerPending = loadCompiler();
   const jobsPending = loadJobs();
-  // Both imports can reject. Observe them now without making the
+  // The imports can reject. Observe them now without making the
   // gallery wait for the compiler. The awaits below still report a failure to up().
-  void Promise.allSettled([compilerPending, jobsPending]);
+  // A plan from a link or a draft may need the tables, the keeps' measures and the edit checks: they load beside
+  // the compiler, and a render that misses them says so. The built-in plan needs none of them (drawing-tools.ts).
+  void Promise.allSettled([compilerPending, jobsPending, built || import("./keep-measures-core.js")]);
   const examples = await loadExamples();
   const { DEFAULT_EXAMPLE, EXAMPLES } = examples;
   fillGallery(examples);
@@ -2014,28 +2024,30 @@ async function start({ sharedSrc, savedSrc, built }: Choice): Promise<void> {
     if (
       !document.querySelector(".shared-notice") &&
       builtIn === undefined &&
-      shouldShowSharedNotice(sharedSrc, [...Object.values(EXAMPLES), ...examples.samples.SAMPLES.map((s) => s.source)])
+      examples.isThirdParty(sharedSrc, examples.samples.SAMPLES)
     ) {
-      stageSwitchRow.before(createSharedNotice(SHARED_PLAN_NOTICE, document, leaveStrip));
+      stageSwitchRow.before(createSharedNotice(examples.SHARED_PLAN_NOTICE, document, leaveStrip));
     }
     doc = initialDoc;
     docChosen();
   }
 
+  // The built-in plan may have been changed, or another picked, since the page opened.
+  examples.warmTools(currentSource(), !built);
   await compilerPending;
   jobs = await jobsPending;
   // Renders compile in the worker from here on; on a browser where it cannot run, on the page. A
   // source that may `import` waits for the bundled library modules first (libs.ts, card SR8.2).
   compiler ??= jobs.createCompileClient(undefined, {
-    filesFor: examples.libFilesFor,
-    openingsReady,
+    // So does one that writes `keep site` or a terrain for the reader of it, and one with a table, a ground
+    // layer, a keep or an edit to check for what does that (tools-page.ts).
+    ...examples.CLIENT_LOADS,
     async onOpeningReady(seq, source) {
       if (inFlight?.seq === seq) await inFlight.done;
       if (seq !== renderSeq || source !== currentSource()) return;
+      onScreen = undefined; // drawn without the reader: the same request again is no repeat
       await render(source);
     },
-    // A source that writes `keep site` or a terrain waits for the reader of it too (site-keeps-page.ts).
-    siteKeepsFor: siteKeepsUrlFor,
     onSiteReady: siteReady,
     onFrames: framePlan,
     onFacts: factsLanded,
@@ -2125,14 +2137,12 @@ async function start({ sharedSrc, savedSrc, built }: Choice): Promise<void> {
  * the gallery's samples group (data from the examples chunk), and nothing more: no compile, no
  * describe, no render, the built-in drawing stays the element it is.
  * The first use compiles (`up`). Never under Save-Data or on a 2g connection, where a visit pays
- * only for what it uses. No deadline is passed to `requestIdleCallback`, so the browser is never
- * forced into it; one without it (Safari) waits `IDLE_FALLBACK_MS` after `load`. A failed import
+ * only for what it uses. `whenIdle` (when-idle.ts) says how the wait is made. A failed import
  * says nothing (the drawing is all there): the loaders forget it, and a use tries again.
  *
  * Once the modules are in, the page is up as far as the e2e specs' `waitForPlan` can see
  * (`data-booting` goes): every control works, the uses that need a compile making one.
  */
-const IDLE_FALLBACK_MS = 3000;
 function warmOpenings() {
   if (!sparesData(navigator)) void openingUrlFor().catch(() => {});
 }
@@ -2151,10 +2161,7 @@ function importWhenIdle() {
       },
       (err: unknown) => console.warn("The compiler did not load in the background (a use retries):", err),
     );
-  const go = () => {
-    if ("requestIdleCallback" in window) requestIdleCallback(warm);
-    else setTimeout(warm, IDLE_FALLBACK_MS);
-  };
+  const go = () => whenIdle(warm);
   if (document.readyState === "complete") go();
   else window.addEventListener("load", go, { once: true });
 }

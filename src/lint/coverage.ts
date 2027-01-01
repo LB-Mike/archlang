@@ -51,6 +51,8 @@ export type LintFamily =
 export type LintSkipReason =
   /** The room has no `uses` and its label classifies to no use (`roomUses` is empty). */
   | "no-uses"
+  /** The calling program left the codes out (`skip`, `LintOptions`): a choice of the caller's, not of the plan's. */
+  | "caller-skipped"
   /** The plan declares no `site`, so no window has a compass facing. */
   | "no-site"
   /** The plan's `site` writes neither a `street` nor a `hemisphere` (only a `boundary` or a
@@ -199,7 +201,8 @@ export type LintSkipReason =
   /** The storey's roof pairs still to compare when the step meter ran out. */
   | "roof-conflict-budget"
   /** A curved wall crosses the space in front of a sink, basin or WC, so which side of it a fixed piece
-   *  or an appliance near that front stands on is not measured (`W_FURN_CLEARANCE`, RM9.438): it is not judged. */
+   *  or an appliance near that front stands on is not measured (`W_FURN_CLEARANCE`, RM9.438): it is not judged. Under a ruleset's own
+   *  deeper figure, so it is for any fixture and a free-standing piece (RM9.955). */
   | "curved-front-wall"
   /** A plugin draws a `column` with no `size`, so there is no rectangle to measure a fixture's front, a
    *  declared `clear` zone (RM9.377), a WC's side, a door's swing or a walk to (RM9.469). */
@@ -245,7 +248,7 @@ export type LintSkipReason =
   | "walled-courts-budget"
   /** The storey's direct arrivals are known but the search for transfers could not finish. */
   | "arrival-budget"
-  /** The opening-overlap check stopped before it could finish this storey. */
+  /** An opening check stopped before it could finish this storey. */
   | "opening-budget";
 
 /** What each family checks, as the human coverage line names it. */
@@ -349,6 +352,7 @@ export const SKIP_WHY: Readonly<Record<LintSkipReason, string>> = {
   "arrival-budget":
     "the step limit stopped the transfer search, so routes from stairs, lifts and escalators were not fully checked",
   "opening-budget": "the step limit stopped the opening-overlap check on this storey",
+  "caller-skipped": "the calling program left them out",
 };
 
 /**
@@ -360,12 +364,7 @@ export const SKIP_WHY: Readonly<Record<LintSkipReason, string>> = {
  * the words name the cap that tripped and no new id appears in any text.
  */
 export type EnclosureBudgetCap =
-  | "regions"
-  | "nested-regions"
-  | "room-region-pairs"
-  | "point-tests"
-  | "room-pairs"
-  | "wall-index";
+  "regions" | "nested-regions" | "room-region-pairs" | "point-tests" | "room-pairs" | "wall-index";
 
 /** The words for each {@link EnclosureBudgetCap}; they replace {@link SKIP_WHY}'s for that skip. */
 export const ENCLOSURE_CAP_WHY: Readonly<Record<EnclosureBudgetCap, string>> = {
@@ -385,6 +384,8 @@ export interface SkipNote {
   reason: LintSkipReason;
   /** Preserve the existing explanation when only slanted straight walls were skipped. */
   straightHost?: boolean;
+  /** The search for walls that stand in a run stopped (`spansOn`, `./in-line-run.ts`), whichever rule asked for it. */
+  inRun?: boolean;
   /** The room the skip is about; absent for a plan-level skip. */
   room?: RRoom;
   /** The storey, on a multi-storey plan. */
@@ -400,7 +401,8 @@ export interface LintCoverageSkip {
   reason: LintSkipReason;
   /** {@link SKIP_WHY} for the reason, or {@link ENCLOSURE_CAP_WHY} for the cap that tripped. */
   why: string;
-  /** For a plan or transfer budget skip, the codes the stopped rule raises on these storeys. */
+  /** For a plan, transfer or wall-end budget skip, the codes the stopped rule raises on these storeys; for a
+   *  `caller-skipped` one, the codes the caller left out. */
   codes?: string[];
   /** For an `enclosure-budget` skip, the cap that tripped (the machine field). */
   cap?: EnclosureBudgetCap;
@@ -456,6 +458,7 @@ export function foldCoverage(
   storeys: number,
 ): LintCoverage {
   const families: LintCoverageFamily[] = [];
+  const codesOf = (n: SkipNote) => n.codes ?? rules.find((r) => r.name === n.rule)?.codes ?? [];
   for (const family of [...new Set(rules.map((r) => r.family))]) {
     const mine = notes.filter((n) => n.family === family);
     if (mine.length === 0) {
@@ -469,10 +472,12 @@ export function foldCoverage(
     const listed = new Set<string>();
     for (const n of mine) {
       // The plan's total can stop several rules of a family, on different storeys: one entry each.
-      const whole = n.reason === "plan-budget" || n.reason === "arrival-budget";
+      const wallEnd = n.reason === "opening-budget" && (!!n.inRun || n.rule !== "opening-overlap");
+      const whole = n.reason === "plan-budget" || n.reason === "arrival-budget" || wallEnd;
+      const asked = n.reason === "caller-skipped";
       const key = n.room
-        ? `${n.reason}|room|${n.level ?? ""}`
-        : `${n.reason}|plan|${whole ? [n.rule, ...(n.codes ?? [])].join(" ") : (n.cap ?? "")}`;
+        ? `${n.reason}|room|${n.level ?? ""}|${whole ? codesOf(n).join(" ") : ""}`
+        : `${n.reason}|plan|${whole ? [n.rule, ...(n.inRun ? ["in-run"] : []), ...(n.codes ?? [])].join(" ") : (n.cap ?? "")}`;
       let g = groups.get(key);
       if (!g) {
         g = {
@@ -490,16 +495,23 @@ export function foldCoverage(
                       ? ENCLOSURE_CAP_WHY[n.cap]
                       : SKIP_WHY[n.reason],
           ...(n.cap ? { cap: n.cap } : {}),
-          ...(whole ? { codes: [...(n.codes ?? rules.find((r) => r.name === n.rule)?.codes ?? [])] } : {}),
+          ...(whole ? { codes: [...codesOf(n)] } : asked ? { codes: [] } : {}),
           ...(n.room ? { rooms: [], roomIds: [] } : {}),
           ...(n.room && n.level !== undefined ? { level: n.level } : {}),
         };
+        if (wallEnd)
+          g.why =
+            n.rule === "opening-past-wall-end" && !n.inRun
+              ? "the step limit stopped the wall-end check for openings on this storey"
+              : "the step limit stopped the search for walls that stand in openings on this storey";
         if (n.straightHost) g.why = "the door's wall is angled or curved";
         groups.set(key, g);
       } else if (n.reason === "unsupported-host-geometry" && !n.straightHost) {
         // A mixed group reports the local test even when a straight wall was seen first.
         g.why = SKIP_WHY[n.reason];
       }
+      // One entry for all the caller left out of the family, each code once whatever the storeys.
+      if (asked) for (const c of codesOf(n)) if (!g.codes!.includes(c)) g.codes!.push(c);
       if (!n.room) {
         if (!n.codes) planRuns.add(`${n.rule}|${n.level ?? ""}`);
         if (n.level !== undefined) {

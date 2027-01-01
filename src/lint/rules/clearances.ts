@@ -10,8 +10,10 @@
  * the two sides and rechecking the opposite side before quoting a slide.
  */
 
+import { an } from "../../article.js";
 import { backEdgeOfDeg } from "../../algebra/d4.js";
 import { rectOf } from "../../analyze/size-rect.js";
+import { takeOutline } from "../outline-steps.js";
 import { backingWallForRoomEdge } from "../../fixture-orientation.js";
 import { rectInRoomBox } from "../../analyze/room-kind-checks.js";
 import { intoColumn } from "../../analyze/column-inside.js";
@@ -29,6 +31,7 @@ import { snapToGrid } from "../../num-format.js";
 import { wallRef } from "../../wall-ref.js";
 import {
   cooksOn,
+  footprintOf,
   curvedNear,
   hobName,
   hobSideGap,
@@ -44,6 +47,7 @@ import {
   type WcSide,
   type WcSides,
   wcHalf,
+  wcStrips,
   wcWorld,
   type WindowBand,
   windowBands,
@@ -77,7 +81,7 @@ import { echoLabel, pieceName } from "../../element-name.js";
 function subject(f: RFurniture, name: string, ctx: LintContext): string {
   const room = roomOf(f, ctx);
   if (room?.label) return `The ${name} in ${echoLabel(room)}`;
-  return `${/^[aeiou]/i.test(name) ? "An" : "A"} ${name}`;
+  return an(name, "A");
 }
 
 /** A WC named as a person would: its label, else "WC" (or "toilet", the word the plan used). */
@@ -90,7 +94,7 @@ function obstaclePhrase(o: DeclaredObstacle, ctx: LintContext): { prose: string;
       return { prose: `the ${pieceName(o.piece)}`, hint: `"${o.piece.id}"` };
     case "wall":
       return {
-        prose: `${/^[aeiou]/i.test(o.seg.category) ? "an" : "a"} ${o.seg.category} wall`,
+        prose: `${an(o.seg.category)} wall`,
         get hint() {
           return wallRef(ctx.ir.walls, o.seg);
         },
@@ -124,7 +128,7 @@ export const wcSideClearance: LintRule = {
     const need = ctx.rules.wcSideClearanceMm;
     if (need === null) return [];
     chargeSteps(ctx.furniture.length);
-    const wcs = ctx.furniture.filter((f) => isWc(f.category) && wcHalf(rectOf(f), f.rotate) < need);
+    const wcs = ctx.furniture.filter((f) => !f.poly && isWc(f.category) && wcHalf(rectOf(f), f.rotate) < need);
     if (wcs.length === 0) return [];
     elementSite(wcs[0]!);
     const all = wcWorld(ctx.furniture, ctx, chargeSteps);
@@ -245,19 +249,21 @@ export const accessibleWcSideWall: LintRule = {
   check(ctx: LintContext): Diagnostic[] {
     const max = ctx.rules.wcAccessibleSideWallMaxMm;
     if (max === null) return [];
-    const wcs = ctx.furniture.filter((f) => isWc(f.category) && labelSaysAccessible(roomOf(f, ctx)?.label));
+    const wcs = ctx.furniture.filter((f) => !f.poly && isWc(f.category) && labelSaysAccessible(roomOf(f, ctx)?.label));
     if (wcs.length === 0) return [];
     // Walls only: a basin or a cistern duct beside the pan holds no grab rail.
     const world = wcWorld([], ctx);
     const out: Diagnostic[] = [];
     for (const f of wcs) {
-      const m = measureWcSides(rectOf(f), f.rotate, max, world, f);
-      if (m === null) {
+      const half = wcHalf(rectOf(f), f.rotate);
+      if (half > max + VERTEX_EPS) {
         // A pan more than twice the figure wide: no side wall can stand within the figure.
         ctx.skip("wide-wc-pan");
         continue;
       }
-      if (curvedNear(ctx.wallSegs, [m.sides[0].strip, m.sides[1].strip])) {
+      // A pan of exactly twice the figure is judged: a wall flush with its side is at the figure.
+      const strips = wcStrips(rectOf(f), f.rotate, Math.max(0, max - half));
+      if (curvedNear(ctx.wallSegs, strips)) {
         ctx.skip("curved-wc-wall");
         continue;
       }
@@ -265,11 +271,11 @@ export const accessibleWcSideWall: LintRule = {
       // found (a strip capped at the figure records nothing at its own depth) and the hint can
       // say how far the nearer wall is.
       let far: { measured: number; by: Obstacle } | null = null;
-      for (const side of m.sides) {
-        const r = measureStrip({ ...side.strip, depth: SIDE_WALL_REACH_MM }, world, f);
+      for (const strip of strips) {
+        const r = measureStrip({ ...strip, depth: SIDE_WALL_REACH_MM }, world, f);
         if (r.by !== null && (far === null || r.measured < far.measured)) far = { measured: r.measured, by: r.by };
       }
-      if (far !== null && m.half + far.measured <= max + VERTEX_EPS) continue;
+      if (far !== null && half + far.measured <= max + VERTEX_EPS) continue;
       const name = subject(f, wcName(f), ctx);
       const figure = `the ruleset's \`wcAccessibleSideWallMaxMm\` is ${mm(max)} mm, centreline to a side wall's face`;
       if (far === null) {
@@ -287,7 +293,7 @@ export const accessibleWcSideWall: LintRule = {
         continue;
       }
       // Rounded up, so the message never prints a wall at the figure as too far.
-      const at = Math.ceil(m.half + far.measured - VERTEX_EPS);
+      const at = Math.ceil(half + far.measured - VERTEX_EPS);
       const wall = obstaclePhrase(far.by, ctx).hint;
       out.push(
         cite(ctx.rules, "wcAccessibleSideWallMaxMm", {
@@ -371,16 +377,17 @@ export const furnitureOverWindow: LintRule = {
     const bands = windowBands(ctx.windows, () => ctx.skip("curved-window-host"));
     const tol = ctx.rules.fixtureWallTolMm;
     const slide = slideSearch(ctx);
+    const take = takeOutline(ctx);
     const out: Diagnostic[] = [];
     for (const f of pieces) {
       const tall = isTallUnit(f.category);
       // One slide is worked out per piece, on its first window: each reads every other piece, so
       // a pile of windows in one place would otherwise cost a cube of the plan.
-      let slideOwed = true;
+      let slideOwed = !f.poly;
       for (const band of bands) {
         const { w } = band;
         if (!tall && !isFloorLength(w)) continue;
-        const cover = (tall ? windowCover : lowUnitCover)(band, rectOf(f), tol);
+        const cover = (tall ? windowCover : lowUnitCover)(band, footprintOf(f), tol, take);
         if (cover === null) continue;
         const name = pieceName(f);
         /** The hint with the general advice, and with the slide in its place when one fits. */
@@ -394,7 +401,7 @@ export const furnitureOverWindow: LintRule = {
             severity: "warning",
             code: "W_FURNITURE_OVER_WINDOW",
             ...ctx.at(f),
-            message: `${subject(f, name, ctx)} stands against ${mm(cover.covered)} mm of a ${mm(w.width)} mm floor-length window, so the glass is not clear to the floor there.`,
+            message: `${subject(f, name, ctx)} stands against ${mm(cover.covered)} mm of ${an(mm(w.width))} mm floor-length window, so the glass is not clear to the floor there.`,
             hints: hints(
               "stand it away from the glass",
               (move) =>
@@ -407,7 +414,7 @@ export const furnitureOverWindow: LintRule = {
           severity: "warning",
           code: "W_FURNITURE_OVER_WINDOW",
           ...ctx.at(f),
-          message: `${subject(f, name, ctx)} stands in front of ${mm(cover.covered)} mm of a ${mm(w.width)} mm window: a tall unit against the glass blocks its light and view.`,
+          message: `${subject(f, name, ctx)} stands in front of ${mm(cover.covered)} mm of ${an(mm(w.width))} mm window: a tall unit against the glass blocks its light and view.`,
           hints: hints(
             "stand it on a stretch of wall with no window",
             (move) =>
@@ -452,7 +459,7 @@ export function slideSearch(
       chargeSteps(2 * ctx.furniture.length);
       near = {
         counters: nearbyFurniture(ctx.furniture.filter((c) => isLandingCounter(c.category))),
-        hobs: nearbyFurniture(ctx.furniture.filter((h) => isCookingSurface(h.category))),
+        hobs: nearbyFurniture(ctx.furniture.filter((h) => !h.poly && isCookingSurface(h.category))),
       };
     }
     return near;
@@ -577,9 +584,9 @@ export const hobUnderWindow: LintRule = {
     const slide = slideSearch(ctx);
     const out: Diagnostic[] = [];
     for (const f of hobs) {
-      let slideOwed = true; // One slide per hob, as for `furnitureOverWindow`.
+      let slideOwed = !f.poly; // One slide per hob, as for `furnitureOverWindow`.
       for (const band of bands) {
-        const cover = pieceHobCover(band, f, tol);
+        const cover = pieceHobCover(band, f, tol, takeOutline(ctx));
         if (cover === null) continue;
         const { w } = band;
         /** The hint with the general advice, and with the slide in its place when one fits. */
@@ -593,7 +600,7 @@ export const hobUnderWindow: LintRule = {
           severity: "warning",
           code: "W_HOB_UNDER_WINDOW",
           ...ctx.at(f),
-          message: `${subject(f, name, ctx)} stands under ${mm(cover.covered)} mm of a ${mm(w.width)} mm window: a cooking surface under a window puts its curtain or blind over the flames, and the reach to open it across the burners.`,
+          message: `${subject(f, name, ctx)} stands under ${mm(cover.covered)} mm of ${an(mm(w.width))} mm window: a cooking surface under a window puts its curtain or blind over the flames, and the reach to open it across the burners.`,
           hints: hints(
             "stand it on a stretch of wall with no window",
             (move) =>
@@ -791,7 +798,8 @@ export const hobNoLanding: LintRule = {
     // two rules above judge): the plate stands on the island's own worktop, drawn at least
     // `HOB_LANDING_MM` from the island's end with more beyond its far side (`hobEndGap`,
     // `elements/glyphs-kitchen.ts`), so the island is its landing (PR #1092 round 2).
-    const hobs = ctx.furniture.filter((f) => isCookingSurface(f.category));
+    // One drawn by its outline has no back, so no side to land a pan on.
+    const hobs = ctx.furniture.filter((f) => !f.poly && isCookingSurface(f.category));
     if (hobs.length === 0) return [];
     // NKBA's guidelines plan a home's kitchen: an office kitchenette or a café's is not judged.
     if (!judgesAsDwelling(ctx)) {

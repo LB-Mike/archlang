@@ -87,7 +87,7 @@ export const DEFAULT_THEME: Theme = {
 };
 
 /** Friendly directive aliases → canonical {@link Theme} keys. */
-const ALIASES: Record<string, keyof Theme> = {
+export const THEME_ALIASES: Record<string, keyof Theme> = {
   background: "bg",
   wall: "wallStroke",
   wallFill: "pocheBase",
@@ -98,13 +98,16 @@ const ALIASES: Record<string, keyof Theme> = {
   window: "windowPane",
 };
 
+/** Every key a `theme { … }` block reads: the aliases, then the canonical names. */
+export const themeKeys = (): string[] => [...Object.keys(THEME_ALIASES), ...Object.keys(DEFAULT_THEME)];
+
 /** Resolve a directive key (canonical or alias) to a Theme key, or null. Uses
  *  own-property checks so prototype keys (`__proto__`, `constructor`) resolve to
  *  null (rejected as unknown) rather than slipping through `in`. */
 export function resolveThemeKey(key: string): keyof Theme | null {
   const owns = (o: object, k: string): boolean => Object.hasOwn(o, k);
   if (owns(DEFAULT_THEME, key)) return key as keyof Theme;
-  if (owns(ALIASES, key)) return ALIASES[key]!;
+  if (owns(THEME_ALIASES, key)) return THEME_ALIASES[key]!;
   return null;
 }
 
@@ -388,6 +391,8 @@ export function hslToHex(h: number, s: number, l: number): string {
  * existing plans (which carry the default poché) stay byte-identical.
  */
 export function derivePoche(wall: string): Partial<Theme> {
+  // Expand the stroke too, preserving case and padding. Eight-digit colours stay stroke-only.
+  if (/^#[0-9a-f]{3,4}$/i.test(wall.trim())) wall = wall.replaceAll(/[0-9a-f]/gi, "$&$&");
   const hsl = hexToHsl(wall);
   if (!hsl) return { wallStroke: wall };
   const clamp = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);

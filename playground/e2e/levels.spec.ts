@@ -46,17 +46,19 @@ const TOWNHOUSE = readFileSync(new URL("../../examples/townhouse.arch", import.m
 
 /**
  * The facts line for one storey of examples/townhouse.arch, from the core's own `describeLevel()`
- * (the function behind `arch describe --level N`): its source lines, rooms and net area, and the
+ * (the function behind `arch describe --level N`): its source lines, rooms, its hall by its own name, net area, and the
  * storey it is. Written out here, not through the app's `factsLine`, so the page is checked
  * against describe() rather than against itself.
  */
 function townhouseFacts(level: number): string {
-  const t = describeLevel(describe(TOWNHOUSE), level).totals;
+  const { totals: t, rooms } = describeLevel(describe(TOWNHOUSE), level);
   const lines = TOWNHOUSE.split(/\r\n|\r|\n/).length - (/[\r\n]$/.test(TOWNHOUSE) ? 1 : 0);
   expect(t.net_floor_area_m2, "every townhouse storey has a net area").toBeDefined();
   expect(t.rooms).toBe(4);
-  const kinds = level === 1 ? "hall, entry" : "hall";
-  return `${lines} lines of ArchLang → 3 rooms · 1 other space (${kinds}) · floor area ${t.net_floor_area_m2} m² (net, all spaces) · floor area ${t.floor_area_m2} m² (to wall centre lines, all spaces) · level ${level}`;
+  const name = rooms.find((r) => r.uses.includes("hall"))!.label;
+  expect(name).toBe(level === 1 ? "Hall" : "Landing");
+  const why = level === 1 ? "halls are not counted as rooms" : "Landing is a hall, so it is not counted as a room";
+  return `${lines} lines of ArchLang → 3 rooms · 1 other space (${name}) · total floor area ${t.net_floor_area_m2} m² inside the walls · level ${level} · ${why}`;
 }
 
 /** The storey buttons, in strip order. */
@@ -368,6 +370,8 @@ test.describe("storey switcher", () => {
     expect((await downloadAs(page, "svg")).suggestedFilename()).toBe("floorplan.L1.svg");
 
     await levelButtons(page).nth(2).click();
+    // A download is the drawing on screen: L3's, once it has landed.
+    await expect(levelButtons(page).nth(2)).toHaveAttribute("aria-pressed", "true");
     // `<stem>.L<n>.<ext>` — the same scheme `arch compile -o floorplan.svg` writes.
     expect((await downloadAs(page, "svg")).suggestedFilename()).toBe("floorplan.L3.svg");
   });

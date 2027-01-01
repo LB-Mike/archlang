@@ -109,6 +109,12 @@ export const LANEWAY_GLB_SHA256 = "6672e4937833d32e9eba25e9777251f7f3d7990b566d1
  * RM9.617 (coordinator's approval on #2512, 2026-12-26): aquarium moves. A straight wall runs along the rotunda where
  * the door `d_rot_n` stands, and the piece over the door is now cut at the same points as that wall: its outline gains
  * 865 mm², and the straight wall has 100 triangles for 92. The code without the change still gives the old value.
+ * RM9.934 moves corner-cafe (was 91e81f0e), courtyard-family (was 2606f472), furnished-flat (was 1ceff6b5),
+ * garden-house (was c3177cf2), hillside-villa (was c85de94a), practice-office (was 4ceda5de), relational (was
+ * 7e362d0c). A symbol that draws its own seats is built on the top and the seats the plan draws (`symbolSeating`):
+ * a `dining_table` was one top over its chairs' places, and the other seated pieces had their seats beside the
+ * drawn places. Only those pieces' nodes and the ledger rows of `dining_table` (height, material) differ from the
+ * old values' code.
  */
 export const NO_GROUND_GLBS: Readonly<Record<string, string>> = {
   "accessible.arch": "dd40ce66d84b073ea86a0c488c074917fae024829975633d49eafd84a5ed51a3",
@@ -183,6 +189,12 @@ export const NO_GROUND_GLBS: Readonly<Record<string, string>> = {
  * RM9.617 (coordinator's approval on #2512, 2026-12-26): aquarium moves. A straight wall runs along the rotunda where
  * the door `d_rot_n` stands, and the piece over the door is now cut at the same points as that wall: its outline gains
  * 865 mm², and the straight wall has 100 triangles for 92. The code without the change still gives the old value.
+ * RM9.934 moves corner-cafe (was ca453331), courtyard-family (was 1287abcb), furnished-flat (was ad2ae3c2),
+ * garden-house (was 32123cb0), hillside-villa (was 215e4a91), practice-office (was e1852a30), relational (was
+ * dfb07b55). A symbol that draws its own seats is built on the top and the seats the plan draws (`symbolSeating`):
+ * a `dining_table` was one top over its chairs' places, and the other seated pieces had their seats beside the
+ * drawn places. Only those pieces' nodes and the ledger rows of `dining_table` (height, material) differ from the
+ * old values' code.
  */
 export const NO_STEPS_MESHES: Readonly<Record<string, string>> = {
   "accessible.arch": "53ba297a17834f9c11d05417d4b91bcaf059adbe89903f29b12915db534814b6",

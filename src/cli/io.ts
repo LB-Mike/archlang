@@ -15,6 +15,8 @@ import type { Diagnostic, World, ExportFormat, ManifestCommand, ManifestFlag, Vi
 import type { WorldRefusal } from "../world.js";
 import { VIEW_NAMES, isViewName, THEMES } from "../index.js";
 import { closest } from "../expr.js";
+import { echoName } from "../element-name.js";
+import { clusterCut, cutBack } from "../text-metrics.js";
 import { MODULE_CAP_BYTES, utf8ByteLength } from "../input-limit.js";
 import { CLI_NAME } from "../manifest.js";
 import { findCommand, usageLine } from "./help.js";
@@ -477,6 +479,19 @@ function readVersion(): string {
 }
 export const VERSION = readVersion();
 
+/** Read the original bytes so a command can reject lossy decoding before it writes. */
+export function readInputBytes(io: CliIo, path: string): Buffer {
+  return path === "-" ? io.readStdin() : readFileSync(resolvePath(path));
+}
+
+export function decodeInput(bytes: Buffer): { source: string; lossless: boolean } {
+  const source = bytes.toString("utf8");
+  // A decoder substitution always produces U+FFFD, but an author can also write U+FFFD.
+  // Only that case needs a round trip. Buffer keeps a leading BOM in the text.
+  const lossless = !source.includes("\uFFFD") || bytes.equals(Buffer.from(source));
+  return { source, lossless };
+}
+
 /** Read source from a file, or from stdin when `path` is `-`. */
 export function readInput(io: CliIo, path: string): string {
   return path === "-" ? io.readStdin().toString("utf8") : readFileSync(resolvePath(path), "utf8");
@@ -674,7 +689,7 @@ export function baseDirOf(io: CliIo, input: string): ImportBase {
 }
 
 /** Bound the name a human note or a usage error echoes, before quoting or joining it. */
-export const displayName = (name: string): string => (name.length > 80 ? name.slice(0, 80) + "…" : name);
+export const displayName = (name: string): string => echoName(name, 80);
 
 /** The MCP vocabulary. A completed verdict (validate, score, a working link or a failed impact
  * lock on resolved plans) can be false without refusing the call. Ordinary refusals are source
@@ -1176,8 +1191,12 @@ function matchingCopy(file: string, expected: Buffer): BigIntStats | undefined {
 }
 
 // Keep both the distinguishing directory and the filename. Never echo module contents.
-const showImportPath = (path: string) =>
-  (path.length > 160 ? displayName(path) + path.slice(-80) : path).replaceAll(/\p{Cc}/gu, "?");
+export const showImportPath = (path: string) => {
+  const tail = cutBack(path, path.length - 80);
+  // One long letter can hold both cuts: then nothing is left out.
+  const whole = path.length <= 160 || clusterCut(path, 80) >= tail;
+  return (whole ? path : displayName(path) + path.slice(tail)).replaceAll(/\p{Cc}/gu, "?");
+};
 
 function existingOutput(file: string): BigIntStats | undefined {
   try {

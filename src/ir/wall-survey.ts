@@ -3,34 +3,39 @@
  * bands once in storey coordinates, before cuts. The step meter prepays group entries,
  * runs and segments before materialisation, then the box index and each candidate pair.
  */
+import { distanceBetween, translated } from "../algebra/coordinates.js";
 import type { Point, WallNode } from "../ast.js";
 import { diag } from "../diag.js";
 import { ownedSpan } from "../diagnostic-owner.js";
 import { type Diagnostic, MAX_DIAGNOSTICS, type Span } from "../diagnostics.js";
 import { chargeSteps, DIAGNOSTIC_STEPS, elementSite, stepSite } from "../expr.js";
 import { tp } from "../frame.js";
+import { inverse } from "../frame-inverse.js";
+import { isOpenBoundary } from "../geometry.js";
 import { type BandFaces, PointInterner, wallBand } from "../geometry/band.js";
 import { costedOverlapIndex, type GridBox } from "../geometry/grid-index.js";
-import { cross2, dot2, perp, sub2 } from "../geometry/intersect.js";
+import { cross2, dot2, meetLines, perp, sub2 } from "../geometry/intersect.js";
 import { FACE_RUN_STEPS, type MeasuredRun, wallAxes } from "../geometry/wall-by-face.js";
 import { wordSpanOf } from "../id-spans.js";
 import { maxOf, minOf } from "../many.js";
-import { fmtMessage, MODEL_RANGE_MM, snapToGrid } from "../num-format.js";
+import { atDblDig, fmtMessage, MODEL_RANGE_MM, plainDigits, snapToGrid } from "../num-format.js";
 import { sortSteps } from "../room-tiling.js";
 import { type Entry, stampProvenance } from "./expand.js";
-import { wallFaceSupports } from "./side-tables.js";
+import { wallEndsOf, wallFaceSupports } from "./side-tables.js";
 import type { ResolvedElement, RWall } from "./types.js";
 
 interface Source {
   entry?: Entry;
   wall: RWall;
   written: readonly Point[];
-  paired?: [boolean, boolean];
+  covered?: [boolean, boolean];
+  thinner?: [Source?, Source?];
   corners: [Source?, Source?];
 }
 
 type End = 0 | 1;
 const ends = [0, 1] as const;
+const OVERRUN_EPS_MM = 1e-6;
 const pointSpan = (s: Source, index: number): Span | undefined => {
   const node = s.entry?.node;
   const p = node?.kind === "wall" && node.points[index];
@@ -89,6 +94,14 @@ export function wallSurvey(
   ownerOf: Map<Diagnostic, Entry>,
 ) {
   const sources = new Map<Entry, Source>();
+  let jointNumber = 0;
+  const mark = (wall: RWall, end: End, joint: number) => {
+    const which = end ? "end" : "start";
+    wall._step ??= {};
+    wall._step[which] = true;
+    wall._step.joints ??= {};
+    wall._step.joints[which] = joint;
+  };
   function convert(entries: readonly Entry[], onFailure?: () => void): void {
     chargeSteps(2 * entries.length);
     const runs: MeasuredRun[] = [];
@@ -164,13 +177,23 @@ export function wallSurvey(
       if (diagnostics.length > before) ownerOf.set(diagnostics[before]!, s.entry!);
       return;
     }
+    const stepped = result.axes.some((a) => a.thinner);
     for (const [i, axis] of result.axes.entries()) {
       const s = group[i]!;
       const e = s.entry!;
       s.wall.points = axis.points;
-      s.paired = axis.paired;
+      if (stepped) s.wall._face = { side: runs[i]!.side, points: s.written };
+      s.covered = axis.covered;
       if (e.frame) s.written = s.written.map((p) => tp(e.frame!, p));
       for (const k of ends) {
+        const step = axis.thinner?.[k];
+        if (step) {
+          const thin = group[step.run]!;
+          s.thinner ??= [];
+          s.thinner[k] = thin;
+          mark(s.wall, k, ++jointNumber);
+          mark(thin.wall, step.end, -jointNumber);
+        }
         const joint = axis.corners[k];
         if (joint) s.corners[k] = group[joint.run];
       }
@@ -268,7 +291,7 @@ export function wallSurvey(
         // Visit both directions in source order. Keep the first on a tie.
         const best = i < j ? joint(a, b) : joint(b, a);
         if (best) {
-          warn(diagnostics, best);
+          warn(diagnostics, best, grid);
           if (diagnostics.length > MAX_DIAGNOSTICS) return;
         }
       }
@@ -329,23 +352,24 @@ function joint(a: Run, b: Run): Witness | undefined {
     const normal = perp(other.d);
     const rate = dot2(normal, run.d);
     for (const end of ends) {
-      if (!run.terminal[end] || run.s.paired?.[end]) continue;
+      if (!run.terminal[end] || run.s.covered?.[end]) continue;
+      // A mitre reaches the other wall along its edge. Only a retained
+      // square cap can project beyond that face at a measured step.
+      const which = end ? "end" : "start";
+      const step = run.s.thinner?.[end];
+      if (step && (wallEndsOf(run.s.wall)?.[which] || isOpenBoundary(other.s.wall))) continue;
       const at = run.axis[end];
       const sign = end ? 1 : -1;
-      const reach = sign * dot2(sub2(run.band[end]!, at), run.d);
+      // The retained square cap has a known reach, even at fractional stations.
+      const reach = step ? half : sign * dot2(sub2(run.band[end]!, at), run.d);
       const distance =
         ((other.s.wall.thickness / 2) * Math.sign(rate * sign) - dot2(sub2(at, other.axis[0]), normal)) / (rate * sign);
       const excess = reach - distance;
-      if (!(excess > 0) || (best && best.excess >= excess)) continue;
+      if (!(excess > OVERRUN_EPS_MM) || (best && best.excess >= excess)) continue;
       const side = perp(run.d);
-      const cap = [
-        run.band[end]!,
-        run.band[3 - end]!,
-        { x: at.x - half * side.x, y: at.y - half * side.y },
-        { x: at.x + half * side.x, y: at.y + half * side.y },
-      ];
+      const cap = [run.band[end]!, run.band[3 - end]!, translated(at, side, -half), translated(at, side, half)];
       if (!touches(cap, other.band)) continue;
-      const along = (t: number) => ({ x: at.x + sign * t * run.d.x, y: at.y + sign * t * run.d.y });
+      const along = (t: number) => translated(at, run.d, sign * t);
       chargeSteps(3);
       best = { run, end, other, excess, reached: along(reach), far: along(distance) };
     }
@@ -355,15 +379,102 @@ function joint(a: Run, b: Run): Witness | undefined {
   return best;
 }
 
-function warn(out: Diagnostic[], { run, end, other, excess, reached, far }: Witness): void {
+/** Quote a source point, in the frame the author can edit. At a missed face corner
+ * keep both support lines. At a T move only the projecting end, allowing for its cap. */
+function endpointHint(
+  { run, end, other, excess }: Witness,
+  from: Point,
+  to: Point,
+  target: number,
+  grid: number,
+): string {
+  const point = (p: Point, wall = run, exact = false) => {
+    const frame = wall.s.entry?.frame;
+    const q = frame ? tp(inverse(frame), p) : p;
+    // Prepay any leading zeros beyond the short measurements covered by prepay.
+    const literal = (n: number) => {
+      if (n && Math.abs(n) < 1e-6) chargeSteps(350);
+      // A shared vertex must round-trip exactly. A computed trim can drop float noise.
+      return plainDigits(exact ? n : atDblDig(n));
+    };
+    return `(${literal(q.x)},${literal(q.y)})${frame ? " in component coordinates" : ""}`;
+  };
+  const sign = end ? 1 : -1;
+  const common = (p: Point) => `Use ${point(p, run, true)} for both measured endpoints.`;
+  const step = run.s.thinner?.[end];
+  const mate = target === other.index ? 0 : 1;
+  if (
+    !step &&
+    other.terminal[mate] &&
+    !other.s.covered?.[mate] &&
+    !other.s.wall._step?.[mate ? "end" : "start"] &&
+    dot2(run.d, other.d) === 0
+  ) {
+    const axis = meetLines(run.axis[0], run.d, other.axis[0], other.d)!;
+    const turn = mate ? 1 : -1;
+    const along = dot2(sub2(axis, from), run.d);
+    const across = dot2(sub2(axis, to), other.d);
+    if (
+      sign * dot2(sub2(axis, run.axis[1 - end]!), run.d) > 0 &&
+      turn * dot2(sub2(axis, other.axis[1 - mate]!), other.d) > 0
+    ) {
+      if (run.measured && other.measured && run.s.entry?.frame === other.s.entry?.frame) {
+        // A corner must shorten both runs or lengthen both. Don't turn a through wall into a return.
+        const vertex = meetLines(from, run.d, to, other.d)!;
+        const delta = sub2(axis, vertex);
+        if (
+          Math.abs(dot2(sub2(to, vertex), other.d)) <= run.s.wall.thickness &&
+          sign * dot2(delta, run.d) * turn * dot2(delta, other.d) > 0
+        )
+          return common(vertex);
+      }
+      // When both caps project, shortening only the larger one exposes the second warning.
+      // A through wall has a distant end past the face, but its cap is nowhere near the joint.
+      const half = run.s.wall.thickness / 2;
+      if (Math.abs(across) <= half && turn * dot2(sub2(other.band[mate]!, axis), other.d) > half)
+        return `Move this endpoint to ${point(translated(from, run.d, along))} and the other to ${point(translated(to, other.d, across), other)}.`;
+    }
+  }
+  const slope = run.d.x && run.d.y;
+  const length = sign * dot2(sub2(from, run.axis[1 - end]!), run.d);
+  if (grid && slope && excess < length) {
+    // Round the retreat up across the measured wall and down along it.
+    // The new slope then projects no more cap onto the normal than the old.
+    const retreat = (d: number, tangent: number) =>
+      Math.sign(d) * (tangent ? Math.floor : Math.ceil)((Math.abs(d) * excess) / grid) * grid;
+    const delta = { x: retreat(run.d.x, other.d.x), y: retreat(run.d.y, other.d.y) };
+    return `Move this endpoint to ${point(translated(from, delta, -sign))}.`;
+  }
+  // A perpendicular crossing retains the cap only at the station itself.
+  // Move both ends one drawing increment (or grid step) clear of that axis.
+  // A sloping crossing can still intersect the new station, so allow for the cap.
+  let trim = grid ? Math.ceil(excess / grid) * grid : excess;
+  if (step && dot2(run.d, other.d) === 0) {
+    const pitch = grid || 0.01;
+    trim = Math.min(trim, (1 + Math.floor(OVERRUN_EPS_MM / pitch)) * pitch);
+  } else if (!grid && (slope || step)) trim += OVERRUN_EPS_MM;
+  if (trim < length) {
+    const p = translated(from, run.d, -sign * trim);
+    if (step) {
+      const id = step.entry?.idAuthored && step.entry.node.id;
+      // Fall back to thickness for anonymous walls and keep the hint bounded.
+      const name = id && id.length <= 64 ? ` id=${id}` : ` (${fmtMessage(step.wall.thickness)} mm)`;
+      return `Use ${point(p)} for both measured endpoints on this wall and the adjoining thinner wall${name}. Leave the crossing wall in place.`;
+    }
+    return `Move this endpoint to ${point(p)}.`;
+  }
+  return "Check the corner coordinates. Use a common face vertex or a common centreline joint.";
+}
+
+function warn(out: Diagnostic[], witness: Witness, grid: number): void {
+  const { run, end, other, excess, reached, far } = witness;
   prepay(run.s, other.s);
   const i = run.index + end;
   const from = run.s.written[i]!;
   const written = other.s.written;
   const j = other.index;
   const k = (j + 1) % written.length;
-  const distance = (p: Point) => Math.hypot(p.x - from.x, p.y - from.y);
-  const target = distance(written[j]!) <= distance(written[k]!) ? j : k;
+  const target = distanceBetween(written[j]!, from) <= distanceBetween(written[k]!, from) ? j : k;
   const to = written[target]!;
   // The exact endpoint values are the pairing keys. Rounding them can hide a missed joint.
   const point = (p: Point) => `(${p.x},${p.y})`;
@@ -377,7 +488,7 @@ function warn(out: Diagnostic[], { run, end, other, excess, reached, far }: Witn
       "W_WALL_FACE_OVERRUN",
       `Wall end ${point(from)} reaches ${coordinate(reached)}, ${fmtMessage(excess)} mm beyond the far face at ${coordinate(far)}. Other endpoint ${point(to)}, difference (${signed(to.x - from.x)},${signed(to.y - from.y)}) mm.`,
       pointSpan(run.s, i),
-      { hints: ["Check the corner coordinates. Use a common face vertex or a common centreline joint."] },
+      { hints: [endpointHint(witness, from, to, target, grid)] },
     ),
     other.s,
     pointSpan(other.s, target),

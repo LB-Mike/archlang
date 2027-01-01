@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.ChanMeng666/archlang-mcp",
   "title": "ArchLang",
-  "description": "Floor plans as code: compile, describe, lint and repair ArchLang (.arch) plans (SVG, facts, lint).",
-  "version": "0.2.76",
+  "description": "Floor plans your AI can write, and you can check: drawn to exact sizes, with problems listed.",
+  "version": "0.2.81",
   "repository": {
     "url": "https://github.com/ChanMeng666/archlang",
     "source": "github",
@@ -27,7 +27,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@chanmeng666/archlang-mcp",
-      "version": "0.2.76",
+      "version": "0.2.81",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

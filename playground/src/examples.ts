@@ -43,6 +43,11 @@ import accessible from "../../examples/accessible.arch?raw";
 import themed from "../../examples/themed.arch?raw";
 import materials from "../../examples/materials.arch?raw";
 import { LARGE_EXAMPLES, LARGE_HOMES } from "./large-examples.js";
+import { libFilesFor } from "./libs.js";
+import { openingsReady } from "./openings-page.js";
+import { siteKeepsUrlFor } from "./site-keeps-page.js";
+import { shouldShowSharedNotice } from "./share-attribution.js";
+import { toolsFor, toolsLeft } from "./tools-page.js";
 import { builtInNameFor, lfSource, sourceDigest } from "./source-digest.js";
 
 // ───────────────────────────────────────────────────────────────────────────────
@@ -332,7 +337,7 @@ const EXAMPLE_ROWS = [
   ],
   [
     "row-houses",
-    "Row Houses (knobs)",
+    "Row Houses (adjustable)",
     "Scripting & composition",
     // Blurb: A terrace of two-storey houses written once and placed along the street: change one of three numbers and every house follows.
   ],
@@ -350,7 +355,7 @@ const EXAMPLE_ROWS = [
   ],
   [
     "knob-flat",
-    "Resizable Flat (knobs)",
+    "Resizable Flat (adjustable)",
     "Scripting & composition",
     // Blurb: A one-bedroom flat sized by three numbers at its top: change one and the walls, doors, fixtures and dimensions follow.
   ],
@@ -415,6 +420,20 @@ const LAZY_SOURCES: Partial<Record<string, () => Promise<string>>> = {
  * main.ts hands it to the compile client, which loads them before such a render.
  */
 export { libFilesFor } from "./libs.js";
+/** A shared plan is compared with these sources, so its notice's words load with them. */
+export { SHARED_PLAN_NOTICE } from "./share-attribution.js";
+/** Whether a link's source (null for none) is neither one of these nor one of `samples`, so that the page says so. */
+export const isThirdParty = (source: string | null, samples: readonly { source: string }[]): boolean =>
+  shouldShowSharedNotice(source, [...Object.values(EXAMPLES), ...samples.map((s) => s.source)]);
+export { toolsFor, toolsLeft, warmTools } from "./tools-page.js";
+/** What main.ts's compile client loads before a render that needs it (`createCompileClient`). */
+export const CLIENT_LOADS = {
+  filesFor: libFilesFor,
+  openingsReady,
+  toolsFor,
+  toolsLeft,
+  siteKeepsFor: siteKeepsUrlFor,
+};
 
 /** The deferred sources loaded so far, by basename: an unedited one is then an example word for word. */
 const LOADED: Record<string, string> = {};

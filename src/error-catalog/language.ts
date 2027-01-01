@@ -187,6 +187,12 @@ export const LANGUAGE_ENTRIES = defineEntries({
     "let x = frobnicate(2)   # error",
     "let frobnicate(n) = n * 2\nlet x = frobnicate(2)   # fixed: defined with let",
   ),
+  E_UNKNOWN_LINT_CODE: e(
+    "A lint code to leave out does not exist.",
+    "`lint(source, { skip })` (and `lintWithCoverage`, `lintCoverage`) was given something that is no lint code, usually a misspelt one, or a value that is no list. Running the rules anyway would show the caller findings it asked not to have, and a renamed code would go unnoticed, so no rule runs and the coverage report is `null`. A compile warning is refused too, since no lint rule declares it, even the three that `lint()` repeats (`W_DOOR_OFF_WALL`, `W_WINDOW_OFF_WALL`, `W_OPENING_OFF_WALL`). The message names the first such entry, at most 64 characters of it, and counts the others; a near code is a did-you-mean hint. It is reported at source offset 0, since the fault is the option and not the source, before the plan is read. Only a library caller sees this code: neither the CLI nor the hosted servers take `skip`.",
+    "Pass codes that a lint rule declares. `W_DOOR_OFF_WALL`, `W_WINDOW_OFF_WALL` and `W_OPENING_OFF_WALL` are compile warnings, which `skip` does not take. For a finding an author means, write `expect` in the plan instead. Leave `skip` out to run every rule.",
+    'lint(source, { skip: ["W_ROOM_MISING_DEFINING"] })   # error: no such lint code; did you mean "W_ROOM_MISSING_DEFINING"?',
+  ),
   E_UNKNOWN_PROFILE: e(
     "The lint profile asked for does not exist.",
     "`lint(source, { profile })` (and `lintWithCoverage`, `lintCoverage`, `lintReport`) was given a name that is no built-in profile (`LINT_PROFILE_NAMES` lists them), usually a misspelt one. Running the default ruleset instead would report a plan clean under a profile it was never held to, so no rule runs and the coverage report is `null`. The message echoes at most 64 characters of the name and lists the profiles; a near one is a did-you-mean hint. It is reported at source offset 0, since the fault is the option and not the source, before the plan is read. In the library, no profile or the empty string is the default ruleset and is no error. A bad `ruleset` number is reported beside it (`E_RULESET_VALUE`). The CLI (exit 3) and the hosted servers refuse an unknown profile themselves, the empty string among them, so only a library caller sees this code.",
@@ -196,7 +202,7 @@ export const LANGUAGE_ENTRIES = defineEntries({
   E_UNKNOWN_REF: e(
     "Unknown reference.",
     "An expression references a name that is not bound in scope, or a room-edge datum (`hall.top`) or an opening's `between` names a room the plan (or, inside a `place`d component, the component) does not have, or `axis.3` names a positioning axis the plan does not declare. A placed component reads no axis: its coordinates are its own frame's.",
-    "Declare it with `let`, pass it as a parameter, or fix the typo (for a datum, the room id before the last dot; for an axis, the label the plan's `axes` give it).",
+    "Fix the typo, or declare the name: a `let`, a parameter, an `axes` label or a room (the id before the last dot of a datum). An error on a room's line can leave it missing.",
     "let x = y + 1   # error if `y` is undefined",
     "let y = 1\nlet x = y + 1   # fixed: y is defined",
   ),
@@ -209,7 +215,7 @@ export const LANGUAGE_ENTRIES = defineEntries({
   ),
   W_SETTING_REPEATED: w(
     "A setting written twice: the later one silently overrides its value.",
-    "A plan-level setting that takes one value (`units`, `grid`, `paper`, `scale`, `height`, `datum level`, `north`, `dims auto`, `title`, `theme`, `theme from`), or a field of one `site { … }` or `title { … }` block, is written a second time. Only one value applies, so the later statement overrides the earlier one's value with no other report: a slip a second line can hide (RM-D145). The later value still wins; the warning sits on it, and names the earlier one. A clause of the earlier statement the later one does not write still applies, and the warning names it: a `height`'s `clear`, a `scale` or `north` `hidden`, a `theme <name> { … }` block's keys the later block does not set (they merge key by key). A refused value (`E_GROUND_RANGE`, `E_SITE_DATUM`, a `grid` out of range) overrides nothing and is not reported here. A second `terrain { … }` in one `site` replaces the first whole: its triangles do not append. Lists that append (`axes`, `notes`), flags that only turn on (`schedule`, `legend`, `hidden`) and keyed maps that merge (`theme { … }` keys, `style`) are not repeats; `accTitle`/`accDescr` are `W_DUP_ACC_METADATA`, and a second `site` block is `E_SITE_DUP`.",
+    "A plan-level setting that takes one value (`units`, `grid`, `paper`, `scale`, `height`, `datum level`, `north`, `dims auto`, `title`, `theme`, `theme from`), or a field of one `site { … }` or `title { … }` block, is written a second time. Only one value applies, so the later statement overrides the earlier one's value with no other report: a slip a second line can hide (RM-D145). The later value still wins; the warning sits on it, and names the earlier one. A clause of the earlier statement the later one does not write still applies, and the warning names it: a `height`'s `clear`, a `scale` or `north` `hidden`, a `theme <name> { … }` block's keys or a `title` block's fields the later block does not set (they merge one by one). For a `title` the warning also names the fields overridden. A refused value (`E_GROUND_RANGE`, `E_SITE_DATUM`, a `grid` out of range) overrides nothing and is not reported here. A second `terrain { … }` in one `site` replaces the first whole: its triangles do not append. Lists that append (`axes`, `notes`), flags that only turn on (`schedule`, `legend`, `hidden`) and keyed maps that merge (`theme { … }` keys, `style`) are not repeats; `accTitle`/`accDescr` are `W_DUP_ACC_METADATA`, and a second `site` block is `E_SITE_DUP`.",
     "Keep one statement of the setting. When the earlier one carries a clause the warning names as still applying, move that clause onto the one you keep rather than deleting its line, which would change the plan; otherwise delete the earlier or the later line.",
     "grid 100\ngrid 50   # warning: `grid 100` is ignored",
     "grid 50   # fixed: one grid",
@@ -244,7 +250,7 @@ export const LANGUAGE_ENTRIES = defineEntries({
   ),
   W_LENGTH_IN_METRES: w(
     "A length reads as metres where millimetres are the unit.",
-    "Lengths are millimetres. A rectangle room whose `size` has both sides under 100 mm (`size 4x3`), or a wall thickness under 10 mm (`thickness 0.2`), was almost certainly written in metres. The plan draws the value as written. In a plan that wrote `units ft` or `units in` (an error of its own), the hint gives the clause in feet or inches (`size 12ftx10ft`, `thickness 6in`) instead, or is left out where the length already carries a unit or is not a plain number.",
+    "Lengths are millimetres. A rectangle room whose `size` has both sides under 100 mm (`size 4x3`), or a wall thickness under 10 mm (`thickness 0.2`), or a furniture `size` with both sides under 10 mm (`size 1.8x0.9`) or one such side that is not a whole number (`size 1800x0.9`; a side with its unit, `6.4mm`, does not count), was almost certainly written in metres. The plan draws the value as written. In a plan that wrote `units ft` or `units in` (an error of its own), the hint gives the clause in feet or inches (`size 12ftx10ft`, `thickness 6in`) instead, or is left out where the length already carries a unit or is not a plain number.",
     "Write the length in millimetres, or with its unit (`4m`, `12ft6in`); where the hint can tell what was meant, it gives the clause.",
     "room at (0,0) size 4x3   # warning: read as 4 mm x 3 mm; write `size 4000x3000`",
     "room at (0,0) size 4000x3000   # fixed: in millimetres",

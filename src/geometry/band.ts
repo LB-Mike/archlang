@@ -435,7 +435,8 @@ export interface WallEndFace {
   plus: Point;
   minus: Point;
   via?: readonly Point[];
-  free?: true;
+  /** Present for an end flush on its station. False at a connected face step. */
+  free?: boolean;
 }
 
 /**

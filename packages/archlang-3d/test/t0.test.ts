@@ -731,7 +731,7 @@ describe("RM8.13 kitchen and bathroom details", () => {
     for (const x of [-440_000, 440_000]) expect(at(rim!, 60)).toContainEqual([x, 450_000]);
   });
 
-  for (const name of ["counter", "kitchen_sink", "stove", "dishwasher"]) {
+  for (const name of ["counter", "kitchen_sink", "stove", "cooktop", "dishwasher"]) {
     it(`${name} has a continuous stone surface with a 6 mm bevel on the front only`, () => {
       const hw = name === "kitchen_sink" ? 400 : 300;
       const stone = fixture(name, hw * 2, 600).filter((s) => s.slot === "stone");
@@ -782,6 +782,7 @@ describe("RM8.13 kitchen and bathroom details", () => {
     ["counter", 600, 600, 0],
     ["kitchen_sink", 800, 600, 3],
     ["stove", 600, 600, 4],
+    ["cooktop", 600, 600, 4],
     ["dishwasher", 600, 600, 0],
   ] as const) {
     it(`${name} keeps its ${holes} through holes and every solid across the review sizes`, () => {
@@ -816,6 +817,7 @@ describe("RM8.13 kitchen and bathroom details", () => {
       [0, "counter"],
       [90, "kitchen_sink"],
       [180, "stove"],
+      [180, "cooktop"],
       [270, "dishwasher"],
     ] as const) {
       for (const hand of [1, -1]) {
@@ -928,6 +930,7 @@ describe("phase G triangle ceilings shared by RM8.12–14", () => {
     counter: [600, 600, 108],
     kitchen_sink: [800, 600, 644],
     stove: [600, 600, 828],
+    cooktop: [600, 600, 716],
     shower: [900, 900, 312],
   } as const;
   for (const [name, [w, d, initial]] of Object.entries(specimens)) {
@@ -947,6 +950,23 @@ describe("phase G triangle ceilings shared by RM8.12–14", () => {
   }
 });
 
+/**
+ * What a piece `W` × `D` spans in plan, µm: its footprint, or, for a symbol that draws its own seats, the box
+ * of the top and the seats the core draws there (card RM9.934), a seat's part under the top being inside it.
+ */
+function planSpan(family: string, W: number, D: number): [x0: number, x1: number, z0: number, z1: number] {
+  const um = (v: number) => (v < 0 ? -Math.round(-v * 1000) : Math.round(v * 1000)) || 0;
+  const plan = core.symbolSeating(family, { w: W, h: D });
+  if (!plan) return [-W * 500, W * 500, -D * 500, D * 500];
+  const all = [plan.top, ...plan.seats];
+  return [
+    um(Math.min(...all.map((b) => b.at.x - b.w / 2))),
+    um(Math.max(...all.map((b) => b.at.x + b.w / 2))),
+    um(Math.min(...all.map((b) => b.at.y - b.h / 2))),
+    um(Math.max(...all.map((b) => b.at.y + b.h / 2))),
+  ];
+}
+
 describe("V3 generators", () => {
   const sizes: Array<[number, number]> = [];
   for (const W of [350, 450, 600, 900, 1300, 2000, 2800])
@@ -964,7 +984,7 @@ describe("V3 generators", () => {
 
   for (const family of Object.keys(T0_FAMILIES)) {
     const mount = T0_MOUNT_MM[family];
-    it(`${family}: every part sound, fitted to the footprint, ${T0_HEIGHT_MM[family]} mm tall${mount ? ` from ${mount} mm` : ""}, ${T0_HANDED.has(family) ? "handed" : "symmetric"}, its slots`, () => {
+    it(`${family}: every part sound, fitted to ${core.symbolSeating(family, { w: 2000, h: 1000 }) ? "what the plan draws" : "the footprint"}, ${T0_HEIGHT_MM[family]} mm tall${mount ? ` from ${mount} mm` : ""}, ${T0_HANDED.has(family) ? "handed" : "symmetric"}, its slots`, () => {
       for (const [W, D] of sizes) {
         const what = `${family} ${W}x${D}`;
         // A bicycle is handed laid along its width and symmetric stood along its depth (V7).
@@ -982,13 +1002,8 @@ describe("V3 generators", () => {
         const all = shells.map(extents);
         const lo = (k: number) => Math.min(...all.map((e) => e[k]?.[0] as number));
         const hi = (k: number) => Math.max(...all.map((e) => e[k]?.[1] as number));
-        expect([lo(0), hi(0), hi(1), lo(2), hi(2)], `${what}: box`).toEqual([
-          -W * 500,
-          W * 500,
-          (T0_HEIGHT_MM[family] as number) * 1000,
-          -D * 500,
-          D * 500,
-        ]);
+        expect([lo(0), hi(0), lo(2), hi(2)], `${what}: box`).toEqual(planSpan(family, W, D));
+        expect(hi(1), `${what}: height`).toBe((T0_HEIGHT_MM[family] as number) * 1000);
         // A standing piece stands on the floor; a wall-hung one draws nothing below its mount, and
         // one hung by its top is off the floor.
         if (T0_HUNG_FROM_TOP.has(family)) expect(lo(1), `${what}: hung by its top`).toBeGreaterThan(0);
@@ -1232,8 +1247,17 @@ describe("V5, V6: the catalogue's names", () => {
     expect(bad).toEqual([]);
   });
 
-  it("registers every word of a built family's row, all to one generator, and no word the catalogue lacks", () => {
+  // The core draws a hob and a cooktop with the stove's symbol; in 3D they have no oven (issue #2781).
+  // So their `appliance` tint, the oven door, is on purpose not among the cooktop's slots.
+  const SPLIT: Readonly<Record<string, readonly string[]>> = { stove: ["t0:stove", "t0:cooktop", "t0:cooktop"] };
+  it("registers every word of a built family's row, all to one generator but a split row's, and no word the catalogue lacks", () => {
+    for (const f of Object.keys(SPLIT)) expect(rows.map((r) => r[0])).toContain(f);
     for (const row of rows) {
+      const split = SPLIT[row[0] as string];
+      if (split) {
+        expect(row.map(builtBy), row.join(",")).toEqual(split);
+        continue;
+      }
       const assets = new Set(row.map(builtBy));
       if (!row.some((w) => builtBy(w))) continue;
       expect([...assets], row.join(",")).toHaveLength(1);
@@ -1632,6 +1656,16 @@ describe("V5: a handed family is built as the plan draws it", () => {
     expect(known.levels[0]?.furniture[0]?.asset).toBe("t0:piano");
   });
 
+  it("uses a plain block for an outlined piece and records the footprint approximation", () => {
+    const sc = scene(
+      "furniture island id=i polygon (500,500) (2500,500) (2500,1000) (1000,1000) (1000,2000) (500,2000)",
+    );
+    expect(sc.levels[0]?.furniture[0]).toMatchObject({ asset: "greybox", size: { w: 2_000_000, d: 1_500_000 } });
+    expect(sc.meta.assumptions).toContainEqual(
+      expect.objectContaining({ id: "i", rule: "furniture-polygon-as-bounding-block", value: "greybox" }),
+    );
+  });
+
   // Red-team N3, PR #463: only a piece handed at ITS size needs its reflection. A bicycle laid
   // along its width is greyed when that is unknown; one stood along its depth is symmetric there
   // and is built. `size` is the plan box: turned a quarter, a 600 x 1800 box is a piece 1800 wide
@@ -1660,8 +1694,8 @@ describe("V5: a handed family is built as the plan draws it", () => {
   });
 });
 
-// Red-team S1, PR #463: the seat counts are the core's own expressions on the UNROUNDED band, so
-// at a .5 tie (outdoor_table 363 x 220: 3 a side in the drawing) the model rounds the same way.
+// Red-team S1, PR #463: the seat counts are the core's own, on the UNROUNDED band (since RM9.934 read
+// from `symbolSeating`; the formulas below are written out here to check that), so at a .5 tie (outdoor_table 363 x 220: 3 a side in the drawing) the model rounds the same way.
 // The core's formulas, from the glyphs they draw (glyphs-outdoor.ts `drawOutdoorTable`,
 // glyphs-misc.ts `drawMeetingTable` and `drawWorkstation`).
 describe("seat counts agree with the core's drawing at every tie size (red-team S1)", () => {
@@ -1684,6 +1718,12 @@ describe("seat counts agree with the core's drawing at every tie size (red-team 
     meeting_table: {
       frac: 0.22,
       max: 6,
+      per: (W, D, band) => (W >= D ? W - 2 * band : D - 2 * band) / (2.2 * band),
+      total: (_W, _D, n) => 2 * n + 2,
+    },
+    dining_table: {
+      frac: 0.22,
+      max: 4,
       per: (W, D, band) => (W >= D ? W - 2 * band : D - 2 * band) / (2.2 * band),
       total: (_W, _D, n) => 2 * n + 2,
     },

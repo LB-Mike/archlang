@@ -27,7 +27,7 @@
  * the candidate search across storeys, including polygon cuts in room probes.
  */
 
-import { resolvePlan } from "./resolve-full.js";
+import { resolutionAsWritten, resolvePlan } from "./resolve-full.js";
 import { wallPhraseOf } from "./wall-ref.js";
 import {
   connectorConnection,
@@ -75,7 +75,8 @@ import { ownerOfSpan } from "./diagnostic-owner.js";
 import { chargeSteps, StepLimitSignal, withoutStepMeter, withStepMeter } from "./expr.js";
 import { arcOpeningVoid } from "./geometry/arc-opening.js";
 import { alongHost } from "./host-spot.js";
-import { arcWindowRoom, roomsAtOpening } from "./analyze/connector-facts.js";
+import { chargeFloorProbes, roomsAtOpening, roomsOfWindow } from "./analyze/connector-facts.js";
+import { mainRoom } from "./analyze/frontage.js";
 import { DOOR_HEAD, type WINDOW_HEAD, WINDOW_SILL } from "./datum.js";
 import { fmt3 as numStr, plainDigits, snapToGrid } from "./num-format.js";
 import type { Point } from "./ast.js";
@@ -497,7 +498,7 @@ function compileTrial(source: string, opts: SuggestOptions) {
       resolution = { ...resolved, plan };
     }),
   );
-  return { result, resolution };
+  return { result, resolution: resolution && resolutionAsWritten(source, resolution, opts) };
 }
 
 /** A level and owner distinguish e.g. two obstructed doors on different floors. */
@@ -510,12 +511,6 @@ function warningCounts(diagnostics: readonly Diagnostic[]) {
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   return counts;
-}
-
-/** The two openingFloors probes have no pay callback. Include the room scan
- * and firstFloor's point and edge reads, including at the exact threshold. */
-function chargeFloorProbes(thickness: number, tol: number, rooms: number, corners: number) {
-  if (thickness >= 2 * tol) chargeSteps(2 * (rooms + 3 * corners));
 }
 
 function pasteCheck(
@@ -550,8 +545,10 @@ function pasteCheck(
       work.charged += common + (compileSteps + lintSteps) * REROLL_STEPS_PER_ANALYSIS_STEP;
     }
   };
+  // Only these two: a `skip` a JavaScript caller passes would hide what an edit breaks.
+  const lintOpts = { world: opts.world, plugins: opts.plugins };
   const lintTrial = (text: string, resolution: Resolution) =>
-    withoutStepMeter(() => lintAfterCompileWithCoverage(text, opts, resolution).diagnostics);
+    withoutStepMeter(() => lintAfterCompileWithCoverage(text, lintOpts, resolution).diagnostics);
   const measure = () => {
     // Reserve the same work for a first trial as for the baseline.
     const available = () => (MAX_REROLL_PROOF_STEPS / 2 - cost(source.length)) / REROLL_STEPS_PER_ANALYSIS_STEP;
@@ -631,17 +628,14 @@ function pasteCheck(
     if (hint.code === "W_BEDROOM_NO_WINDOW") {
       if (!w?.host || w.host.wallId !== wallId) return false;
       chargeFloorProbes(w.host.thickness, DEFAULT_TOL, rooms.size, corners);
-      const { touching, reached } = roomsAtOpening(w, rooms, DEFAULT_TOL);
-      let served: string | undefined = touching[0] ?? reached[0];
-      if (!served && w.host.arc) {
+      const segs = () => {
         chargeSteps(page.walls.length);
-        const segs = page.walls.flatMap((wall) => {
+        return page.walls.flatMap((wall) => {
           chargeSteps(wall.points.length);
           return segmentsOfWall(wall);
         });
-        served = arcWindowRoom({ ...w, host: w.host }, rooms, DEFAULT_TOL, segs, chargeSteps) ?? undefined;
-      }
-      if (served !== from) return false;
+      };
+      if (!roomsOfWindow(w, rooms, DEFAULT_TOL, segs, chargeSteps).ids.includes(from)) return false;
     } else {
       if (!door?.host || door.host.wallId !== wallId) return false;
       chargeFloorProbes(door.host.thickness, DEFAULT_TOL, rooms.size, corners);
@@ -854,7 +848,8 @@ function suggestStorey(
   insertAt?: number,
 ): void {
   const add = (s: RawSuggestion) => offer(s, level, insertAt);
-  const rooms = ir.elements.filter((e): e is RRoom => e.kind === "room");
+  // An edge read on a wall's face takes its openings there (`RRoom._contact`).
+  const rooms = ir.elements.filter((e): e is RRoom => e.kind === "room").map((r) => ({ ...r, ...r._contact }));
   // Every candidate this module composes is derived from a room's four RECTANGLE edges
   // (`edgesOf`) — where on that side a door or window could go. A polygon room has no
   // such sides, so it contributes no candidates: `suggest` is advisory, and offering an
@@ -1042,15 +1037,15 @@ function suggestStorey(
             }
           }
         } else {
-          const { touching, reached } = roomsAtOpening(c, roomRects, tol);
+          const { reached } = roomsAtOpening(c, roomRects, tol);
           // The schedule's first contact cannot prove that the other face is outdoors.
           if (!c.host.arc && c.host.thickness / 2 > tol && reached.length > 1) return;
-          let id: string | undefined = touching[0] ?? reached[0];
-          if (id === undefined && run.arc) {
+          const segs = () => {
             chargeSteps(corners + wallSegs.length);
-            id = arcWindowRoom(c, roomRects, tol, wallSegs, chargeSteps) ?? undefined;
-          }
-          if (id !== room.id) return;
+            return wallSegs;
+          };
+          const { ids } = roomsOfWindow(c, roomRects, tol, segs, chargeSteps);
+          if (mainRoom(c, ids, roomRects, tol) !== room.id) return;
         }
         if (to === null) {
           // A gap can put the opposite floor just out of contact. Check the far

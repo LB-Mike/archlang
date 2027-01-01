@@ -1,7 +1,8 @@
 /**
  * T0 parametric furniture (archlang-3d plan §4.4, §5.1–5.3; card A2b; visual-assets V1–V3,
  * V5–V7): pure generators that build a piece from a few parts, fitted EXACTLY to the plan's
- * footprint. The twelve families laneway-house first used are here (its chairs, since RM9.6, are
+ * footprint, or, where the symbol draws its own seats, to the top and the seats the core says it
+ * draws there (`seated`, `t0-kit.ts`; card RM9.934). The twelve families laneway-house first used are here (its chairs, since RM9.6, are
  * `t0-living.ts`'s); the living, bedroom, dining and
  * office batch is `t0-living.ts` (V5), the kitchen, bath and utility batch `t0-utility.ts` (V6),
  * the site (planting, garden, vehicles, terrace, the small standing objects) `t0-outdoor.ts` and
@@ -40,12 +41,14 @@ import { C16, S16 } from "./c16.js";
 import { degenerateHoles, prism } from "./extrude.js";
 import {
   bevel,
+  canSeat,
   cabinet,
   clamp,
   MAX_DOORS,
   P,
   type Part,
   pair,
+  plainTable,
   type SectionShape,
   span,
   type T0Family,
@@ -76,18 +79,21 @@ const batchTable = <T>(pick: (f: T0Family) => T | undefined): Record<string, T> 
  * The families with a generator, each with the catalogue names it answers to (plan §5.2): every
  * word of the core's family row (`FIXTURE_FAMILIES`), so no alias of a built family falls back to
  * a grey box (`test/t0.test.ts` reads the core's table). `double_bed` is built by the bed's
- * generator and `dining_table` by the table's, as their catalogue rows are separate families.
+ * generator, though its catalogue row is a family of its own.
+ * One row is built as two families: the core draws a stove, a hob and a cooktop alike, but only a
+ * `stove` has an oven under it (card RM9.886).
  */
 export const T0_FAMILIES: Readonly<Record<string, readonly string[]>> = {
   bed: ["bed", "double_bed"],
   sofa: ["sofa", "couch"],
-  table: ["table", "dining_table"],
+  table: ["table"],
   rug: ["rug", "carpet"],
   wardrobe: ["wardrobe", "robe", "closet"],
   fridge: ["fridge", "refrigerator"],
   counter: ["counter", "worktop"],
   kitchen_sink: ["kitchen_sink", "sink"],
-  stove: ["stove", "hob", "cooktop"],
+  stove: ["stove"],
+  cooktop: ["cooktop", "hob"],
   shower: ["shower"],
   wc: ["wc", "toilet"],
   basin: ["basin", "lavatory"],
@@ -115,6 +121,7 @@ export const T0_HEIGHT_MM: Readonly<Record<string, number>> = {
   counter: 900,
   kitchen_sink: 1160,
   stove: 910,
+  cooktop: 910,
   shower: 2000,
   wc: 800,
   basin: 990,
@@ -141,6 +148,13 @@ export const T0_DEFAULTS: Readonly<Record<string, NonNullable<T0Family["defaults
 
 /** Whether a family hangs on the wall (by its underside or by its top) rather than standing. */
 export const isHung = (family: string): boolean => family in T0_MOUNT_MM || T0_HUNG_FROM_TOP.has(family);
+
+/**
+ * Whether an asset is a family built on the seats the core draws (`T0Family.seated`) beside a core that has no
+ * `symbolSeating` to say where they are: the scene then stands the piece as a grey box, ledgered.
+ */
+export const seatingUnread = (asset: string): boolean =>
+  !canSeat && asset.startsWith("t0:") && BATCHES[asset.slice(3)]?.seated === true;
 
 /** The handed families (`T0Family.handed`): built reflected when the plan reflects the piece. */
 export const T0_HANDED: ReadonlySet<string> = new Set(Object.keys(batchTable((f) => f.handed)));
@@ -173,14 +187,31 @@ export const T0_MATERIALS: Readonly<Record<string, readonly Exclude<MaterialSlot
   counter: ["stone", "metal", "paint", "rubber"],
   kitchen_sink: ["stone", "metal", "paint", "rubber"],
   stove: ["stone", "metal", "appliance", "screen", "paint", "rubber"],
+  cooktop: ["stone", "metal", "screen", "paint", "rubber"],
   shower: ["ceramic", "metal", "glass"],
   wc: ["ceramic", "metal", "water"],
   basin: ["wood", "ceramic", "metal"],
   ...batchTable((f) => f.materials),
 };
 
+/** The cooking surface on a 900 mm worktop: a dark glass plate and four burner rings. */
+function cookingSurface(W: number, D: number): Part[] {
+  const [hw, hd] = [W / 2, D / 2];
+  const r = Math.min(W, D) * 0.11;
+  const rings = [-1, 1].flatMap((sx) =>
+    [-1, 1].map((sz) => {
+      const [x, z] = [sx * W * 0.22, sz * D * 0.2];
+      return P("metal", x - r, x + r, z - r, z + r, 906, 910, {
+        round: true,
+        holes: [{ x0: x - r * 0.62, x1: x + r * 0.62, z0: z - r * 0.62, z1: z + r * 0.62, round: true }],
+      });
+    }),
+  );
+  return [P("screen", -hw + 30, hw - 30, -hd + 30, hd - 50, 900, 906, { radius: 12 }), ...rings];
+}
+
 /** Each generator: the piece's width W and depth D (mm, local frame) → its parts. */
-const GENERATORS: Readonly<Record<string, (W: number, D: number) => Part[]>> = {
+const GENERATORS: Readonly<Record<string, T0Family["gen"]>> = {
   bed(W, D) {
     const [hw, hd] = [W / 2, D / 2];
     const hb = clamp(D * 0.035, 30, 70);
@@ -218,31 +249,7 @@ const GENERATORS: Readonly<Record<string, (W: number, D: number) => Part[]>> = {
   },
   // The plan symbol's arms (`drawSofa`): 8% of the width, held to [0.12, 0.22] of the depth.
   sofa: (W, D) => upholstered(W, D, Math.min(clamp(W * 0.08, D * 0.12, D * 0.22), W * 0.25)),
-  table(W, D) {
-    const [hw, hd] = [W / 2, D / 2];
-    const s = Math.min(W, D);
-    const leg = clamp(s * 0.045, 30, 55);
-    const ins = clamp(s * 0.05, 20, 70);
-    const under = 715;
-    const legs = [-hd + ins, hd - ins - leg].flatMap((z) =>
-      pair(P("wood", -hw + ins, -hw + ins + leg, z, z + leg, 0, under, { radius: leg * 0.3, loft: [{ width: 0.72 }] })),
-    );
-    const a = ins + 8;
-    // The apron is a 20 mm frame under the top; a table too small to frame an opening has none.
-    const apron =
-      hw - a - 20 >= 10 && hd - a - 20 >= 10
-        ? [
-            P("wood", -hw + a, hw - a, -hd + a, hd - a, 640, under, {
-              holes: [{ x0: -hw + a + 20, x1: hw - a - 20, z0: -hd + a + 20, z1: hd - a - 20 }],
-            }),
-          ]
-        : [];
-    return [
-      P("wood", -hw, hw, -hd, hd, under, 750, bevel(W, D, 750 - under, clamp(s * 0.02, 4, 20))),
-      ...legs,
-      ...apron,
-    ];
-  },
+  table: plainTable,
   rug(W, D) {
     const [hw, hd] = [W / 2, D / 2];
     const b = clamp(Math.min(W, D) * 0.04, 30, 110);
@@ -319,16 +326,6 @@ const GENERATORS: Readonly<Record<string, (W: number, D: number) => Part[]>> = {
   },
   stove(W, D) {
     const [hw, hd] = [W / 2, D / 2];
-    const r = Math.min(W, D) * 0.11;
-    const rings = [-1, 1].flatMap((sx) =>
-      [-1, 1].map((sz) => {
-        const [x, z] = [sx * W * 0.22, sz * D * 0.2];
-        return P("metal", x - r, x + r, z - r, z + r, 906, 910, {
-          round: true,
-          holes: [{ x0: x - r * 0.62, x1: x + r * 0.62, z0: z - r * 0.62, z1: z + r * 0.62, round: true }],
-        });
-      }),
-    );
     const bar = Math.min(W * 0.32, 220);
     return [
       ...cabinet(W, D, { fronts: false }),
@@ -337,10 +334,11 @@ const GENERATORS: Readonly<Record<string, (W: number, D: number) => Part[]>> = {
       P("appliance", -hw + 30, hw - 30, hd - 40, hd - 22, 160, 760, { radius: 10 }),
       P("screen", -hw + W * 0.15, hw - W * 0.15, hd - 22, hd - 18, 300, 640, { axis: "z", radius: 10 }),
       P("metal", -bar, bar, hd - 22, hd - 4, 790, 808, { axis: "x", round: true }),
-      P("screen", -hw + 30, hw - 30, -hd + 30, hd - 50, 900, 906, { radius: 12 }),
-      ...rings,
+      ...cookingSurface(W, D),
     ];
   },
+  // Set in the worktop of an ordinary base unit: the oven, if any, is elsewhere.
+  cooktop: (W, D) => [...cabinet(W, D), ...cookingSurface(W, D)],
   shower(W, D) {
     const [hw, hd] = [W / 2, D / 2];
     const rim = clamp(Math.min(W, D) * 0.06, 10, 50);
@@ -620,17 +618,17 @@ const MIN_PART_MM = 1;
 
 /**
  * A family's parts for a piece `W` × `D` mm (local frame), or `null` for a family without a
- * generator. Every part is clipped to the footprint and to the family's ledgered height, so no ink
+ * generator (or a seated one beside a core that does not say where its seats are, `seatingUnread`). Every part is clipped to the footprint and to the family's ledgered height, so no ink
  * leaves either on a small or thin piece, and a part the clip leaves thinner than `MIN_PART_MM`
  * is left out. The clip is symmetric about x = 0, so a mirror-symmetric generator stays so.
  */
 export function t0LocalParts(family: string, W: number, D: number): Part[] | null {
-  const gen = GENERATORS[family];
-  if (!gen) return null;
+  const parts = GENERATORS[family]?.(W, D);
+  if (!parts) return null;
   const [hw, hd, H] = [W / 2, D / 2, T0_HEIGHT_MM[family] ?? 0];
   const mount = T0_MOUNT_MM[family];
   const out: Part[] = [];
-  for (const p of gen(W, D)) {
+  for (const p of parts) {
     const q: Part = {
       ...p,
       x0: Math.max(p.x0, -hw),
@@ -706,7 +704,7 @@ export function t0Shells(f: Furniture, floor: number): { shells: Array<Shell | n
   return { shells, holesDropped: dropped.holes };
 }
 
-const worktops = new Set(["t0:counter", "t0:kitchen_sink", "t0:stove", "t0:dishwasher"]);
+const worktops = new Set(["t0:counter", "t0:kitchen_sink", "t0:stove", "t0:cooktop", "t0:dishwasher"]);
 
 /** A directed edge distinguishes a neighbour across the joint from one on the same side. */
 const edge = (a: Pt, b: Pt) => `${a[0]},${a[1]}:${b[0]},${b[1]}`;

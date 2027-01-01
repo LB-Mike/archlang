@@ -4,9 +4,16 @@
  */
 import { readdirSync, readFileSync } from "node:fs";
 import * as core from "archlang";
+import { checkDormerPreflight } from "../../test/helpers/dormer-preflight.js";
+import { roofDormerLawRows } from "../../test/helpers/roof-dormer-law.js";
+import { DORMER_CASES, dormerAtWing, dormerCase } from "../../test/tables/dormer-at-wing-plans.js";
+import { parseUnmemoised } from "../../src/parser.js";
+import { fileURLToPath } from "node:url";
 import { describe as suite, expect, it, vi } from "vitest";
 import { BUNDLED_LIBS } from "../src/bundled-libs.js";
 import { compile, lex } from "../src/compiler.js";
+import { withPlan } from "../src/lib-world.js";
+import * as page from "../src/site-keeps-page.js";
 import { type CompileRequest, createCompileClient, OPENING_FAILED, runCompileJob } from "../src/compile-worker.js";
 import { KEEP_MEASURES } from "../src/keep-measures-core.js";
 import {
@@ -17,14 +24,9 @@ import {
   writesKeep,
 } from "../src/keep-measures-page.js";
 import { siteKeepsNow, soon } from "../src/site-keeps.js";
-import { loadOpenings, jambText, measureOpening } from "../src/opening-reader.js";
-import {
-  needsOpenings,
-  openingsReady,
-  openingUrlFor,
-  siteKeepsUrlFor,
-  writesSiteKeep,
-} from "../src/site-keeps-page.js";
+import { loadOpenings, jambText, measureOpening, near } from "../src/opening-reader.js";
+import { needsOpenings, openingsReady } from "../src/openings-page.js";
+import { openingUrlFor, siteKeepsUrlFor, writesSiteKeep } from "../src/site-keeps-page.js";
 
 const SRC = new URL("../src/", import.meta.url);
 /** A module's text without its comment lines. */
@@ -63,7 +65,7 @@ suite("the measures of a plan's keeps, in the playground", () => {
         expect(call, f).toMatch(
           f === "embed.ts"
             ? /keepMeasuresNow\(\) \?\? pendingMeasures,\s*sheetRenderersNow\(\),?\s*\)$/
-            : /KEEP_MEASURES,\s*SHEET_RENDERERS,\s*EDIT_ADVICE,?\s*\)$/,
+            : /KEEP_MEASURES,\s*SHEET_RENDERERS,\s*(?:EDIT_ADVICE|adviceFor\(req\)),?\s*\)$/,
         );
     }
   });
@@ -279,9 +281,73 @@ suite("selecting the opening reader before compilation", () => {
     expect(found).toBe(damaged.length);
   });
 
+  it("waits for the dormer before formatting, even without a prior render", async () => {
+    const text = 'plan "P"{roof overhang 500 ridge x pitch 40 eaves 1720 dormer up 2000 6000 eaves 2800 pitch 5}';
+    let release!: (url: string) => void;
+    const held = new Promise<string>((resolve) => {
+      release = resolve;
+    });
+    const load = vi.spyOn(page, "openingReader").mockReturnValue(held);
+    try {
+      const format = vi.fn(() => core.format(text, { checked: true }).formatted);
+      const result = withPlan(text, format, true);
+      expect(format).not.toHaveBeenCalled();
+      expect(load).toHaveBeenCalledOnce();
+      release("reader.js");
+      expect(await result).toContain('plan "P" {');
+      expect(format).toHaveBeenCalledOnce();
+    } finally {
+      load.mockRestore();
+    }
+  });
+
+  it("recovers a missed source read once and only for the missing module", async () => {
+    const load = vi.spyOn(page, "openingReader").mockResolvedValue("reader.js");
+    const miss = () => {
+      throw OPENING_FAILED;
+    };
+    try {
+      const read = vi.fn(() => "complete").mockImplementationOnce(miss);
+      expect(await withPlan(PLAN, read)).toBe("complete");
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(load).toHaveBeenCalledOnce();
+      const broken = new Error("unrelated");
+      expect(() =>
+        withPlan(PLAN, () => {
+          throw broken;
+        }),
+      ).toThrow(broken);
+      expect(load).toHaveBeenCalledOnce();
+
+      const repeated = vi.fn(miss);
+      await expect(withPlan(PLAN, repeated)).rejects.toBe(OPENING_FAILED);
+      expect(repeated).toHaveBeenCalledTimes(2);
+      expect(load).toHaveBeenCalledTimes(2);
+
+      load.mockRejectedValueOnce(new Error("offline"));
+      const offline = vi.fn(miss);
+      await expect(withPlan(PLAN, offline)).rejects.toBe(OPENING_FAILED);
+      expect(offline).toHaveBeenCalledOnce();
+      expect(load).toHaveBeenCalledTimes(3);
+    } finally {
+      load.mockRestore();
+    }
+  });
+
   it("calls the playground stand-in before and after installing the real reader", async () => {
     const args: Parameters<typeof jambText> = [{ hook: 0, direction: 1, word: "start", face: false }, 900, 600];
     expect(() => jambText(...args)).toThrow(OPENING_FAILED);
+    // A suggestion is no part of a drawing: absent, the error is the same without it (RM9.793).
+    const named = [{ id: "shaft" }];
+    const hint = () => near()?.hint("shfat", named, (x) => [x.id]);
+    expect(hint()).toBeUndefined();
+    const stub = vi.spyOn(KEEP_MEASURES, "near").mockImplementation(near);
+    const typo = 'plan "P" { room id=hall at (0,0) size 4000x3000 furniture chair at (9,9) size 500x500 in hal }';
+    const asked = vi.fn<typeof openingsReady>(() => undefined);
+    const client = createCompileClient(undefined, { openingsReady: asked });
+    const plain = await client.run(req(1, typo));
+    expect(plain?.diagnostics.map((d) => [d.code, d.hints])).toEqual([["E_FURN_ROOM", undefined]]);
+    expect(asked.mock.calls.map((call) => call[2])).toEqual([false]);
     // Vitest uses the source core. Supply the same forwarding function as the production build.
     const reader = vi.spyOn(KEEP_MEASURES, "measureOpening").mockImplementation(measureOpening);
     try {
@@ -294,8 +360,115 @@ suite("selecting the opening reader before compilation", () => {
     } finally {
       reader.mockRestore();
     }
-    await openingsReady(source);
+    // No Worker. The actual stand-in interrupts a job missed by preflight.
+    const cold = vi.spyOn(KEEP_MEASURES, "measureOpening").mockImplementation(measureOpening);
+    const prepare = vi.fn<typeof openingsReady>((text, files, force) =>
+      force ? openingsReady(text, files, force) : undefined,
+    );
+    try {
+      const result = await createCompileClient(undefined, { openingsReady: prepare }).run(req(3));
+      expect(result?.errors).toEqual([]);
+      expect(result?.svg).toContain('points="2100,111.76 3300,');
+      expect(prepare.mock.calls.map((call) => call[2])).toEqual([false, true]);
+    } finally {
+      cold.mockRestore();
+    }
     expect(jambText(...args)).toBe("600 from start to jamb");
+    expect(hint()).toBe("did you mean `shaft`?");
+    // The editor draws at once, and asks for the reader when the drawing has an error. Then it has the library's own answer.
+    const asks = vi.fn<typeof openingsReady>((_text, _files, force) => (force ? openingUrlFor() : undefined));
+    const late = vi.fn();
+    const edit = createCompileClient(undefined, { openingsReady: asks, onOpeningReady: late });
+    // The same text, which was resolved above without suggestions: that answer is not kept for this one.
+    const again = typo;
+    const jobOf = (seq: number, source: string) => ({
+      ...req(seq, source),
+      lintProfile: "",
+      lintUrl: new URL("lint-core.ts", SRC).href,
+    });
+    expect((await edit.run(jobOf(3, 'plan "P" { room id=hall at (0,0) size 4000x3000 }')))?.errors).toEqual([]);
+    expect(asks.mock.calls.map((call) => call[2])).toEqual([false]);
+    const first = jobOf(4, again);
+    expect((await edit.run(first))?.errors).toHaveLength(1);
+    expect(first).not.toHaveProperty("openingUrl");
+    await vi.waitFor(() => expect(late).toHaveBeenCalledExactlyOnceWith(4, again));
+    const job = jobOf(5, again);
+    const told = await edit.run(job);
+    expect(job).toHaveProperty("openingUrl", await openingUrlFor());
+    expect(late).toHaveBeenCalledOnce();
+    stub.mockRestore();
+    expect(told?.diagnostics[0]?.hints).toEqual(["did you mean `hall`?"]);
+    expect(JSON.stringify(told?.diagnostics)).toBe(JSON.stringify(core.compile(again).diagnostics));
+  });
+
+  const dormersRead = checkDormerPreflight();
+
+  it("reads a dormer in every dormer plan, and none in the law's plans, which write none", () => {
+    const root = new URL("../../", import.meta.url);
+    const attic = readFileSync(new URL("packages/archlang-3d/test/fixtures/roofs/dormer-attic.arch", root), "utf8");
+    for (const src of [dormerAtWing(), ...Object.values(DORMER_CASES).map(dormerCase), attic]) {
+      expect(parseUnmemoised(src).diagnostics, src).toEqual([]);
+      expect(dormersRead.has(src), src).toBe(true);
+    }
+    for (const { name, src } of roofDormerLawRows(fileURLToPath(root))) {
+      parseUnmemoised(src);
+      expect(dormersRead.has(src), name).toBe(false);
+    }
+  });
+
+  it("exercises damaged dormer clauses with the real parser", () => {
+    for (const value of ["h1eaves", "1720", "1720.5", '68"']) {
+      for (const clause of ["dormer", "dormer left", "dormer up ;", "dormer up 2000 6000 eaves 2800 pitch"]) {
+        const text = `plan "P" { roof overhang 500 ridge x pitch 40 eaves ${value} ${clause} }`;
+        expect(parseUnmemoised(text).diagnostics.length, text).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it.each([
+    ["variable ending in a digit and eaves", "500", "h1eaves", []],
+    ["two inch marks", '12"', '68"', ["E_IMPERIAL_FORM"]],
+  ] as const)("prepares a dormer after %s", (_, overhang, height, expected) => {
+    const text = `plan "阁楼" {
+      let h1eaves = 1720
+      wall id=shell exterior thickness 300 { (0,0) (9000,0) (9000,7000) (0,7000) close }
+      roof overhang ${overhang} ridge x pitch 40 eaves ${height} dormer up 2000 6000 eaves 2800 pitch 5
+    }`;
+    const codes = core.compile(text).diagnostics.map((d) => d.code);
+    if (expected.length) expect(codes).toContain(expected[0]);
+    else expect(core.compile(text).errors).toEqual([]);
+    expect(needsOpenings(text)).toBe(true);
+  });
+
+  it("prepares the first dormer in a drawing or an import without requesting the sheet renderer", async () => {
+    const plain = `plan "阁楼" {
+      wall id=shell exterior thickness 300 { (0,0) (9000,0) (9000,7000) (0,7000) close }
+      roof overhang 500 ridge x pitch 40 eaves 1720`;
+    for (const tail of ["", " # dormer up", "\n dormer = 1", "\n dormer()", " # dormer"]) {
+      expect(openingsReady(plain + tail + "\n}")).toBeUndefined();
+    }
+    expect(openingsReady(plain.replace("阁楼", "dormer") + "\n}")).toBeUndefined();
+    expect(openingsReady('plan "图" { room id=dormer at (0,0) size 4000x3000 label "" }')).toBeUndefined();
+    const named = plain
+      .replace("wall id=shell", "let dormer = 470\n wall id=shell")
+      .replace("500 ridge x pitch 40 eaves 1720", "dormer ridge x pitch 30 + dormer / 47 eaves dormer * 4");
+    expect(core.compile(named + "\n}").errors).toEqual([]);
+    // A variable named dormer can cost a speculative load. A suffix like
+    // h1eaves must never hide the real clause after it.
+    expect(needsOpenings(named + "\n}")).toBe(true);
+    expect(needsOpenings(named + " dormer up 2000 6000 eaves 2800 pitch 5\n}")).toBe(true);
+    const drawing = plain + "dormer up 2000 6000 eaves 2800 pitch 5 ceiling 2400\n}";
+    expect(core.compile(drawing).errors).toEqual([]);
+    expect(needsSheetRenderers(drawing)).toBe(false);
+    for (const text of [drawing, drawing.replace("1720dormer", "1720 dormer"), plain + " dormer up"]) {
+      expect(needsOpenings(text)).toBe(true);
+      expect(needsOpenings('import "lib/a.arch" as a', { "lib/a.arch": text })).toBe(true);
+    }
+    const bad = drawing.replace("dormer up", "dormer left");
+    const job = req(1, bad);
+    const result = await createCompileClient(undefined, { openingsReady }).run(job);
+    expect(job.openingUrl).toBeDefined();
+    expect(result?.diagnostics.map((d) => d.code)).toEqual(["E_ROOF_DORMER"]);
   });
 
   it("drops a superseded preflight and retries with the actual reader", async () => {

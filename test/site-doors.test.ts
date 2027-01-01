@@ -103,20 +103,25 @@ describe("doors.json", () => {
       flagsOf.set(c.name, f);
       for (const a of c.aliases ?? []) flagsOf.set(a, f);
     }
-    const invocation = /(?:npx (?:-y )?@chanmeng666\/archlang|\barch(?:lang)?)\s+([a-z][a-z-]*)((?:\s+[^\n`|]*)?)/g;
+    const invocation =
+      /(?:npx (?:-y )?@chanmeng666\/archlang(?:@latest)?|\barch(?:lang)?)\s+([a-z][a-z-]*)((?:\s+[^\n`|]*)?)/g;
     const verbs = [...flagsOf.keys(), "help"].join("|");
     const bareArch = new RegExp(String.raw`(?<![\w./@-])arch\s+(?:${verbs}|<cmd>|--help|--version)\b`);
+    const checked = new Set<string>();
     for (const s of strings(doors)) {
       expect(s, s).not.toMatch(bareArch);
       expect(s, s).not.toMatch(/npx @chanmeng666\/archlang(?![\w-])/);
       for (const hit of s.matchAll(invocation)) {
         const flags = flagsOf.get(hit[1]!);
         if (!flags) continue;
+        checked.add(hit[1]!);
         for (const flag of (hit[2] ?? "").match(/(?<![\w-])--?[a-zA-Z][\w-]*/g) ?? []) {
           expect(flags.has(flag), `${s}: ${flag} is not a flag of ${hit[1]}`).toBe(true);
         }
       }
     }
+    // The agent prompt's commands were read, however they name the package's version.
+    expect([...checked]).toEqual(expect.arrayContaining(["spec", "compile", "finish"]));
   });
 
   it("keeps the copy guardrails (no novelty, hype, counts or 'no signup')", () => {
@@ -143,6 +148,13 @@ describe("generated doors blocks", () => {
     const text = read(file);
     expect(text.split("<!-- doors:start -->").length - 1).toBe(1);
     expect(text.split("<!-- doors:end -->").length - 1).toBe(1);
+  });
+
+  it("the llms.txt block says who ArchLang is for and links the page of the five jobs, and the README's does not", () => {
+    const { whoFor } = JSON.parse(read("site-shared/jobs.json"));
+    const line = `${whoFor} [What it's for](https://archlang.uk/use-cases), five jobs step by step.`;
+    expect(read("llms.txt").split(line)).toHaveLength(2);
+    expect(read("README.md")).not.toContain(whoFor);
   });
 
   it("a second, stale block is refused, not left alone", () => {
@@ -174,6 +186,16 @@ describe("generated doors blocks", () => {
   it("the package descriptions are the canonical line", () => {
     for (const file of ["package.json", "packages/mcp/package.json", "gemini-extension.json"])
       expect(JSON.parse(read(file)).description, file).toBe(doors.canonicalLine);
+  });
+
+  it("is what a search result and a shared link say about the home page and the playground", () => {
+    const home = /const PAGE_META = \[\s*\[\s*"\/",\s*"[^"]*",\s*"([^"]*)"/.exec(
+      read("docs-site/.vitepress/config.ts"),
+    );
+    expect(home?.[1]).toBe(doors.canonicalLine);
+    const page = read("playground/index.html");
+    for (const key of ['name="description"', 'property="og:description"', 'name="twitter:description"'])
+      expect(page.split(key)[1]?.match(/content="([^"]*)"/)?.[1], key).toBe(doors.canonicalLine);
   });
 });
 

@@ -59,16 +59,20 @@ consumes the built core (`../dist/index.js`). Deployed at
   holds every way to get a plan of your own and "Continue this plan with your AI": **Open in
   Claude ↗**, **Open in ChatGPT ↗** (the plan's share link in the host's URL, as the note beside
   them says; a plan too long is copied instead; an edit drops them to the bare host) and **Copy for
-  LLM**. The stage toolbar is **− + ⤢ ⛶ · Checks · Paths**, one row on a phone too.
+  LLM**. The stage toolbar is **− + Fit ⛶ · Check for problems · Walking paths**, one row on a phone too.
 - **Editor:** syntax highlighting, inline lint (from the compiler's `diagnostics`),
   and **autocomplete** (reuses the core `completion()` language service).
   After a zone id or label, completing `fill` inserts a quoted colour or keeps the one you wrote.
   A room named `zone` can start a new line after `door between` and still get room choices after `and`.
 - **Preview:** live SVG with **pan / zoom / fit** and a floating toolbar; a **facts
-  strip** showing `describe()` totals (rooms/doors/windows/area/entrance); and a
-  **Paths** toggle that overlays the human-**circulation** routes
+  strip**, one line from `describe()`: the rooms, the other spaces by the names on the drawing,
+  the floor area inside the walls (the Facts tab also has the area to wall centre lines), and why the
+  other spaces are not counted as rooms ("Entry is a hall, so it is not counted as a room"; a narrow
+  line shows it when it is tapped or focused). **Change a number** has a slider for each number at the
+  top of the plan, with one box beside it that shows the value and takes a typed one; and a
+  **Walking paths** toggle (Paths) that overlays the human-**circulation** routes
   (`compile(..., { overlays: ["circulation"] })` — entrance→room walks + pinch markers); beside it
-  a **Checks** toggle that rings what compile and lint warn about, as `arch preview --review`
+  a **Check for problems** toggle (Checks) that rings what compile and lint warn about, as `arch preview --review`
   does (2D only: it leaves with the drawing in the 3D view; in view mode its findings list floats
   over the drawing, in edit mode it is the Checks tab's first section).
   The Checks lists in plan and 3D views and the Lint panel label matched warnings
@@ -147,7 +151,7 @@ consumes the built core (`../dist/index.js`). Deployed at
     the facts after the drawing (`html[data-facts="pending"]` until then, `failed` if the chunk
     did not load). If both loads fail, the stage shows both warnings.
   - Every render's compile, describe and lint run in a module Web Worker (`compile-worker.ts`), and
-    so does a dragged knob's.
+    so does a dragged slider's.
     - Sequence numbers drop stale replies, so the last edit wins.
     - If the worker cannot be made, fails to load, or gives no answer within 8 s, the page compiles
       instead.

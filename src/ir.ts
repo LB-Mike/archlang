@@ -18,6 +18,7 @@
  * `E_STEP_LIMIT`, and the plan then resolves to no elements.
  */
 
+import { an } from "./article.js";
 import { doorwayJambs } from "./elements/curved-jambs.js";
 import { indexRoofWalls } from "./roof-ring.js";
 import type { ExprPoint, LevelNode, PlanNode, Point, RoomEdge } from "./ast.js";
@@ -145,6 +146,7 @@ import { barriersOf, wallAtEdge } from "./wall-band.js";
 import { MAX_ELEMENTS, rootZoneFrame, Scope, expandScope, keepValueOf, stampProvenance } from "./ir/expand.js";
 import { instanceKeepPlan } from "./ir/instance-keeps.js";
 import type { ExpectedWarning, InstanceBody, KeepState } from "./ir/side-tables.js";
+import { expectationsOf } from "./expectation-prefixes.js";
 import {
   ceilingOfIr,
   droppedForErrorValue,
@@ -463,7 +465,21 @@ export const siteExtras = (
 
 /** A preview can lack measures or position advice. Neither result can answer an editor. */
 const servicesKey = (keeps: KeepMeasures | undefined, move: PositionAdvice["attachPosFix"]) =>
-  (keeps ? "" : "|k0") + (move ? "" : "|no-edits");
+  (keeps ? "" : "|k0") + (move?.key ?? "|no-edits");
+
+/** {@link memoisedBySiteKeeps}, less an error read before the name suggestions were in: it is read again with them. */
+function memoised<V extends { diagnostics: Diagnostic[] }>(
+  cache: Map<string, V>,
+  key: string,
+  site: SiteKeepReader | undefined,
+  keeps: KeepMeasures | undefined,
+  compute: () => V,
+): V {
+  const out = memoisedBySiteKeeps(cache, RESOLVE_CACHE_MAX, key, site, compute);
+  if (keeps && !keeps.near?.() && out.diagnostics.some((d) => d.severity === "error"))
+    for (const [k, v] of cache) if (v === out) cache.delete(k);
+  return out;
+}
 
 /**
  * Resolve a plan, honouring `level` blocks: one {@link ResolvedPlan} per storey.
@@ -511,7 +527,7 @@ export function resolveAllWith(
     return { ir, diagnostics, levels: [] };
   }
   const key = `${idToken(ast)}:${idToken(registry)}:${idToken(world)}${servicesKey(keeps, attachPosFix)}`;
-  return memoisedBySiteKeeps(levelsCache, RESOLVE_CACHE_MAX, key, site, () =>
+  return memoised(levelsCache, key, site, keeps, () =>
     twoReadings((before) =>
       before !== undefined
         ? resolveLevelsImpl(
@@ -672,7 +688,10 @@ export function resolveLevelsImpl(
   keepMeasures?: KeepMeasures,
   pluginChecks?: PluginChecks,
 ): PlanResolution {
-  const stampOf = (b: LevelNode): LevelStamp => ({ level: b.level, ...(b.name !== undefined ? { name: b.name } : {}) });
+  const stampOf = (b: LevelNode): LevelStamp => ({
+    level: b.level,
+    ...(b.name !== undefined ? { name: b.name, span: b.span } : {}),
+  });
   const shared: Diagnostic[] = [];
   const { stacked: rootStacked, spans: rootKeepSpans } = rootKeepsOf(ast, blocks.length, shared);
 
@@ -1250,7 +1269,7 @@ function resolveCached(
   // Extras that hold what is handed in alone are a plain plan's: its key is the one it has with none.
   const { siteReader, attachPosFix, keepMeasures, pluginChecks: _checks, ...rest } = extras ?? {};
   const key = `${idToken(ast)}:${idToken(registry)}:${idToken(world)}:${extrasKey(Object.keys(rest).length > 0 ? rest : undefined)}${servicesKey(keepMeasures, attachPosFix)}`;
-  return memoisedBySiteKeeps(resolveCache, RESOLVE_CACHE_MAX, key, siteReader, () => {
+  return memoised(resolveCache, key, siteReader, keepMeasures, () => {
     // A storey is read again with its building (`resolveAllWith`), never alone.
     if (extras?.level) return resolveImpl(ast, registry, world, extras);
     return twoReadings((before) =>
@@ -1368,7 +1387,7 @@ function unresolvedPlan(ast: PlanNode, extras: ResolveExtras): ResolvedPlan {
     north: ast.north,
     autoDims: ast.autoDims,
     ...(extras.level ? { level: extras.level.level } : {}),
-    ...(extras.level?.name !== undefined ? { levelName: extras.level.name } : {}),
+    ...(extras.level?.name !== undefined ? { levelName: extras.level.name, _levelSpan: extras.level.span } : {}),
     title: ast.title,
     accTitle: ast.accTitle,
     accDescr: ast.accDescr,
@@ -1478,7 +1497,7 @@ function resolveBody(
   let seeded = false;
   let rootNames: ReturnType<typeof assignIds>["names"];
   for (const grp of groups) {
-    const { names, seeds } = assignIds(grp.entries, registry, diagnostics);
+    const { names, seeds } = assignIds(grp, registry, diagnostics);
     if (seeds) seeded = true;
     if (!grp.frame) rootNames = names;
   }
@@ -1527,6 +1546,9 @@ function resolveBody(
       : d;
     diagSink.push(out);
     if (activeEntry) ownerOf.set(out, activeEntry);
+    // The did-you-mean of a name that names nothing.
+    // Not through `ctx.walls`: that read counts as the statement's own, and would drop its report.
+    extras.keepMeasures?.near?.()?.report(d, out, e?.node, () => [ctx, wallsNow, groups]);
     return out;
   };
   /** The root cause (AF3 or a malformed plugin result) stays when its element and
@@ -1580,7 +1602,7 @@ function resolveBody(
     const subject = ctx.id ? `${kind.charAt(0).toUpperCase()}${kind.slice(1)} "${ctx.id}"` : `\`${kind}\``;
     // Proof only, never the name-times-itself signal a size reads: a coordinate is as often a
     // plain function of a counter (`at (t*600, t*t)`, a parabola) as a length.
-    noteDimension(ctx, subject, `a coordinate of a \`${kind}\``, e, v, node.span);
+    noteDimension(ctx, subject, `a coordinate of ${an(`\`${kind}\``)}`, e, v, node.span);
   };
   const evalStr = (e: Expr): string => {
     const before = refusalHits;
@@ -1902,6 +1924,7 @@ function resolveBody(
     if (grp.frame && notingIds())
       for (const rec of keepSink.list) if (rec.frame === grp.frame && rec.file === undefined) noteKeepIds(rec.node);
     ctx.walls = grpWalls;
+    ctx.jambs = grp.jambs;
     let roofWalls: Map<string, RWall> | undefined;
     ctx.roofWallIndex = () => (roofWalls ??= indexRoofWalls(grpWalls));
     ctx.unplacedWall = (ref) => refusedWalls.has(ref);
@@ -1909,6 +1932,7 @@ function resolveBody(
     delete ctx.datums;
     if (refusals.length > 0) refusals = [];
     openingFixes = [];
+    ctx.entries = grp.entries;
     // The group's OWN elements resolved so far, in source order (never a descendant's).
     ctx.group = () => {
       chargeSteps(grp.entries.length + 1);
@@ -2581,9 +2605,10 @@ function resolveBody(
       if (el.kind === "door" && needsDoorRun(el)) el.host = bind(el.host);
       const def = registry.byKind.get(el.kind);
       if (e.node.expectation) {
+        const prefixes = expectationsOf(e.node);
         expected ??= [];
-        expected.push({ element: el, prefix: e.node.expectation });
-        prefixedElements.add(el);
+        for (const prefix of prefixes) expected.push({ element: el, prefix });
+        prefixedElements.set(el, prefixes);
       }
       if (el.kind === "roof_window" && el.roof) {
         if (el.status === "demolish") oldWindow ??= el;
@@ -2877,6 +2902,7 @@ function resolveBody(
   );
   stepSite(siteBeforeOverlaps?.span, siteBeforeOverlaps?.file, siteBeforeOverlaps?.frame);
   checkFurnitureRooms(resolvedElements, diagnostics, refusedIds);
+  extras.keepMeasures?.near?.()?.rooms(diagnostics, resolvedElements, entries);
 
   // 5. Positioning axes (定位轴线): evaluated before the root group resolved (step 3(ii)),
   //    because they are part of its datum table; what they raised is reported HERE, after
@@ -3027,7 +3053,7 @@ function resolveBody(
     ...(fills ? { _zoneFills: fills } : {}),
     // Page identity for a multi-storey plan (absent otherwise → byte-identical IR).
     ...(extras.level ? { level: extras.level.level } : {}),
-    ...(extras.level?.name !== undefined ? { levelName: extras.level.name } : {}),
+    ...(extras.level?.name !== undefined ? { levelName: extras.level.name, _levelSpan: extras.level.span } : {}),
     title: ast.title,
     accTitle: ast.accTitle,
     accDescr: ast.accDescr,

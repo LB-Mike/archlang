@@ -773,13 +773,14 @@ function expandScopeFrame(
           });
           break;
         }
+        let turn = 0;
         for (const item of it.v) {
           if (ectx.budget.capped) break;
           stepSite(stmt.span, ectx.file, ectx.frame);
           chargeSteps(1);
           const child = new Scope(scope);
           child.vars.set(stmt.varName, item);
-          trace?.bind(child, stmt.varName, item, stmt.iter, stmt, scope, ectx.file, ectx.alias);
+          trace?.bind(child, stmt.varName, item, stmt.iter, stmt, scope, ectx.file, ectx.alias, turn++);
           pushAll(out, expandScope(stmt.body, child, global, components, diagnostics, depth, ectx, zone));
         }
         break;
@@ -883,8 +884,8 @@ function expandScopeFrame(
         if (!spend(stmt)) break;
         // Reserve the declaration, unit, owner and group entries, export id, one
         // possible miss and a slot/mark in each of at most three explicit reports
-        // (default, validation and taste). The source reason is shared.
-        if (stmt.expectation) chargeSteps(5 + DIAGNOSTIC_STEPS + 3 * 2);
+        // (default, validation and taste), for each prefix. The source reason is shared.
+        if (stmt.expectation) chargeSteps((1 + (stmt.moreExpectations?.length ?? 0)) * (5 + DIAGNOSTIC_STEPS + 3 * 2));
         out.push({
           node: stmt,
           env: scope.flatten(),

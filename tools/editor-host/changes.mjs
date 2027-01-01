@@ -26,7 +26,8 @@ export const IMPACT_RULES = "default";
  * rule does not measure (`unsupported-host-geometry`, `curved-window-host`, `curved-wc-wall`,
  * `curved-landing-wall`, `wide-wc-pan`, `no-roof-plane`, `roof-junction`, `curved-opening-host`,
  * `curved-room-under-roof`, `overlapping-roofs`, `stair-roof-unclear`, `roof-outline`,
- * `curved-front-wall`, `unsized-column`, `landing-door`, `roof-not-carried`):
+ * `curved-front-wall`, `unsized-column`, `landing-door`, `roof-not-carried`), and the checks the
+ * calling program left out (`caller-skipped`):
  * the coverage folds those per storey, so a window that moves onto a curved wall beside another
  * leaves it the same, and the finding over it would read as fixed. Fail closed: a reason wrongly
  * left out of this list refuses an edit, never lets one through.
@@ -92,6 +93,32 @@ export const UNPAIRABLE_CAUSES = Object.freeze({
 
 /** A draft's check: `{ rules, run(source) → { diagnostics, coverage } }`, `null` for none. */
 const DEFAULT_CHECK = Object.freeze({ rules: IMPACT_RULES, run: (source) => lintWithCoverage(source) });
+
+/**
+ * The rooms whose net area changed though their own row did not, on every storey. `impact()` keeps them
+ * out of `changed`, in a list of their own: a wall on or in the room changed, its outline did not.
+ * `level` is the storey as `impact()` names it, `null` in a plan without `level` blocks.
+ */
+export function netAreaRows(report) {
+  const lowest = report?.coverage?.elements?.after?.[0] ?? null;
+  const rows = (level, list) => (list ?? []).map(({ id, name, net_area_m2 }) => ({ level, id, name, net_area_m2 }));
+  return [
+    ...rows(lowest, report?.net_areas),
+    ...(report?.other_storeys ?? []).flatMap((s) => rows(s.level, s.net_areas)),
+  ];
+}
+
+/** Words of a plan on one line: they cannot pass for a line of a report. */
+const oneLine = (x) => String(x).replace(/\s+/g, " ");
+
+/** Those rooms in words, for a report: `hall on storey 2 (23.6 → 23.4 m²)`. */
+export const netAreasText = (rows) =>
+  rows
+    .map(({ level, id, name, net_area_m2: net }) => {
+      const storey = level === null ? "" : ` on storey ${level}`;
+      return `${oneLine(id ?? name)}${storey} (${net.before} → ${net.after} m²)`;
+    })
+    .join(", ");
 
 /** Compare the same reports as impact(), without changing the raw check kept for the editor. */
 function combinedDiagnostics(compiled, checked) {
@@ -299,7 +326,7 @@ function keepsOf(report) {
  * in both texts, one wholly after it is shifted by the change in length, and one that overlaps it
  * is the statement the edit changed.
  */
-function editWindow(a, b) {
+export function editWindow(a, b) {
   let p = 0;
   const shorter = Math.min(a.length, b.length);
   while (p < shorter && a.charCodeAt(p) === b.charCodeAt(p)) p++;
@@ -424,6 +451,10 @@ function changedFindings(report, raw, statements) {
     if (rows.length === 0) return null;
     return rows.reduce((x, y) => (y[1] - y[0] < x[1] - x[0] ? y : x))[3];
   };
+  // A plan without `level` blocks is the other's lowest storey, as `impact` compares them: that one has no number here.
+  const { before: was, after: now } = report.coverage?.elements ?? {};
+  const flat = was?.length === 1 && now?.length === 1 && (was[0] === null) !== (now[0] === null);
+  const storey = (level) => (flat && level === (was[0] ?? now[0]) ? null : (level ?? null));
   const texts = (draft, gone) => {
     const rows = combinedDiagnostics(raw[draft].compile, raw[draft].check.diagnostics)
       .filter((d) => !(keepsMoved && d.code === "W_KEEP_VIOLATED"))
@@ -438,7 +469,7 @@ function changedFindings(report, raw, statements) {
     }
     const out = new Map();
     for (const { d, object } of rows) {
-      const key = JSON.stringify([d.code ?? null, object, d.level ?? null]);
+      const key = JSON.stringify([d.code ?? null, object, storey(d.level)]);
       out.set(key, [...(out.get(key) ?? []), String(d.message)].sort());
     }
     return out;

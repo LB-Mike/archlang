@@ -22,8 +22,8 @@ export const CHECKS_SAMPLE = "Flat with one thing to fix";
  * A one-bed flat, sound but for one thing: its bedroom has no window (`W_BEDROOM_NO_WINDOW`, an
  * advisory with a fix hint). Adding `window on r_bed.top width 1200` clears it.
  */
-const FLAT_ONE_FIX = `# A one-bed flat with one thing to fix. Turn on Checks: the bedroom is ringed, and the
-# list says why and how to fix it. Add the window it asks for and the ring clears.
+const FLAT_ONE_FIX = `# A one-bed flat with one thing to fix. Press "Check for problems": the bedroom is
+# ringed, and the list says why and how to fix it. Add the window it asks for and the ring clears.
 plan "Flat with one thing to fix" {
   units mm
   grid 50
@@ -64,7 +64,7 @@ export const EDIT_ONE_ROOM_SAMPLE = "Edit one room";
  * one knob: moving it resizes the entry and the bath, and `archlang impact --lock` proves the
  * living room and its window did not move. Elements carry `id=` because a lock names them.
  */
-const EDIT_ONE_ROOM = `# Edit one room, keep the rest. Move the split knob (or change let split): the entry and the
+const EDIT_ONE_ROOM = `# Edit one room, keep the rest. Move the split slider (or change let split): the entry and the
 # bath resize, the living room does not. Outside the playground, ask the compiler to prove it:
 #   archlang impact plan.arch --set split=3200 --lock r_main,w_main
 # exits 0 while r_main and w_main are unchanged, and 2 with E_LOCKED_ELEMENT_CHANGED if they move.

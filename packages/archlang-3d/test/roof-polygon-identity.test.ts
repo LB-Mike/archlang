@@ -42,6 +42,12 @@
  * RM9.609 (coordinator's approval on #2477, 2026-12-26): library-pavilion moves (was ab6590b4). Its round walls and the
  * walls that end in them are cut at the same points; the code without the change still gives the old value.
  *
+ * RM9.934 moves garden-house (was 57cdd473), hillside-villa (was fccedc95), ferry-terminal (was 2ef08b12),
+ * riverside-house (was b4dc6fa4), row-houses (was 33933e27). A symbol that draws its own seats is built on the top
+ * and the seats the plan draws (`symbolSeating`): a `dining_table` was one top over its chairs' places, and the
+ * other seated pieces had their seats beside the drawn places. Only those pieces' nodes and the ledger rows of
+ * `dining_table` (height, material) differ from the old values' code.
+ *
  * An edited plan: take its value again from the code before the change. An intended change of the mesh: first check
  * that the old code still gives these, name the plans that moved and why, then take them from the new code. A new plan
  * need not be added.

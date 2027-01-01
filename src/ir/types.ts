@@ -180,6 +180,13 @@ export interface Opening {
 
 export interface RWall extends RBase {
   kind: "wall";
+  /** Surveyed thickness changes in traversal order. Older Scenes carry only the flags.
+   *  The optional joint numbers pair the two ends across placement and serialisation,
+   *  positive at the thicker end and negative at its thinner continuation. */
+  _step?: { start?: true; end?: true; joints?: { start?: number; end?: number } };
+  /** The measured run as written, snapped, in its own resolution group's frame: on every `face` wall
+   *  of a group that has a {@link _step}, which centrelines alone cannot state (RM9.928). */
+  _face?: { side: "left" | "right"; points: readonly Point[] };
   category: string;
   thickness: number;
   /** Resolved hatch material (always a known material; defaults to "poche"). */
@@ -261,7 +268,7 @@ export interface RWall extends RBase {
    * statement's. So a lint fix or
    * hint never quotes it and never edits its span, `arch fix`/`suggest` never emit it, and
    * `roof overhang` counts only the outer ring. Internal (the `_` prefix keeps it out of the
-   * SVG and the exports; the Scene carries `from`, and an empty `open` on an `open between` run,
+   * SVG and the exports; the Scene carries `from` and the `open between` flags needed
    * for the joinery alone, and nothing is promised about it).
    */
   _derived?: {
@@ -374,6 +381,9 @@ export interface RRoom extends RBase {
   kind: "room";
   /** Face-to-face x and y spans in exact decimal millimetres, only for `dims auto rooms clear`. */
   _clearSize?: readonly [string, string];
+  /** The shape the analysis reads where the written lengths put an edge on a wall's face and the
+   *  rounded ones do not (`src/analyze/written-contacts.ts`). Never drawn, never printed. */
+  _contact?: { at: Point; size: { w: number; h: number }; poly?: Point[]; circle?: { c: Point; r: number } };
   /** `floor <pattern>`, read only by the drawing and the legend. Never reaches `describe()` or `lint()`. */
   floor?: FloorMaterial;
   /** `floor boards …`, read only by the drawing and the legend, as {@link RRoom.floor}. */
@@ -449,6 +459,7 @@ export interface RRoom extends RBase {
 }
 export interface RDoor extends RBase {
   _jamb?: import("../opening-measure.js").JambReading;
+  _jambAnchor?: true;
   kind: "door";
   /** Jamb direction on a curved host. */
   jambs?: import("../geometry/arc.js").JambForm;
@@ -581,6 +592,7 @@ export interface WindowCorner {
 }
 export interface RWindow extends RBase {
   _jamb?: import("../opening-measure.js").JambReading;
+  _jambAnchor?: true;
   jambs?: "radial";
   kind: "window";
   at: Point;
@@ -631,6 +643,7 @@ export interface RWindow extends RBase {
 }
 export interface ROpening extends RBase {
   _jamb?: import("../opening-measure.js").JambReading;
+  _jambAnchor?: true;
   kind: "opening";
   /** Jamb direction on a curved host. */
   jambs?: import("../geometry/arc.js").JambForm;
@@ -674,6 +687,8 @@ export interface ROpening extends RBase {
   _head?: number;
 }
 export interface RFurniture extends RBase {
+  /** The actual footprint for a polygon placement. Its extent is stored in at/size. */
+  poly?: Point[];
   kind: "furniture";
   category: string;
   at: Point;
@@ -731,6 +746,9 @@ export interface RFurniture extends RBase {
     sidesAllow?: readonly RClearAllow[];
     leftAllow?: readonly RClearAllow[];
     rightAllow?: readonly RClearAllow[];
+    /** `clear corners`; only beside `front` and a side. */
+    corners?: true;
+    cornersAllow?: readonly RClearAllow[];
   };
   /** The author wrote this piece's `id=` (set only then). Read by lint's seat hint. Internal. */
   _idAuthored?: true;
@@ -1352,6 +1370,8 @@ export interface ResolvedPlan {
   level?: number;
   /** The storey's name (`level 1 "Ground floor"`), when one was given. */
   levelName?: string;
+  /** The `level` statement a {@link levelName} is written in, for a report on it. */
+  _levelSpan?: Span | undefined;
   /**
    * The `zone` blocks this plan declares, in first-declaration order — the wing/department
    * grouping. Absent when the plan declares none, so an existing IR (and therefore

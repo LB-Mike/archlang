@@ -288,11 +288,17 @@ test.describe("header actions", () => {
     await expect(panel).toBeVisible();
     await expect(panel).toContainText("1 unresolved");
     await expect(panel.locator(".repair-un code", { hasText: "paper" })).toBeVisible();
+    // The option by this page's name for it, never the library's or the CLI's (RM9.933).
+    await expect(panel).toContainText("press Reissue sheet");
+    await expect(panel).not.toContainText("reissue: true");
+    await expect(panel).not.toContainText("--reissue");
 
     await panel.getByRole("button", { name: "Reissue sheet" }).click();
     await status.expectFlash(await undone(page, "Finished: 1 change"));
     await expect(page.locator(".cm-content")).toContainText("paper A2 landscape");
     await expect(panel).toContainText("replaced");
+    await expect(panel).toContainText("(Reissue sheet)");
+    await expect(panel).not.toContainText("reissue: true");
     await expect(panel.getByRole("button", { name: "Reissue sheet" })).toHaveCount(0);
   });
 
@@ -584,7 +590,10 @@ test.describe("header actions", () => {
     await page.locator(".embed-close").click();
 
     // Switch to the upper storey: the snippet follows the drawing on screen.
-    await page.locator('#storeys button[data-level="2"]').click();
+    // The switcher marks a storey once its drawing has landed: until then L1 is on screen, and Embed gives L1.
+    const upper = page.locator('#storeys button[data-level="2"]');
+    await upper.click();
+    await expect(upper).toHaveAttribute("aria-pressed", "true");
     await openShare(page);
     await page.locator("#embed").click();
     await expect(page.locator(".embed-dialog").getByLabel(/this example's drawing/)).toHaveValue(
@@ -1204,24 +1213,47 @@ test.describe("Share & export copies, and the stage toolbar", () => {
     expect(head).toBe("89504e470d0a1a0a"); // PNG magic
   });
 
-  test("the stage toolbar holds no copy or download: zoom, fit, fullscreen, Checks and Paths only", async ({
+  test("the stage toolbar holds no copy or download: zoom, fit, fullscreen, problems and walking paths only", async ({
     page,
   }) => {
     await page.goto("/");
     await waitForPlan(page);
     const toolbar = page.locator(".pz-toolbar");
-    expect(await toolbar.locator("button").evaluateAll((bs) => bs.map((b) => b.textContent?.trim()))).toEqual([
-      "−",
-      "+",
-      "Fit",
-      "⛶",
-      "Checks",
-      "Paths",
-    ]);
+    await expect(toolbar.locator("button")).toHaveText(["−", "+", "Fit", "⛶", "Check for problems", "Walking paths"]);
     // Fit is a word, named as before; Fullscreen says whether it is on.
     await expect(toolbar.locator("[data-pz='fit']")).toHaveAccessibleName("Fit to view");
     await expect(toolbar.locator("[data-pz='full']")).toHaveAttribute("aria-pressed", "false");
     await expect(toolbar.getByRole("button", { name: /SVG|PNG/ })).toHaveCount(0);
     await expect(page.locator("[data-pz='copysvg'], [data-pz='copypng']")).toHaveCount(0);
   });
+
+  // The words a first visitor reads without pressing anything (RM9.879): whole, on one row of tools,
+  // and the same words a screen reader says.
+  for (const [width, height] of [
+    [1280, 800],
+    [390, 844],
+    [320, 568],
+    [700, 330],
+  ] as const) {
+    test(`the buttons say what they do in full at ${width}×${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.goto("/");
+      await waitForPlan(page);
+      await page.evaluate(() => document.fonts.ready);
+      for (const name of ["Source plan text", "Check for problems", "Walking paths", "Walk inside"]) {
+        const button = page.getByRole("button", { name, exact: true });
+        await expect(button).toBeInViewport({ ratio: 1 });
+        const spare = await button.evaluate((el) => [
+          el.clientWidth - el.scrollWidth,
+          el.clientHeight - el.scrollHeight,
+        ]);
+        expect(Math.min(...spare), `${name} is not cut`).toBeGreaterThanOrEqual(0);
+      }
+      const tops = await page
+        .locator(".pz-toolbar button")
+        .evaluateAll((bs) => bs.map((b) => Math.round(b.getBoundingClientRect().top)));
+      expect(new Set(tops).size, "one row of tools").toBe(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    });
+  }
 });

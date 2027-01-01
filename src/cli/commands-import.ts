@@ -12,9 +12,11 @@ import {
   type Args,
   type CliIo,
   EXIT,
+  decodeInput,
+  displayName,
   emitJson,
   ioError,
-  readInput,
+  readInputBytes,
   stdoutJsonConflict,
   usageErrorFor,
   writeOutput,
@@ -25,6 +27,21 @@ const FORMATS = ["openplan3d"] as const;
 /** The human line for one diagnostic of a JSON input (no span, so no source frame). */
 function line(d: Diagnostic): string {
   return `${d.severity}${d.code ? `[${d.code}]` : ""}: ${d.message}`;
+}
+
+/** One line naming the walls that got another id; the ones called as a wall category first. */
+function renamedWalls(ids: NonNullable<OpenPlan3dImportResult["report"]>["ids"], io: CliIo): void {
+  const walls = ids.filter((i) => i.kind === "walls");
+  if (walls.length === 0) return;
+  const category = (from: string): number => (from === "exterior" || from === "partition" ? 0 : 1);
+  const shown = [...walls]
+    .sort((a, b) => category(a.from) - category(b.from))
+    .slice(0, 5)
+    .map((i) => `"${displayName(i.from)}" is ${i.to}${i.level === undefined ? "" : ` on level ${i.level}`}`);
+  const more = walls.length - shown.length;
+  io.stderr.write(
+    `note: ${walls.length} wall${walls.length === 1 ? "" : "s"} renamed: ${shown.join(", ")}${more > 0 ? `, and ${more} more (--json lists them under ids)` : ""}\n`,
+  );
 }
 
 export function cmdImport(args: Args, io: CliIo): number {
@@ -38,21 +55,27 @@ export function cmdImport(args: Args, io: CliIo): number {
   if (!input) return usageErrorFor(io, "import", "missing input file (use a path or `-` for stdin)");
   if (args.json && args.o === "-") return stdoutJsonConflict(io, "import");
 
-  let text: string;
+  let decoded: ReturnType<typeof decodeInput>;
   try {
-    text = readInput(io, input);
+    decoded = decodeInput(readInputBytes(io, input));
   } catch {
     return ioError(io, `cannot read ${input}`, args.json);
   }
-  let parsed: unknown;
+  const { source, lossless } = decoded;
+  const invalid = (message: string): OpenPlan3dImportResult => ({
+    ok: false,
+    diagnostics: [{ severity: "error", code: "E_IMPORT_FORMAT", message }],
+  });
   let result: OpenPlan3dImportResult | undefined;
-  try {
-    parsed = JSON.parse(text);
-  } catch (e) {
-    result = {
-      ok: false,
-      diagnostics: [{ severity: "error", code: "E_IMPORT_FORMAT", message: `Invalid JSON: ${(e as Error).message}.` }],
-    };
+  let parsed: unknown;
+  if (!lossless) {
+    result = invalid(`${input === "-" ? "stdin" : input}: the text is not valid UTF-8, so nothing was written.`);
+  } else {
+    try {
+      parsed = JSON.parse(source.startsWith("\uFEFF") ? source.slice(1) : source);
+    } catch (e) {
+      result = invalid(`Invalid JSON: ${(e as Error).message}.`);
+    }
   }
   if (result === undefined) {
     // An interchange file is named after its file, as OpenPlan3D names it.
@@ -101,6 +124,7 @@ export function cmdImport(args: Args, io: CliIo): number {
   if (!args.quiet) {
     for (const d of result.diagnostics) io.stderr.write(`${line(d)}\n`);
     const r = result.report;
+    if (r) renamedWalls(r.ids, io);
     if (r && written !== undefined) {
       const mapped = Object.values(r.counts).reduce((s, c) => s + c.mapped, 0);
       const dropped = Object.values(r.counts).reduce((s, c) => s + c.dropped, 0);

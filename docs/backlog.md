@@ -199,8 +199,9 @@ file is a local-only render CI never installs. Bump the pin when a fixed Pillow 
 
 Root `overrides` carry three fixes that the parents' ranges do not reach. Drop each once its parent asks for
 a fixed version itself: `tinypool` 2 under `vitest` 3 (its `engines` leave out Node 18, but its code runs there:
-the Node 18 shards are the proof, and they run on a train or a push to `main`, not on an ordinary PR), `minimatch` 11 under `@vscode/vsce`, and `minimatch` 11 with `glob` 14 under
-`test-exclude` (nightly coverage, Node 22).
+the Node 18 shards verify this on same-repository `train/`, `release/` and `integration/` code PRs
+and on unproven code pushes to `main`), `minimatch` 11 under `@vscode/vsce`, and `minimatch` 11 with
+`glob` 14 under `test-exclude` (nightly coverage, Node 22).
 
 **A separate finding, not a vulnerability — RESOLVED 2026-09 by the hosting migration:**
 `docs-site/.vercel/.env.production.local` held a JWT. It was gitignored (by a `.vercel` line in
@@ -861,10 +862,11 @@ Status is `todo` for a defect and `declared` for a convention that is not a grou
 - E.3 · `stair-break-hand` — a mirrored stair keeps its break line's hand — closed by W5b → archived (lab)
 - E.4 · `plugin-throw` — a plugin element inside `place` throws — closed by W2 → archived (lab)
 
-### E.5 · `facing-tie` — a corner or 45° window resolves its tie N/S-first — `declared`
+### E.5 · `facing-tie` — a window on a 45° wall resolves its tie N/S-first — `declared`
 
-`windowFacingPage` (`src/site.ts:191,206`) breaks a tie horizontal-first by stated convention, which
-an axis swap does not commute with. Not a defect; the pin moves only if the convention does.
+`normalFacing` (`src/site.ts`) breaks a tie horizontal-first by stated convention, which an axis
+swap does not commute with. Not a defect; the pin moves only if the convention does. The corner
+half is closed: a window on a room's corner faces as its own wall does (RM9.705).
 
 - E.6–E.10 · the nav grid breaks its ties in page order — closed by circulation v2 (E.9 by W3b) → archived (lab)
 
@@ -1058,14 +1060,12 @@ number per storey (`W01` on each level); a set-unique numbering is an owner call
 
 - N.4 · `fmt` round-trips `project`/`drawn_by`/`date` wrongly for a control character — done by #872 → archived (lab)
 
-### N.6 · Wide glyphs overrun the NOTES column — `todo`
+### N.6 · Letters the width tables do not hold — `todo`
 
-Chinese, Japanese and Korean lines wrap at the width they draw since card RM9.556 (`fitEnd`,
-`src/text-metrics.ts`). What is left is Latin: a line of 57 capital `W` still counts 0.62 em each and
-runs past the table's right rule; the page does not grow. The same estimate leaves a long Latin room
-name uncut in the ROOM SCHEDULE, where it runs into AREA. And a floor row of the LEGEND measures the
-plan's word for the material but not a Latin word for `floor`, so that word can pass the column. Fixing
-any of them moves sheets in Latin letters.
+Card RM9.714 cuts, wraps or holds the sheet tables' text by the ink of its letters (`inkWidth`,
+`src/text-metrics.ts`), Latin included. What is left: a Latin room name in the ROOM SCHEDULE may still
+run over its column rule into the empty half of AREA, and a letter outside the two width tables, such as
+the Cyrillic `Ш`, still counts 0.62 em.
 
 ### N.7 · Sheet tables at extreme sizes — `declared`
 
@@ -1773,15 +1773,17 @@ were not re-run when filing. Re-measure before building on one.
 ### U.2a · Metres still compile silently outside a room size and a wall thickness — `todo`
 
 **Observed (AF0 probe on `main` at `7fd0c469`, `arch compile --json` then `arch lint --json`).**
-In one plan with a 200 mm wall, these compile with `ok: true` and no `W_LENGTH_IN_METRES`:
+In one plan with a 200 mm wall, these compiled with `ok: true` and no `W_LENGTH_IN_METRES`:
 `door … width 0.9`, `window … width 1.2`, `furniture bed … size 1.6x2`, `room … polygon (0,0) (4,0)
 (4,3) (0,3)`, and the mixed `room … size 4x3000` (one side is not under 100 mm, so the room rule
 stays quiet by design). Only lint reaches any of them, each in its own terms: `W_DOOR_CLEARANCE`
 ("Door is 0.9 mm wide"), `W_BED_UNDERSIZED` ("The bed is 2 mm long"), and `W_ROOM_TOO_SMALL` for
 the two rooms ("only 0.01 m²", "only 0 m²"). The window's 1.2 mm width draws no word at all. None
-of these findings says the cause is the unit. **Gate:** decide per clause which lengths get a
-metres floor (a door or window `width`, a furniture `size` with both sides under its own floor, a
-polygon whose every coordinate is under 100 mm), and record the choice here. Each chosen clause
+of these findings says the cause is the unit. **Decided for furniture (RM9.927):** a
+furniture `size` with both sides under 10 mm, or one such side with a fraction, raises
+`W_LENGTH_IN_METRES`. **Gate:** decide per clause which of the rest get a
+metres floor (a door or window `width`, a polygon whose every coordinate is under 100 mm), and
+record the choice here. Each chosen clause
 then raises `W_LENGTH_IN_METRES` with a clause-times-1000 hint, pinned in
 `test/silent-accepts.test.ts`, and that file's byte-identity law over `examples/` stays green.
 **Size:** S.
@@ -2350,8 +2352,8 @@ get a second sentence for after HX.1; the pinned manifests do not). Four surface
   (`scripts/risk-tier.mjs`) goes in its own small PR.
 - **Step (b), at the next release** through `release:pin` (owner-only): `packages/mcp/server.json` (at most
   100 characters; a change needs the shim version bump in `package.json` and both `server.json` fields,
-  `.claude/rules/mcp.md`), and the `.mcpb` manifest that copies its description. **One wording, true today and after HX.1:** "Compile, lint, repair .arch floor plans. Tools return SVG, ASCII, JSON; the CLI adds DXF and PDF." (97 characters). It
-  describes what the package's tools return and sends DXF and PDF to the CLI; it carries no hosted-only
+  `.claude/rules/mcp.md`), and the `.mcpb` manifest that copies its description. **The wording is set** (RM9.881): the plain "Floor plans your AI can write, and you can check: drawn to exact sizes, with problems listed." (93 characters) replaced the one written here. It
+  names no format, and it carries no hosted-only
   claim, because the `.mcpb` bundle that copies it runs the local stdio server. The hosted-only fact (a DXF
   download URL) goes only on surfaces that describe the hosted server: `docs-site/mcp.md`, the hosted
   `read_me`, `docs/integrations.md`, the skill's "When the CLI cannot run" section.
@@ -2744,8 +2746,7 @@ viewport; (2) edit mode's bytes measured with `npm run size:embed`, no budget ra
 ### SR.5 · AF2 leftovers (#978) — `todo`
 
 (1) A four-letter transposition is not caught (a swap counts as two edits, over a four-letter
-word's limit of 1). (2) A closed list is not a grammar: `room … widt 900` gets the machine fix
-`width`, and the recompile reports that a room takes no `width`. (3) A relational typo inside an
+word's limit of 1). (2) Done (RM9.930): a spelling fix is tried before it is a machine fix. (3) A relational typo inside an
 imported module is fixed by hand only (`arch fix` refuses a fix whose `file` is another module).
 (4) `rigth-of` lexes as three tokens, so a misspelt hyphenated direction gets no fix. (5) Other
 unknown-id sites hint through `closest()` with no word-level fix: `wall between|around`,
@@ -3105,8 +3106,12 @@ fault is the second kitchen; the taste budget margin is down to 1,002× (see 3.2
 ### SR.41 · RM9.37 residue (#1078) — `todo`
 
 Witness lines and the stretched page on skewed facades; the rotation step at 0°; curved sides read to the centreline
-bulge; probe-path undercounts on orthogonal plans; the SVG/PDF chrome fallback differs from stored chrome on 27 plans;
+bulge; the SVG/PDF chrome fallback differs from stored chrome on 27 plans;
 the near-axis trimmed mitre up to 1.25 mm; a single leaning wall reads h·tanθ short.
+
+~~The midpoint probe misses shallow steps in axis-aligned walls when the room outline follows
+the step~~ (fixed in RM9.706). The overall dimension can still fall short at a shallow projection
+with no room extending into it or at a shallow step in a sloping wall.
 
 ### SR.42 · BND.1 residue (#1081) — `todo`
 
